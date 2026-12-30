@@ -31,6 +31,48 @@ test "closed disclosures hide rows without removing fields or returning null" {
     assert read_doc(doc, Request { op: "text", selector: "body", visible: true }) is .Ok("\"Show Open public\"")
 }
 
+test "a collapsed panel shows only its first summary and hides nested disclosures" {
+    let doc = crimson.html.parse("<details><p><a href='#x'>Panel</a></p><summary><a href='#x'>First<i hidden>1</i></a></summary><summary><a href='#y'>Second<i hidden>2</i></a></summary><details open><summary><a href='#z'>Nested<i hidden>3</i></a></summary></details></details><details open><a href='#a'>Open<i hidden>4</i></a></details><div style='content-visibility:hidden'><a href='#b'>Deferred</a></div>")
+    let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0)
+    let anchors = doc.find_all_tag("a")
+    assert anchors.len() == 6u64
+    assert !rules.hidden(doc, anchors[1u64]) && !rules.hidden(doc, anchors[4u64])
+    assert rules.hidden(doc, anchors[0u64]) && rules.hidden(doc, anchors[2u64])
+    assert rules.hidden(doc, anchors[3u64])
+    let viewport = crimson.extract.TextViewport.new()
+    let links = crimson.extract.extract_links_in(doc, .Some(rules), mut viewport, 8u64)
+    assert links.len() == 6u64 && !viewport.unresolved
+    assert links[0u64].text == "" && links[0u64].href == links[1u64].href
+    assert links[1u64].text == "First" && links[2u64].text == ""
+    assert links[3u64].text == "" && links[4u64].text == "Open"
+    assert links[5u64].text == ""
+    let rows = Request { op: "extract", selector: "a", flat: true, visible: true, fields: [Column { name: "text" }] }
+    assert read_doc(doc, rows) is .Ok("[\"\",\"First\",\"\",\"\",\"Open\",\"\"]")
+    assert read_doc(doc, Request { op: "text", selector: "p a", visible: true }) is .Ok("\"\"")
+}
+
+test "initial popover display suppresses the panel but preserves unrendered anchor labels" {
+    let doc = crimson.html.parse("""
+        <main>
+          <nav popover><details><a href="#k">Hidden<i hidden> DOM</i></a></details></nav>
+          <div popover="manual" style="display:block"><a href="#k">Shown<i hidden> DOM</i></a></div>
+          <div popover="hint"><a href="#k">Hint</a></div>
+          <button popovertarget="menu">Menu</button>
+        </main>
+    """)
+    let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0)
+    let anchors = doc.find_all_tag("a")
+    assert anchors.len() == 3u64
+    assert rules.hidden(doc, anchors[0u64]) && !rules.hidden(doc, anchors[1u64])
+    assert rules.hidden(doc, anchors[2u64])
+    let viewport = crimson.extract.TextViewport.new()
+    let links = crimson.extract.extract_links_in(doc, .Some(rules), mut viewport, 8u64)
+    assert links.len() == 3u64 && !viewport.unresolved
+    assert links[0u64].text == "Hidden DOM" && links[1u64].text == "Shown"
+    assert links[2u64].text == "Hint"
+    assert read_doc(doc, Request { op: "text", selector: "main", visible: true }) is .Ok("\"Shown Menu\"")
+}
+
 test "visibility, precedence and a directly queried unrendered subtree" {
     let doc = crimson.html.parse("<style>#banner{visibility:hidden}#banner b{visibility:visible}#draft{display:none!important}</style><main><p id='banner'>x<b>y</b></p><i id='draft' style='display:block'>z</i><svg><title>icon</title></svg></main>")
     let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0)

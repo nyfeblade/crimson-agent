@@ -41,7 +41,7 @@ The operation cannot roll back a page handler. A receipt with `phase: "filled"` 
 
 ## Link labels
 
-`crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. A link that is itself suppressed by display can still return its DOM text. Use `inspect` to check whether a control is actionable.
+`crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. Inside a collapsed `details` element, only the first direct `summary` is shown. Anchors in the rest of that panel keep their destinations and have empty labels. A `display:none` ancestor, including a closed HTML popover, gives an anchor its DOM label instead. Author CSS can override the initial popover display. Scripted popover opening is unsupported. Use `inspect` to check whether a control is actionable.
 
 ## Choose what counts as an answer
 

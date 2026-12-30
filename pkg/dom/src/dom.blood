@@ -685,6 +685,18 @@ pub fn Document.has_attribute(doc: Document, id: crimson.core.NodeId, name: str)
     attr_slot(doc, id, name, false).is_some()
 }
 
+/// Default display suppression before author styles. HTML popovers start
+/// closed regardless of their mode. A popovertarget is only a trigger.
+pub fn Document.hidden_by_default(doc: Document, id: crimson.core.NodeId) -> bool {
+    if !doc.is_valid(id) { return false }
+    let node = doc.nodes[id.index()]
+    for attr in node.attrs {
+        if same_ascii_name(attr.name, "hidden") ||
+            (node.element_namespace is .Html && same_ascii_name(attr.name, "popover")) { return true }
+    }
+    false
+}
+
 pub fn Document.has_attribute_exact(doc: Document, id: crimson.core.NodeId, name: str) -> bool {
     attr_slot(doc, id, name, true).is_some()
 }

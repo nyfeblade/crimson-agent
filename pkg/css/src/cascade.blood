@@ -798,8 +798,8 @@ priv fn apply_presentational_attrs(
     tag: str
     mut st: ComputedStyle
 ) -> ComputedStyle {
-    // HTML5 `[hidden] { display: none; }` (applied before author cascade so CSS overrides cleanly)
-    if doc.has_attribute(id, "hidden") {
+    // Author display declarations override the initial HTML display state.
+    if doc.hidden_by_default(id) {
         st.display = .None
         return st
     }

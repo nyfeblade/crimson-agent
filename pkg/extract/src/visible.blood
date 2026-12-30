@@ -143,7 +143,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
         return TextStyle { skip: true }
     }
     let c = TextCascade { style: TextStyle {
-        skip: doc.has_attribute(id, "hidden"),
+        skip: doc.hidden_by_default(id),
         block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form",
         invisible: parent.invisible, transform: parent.transform
     } }
@@ -268,6 +268,17 @@ priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crims
     style.trailing_space && !style.block
 }
 
+// Only the first direct summary is rendered when a disclosure is closed.
+priv fn first_summary(doc: crimson.dom.Document, child: crimson.core.NodeId) -> bool {
+    if doc.nodes[child.index()].tag != "summary" { return false }
+    let prev = doc.nodes[child.index()].prev_sibling
+    while doc.is_valid(prev) {
+        if doc.nodes[prev.index()].tag == "summary" { return false }
+        prev = doc.nodes[prev.index()].prev_sibling
+    }
+    true
+}
+
 priv fn ancestor_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, mut viewport: TextViewport) -> Option<TextStyle> {
     let ancestors: Vec<crimson.core.NodeId> = []
     let node = doc.nodes[id.index()].parent
@@ -284,7 +295,7 @@ priv fn ancestor_style(rules: VisibleText, doc: crimson.dom.Document, id: crimso
         if parent.skip { return .Some(parent) }
         if deferred(rules, doc, p, parent, mut viewport) { return .None }
         let child = if n == 0u64 { id } else { ancestors[n - 1u64] }
-        if closed_details(doc, p) && doc.nodes[child.index()].tag != "summary" { return .None }
+        if closed_details(doc, p) && !first_summary(doc, child) { return .None }
     }
     .Some(parent)
 }
