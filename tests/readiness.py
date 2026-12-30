@@ -28,6 +28,26 @@ html = """<style>.old{display:none}</style><main>
 <div style="visibility:hidden">wrong<b style="visibility:visible">shown</b></div>
 <table><tr hidden><td>wrong</td></tr><tr><td>Size<span hidden>wrong</span></td></tr></table>
 <details><summary>More</summary>wrong</details></main>"""
+# CSS-aware labels preserve every anchor, including non-HTTP destinations,
+# repeated URLs, inline word boundaries and hidden containers.
+cards = """<style>.off{display:none}.price{display:flex}</style>
+<a href="/a"><b>Part</b>ner<span class="price"><span>$5</span><s>$8</s></span></a>
+<a href="/a"><span class="off">Count</span>2</a>
+<a href="mailto:help@example.org"><span hidden>Contact</span></a>
+<nav hidden><a href="#extra"><span hidden>Extra</span>3</a></nav>"""
+links = dict(op='links', base='https://example.org/', html=cards)
+raw, shown, limited, empty = send(links, dict(links, visible=True),
+                                 dict(links, visible=True, limit=3),
+                                 dict(links, visible=True, html='<a>No href</a>'))
+assert [i['text'] for i in raw['result']] == ['Partner$5$8', 'Count2', 'Contact', 'Extra3'], raw
+assert [i['text'] for i in shown['result']] == ['Partner $5 $8', '2', '', 'Extra3'], shown
+assert len(raw['result']) == 4 and [i['href'] for i in raw['result']] == [i['href'] for i in shown['result']]
+assert shown['verified'] is False and shown['visibility'] == 'css_projection', shown
+assert limited['error'] == 'row_limit' and empty['result'] == []
+cli_links = invoke(['links', '-', '--visible'], cards)
+cli_links.check_returncode()
+assert [i['text'] for i in json.loads(cli_links.stdout)] == ['Partner $5 $8', '2', '', 'Extra3']
+
 md = invoke(['markdown', '-'], html)
 assert md.returncode == 0 and 'wrong' not in md.stdout, md
 for expected in ('# Now $24', '[Sale](/sale)', 'literal', 'shown', '| Size |', 'More'):

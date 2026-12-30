@@ -3,7 +3,8 @@
 namespace crimson.agent
 
 priv const USAGE: str = r##"Crimson 0.4.6-dev
-  crimson html|links URL
+  crimson html URL
+  crimson links URL [--visible [--style-origin HTTPS_ORIGIN]]
   crimson markdown URL [--style-origin HTTPS_ORIGIN]
   crimson text URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS]
   crimson extract URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS [--table-caption TEXT] [--fields JSON]]
@@ -82,7 +83,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     while i < args.len() {
         let key = args[i]
         i += 1u64
-        if key == "--visible" && (op == "text" || op == "extract") { r.visible = true; continue }
+        if key == "--visible" && (op == "text" || op == "extract" || op == "links") { r.visible = true; continue }
         if key == "--live" { r.mode = "live"; continue }
         if i == args.len() { return cli_error("missing option value") }
         let v = args[i]

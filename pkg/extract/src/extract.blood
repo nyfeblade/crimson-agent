@@ -207,12 +207,24 @@ pub fn to_markdown(doc: crimson.dom.Document, width: f32 = 1280.0, height: f32 =
 
 /// Extract all resolved hyperlinks from `doc`.
 pub fn extract_links(doc: crimson.dom.Document) -> Vec<LinkInfo> {
+    let viewport = TextViewport.new()
+    extract_links_in(doc, .None, mut viewport, doc.nodes.len())
+}
+
+/// Share projection and optional geometry across every label in a single read.
+/// The label policy must never change destination order, duplicates or schemes.
+pub fn extract_links_in(
+    doc: crimson.dom.Document, visible: Option<VisibleText>, mut viewport: TextViewport, max_rows: u64
+) -> Vec<LinkInfo> {
     let out: Vec<LinkInfo> = []
     let anchors = doc.find_all_tag("a")
     for aid in anchors {
         if doc.get_attr(aid, "href") is .Some(raw_href) {
+            if out.len() >= max_rows { break }
             let href = resolve_href(doc.base_url, raw_href)
-            let text = crimson.core.collapse_whitespace(doc.text_content(aid)).trim()
+            let text = if visible is .Some(rules) {
+                rules.text_in(doc, aid, mut viewport)
+            } else { crimson.core.collapse_whitespace(doc.text_content(aid)).trim() }
             out.push(LinkInfo { text, href })
         }
     }

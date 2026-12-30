@@ -6,8 +6,22 @@ test "visible mode distinguishes inline adjacency, flex items and inherited tran
     let visible = Request { op: "text", selector: "main", visible: true }
     assert validate(visible)
     assert read_doc(doc, visible) is .Ok("\"Code Golden Gate Shop\"")
-    assert !validate(Request { op: "links", visible: true })
+    assert !validate(Request { op: "html", visible: true })
     assert !validate(Request { op: "text", selector: "main", visible: true, readable: true })
+}
+
+test "visible links respect linked CSS while preserving anchor identity" {
+    let doc = crimson.html.parse("<a href='#x'>Tool<span> hidden</span></a>")
+    let req = Request { op: "links", visible: true }
+    assert validate(req)
+    assert !validate(Request { op: "links", readable: true })
+    assert !validate(Request { op: "links", visible: true, readable: true })
+    let css = "a span { display: none }"
+    let .Ok(raw) = read_doc(doc, Request { op: "links" }, css) else { assert false; return }
+    let .Ok(projected) = read_doc(doc, req, css) else { assert false; return }
+    assert raw.contains("Tool hidden")
+    assert projected.contains("Tool") && !projected.contains("hidden")
+    assert projected.contains("#x")
 }
 
 test "closed disclosures hide rows without removing fields or returning null" {

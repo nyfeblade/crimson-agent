@@ -23,7 +23,11 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 | `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
 | `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
 
-The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text` or `extract` URL reads with `--visible`. Prefer JSONL or MCP for automation that needs machine-readable warnings. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
+The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Prefer JSONL or MCP for automation that needs machine-readable warnings. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
+
+## Link labels
+
+`crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. A link that is itself suppressed by display can still return its DOM text. Use `inspect` to check whether a control is actionable.
 
 ## Choose what counts as an answer
 
