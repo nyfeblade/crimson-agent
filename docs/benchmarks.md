@@ -6,6 +6,45 @@
 
 This experimental macOS arm64 build and the control ran on the same hardware. The 1,000-task comparison uses fixed questions and answers, including unchanged public selectors. A separate response replay checks what Chromium extracted from the exact HTML Crimson received. This evidence covers the tested tasks and cannot establish compatibility with arbitrary websites.
 
+### Styled control follow-up on [aaac7f7](https://github.com/nyfeblade/crimson-agent/commit/aaac7f7f30d60856b1340bf6ce03c086f561c1ac)
+
+**120/120 styled workflows passed, including all 110 clicks.** The original 019dd10 build passed 60/120. We embedded the same 15 local CSS files into ten TodoMVC implementations in memory. The 60 workflows requiring clicks went from 0/60 to 60/60. All 60 workflows without clicks still passed. Chromium completed the same 60 click workflows without forced input. These are repeated control patterns on local applications.
+
+Two changes fixed the failures. Crimson now uses the final containing block to place positioned descendants through static wrappers. An unset supported inline style reads as an empty string, and clearing a style removes earlier declarations. The intermediate version fixed 54 failures but left six Vue workflows unable to find a layout box. Clearing the old display declaration fixed those six. The click guard still checks what is actually under the pointer.
+
+The updated build matched 48/48 further synthetic Chromium comparisons of geometry and interaction, including 24/24 successful clicks and 24/24 correctly refused overlays. It passed 23 geometry and input checks, ten image comparisons with and without wrappers, 1,643 scrubbed tests and seven release-check tests. This test covers explicit inline changes made by scripts. Synchronizing style attributes from the original markup and JavaScript property reflection still have gaps. The 1,000 saved and local outcomes, answer lengths and digests were unchanged. No fresh public-site or Hydrogen score is assigned to this build.
+
+#### Matched development builds
+
+These figures compare two Apple Silicon release builds with symbols and no profile-guided optimization. The reference is [050189b](https://github.com/nyfeblade/crimson-agent/commit/050189b4763c0e215552e4d1815ec7497ccda319). They have a different build configuration from the timed 1,000-task comparison. The React results used 20 processes, 24 paired rounds of 160 edits and 18 separate CPU rounds per build. CPU percentages describe one core per browser during the batch.
+
+| Measure | Reference | Updated |
+| --- | ---: | ---: |
+| Correct React edits | 3840 | 3840 |
+| Median edit ms | 9.434 | 9.158 |
+| Edit p95 ms | 16.065 | 15.357 |
+| Maximum edit ms | 46.767 | 93.030 |
+| Median batch ms | 86.975 | 85.710 |
+| Maximum batch ms | 102.518 | 235.380 |
+| Median process peak MiB | 16.360 | 16.344 |
+| Process peak p95 MiB | 17.438 | 17.375 |
+| Maximum process peak MiB | 18.219 | 18.454 |
+| Processes below 20 MiB | 480 | 480 |
+| Editing CPU % | 32.354 | 31.339 |
+| Loading CPU % | 31.229 | 32.053 |
+| Median CPU ms per edit | 3.920 | 3.937 |
+| Mean CPU ms per edit | 3.983 | 3.958 |
+| Median CPU ms per load | 22.620 | 22.870 |
+| Correct in three warm runs / 729 | 729 | 729 |
+| Warm median ms | 4.170 | 4.216 |
+| Warm p95 ms | 17.942 | 17.725 |
+| Warm RSS MiB | 20.891 | 20.812 |
+| Correct warm reads/s | 161.296 | 160.616 |
+
+The highest edit time and the maximum footprint both rose. All short React sessions stayed under 20 MiB. The tail-latency and CPU goals remain open. Warm throughput fell by 0.42% and loading CPU rose by 0.82 percentage points. These observations do not isolate the cause of the differences. The earlier long-session and live results use different binaries. Nothing in this follow-up changes the blocked package decision.
+
+Reference SHA-256 `60c09bb3710ac2e915c2d7f62ed429e17d064b58c9f7391701f99a2d692e852e`. Updated SHA-256 `1c71d73ac6db1cba56115aa5e9958fb40b57df545e2404e3aa6c596905bcdff0`.
+
 ### Hydrogen follow-up on [050189b](https://github.com/nyfeblade/crimson-agent/commit/050189b4763c0e215552e4d1815ec7497ccda319)
 
 The scored 019dd10 build rejected all 40 live checks before reading the router property. A page can keep a zero-delay timer running even when its router has initialized. The follow-up checks whether reading the property itself queued immediate work. Earlier callbacks remain visible as pending, and the agent still refuses a failed predicate. A separate table guard now rejects missing cells and merged rows when ordered headers are required.
@@ -56,7 +95,7 @@ Both offline modes used the same saved pages and local workflows. The gain was 1
 
 The offline run had no permission to fetch external stylesheets. The engine warned before attempting those requests. That warning covered 595 saved reads and all 120 TodoMVC workflows. All 100 synthetic sessions passed server verification. The final reads had no pending flags, errors or empty results. CSS-aware extraction is still an approximation of the rendered text.
 
-### Styled controls exposed a separate click failure
+### Original styled control failures on 019dd10
 
 The 1,000-task benchmark passed all 120 TodoMVC workflows without loading their external stylesheets. We repeated these workflows after embedding the original 15 local CSS files in memory. This changes the input, so these results are reported separately.
 
