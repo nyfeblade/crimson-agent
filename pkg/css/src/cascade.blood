@@ -950,8 +950,20 @@ priv fn pop_child_counters(mut counters: Vec<CounterEntry>, parent_depth: u64) {
 
 /// Compute cascaded & inherited styles for every node in `doc` using viewport dimensions `(vp_w, vp_h)`.
 pub fn compute_styles_vp(doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> StyleTable {
+    compute_styles_reusing(doc, sheets, vp_w, vp_h, [])
+}
+
+/// Reuse the previous backing storage across relayouts. Only the capacity
+/// survives. Every slot, including detached nodes, starts at its default.
+pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32, move styles: Vec<ComputedStyle>) -> StyleTable {
     let n = doc.nodes.len()
-    let styles: Vec<ComputedStyle> = Vec.filled<ComputedStyle>(n, ComputedStyle {})
+    if styles.is_empty() {
+        styles = Vec.filled<ComputedStyle>(n, ComputedStyle {})
+    } else {
+        styles.clear()
+        styles.reserve(n)
+        for _ in 0..n { styles.push(ComputedStyle {}) }
+    }
     let before_styles: Vec<Option<ComputedStyle>> = []
     let before_contents: Vec<Option<str>> = []
     let after_styles: Vec<Option<ComputedStyle>> = []

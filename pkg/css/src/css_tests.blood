@@ -2970,3 +2970,30 @@ test "z-index supports signed integers and auto but rejects trailing tokens" {
         assert !supports_declaration("z-index", invalid)
     }
 }
+
+test "style storage resets detached slots and preserves IDs across regrowth" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let first = doc.create_element("p")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, first)
+    let sheet = parse_stylesheet("body {color:blue} p {display:flex;padding:8px}")
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sheet)
+    let table = compute_styles_vp(doc, sheets, 640.0, 480.0)
+    assert table.get(first).display is .Flex
+    let _ = doc.remove_child(body, first)
+    let second = doc.create_element("span")
+    doc.append_child(body, second)
+    let storage = std.mem.take(mut table.styles)
+    let next = compute_styles_reusing(doc, sheets, 640.0, 480.0, move storage)
+    let fresh = compute_styles_vp(doc, sheets, 640.0, 480.0)
+    assert next.styles.len() == doc.nodes.len()
+    assert next.get(first) == fresh.get(first)
+    assert next.get(second) == fresh.get(second)
+    assert next.get(second).color == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    doc.append_child(body, first)
+    let again = compute_styles_reusing(doc, sheets, 320.0, 240.0, std.mem.take(mut next.styles))
+    assert again.get(first).display is .Flex
+    assert again.get(first).padding_top == 8.0
+}
