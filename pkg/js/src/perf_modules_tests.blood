@@ -1513,3 +1513,36 @@ test "optimizer resets jump targets and end mappings between unequal chunks" {
     assert chunks[1u64].code.len() == 2u64
     assert chunks[1u64].code[0u64] == .JumpIfFalse { target: 2u32 }
 }
+
+test "appending scripts preserves warm closures and rolls back failed function IDs" {
+    let fast = JsSession.new()
+    let plain = JsSession.new_unoptimized()
+    let setup = """
+        function make(n) { return function read(o) { return n + o.value; } }
+        const saved = make(4);
+        saved({value:3})
+    """
+    assert fast.eval(setup).value == "7"
+    assert plain.eval(setup).value == "7"
+    let count = fast.vm.chunks.len()
+    let bad = "'use strict'; function discard() { return () => 9; } with ({}) {}"
+    assert fast.eval(bad).error.is_some()
+    assert plain.eval(bad).error.is_some()
+    assert fast.vm.chunks.len() == count
+    let next = """
+        const second = build(3);
+        function build(n) { return () => n + 2; }
+        class NumberBox { value = second(); get() { return this.value; } }
+        function dynamic(n) {
+            const add = Function("x", "return x + 1");
+            return add(eval("n+3"));
+        }
+        [saved(new NumberBox()),second(),new NumberBox().get(),dynamic(6),typeof discard].join('|')
+    """
+    let a = fast.eval(next)
+    let b = plain.eval(next)
+    assert a.error.is_none() && b.error.is_none()
+    assert a.value == "9|5|5|10|undefined"
+    assert a.value == b.value
+    assert fast.eval("saved({value:8}) + second()").value == "17"
+}

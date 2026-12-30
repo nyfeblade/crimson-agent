@@ -692,15 +692,21 @@ priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut ma
 
 /// Optimize every `FnChunk` in `chunks` and return aggregated `OptimizerStats`.
 pub fn optimize_chunks(mut chunks: Vec<FnChunk>) -> OptimizerStats {
+    optimize_chunk_range(mut chunks, 0u64)
+}
+
+// Earlier chunks have already been optimized and linked. Their instruction
+// positions and inline caches must survive later compilations unchanged.
+priv fn optimize_chunk_range(mut chunks: Vec<FnChunk>, first: u64) -> OptimizerStats {
     let total = OptimizerStats.empty()
     let n = chunks.len()
     let capacity = 1u64
-    for i in 0..n {
+    for i in first..n {
         if chunks[i].code.len() >= capacity { capacity = chunks[i].code.len() + 1u64 }
     }
     let targets = Vec.filled<bool>(capacity, false)
     let mapping = Vec.filled<u32>(capacity, 0u32)
-    for i in 0..n {
+    for i in first..n {
         let st = optimize_with_scratch(mut chunks[i], mut targets, mut mapping)
         total.merge(st)
     }

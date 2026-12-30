@@ -405,10 +405,11 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     install_style_globals(mut vm)
     let (tokens, lexemes, hints) = tokenize_program(source)
     let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true }
-    // Avoid repeatedly moving compiled functions when a bundle grows. Method
-    // syntax can add more chunks, so this is a reservation, never a limit.
-    let capacity = if tokens.len() >= 1024u64 { hints.capacity } else { 1u64 }
-    let chunks = Vec.with_capacity<FnChunk>(capacity)
+    // Append directly so declarations, closures and class initializers
+    // receive their final function IDs during parsing.
+    let chunks = std.mem.take(mut vm.chunks)
+    let first = chunks.len()
+    if tokens.len() >= 1024u64 { chunks.reserve(hints.capacity) }
     chunks.push(move root_chunk)
     let strings = vm.heap.strings.len()
     let bigints = vm.heap.bigints.len()
@@ -419,7 +420,7 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
         pos: 0u64
         heap: std.mem.replace(mut vm.heap, JsHeap.new())
         chunks: move chunks
-        cur_chunk: 0u64
+        cur_chunk: first
         loops: []
         loop_base: 0u64
         scope_depth: 0u64
@@ -430,7 +431,9 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     }
     compile_program(mut c)
     vm.heap = std.mem.replace(mut c.heap, JsHeap.new())
+    vm.chunks = std.mem.take(mut c.chunks)
     if c.error is .Some(err_msg) {
+        vm.chunks.truncate(first)
         rollback_literals(mut vm.heap, strings, bigints)
         return .Err(err_msg)
     }
@@ -440,98 +443,72 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     c.lexemes = []
     c.name_ids = []
     if vm.enable_optimizer {
-        let _ = optimize_chunks(mut c.chunks)
+        let _ = optimize_chunk_range(mut vm.chunks, first)
     }
     vm.next_brand_id = c.next_brand_id
     vm.tmp_counter = c.tmp_counter
 
-    let chunk_base = vm.chunks.len().to_u32()
+    let added = vm.chunks.len() - first
     let eval_id = match vm.heap.intern_str("eval") { .Str { id } => id, _ => NO_TARGET }
     let receiver = match vm.heap.intern_str("this") { .Str { id } => id, _ => NO_TARGET }
     let arguments_id = match vm.heap.intern_str("arguments") { .Str { id } => id, _ => NO_TARGET }
-    vm.chunks.reserve(c.chunks.len())
     // Large bundles create many closure objects and prototypes on startup.
     // Grow the object arena once, before the first instruction, rather than
     // repeatedly relocating all the live objects while staging the page.
-    if c.chunks.len() >= 128u64 {
-        let estimated = if c.chunks.len() > 2048u64 { 6144u64 } else { c.chunks.len() * 3u64 }
+    if added >= 128u64 {
+        let estimated = if added > 2048u64 { 6144u64 } else { added * 3u64 }
         if estimated > vm.heap.objects.len() {
             vm.heap.objects.reserve(estimated - vm.heap.objects.len())
         }
     }
-    for index in 0..c.chunks.len() {
-        // Relocate in place. No second bytecode or constant buffer is needed.
-        let new_code = std.mem.replace(mut c.chunks[index].code, [])
-        let new_consts = std.mem.replace(mut c.chunks[index].consts, [])
-        let lexical_entry = std.mem.replace(mut c.chunks[index].lexical_entry, [])
-        let lexical_groups = std.mem.replace(mut c.chunks[index].lexical_groups, [])
-        let ch = c.chunks[index]
-        // A synchronous function with no nested closures, declarations or
-        // suspension points cannot leave a reference to its invocation frame.
-        let recycle = !ch.is_script && !ch.is_generator && !ch.is_async && ch.declarations.is_empty()
-        for pc in 0..new_code.len() {
-            let op = new_code[pc]
-            if op is .MakeClosure { fn_id } {
-                recycle = false
-                new_code[pc] = .MakeClosure { fn_id: fn_id + chunk_base }
-            }
-            // Direct eval can observe and capture the lexical frame.
-            if op is .LoadVar { name_id } && name_id == eval_id { recycle = false }
-        }
-        for i in 0..new_consts.len() {
-            if new_consts[i] is .Func { id } { new_consts[i] = .Func { id: id + chunk_base } }
-        }
-        let declarations: Vec<u32> = []
-        for fid in ch.declarations { declarations.push(fid + chunk_base) }
-        let locals: Vec<u32> = Vec.with_capacity<u32>(ch.params.len() + ch.var_names.len())
-        for p in ch.params {
-            if vm.heap.intern_str(p) is .Str { id } { locals.push(id) }
-        }
-        for p in ch.var_names {
-            if vm.heap.intern_str(p) is .Str { id } {
-                // Redeclarations of var share a slot with the original
-                // declaration or parameter. Bound work on generated scripts.
-                if locals.len() >= 64u64 || local_offset(locals, id) == 0u32 { locals.push(id) }
-            }
-        }
-        let stack_frame = false
-        if vm.enable_optimizer && recycle && ch.rest_param.is_none()
-            && lexical_entry.is_empty() && !ch.is_arrow {
-            // The last data slot is the arguments binding. Duplicate
-            // names (e.g. a parameter named arguments) disable linking.
-            if ch.uses_arguments { locals.push(arguments_id) }
-            locals.push(receiver)
-            let self_id = NO_TARGET
-            if ch.is_named_expr && vm.heap.intern_str(ch.name) is .Str { id } { self_id = id }
-            stack_frame = link_stack_frame(mut new_code, locals, self_id)
-            let _ = locals.pop() ?? 0u32
-            if !stack_frame && ch.uses_arguments { let _ = locals.pop() ?? 0u32 }
-        }
-        let new_rest: Option<str> = if ch.rest_param is .Some(rp) { .Some(rp.clone()) } else { .None }
-        vm.chunks.push(FnChunk {
-            name: ch.name.clone()
-            params: []
-            local_ids: move locals
-            param_count: ch.params.len()
-            recycle_frame: recycle
-            stack_frame
-            rest_param: move new_rest
-            code: move new_code
-            consts: move new_consts
-            is_arrow: ch.is_arrow
-            uses_arguments: ch.uses_arguments
-            strict: ch.strict
-            arity: ch.arity
-            lexical_entry: move lexical_entry
-            lexical_groups: move lexical_groups
-            declarations: move declarations
-            is_named_expr: ch.is_named_expr
-            is_async: ch.is_async
-            is_generator: ch.is_generator
-            is_script: ch.is_script
-        })
+    for index in first..vm.chunks.len() {
+        link_chunk(mut vm.chunks[index], mut vm.heap, vm.enable_optimizer, eval_id, receiver, arguments_id)
     }
-    .Ok(chunk_base.to_u64())
+    .Ok(first)
+}
+
+priv fn link_chunk(mut ch: FnChunk, mut heap: JsHeap, optimize: bool, eval_id: u32, receiver: u32, arguments_id: u32) {
+    // A nested closure or direct eval can observe an invocation frame.
+    let recycle = !ch.is_script && !ch.is_generator && !ch.is_async && ch.declarations.is_empty()
+    if recycle {
+        for op in ch.code {
+            if op is .MakeClosure { .. } || (op is .LoadVar { name_id } && name_id == eval_id) {
+                recycle = false
+                break
+            }
+        }
+    }
+    let can_link = optimize && recycle && ch.rest_param.is_none() && ch.lexical_entry.is_empty() && !ch.is_arrow
+    let locals: Vec<u32> = Vec.with_capacity<u32>(ch.params.len() + ch.var_names.len())
+    for p in ch.params {
+        if heap.intern_str(p) is .Str { id } { locals.push(id) }
+    }
+    for p in ch.var_names {
+        if heap.intern_str(p) is .Str { id } {
+            // Redeclarations of var share a slot with the original
+            // declaration or parameter. Bound work on generated scripts.
+            if locals.len() >= 64u64 || local_offset(locals, id) == 0u32 { locals.push(id) }
+        }
+    }
+    let stack_frame = false
+    if can_link {
+        // The last data slot is the arguments binding. Duplicate
+        // names (e.g. a parameter named arguments) disable linking.
+        if ch.uses_arguments { locals.push(arguments_id) }
+        locals.push(receiver)
+        let self_id = NO_TARGET
+        if ch.is_named_expr && heap.intern_str(ch.name) is .Str { id } { self_id = id }
+        stack_frame = link_stack_frame(mut ch.code, locals, self_id)
+        let _ = locals.pop() ?? 0u32
+        if !stack_frame && ch.uses_arguments { let _ = locals.pop() ?? 0u32 }
+    }
+    ch.local_ids = move locals
+    ch.param_count = ch.params.len()
+    ch.recycle_frame = recycle
+    ch.stack_frame = stack_frame
+    ch.params = []
+    ch.var_names = []
+    ch.lexical_scope_pc = NO_TARGET
 }
 
 priv fn finish_turn_result(
