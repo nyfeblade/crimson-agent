@@ -24,6 +24,8 @@ priv fn dom_listener_phase(
     mut vm: Vm, mut window: DispatchWindow, key: str, event: crimson.core.ObjId,
     name: str, capture: bool, at_target: bool, depth: u64
 ) -> JsVal needs { ScriptLayout } {
+    // A stopped turn must not consume a once listener in a later phase.
+    if vm.turn_interrupted { return .Undefined }
     window.queue.clear()
     let refresh = window.serial != vm.listener_serial || window.count != vm.event_listeners.len()
     let begin = if refresh { 0u64 } else { window.first }
@@ -75,7 +77,7 @@ priv fn dom_listener_phase(
                 et_invoke_listener(mut vm, cb, target, value, depth + 1u64)
             }
             vm_truncate_temp_roots(mut vm, saved)
-            if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stoppedImmediate")) { break }
+            if vm.turn_interrupted || vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stoppedImmediate")) { break }
         }
     }
     result

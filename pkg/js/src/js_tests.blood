@@ -3914,3 +3914,19 @@ test "microtask checkpoint limit permits the last job but rejects an undrained t
     assert sess.eval("1+1").value == "2"
     assert sess.eval("extra").value == "50000"
 }
+
+test "interrupted capture leaves later once listeners registered" {
+    let sess = JsSession.new()
+    let setup = sess.eval("""
+        const btn = document.getElementById('b');
+        let trace = '';
+        btn.addEventListener('click', () => { while (true) {} }, {capture:true, once:true});
+        btn.addEventListener('click', () => { trace += 'a'; }, {capture:true, once:true});
+        btn.addEventListener('click', () => { trace += 'b'; }, {once:true});
+    """)
+    assert setup.error.is_none()
+    assert sess.dispatch_event("b", "click").error == .Some(TURN_BUDGET_EXCEEDED)
+    assert sess.eval("trace").value == ""
+    assert sess.dispatch_event("b", "click").error.is_none()
+    assert sess.eval("trace").value == "ab"
+}

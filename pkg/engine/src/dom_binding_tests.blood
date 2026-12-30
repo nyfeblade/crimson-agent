@@ -131,3 +131,54 @@ test "the root element links to its document and document methods retain their r
     assert result.error.is_none()
     assert result.value == "true|true|true|true|hello"
 }
+
+test "exhausted mousedown stops mouseup, inline handlers and link navigation" {
+    let page = Page.load_html("https://example.org/", """
+        <a id="go" href="/next" style="display:block;width:120px;height:32px"
+            onmousedown="console.log('inline')" onclick="console.log('click')">go</a>
+        <script>
+        document.addEventListener('mousedown', () => { while (true) {} }, true);
+        document.addEventListener('mouseup', () => console.log('up'));
+        document.addEventListener('click', () => console.log('later'));
+        </script>
+    """, [], 320.0, 200.0)
+    assert page.js_errors.is_empty()
+    let .Some(node) = page.doc.find_by_id("go") else { assert false; return }
+    let .Some(rect) = page.layout.get_bounding_client_rect(node) else { assert false; return }
+    assert page.interact_click(rect.x + 6.0, rect.y + 6.0, crimson.font.FontSet.empty()) == .Mutated
+    assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert page.console_logs.is_empty()
+}
+
+test "interrupted click rolls back checkbox activation before change" {
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_html("about:controls", """
+        <input type="checkbox" id="option" onclick="console.log('inline')">
+        <script>
+        const option = document.getElementById('option');
+        option.addEventListener('click', () => { option.checked = true; while (true) {} });
+        option.addEventListener('change', () => console.log('change'));
+        </script>
+    """, [], 320.0, 200.0)
+    let .Some(id) = page.doc.find_by_id("option") else { assert false; return }
+    let .Some(box) = page.layout.get_bounding_client_rect(id) else { assert false; return }
+    assert page.interact_click(box.x + 4.0, box.y + 4.0, fonts) == .Mutated
+    assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert page.console_logs.is_empty()
+    assert !page.doc.is_checked(id)
+    assert page.eval_in_session("String(option.checked)", fonts).value == "false"
+}
+
+test "an interrupted submit listener cannot fall through to inline submit or navigation" {
+    let page = Page.load_html("https://example.org/", """
+        <form id="form" action="/send" onsubmit="console.log('submit')"><input id="field"></form>
+        <script>
+        document.getElementById('form').addEventListener('submit', () => { while (true) {} });
+        </script>
+    """, [], 320.0, 200.0)
+    let .Some(id) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(id)
+    assert page.submit_focused_form(crimson.font.FontSet.empty()) == .Mutated
+    assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert page.console_logs.is_empty()
+}
