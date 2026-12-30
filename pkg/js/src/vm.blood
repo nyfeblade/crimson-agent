@@ -167,6 +167,7 @@ priv struct Vm {
     event_listeners: Vec<EventListenerEntry>
     listener_serial: u64 = 0u64
     timers: Vec<TimerEntry>
+    timer_nesting: u8 = 0u8
     next_timer_id: u64
     current_time_ms: u64
     cancelled_in_tick: Vec<u64>

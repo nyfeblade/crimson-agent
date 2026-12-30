@@ -21,6 +21,7 @@ priv struct TimerEntry {
     args: Vec<JsVal>
     due_ms: u64
     interval_ms: u64
+    nesting: u8 = 0u8
     is_raf: bool
     cancelled: bool
 }
@@ -318,6 +319,16 @@ priv fn remove_listener_serial(mut vm: Vm, serial: u64) {
     vm.event_listeners = move next
 }
 
+// HTML timer initialization shares nesting across timeouts and intervals.
+// Six is the first level that clamps a child. Higher levels behave identically.
+priv fn child_nesting(level: u8) -> u8 {
+    if level < 6u8 { level + 1u8 } else { 6u8 }
+}
+
+priv fn timer_delay(level: u8, requested: u64) -> u64 {
+    if level > 5u8 && requested < 4u64 { 4u64 } else { requested }
+}
+
 priv fn call_set_timeout_impl(mut vm: Vm, args: Vec<JsVal>, is_interval: bool) -> JsVal {
     if args.is_empty() || !vm.heap.is_callable(args[0u64]) {
         return .Num { v: 0.0 }
@@ -338,6 +349,7 @@ priv fn call_set_timeout_impl(mut vm: Vm, args: Vec<JsVal>, is_interval: bool) -
     for i in 2..args.len() { extra.push(args[i]) }
     let tid = vm.next_timer_id
     vm.next_timer_id += 1u64
+    delay_ms = timer_delay(vm.timer_nesting, delay_ms)
     let interval_ms: u64 = if is_interval {
         if delay_ms == 0u64 { 1u64 } else { delay_ms }
     } else {
@@ -349,6 +361,7 @@ priv fn call_set_timeout_impl(mut vm: Vm, args: Vec<JsVal>, is_interval: bool) -
         args: move extra
         due_ms: vm.current_time_ms + delay_ms
         interval_ms
+        nesting: child_nesting(vm.timer_nesting)
         is_raf: false
         cancelled: false
     })
@@ -829,6 +842,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
             args: move args_copy
             due_ms: if is_due { due_ms } else { t.due_ms }
             interval_ms: t.interval_ms
+            nesting: t.nesting
             is_raf: t.is_raf
             cancelled: false
         }
@@ -861,6 +875,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
                 args: move a_args
                 due_ms: due[j - 1u64].due_ms
                 interval_ms: due[j - 1u64].interval_ms
+                nesting: due[j - 1u64].nesting
                 is_raf: due[j - 1u64].is_raf
                 cancelled: due[j - 1u64].cancelled
             }
@@ -870,6 +885,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
                 args: move b_args
                 due_ms: due[j].due_ms
                 interval_ms: due[j].interval_ms
+                nesting: due[j].nesting
                 is_raf: due[j].is_raf
                 cancelled: due[j].cancelled
             }
@@ -900,6 +916,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
             for a in t.args { ac.push(a) }
             ac
         }
+        sess.vm.timer_nesting = t.nesting
         last_val = vm_invoke_val(mut sess.vm, t.callback, .Undefined, call_args, 0u64)
         if sess.vm.has_exception { break }
 
@@ -916,7 +933,8 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
                     id: t.id
                     callback: t.callback
                     args: move next_args
-                    due_ms: now_ms + t.interval_ms
+                    due_ms: now_ms + timer_delay(t.nesting, t.interval_ms)
+                    nesting: child_nesting(t.nesting)
                     interval_ms: t.interval_ms
                     is_raf: false
                     cancelled: false
@@ -927,6 +945,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
         if sess.vm.has_exception || sess.vm.turn_interrupted { break }
     }
 
+    sess.vm.timer_nesting = 0u8
     sess.vm.cancelled_in_tick.clear()
     vm_truncate_temp_roots(mut sess.vm, saved_roots)
     if !sess.vm.has_exception {
@@ -1134,7 +1153,7 @@ pub fn JsSession.advance_clock(mut sess: JsSession, now_ms: u64) {
 }
 
 /// Opt into fixed virtual frame boundaries.
-/// By default each host tick is a frame and intervals use their raw delay.
+/// By default each host tick is a frame.
 pub fn JsSession.set_virtual_frame_period(mut sess: JsSession, period_ms: u64) {
     sess.frame_period_ms = period_ms
 }

@@ -60,3 +60,36 @@ test "detached array concat accepts apply and join converts user objects in orde
     assert js.eval("var a=[{toString:function(){a.length=1;return 'a'}},'b']; a.join(',')").value == "a,"
     assert js.eval("[Symbol('x')].join()").error.is_some()
 }
+
+test "nested zero timers let earlier scheduled work run" {
+    let js = JsSession.new()
+    let code = r#"var trace = "";
+        function poll() { trace += "p"; setTimeout(poll, 0); }
+        setTimeout(() => trace += "t", 4);
+        setTimeout(poll, 0)"#
+    assert js.eval(code).error.is_none()
+    for _ in 0..6u64 {
+        assert js.next_timer_ms(0u64) == .Some(0u64)
+        let _ = js.tick_timers(0u64)
+    }
+    assert js.next_timer_ms(0u64) == .Some(4u64)
+    let _ = js.tick_timers(4u64)
+    assert js.eval("trace").value == "pppppptp"
+    assert js.next_timer_ms(4u64) == .Some(8u64)
+    // The next independent call starts at nesting level zero.
+    assert js.eval("setTimeout(()=>{},0)").error.is_none()
+    assert js.next_timer_ms(4u64) == .Some(4u64)
+}
+
+test "repeating timers share their nesting level with child timeouts" {
+    let js = JsSession.new()
+    assert js.eval("var n=0; var h=setInterval(()=>{if(++n===6)setTimeout(()=>clearInterval(h),0)},1)").error.is_none()
+    for due in 1..7u64 {
+        assert js.next_timer_ms(0u64) == .Some(due)
+        let _ = js.tick_timers(due)
+    }
+    assert js.next_timer_ms(6u64) == .Some(10u64)
+    let _ = js.tick_timers(10u64)
+    assert js.eval("n").value == "7"
+    assert js.next_timer_ms(10u64).is_none()
+}
