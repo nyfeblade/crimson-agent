@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Thread
 from time import monotonic
 import json
+import socket
 import sys
 import unittest
 
@@ -204,6 +205,29 @@ class Branches(unittest.TestCase):
                     print(f'50 authenticated live branches {elapsed:.2f} ms. 2 GETs, independent edits and offline replay.')
             finally:
                 site.shutdown()
+
+    @unittest.skipIf(STATIC,'requires native branch support')
+    def test_branch_handoff(self):
+        with Client(EXE, allow_live_fork=True) as client:
+            parent = client.document(COUNTER, live=True)
+            request = dict(op='branch', revision=parent._revision)
+            stream = parent._pipe.sock
+            stream.sendall(json.dumps(dict(request, mode='ack')).encode() + b'\n')
+            marker, fds, _, _ = socket.recv_fds(stream, 1, 1)
+            self.assertEqual(len(fds), 1)
+            with socket.socket(fileno=fds[0]) as branch:
+                self.assertEqual(marker, b'A')
+                branch.sendall(b'!')  # Never return a usable branch on a bad handshake.
+                with stream.makefile('rb') as reader:
+                    self.assertEqual(json.loads(reader.readline()), {'error':'branch_unavailable'})
+            self.assertEqual(parent.fork().call('text', selector='p'), '0')
+
+            # An older client requests a branch without mode and expects no ack.
+            legacy = parent._pipe.send(json.dumps(request).encode(), branch=True)
+            try:
+                self.assertEqual(legacy.send(b'{"op":"text","selector":"p"}')['result'], '0')
+            finally:
+                legacy.close()
 
     @unittest.skipIf(STATIC,'requires native branch support')
     def test_native(self):

@@ -49,6 +49,12 @@ with Client("./crimson", allow_live_fork=True) as client:
 
 Native live branches inherit the current DOM, local JavaScript heap and revision through a process fork. Each gets a separate socket. A child cannot fork again. The client grants no network access to inline pages. Live mode permits local click, fill, select and press. Live branching requires explicit opt-in because it disables the macOS offline sandbox for the live worker. Use only trusted inline fixtures. Linux has no OS sandbox in this adapter. An offline permission policy does not protect against a compromised native engine. Never pass downloaded HTML to this mode.
 
+### Live branch handoff
+
+Use a matching client and executable for confirmed socket delivery. The client requests `mode="ack"` on a live `branch`. The parent sends a Unix socket with marker `A` and keeps its copy open. The client writes `A` to the new socket. After connecting its input and output, the child reads that byte and replies `R`. The parent consumes the reply before reporting success on the original JSONL stream.
+
+Each native wait times out after two seconds. A failed handoff discards the child. The client never retries an action, and `fork_many` closes earlier copies if a batch fails. Older peers use marker `B` without delivery confirmation.
+
 ## Evidence and limits
 
 `trace()` returns the mode, a document tag and ordered action receipts with operation names, failure flags and keyed SHA-256 tags for each request and response. Tags use a fresh secret per client. No raw URL, text, selector, cookie or typed value appears in a receipt. The sequence and equality of operations remain visible. Only completed engine replies are recorded, including engine errors. Local refusals and transport failures have no receipt.

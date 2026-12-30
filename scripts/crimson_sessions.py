@@ -85,8 +85,15 @@ class _Wire:
             line = bytearray()
             if branch:
                 first, fds, flags, _ = socket.recv_fds(self.sock, 1, 1)
-                if flags & socket.MSG_CTRUNC or (first == b'B') != bool(fds):
+                if flags & socket.MSG_CTRUNC or (first in (b'A', b'B')) != bool(fds) or len(fds) > 1:
                     raise Refused('invalid_branch_handle')
+                if fds:
+                    os.set_inheritable(fds[0], False)
+                if first == b'A':
+                    # Confirm receipt on the new socket, never on the JSONL stream.
+                    # Older hosts send B and require no acknowledgement.
+                    if os.write(fds[0], b'A') != 1:
+                        raise Refused('invalid_branch_handle')
                 if not fds:
                     line.extend(first)  # Plain JSON error from a build without branching.
             while not line.endswith(b'\n'):
@@ -99,7 +106,6 @@ class _Wire:
             if branch and 'error' not in reply:
                 if len(fds) != 1 or reply.get('result') is not True:
                     raise Refused('missing_branch_handle')
-                os.set_inheritable(fds[0], False)
                 return _Wire(socket.socket(fileno=fds.pop()), self.timeout)
             return reply
         except (OSError, ValueError, Refused) as err:
@@ -315,7 +321,7 @@ class Page:
             if self._live:
                 if not self._owner._fork:
                     raise Refused('live_fork_denied')
-                pipe = self._pipe.send(_pack(dict(op='branch', revision=self._revision)), branch=True)
+                pipe = self._pipe.send(_pack(dict(op='branch', mode='ack', revision=self._revision)), branch=True)
                 if isinstance(pipe, dict):
                     raise Refused(pipe['error'])
             page = Page(self._owner, self._opening, self._live, pipe)

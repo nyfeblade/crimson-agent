@@ -358,7 +358,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
             return "{\"error\":\"branch_unavailable\"}\n"
         }
         if req.revision == 0u64 || req.revision != b.revision { return "{\"error\":\"stale_revision\"}\n" }
-        let rc = Https.branch()
+        let rc = Https.branch(if req.mode == "ack" { 1i32 } else { 0i32 })
         if rc == 0i32 {
             // A branch may mutate its own document but never the remote account.
             b.offline_branch = true

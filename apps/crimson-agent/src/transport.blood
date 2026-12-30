@@ -110,7 +110,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
 }
 
 priv extern service Https {
-    fn branch() -> i32 = "crimson_branch"
+    fn branch(ack: i32) -> i32 = "crimson_branch"
     fn supervise(port: u32, workers: u32, timeout_ms: u32, origin: [u8]) -> i32 = "crimson_serve"
     fn restrict_offline() -> i32 = "crimson_restrict_offline"
     fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, resource: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
