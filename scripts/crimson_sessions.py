@@ -340,7 +340,7 @@ class Page:
         if op not in reads and not (self._live and op in {'click', 'fill', 'fillAndEnter', 'select', 'press'}):
             raise Refused('operation_denied')
         if options.keys() - {'selector','fields','limit','flat','readable','visible',
-                             'tableCaption','target','value','wait','observe'}:
+                             'tableCaption','tableHeaders','target','value','wait','observe'}:
             raise Refused('argument_denied')
         with self._lock:
             if len(self._history) >= 1024:

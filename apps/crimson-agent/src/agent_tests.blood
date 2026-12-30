@@ -290,3 +290,17 @@ test "table caption scope survives regenerated IDs without guessing" {
     assert !validate(r)
     assert !validate(Request { op: "open", tableCaption: "Order", html: .Some("<p>") })
 }
+
+test "a guarded caption requires all ordered headers and stays read only" {
+    let req = Request { op: "extract", selector: "tbody > tr", tableCaption: "Ledger",
+        tableHeaders: .Some(["Account", "Balance"]), fields: [Column { name: "v", selector: "td" }], flat: true }
+    let doc = crimson.html.parse("<table><caption>Ledger</caption><tbody><tr><th>Account</th><th>Balance</th></tr><tr><td>Office</td><td>5</td></tr></tbody></table>")
+    assert validate(req)
+    // A header row inside tbody is still selected by the supplied CSS.
+    assert read_doc(doc, req) is .Ok("[null,\"Office\"]")
+    req.tableHeaders = .Some(["Balance", "Account"])
+    assert read_doc(doc, req) is .Err("table_identity_mismatch")
+    req.tableCaption = ""
+    assert !validate(req)
+    assert !validate(Request { op: "fillAndEnter", revision: 1u64, target: "input", value: "A", tableHeaders: .Some(["Account"]) })
+}

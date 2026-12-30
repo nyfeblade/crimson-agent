@@ -7,7 +7,7 @@ priv const USAGE: str = r##"Crimson 0.4.6-dev
   crimson links URL [--visible [--style-origin HTTPS_ORIGIN]]
   crimson markdown URL [--style-origin HTTPS_ORIGIN]
   crimson text URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS]
-  crimson extract URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS [--table-caption TEXT] [--fields JSON]]
+  crimson extract URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS] [--table-caption TEXT [--table-headers JSON]] [--fields JSON]
   crimson screenshot|pdf URL -o FILE [--width N --height N]
   crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
@@ -93,6 +93,10 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
             b.style_origin = v.clone()
         }
         else if key == "--table-caption" && op == "extract" && !v.trim().is_empty() { r.tableCaption = v.clone() }
+        else if key == "--table-headers" && op == "extract" && r.tableHeaders.is_none() {
+            let .Ok(headers) = (try { std.json.decode<Vec<str>>(v)? }) else { return cli_error("expected a JSON array of header names") }
+            r.tableHeaders = .Some(move headers)
+        }
         else if key == "--fields" && op == "extract" {
             let .Ok(fields) = (try { std.json.decode<Vec<Column>>(v)? }) else { return cli_error("invalid JSON fields") }
             r.fields = move fields

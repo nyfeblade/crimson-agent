@@ -39,6 +39,29 @@ Use the current revision and a nonempty value. The browser runs the input handle
 
 The operation cannot roll back a page handler. A receipt with `phase: "filled"` means the value was applied and Enter did not complete. A read error after Enter can still mean the edit succeeded. Inspect the returned revision, receipt and page state before deciding what to do next. Never automatically repeat a write after an error.
 
+## Match a table when its ID changes
+
+For a table you know, record its caption and the ordered names of its first row of header cells. If an old ID stops matching, request a new read using that identity and a row selector scoped to the table. Crimson never changes a selector automatically.
+
+```json
+{"op":"extract","tableCaption":"Warehouse A","tableHeaders":["Item","Unit price"],"selector":"tbody > tr","fields":[{"name":"item","selector":"td:first-child"},{"name":"price","selector":"td:nth-child(2)"}]}
+```
+
+Run the equivalent CLI request against a saved document.
+
+```sh
+crimson extract - --table-caption 'Warehouse A' --table-headers '["Item","Unit price"]' \
+  --fields '[{"name":"item","selector":"td:first-child"},{"name":"price","selector":"td:nth-child(2)"}]' < page.html
+```
+
+Both options apply only to `extract`. The CLI defaults to `tbody > tr` when a caption is supplied. JSONL and MCP require an explicit selector. If the first row belongs to `tbody`, that selector still includes it.
+
+* A nonempty `tableCaption` must match exactly one table. Missing and duplicate matches return `no_match` and `ambiguous`.
+* Optional `tableHeaders` requires a caption and 1–24 nonempty names. Captions and names are limited to 512 UTF-8 bytes each. Comparisons preserve case and collapse ASCII whitespace in DOM text.
+* The guard checks every first-row cell in order. A changed label, missing column, non-header cell, merged header or nested table returns `table_identity_mismatch`. Review the page before changing the identity.
+
+A matching heading cannot prove the data is correct. The check covers table structure only and never authorizes an action.
+
 ## Link labels
 
 `crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. Inside a collapsed `details` element, only the first direct `summary` is shown. Anchors in the rest of that panel keep their destinations and have empty labels. A `display:none` ancestor, including a closed HTML popover, gives an anchor its DOM label instead. Author CSS can override the initial popover display. Scripted popover opening is unsupported. Use `inspect` to check whether a control is actionable.

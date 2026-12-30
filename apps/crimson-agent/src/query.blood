@@ -23,6 +23,7 @@ priv struct Request {
     wait: str = ""
     observe: str = ""
     tableCaption: str = ""
+    tableHeaders: Option<Vec<str>> = .None
     selector: str = ""
     fields: Vec<Column> = []
     target: str = ""
@@ -40,9 +41,13 @@ priv fn quote(value: str) -> str {
     buf.to_str() ?? "null"
 }
 
-// The default value of an absent string must never turn a missing argument
-// into an instruction to clear a field. Only recheck the wire for empty edits.
+// Decoding cannot distinguish null from an omitted optional header guard.
+// When a caption is supplied, never accept null as a caption-only request.
+// For fills, a missing value must never become an instruction to clear.
 priv fn missing_value(r: Request, input: std.json.Cursor) -> bool {
+    if !r.tableCaption.is_empty() && r.tableHeaders.is_none() {
+        return (try { input.field("tableHeaders")? }).is_ok()
+    }
     r.op == "fill" && r.value.is_empty() && (try { input.field("value")?.as_str()? }).is_err()
 }
 
@@ -50,6 +55,12 @@ priv fn validate(r: Request) -> bool {
     if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
     if r.width < 1u64 || r.height < 1u64 || r.width > 4096u64 || r.height > 4096u64 || r.width * r.height > 4000000u64 { return false }
     if !r.tableCaption.is_empty() && (r.op != "extract" || r.tableCaption.len() > 512u64 || r.tableCaption.trim().is_empty()) { return false }
+    if r.tableHeaders is .Some(headers) {
+        if r.op != "extract" || r.tableCaption.trim().is_empty() || headers.is_empty() || headers.len() > 24u64 { return false }
+        for label in headers {
+            if label.len() > 512u64 || label.trim().is_empty() { return false }
+        }
+    }
     if r.flat && ((r.op != "extract" && r.op != "fillAndEnter") || r.fields.len() != 1u64) { return false }
     if r.readable && r.visible { return false }
     if (r.readable || r.visible) && r.op != "text" && r.op != "extract" &&
@@ -117,6 +128,25 @@ priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Co
     .Some(link.to_string())
 }
 
+// An optional guard for flat tables. The first row can be in thead or
+// tbody. Never search other rows or a nested table for a better match.
+priv fn table_headers_match(doc: crimson.dom.Document, table: crimson.core.NodeId, headers: Vec<str>) -> bool {
+    if doc.closest(doc.nodes[table.index()].parent, "table").is_some() ||
+        doc.query_selector_from(table, "table").is_some() ||
+        doc.query_selector_all_from(table, "caption").len() != 1u64 { return false }
+    let .Some(row) = doc.query_selector_from(table, "tr") else { return false }
+    let count = 0u64
+    for cell in doc.children(row) {
+        let node = doc.nodes[cell.index()]
+        if !(node.kind is .Element) { continue }
+        if node.tag != "th" || count >= headers.len() ||
+            (doc.get_attr(cell, "colspan") ?? "1") != "1" || (doc.get_attr(cell, "rowspan") ?? "1") != "1" ||
+            query_text(doc, cell, false) != crimson.core.collapse_whitespace(headers[count]).trim() { return false }
+        count += 1u64
+    }
+    count == headers.len()
+}
+
 // Match user-supplied text as data, never as part of a CSS expression.
 // A changing table id is harmless. A second matching caption is ambiguous.
 priv fn table_rows(doc: crimson.dom.Document, req: Request) -> Result<Vec<crimson.core.NodeId>, str> {
@@ -128,6 +158,9 @@ priv fn table_rows(doc: crimson.dom.Document, req: Request) -> Result<Vec<crimso
         table = doc.nodes[node.index()].parent
     }
     if !doc.is_valid(table) { return .Err("no_match") }
+    if req.tableHeaders is .Some(headers) && !table_headers_match(doc, table, headers) {
+        return .Err("table_identity_mismatch")
+    }
     let rows: Vec<crimson.core.NodeId> = []
     for node in doc.query_selector_all_from(table, req.selector) {
         // A nested table owns its own rows.
