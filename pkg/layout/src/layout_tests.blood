@@ -4347,3 +4347,75 @@ test "visible table captions precede the first row and add to the table height" 
     assert r.y == c.y + 18.0 && t.bottom() == r.bottom()
     assert tree.get_bounding_client_rect(hidden).is_none()
 }
+
+test "static wrappers use the final padding box for nested absolute descendants" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let row = doc.create_element("div")
+    let wrap = doc.create_element("div")
+    let child = doc.create_element("div")
+    let marker = doc.create_element("div")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, row)
+    doc.append_child(row, wrap)
+    doc.append_child(wrap, child)
+    doc.append_child(child, marker)
+    doc.set_attr(body, "style", "margin:0")
+    doc.set_attr(row, "style", "position:relative;width:200px;padding:8px 12px;border:3px solid")
+    doc.set_attr(wrap, "style", "height:80px")
+    doc.set_attr(child, "style", "position:absolute;left:4px;right:8px;top:6px;bottom:10px;opacity:0")
+    doc.set_attr(marker, "style", "position:absolute;width:10px;height:25%;bottom:0;right:0")
+    let sheets: Vec<crimson.css.Stylesheet> = []
+    let styles = crimson.css.compute_styles(doc, sheets)
+    for height in [480.0f32, 832.0] {
+        let tree = layout_document(doc, styles, 640.0, height)
+        let .Some(rect) = tree.get_bounding_client_rect(child) else { assert false; return }
+        assert rect.x == 7.0 && rect.y == 9.0 && rect.w == 212.0 && rect.h == 80.0
+        let .Some(mark) = tree.get_bounding_client_rect(marker) else { assert false; return }
+        assert mark.x == 209.0 && mark.y == 69.0 && mark.h == 20.0
+        let .Some(hit) = tree.hit_test(20.0, 40.0) else { assert false; return }
+        assert hit == child
+    }
+}
+
+test "a positioned flex item supplies its stretched height through a static wrapper" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let item = doc.create_element("div")
+    let wrap = doc.create_element("div")
+    let anchor = doc.create_element("div")
+    let fixed = doc.create_element("div")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, item)
+    doc.append_child(item, wrap)
+    doc.append_child(wrap, anchor)
+    doc.append_child(wrap, fixed)
+    doc.set_attr(body, "style", "display:flex;margin:0;height:146px")
+    doc.set_attr(item, "style", "position:relative;width:200px")
+    doc.set_attr(wrap, "style", "height:30px")
+    doc.set_attr(anchor, "style", "position:absolute;top:10px;bottom:12px;width:10px")
+    doc.set_attr(fixed, "style", "position:fixed;bottom:10px;height:24px;width:32px")
+    let sheets: Vec<crimson.css.Stylesheet> = []
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, sheets), 640.0, 480.0)
+    let .Some(rect) = tree.get_bounding_client_rect(anchor) else { assert false; return }
+    assert rect.h == 124.0
+    let .Some(viewport) = tree.get_bounding_client_rect(fixed) else { assert false; return }
+    assert viewport.y == 446.0
+}
+
+test "a translated static wrapper supplies the absolute positioning origin once" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let wrap = doc.create_element("div")
+    let child = doc.create_element("div")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, wrap)
+    doc.append_child(wrap, child)
+    doc.set_attr(body, "style", "margin:0;position:relative")
+    doc.set_attr(wrap, "style", "height:60px;transform:translateY(20px)")
+    doc.set_attr(child, "style", "position:absolute;height:20px;width:20px;bottom:4px")
+    let sheets: Vec<crimson.css.Stylesheet> = []
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, sheets), 640.0, 480.0)
+    let .Some(rect) = tree.get_bounding_client_rect(child) else { assert false; return }
+    assert rect.y == 56.0
+}

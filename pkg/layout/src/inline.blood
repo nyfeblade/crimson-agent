@@ -1111,7 +1111,7 @@ priv fn layout_inline_items(
     container_w: f32
     avail_h: f32
     container_st: crimson.css.ComputedStyle
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     depth: u64
     mut runs: Vec<TextFragment>
 ) -> InlineFlowResult {
@@ -1170,7 +1170,7 @@ priv fn layout_inline_items(
             let is_left = kst.float_mode is .Left
             let shrink = kst.width.is_auto()
             let empty_fl: Vec<FloatRect> = []
-            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, container_x, cur_y, container_w, avail_h, shrink, child_ctx, LayoutOverrides {}, mut empty_fl, depth + 1u64)
+            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, container_x, cur_y, container_w, avail_h, shrink, mut pending, LayoutOverrides {}, mut empty_fl, depth + 1u64)
             if kb.is_none() { continue }
             let fw = boxes[kb.index()].margin_rect.w
             let fh = boxes[kb.index()].margin_rect.h
@@ -1245,9 +1245,9 @@ priv fn layout_inline_items(
             let empty_floats: Vec<FloatRect> = []
             let kb = if item.kind is .PseudoBox {
                 let p_shrink = if shrink { ShrinkMode.ShrinkToFit } else { ShrinkMode.Fill }
-                layout_pseudo_box(doc, styles, fonts, mut boxes, item.node, item.pseudo_tag, kst, item.text, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, p_shrink, child_ctx, LayoutOverrides {}, depth + 1u64)
+                layout_pseudo_box(doc, styles, fonts, mut boxes, item.node, item.pseudo_tag, kst, item.text, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, p_shrink, mut pending, LayoutOverrides {}, depth + 1u64)
             } else {
-                layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, shrink, child_ctx, LayoutOverrides {}, mut empty_floats, depth + 1u64)
+                layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, shrink, mut pending, LayoutOverrides {}, mut empty_floats, depth + 1u64)
             }
             if kb.is_none() { continue }
             let bw = boxes[kb.index()].margin_rect.w

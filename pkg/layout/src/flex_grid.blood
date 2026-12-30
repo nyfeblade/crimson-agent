@@ -130,15 +130,15 @@ priv fn probe_natural_border_h(
     cw: f32
     ref_h: f32
     eff_align: crimson.css.AlignItems
-    child_ctx: LayoutCtx
     depth: u64
 ) -> f32 {
     let vert_extra = kst.padding_top + kst.padding_bottom + kst.border_top + kst.border_bottom
     let probe_boxes: Vec<LayoutBox> = []
+    let pending: Vec<PositionedGroup> = []
     let empty_floats: Vec<FloatRect> = []
     let want_shrink = kst.width.is_auto() && !(eff_align is .Stretch)
     let ov = LayoutOverrides { ignore_explicit_height: true, suppress_auto_margins: true }
-    let pb = layout_node_with_floats(doc, styles, fonts, mut probe_boxes, vk, 0.0, 0.0, cw, ref_h, want_shrink, child_ctx, ov, mut empty_floats, depth + 1u64)
+    let pb = layout_node_with_floats(doc, styles, fonts, mut probe_boxes, vk, 0.0, 0.0, cw, ref_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
     if pb.is_some() && pb.index() < probe_boxes.len() {
         crimson.core.max_f32(vert_extra, probe_boxes[pb.index()].border_rect.h)
     } else {
@@ -157,7 +157,6 @@ priv fn item_min_border_height(
     base_bh: f32
     probe_state: BaseProbeState
     eff_align: crimson.css.AlignItems
-    child_ctx: LayoutCtx
     depth: u64
 ) -> f32 {
     let vert_extra = kst.padding_top + kst.padding_bottom + kst.border_top + kst.border_bottom
@@ -170,7 +169,7 @@ priv fn item_min_border_height(
         let nat_bh = if probe_state is .Probed {
             base_bh
         } else {
-            probe_natural_border_h(doc, styles, fonts, vk, kst, cw, container_h, eff_align, child_ctx, depth)
+            probe_natural_border_h(doc, styles, fonts, vk, kst, cw, container_h, eff_align, depth)
         }
         let auto_min = nat_bh
         if height_is_definite(kst.height, container_h) {
@@ -371,7 +370,6 @@ priv fn flex_item_base_border_h(
     cw: f32
     ref_h: f32
     eff_align: crimson.css.AlignItems
-    child_ctx: LayoutCtx
     depth: u64
 ) -> (f32, bool) {
     let vert_extra = kst.padding_top + kst.padding_bottom + kst.border_top + kst.border_bottom
@@ -389,9 +387,10 @@ priv fn flex_item_base_border_h(
         return (content_h + vert_extra, true)
     }
     let probe_boxes: Vec<LayoutBox> = []
+    let pending: Vec<PositionedGroup> = []
     let empty_floats: Vec<FloatRect> = []
     let want_shrink = kst.width.is_auto() && !(eff_align is .Stretch)
-    let pb = layout_node_with_floats(doc, styles, fonts, mut probe_boxes, vk, 0.0, 0.0, cw, ref_h, want_shrink, child_ctx, LayoutOverrides {}, mut empty_floats, depth + 1u64)
+    let pb = layout_node_with_floats(doc, styles, fonts, mut probe_boxes, vk, 0.0, 0.0, cw, ref_h, want_shrink, mut pending, LayoutOverrides {}, mut empty_floats, depth + 1u64)
     if pb.is_some() && pb.index() < probe_boxes.len() {
         return (clamp_border_height(kst, probe_boxes[pb.index()].border_rect.h, ref_h), false)
     }
@@ -517,7 +516,7 @@ priv fn layout_flex_container(
     avail_h: f32
     parent_avail_h: f32
     def_h: Option<f32>
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     mut abs_kids: Vec<crimson.core.NodeId>
     depth: u64
     shrink_ref: Option<f32>
@@ -677,7 +676,7 @@ priv fn layout_flex_container(
                     cw
                 }
                 let empty_floats: Vec<FloatRect> = []
-                let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail, line_child_avail_h, want_shrink, child_ctx, ov, mut empty_floats, depth + 1u64)
+                let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail, line_child_avail_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
                 if kb.is_none() { continue }
                 let kw = boxes[kb.index()].margin_rect.w
                 let kh = boxes[kb.index()].margin_rect.h
@@ -825,7 +824,7 @@ priv fn layout_flex_container(
                     let bh = if kst.box_sizing is .BorderBox { crimson.core.max_f32(ve, raw) } else { crimson.core.max_f32(0.0, raw) + ve }
                     let clamped_basis = clamp_border_height(kst, bh, ref_h)
                     if kst.min_height.is_auto() && !kst.overflow.is_scrollable() {
-                        let nat_bh = probe_natural_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, child_ctx, depth)
+                        let nat_bh = probe_natural_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, depth)
                         if clamped_basis > nat_bh + 0.5 {
                             ov.has_forced_bh = true
                             ov.forced_bh = clamped_basis
@@ -840,12 +839,12 @@ priv fn layout_flex_container(
             // then fit the contents to the line without changing that height.
             let avail_cross = if kst.width.is_auto() { line_w } else { cw }
             if avail_cross > cw && kst.height.is_auto() && !ov.has_forced_bh {
-                let main = probe_natural_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, child_ctx, depth)
+                let main = probe_natural_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, depth)
                 ov.has_forced_bh = true
                 ov.forced_bh = clamp_border_height(kst, main, ref_h)
             }
             let empty_floats: Vec<FloatRect> = []
-            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cx, cursor_y, avail_cross, ref_h, want_shrink, child_ctx, ov, mut empty_floats, depth + 1u64)
+            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cx, cursor_y, avail_cross, ref_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
             if kb.is_none() { continue }
             let mh = boxes[kb.index()].margin_rect.h
             let mw = boxes[kb.index()].margin_rect.w
@@ -918,7 +917,7 @@ priv fn layout_flex_container(
         let vk = visible_kids[vi]
         let kst = styles.get(vk)
         let eff_align = effective_item_align(st.align_items, kst.align_self)
-        let (bh, exp) = flex_item_base_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, child_ctx, depth)
+        let (bh, exp) = flex_item_base_border_h(doc, styles, fonts, vk, kst, cw, ref_h, eff_align, depth)
         base_bhs[vi] = bh
         base_outer_hs[vi] = bh + kst.margin_top + kst.margin_bottom
         has_exp_h[vi] = exp
@@ -988,7 +987,7 @@ priv fn layout_flex_container(
             let kst = styles.get(vk)
             let eff_align = effective_item_align(st.align_items, kst.align_self)
             let pstate: BaseProbeState = if has_exp_h[idx] { .Explicit } else { .Probed }
-            let min_bh = item_min_border_height(doc, styles, fonts, vk, kst, cw, ref_h, base_bhs[idx], pstate, eff_align, child_ctx, depth)
+            let min_bh = item_min_border_height(doc, styles, fonts, vk, kst, cw, ref_h, base_bhs[idx], pstate, eff_align, depth)
             let (has_mx, max_bh) = item_max_border_height(kst, ref_h)
             solve_items.push(FlexSolveItem {
                 base_size: base_bhs[idx]
@@ -1042,7 +1041,7 @@ priv fn layout_flex_container(
             let remaining = if single_column { cw } else { crimson.core.max_f32(1.0, cw - (cursor_x - cx)) }
             let item_avail_w = if kst.width.is_auto() { crimson.core.max_f32(remaining, min_cross) } else { cw }
             let empty_floats: Vec<FloatRect> = []
-            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail_w, ref_h, want_shrink, child_ctx, ov, mut empty_floats, depth + 1u64)
+            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail_w, ref_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
             if kb.is_none() { continue }
             let mh = boxes[kb.index()].margin_rect.h
             let mw = boxes[kb.index()].margin_rect.w

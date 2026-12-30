@@ -516,7 +516,7 @@ priv fn layout_grid_container(
     cw: f32
     avail_h: f32
     def_h: Option<f32>
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     mut abs_kids: Vec<crimson.core.NodeId>
     depth: u64
 ) -> (f32, f32) {
@@ -887,7 +887,7 @@ priv fn layout_grid_container(
         let shrink_x = !(j_align is .Stretch) && kst.width.is_auto()
 
         let empty_floats: Vec<FloatRect> = []
-        let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cell_x, cy, cell_w, item_avail_h, shrink_x, child_ctx, LayoutOverrides {}, mut empty_floats, depth + 1u64)
+        let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cell_x, cy, cell_w, item_avail_h, shrink_x, mut pending, LayoutOverrides {}, mut empty_floats, depth + 1u64)
         item_boxes[vi] = kb
         if kb.is_some() {
             // Apply horizontal `justify-items` alignment within cell

@@ -39,6 +39,7 @@ pub struct LayoutBox {
     pub sticky_max_y: f32 = 0.0
     pub has_sticky_bounds: bool = false
     // A zero slot uses children directly. Only reordered parents allocate a list.
+    pub positioned_slot: u32 = 0u32
     pub paint_slot: u32 = 0u32
     pub paint_clip: crimson.core.BoxId = crimson.core.BoxId.none()
     pub outer_clip: crimson.core.BoxId = crimson.core.BoxId.none()
@@ -93,6 +94,16 @@ priv struct LayoutOverrides {
     collapse_border_bottom: bool = false
     suppress_auto_margins: bool = false
     ignore_explicit_height: bool = false
+}
+
+// Keep pending descendants outside LayoutBox. Only parents with positioned
+// children need a group, and only until their final containing block is known.
+priv struct PositionedGroup {
+    order: Vec<crimson.core.NodeId> = []
+    children: Vec<crimson.core.NodeId> = []
+    before: bool = false
+    after: bool = false
+    depth: u64 = 0u64
 }
 
 @derive(Copy)
@@ -311,7 +322,7 @@ priv fn layout_node_with_floats(
     avail_w: f32
     avail_h: f32
     shrink_requested: bool
-    ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     ov: LayoutOverrides
     mut parent_floats: Vec<FloatRect>
     depth: u64
@@ -500,7 +511,7 @@ priv fn layout_node_with_floats(
             let items: Vec<InlineItem> = [InlineItem { kind: .Text, node: node_id, text: show_txt, style: t_st }]
             let empty_fl: Vec<FloatRect> = []
             let runs: Vec<TextFragment> = []
-            let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, final_w, avail_h, t_st, ctx, depth, mut runs)
+            let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, final_w, avail_h, t_st, mut pending, depth, mut runs)
             text_h = res.height
             // A final newline opens an empty line which has no glyph run.
             if trailing_break {
@@ -553,30 +564,6 @@ priv fn layout_node_with_floats(
     // CSS 2.1 §10.5: only boxes with a definite height supply a percentage-height basis to in-flow children.
     let child_avail_h = def_h_opt ?? 0.0
 
-    // Containing block passed to in-flow descendants (updated if this box is positioned)
-    let is_positioned = !(st.position is .Static)
-    let child_ctx = if is_positioned {
-        let cb_h_est = if ov.has_forced_bh {
-            crimson.core.max_f32(0.0, ov.forced_bh - st.border_top - st.border_bottom)
-        } else if height_is_definite(st.height, avail_h) {
-            resolve_height(st, 0.0, avail_h) + st.padding_top + st.padding_bottom
-        } else if avail_h > 0.0 {
-            avail_h
-        } else {
-            ctx.cb_h
-        }
-        LayoutCtx {
-            vp_w: ctx.vp_w
-            vp_h: ctx.vp_h
-            cb_x: cx - st.padding_left
-            cb_y: cy - st.padding_top
-            cb_w: cw + st.padding_left + st.padding_right
-            cb_h: cb_h_est
-        }
-    } else {
-        ctx
-    }
-
     let raw_kids: Vec<crimson.core.NodeId> = []
     // Flex and grid promote direct text to an anonymous item. Its inline
     // content is the text itself, not the (empty) list of DOM children.
@@ -602,12 +589,12 @@ priv fn layout_node_with_floats(
     let max_used_w: f32 = 0.0
 
     if st.display is .Grid {
-        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, def_h_opt, child_ctx, mut abs_kids, depth)
+        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, def_h_opt, mut pending, mut abs_kids, depth)
         content_h = gh
         max_used_w = gw
     } else if st.display is .Table {
         let tbl_mode = if table_has_explicit_w { TableWidthMode.Explicit } else { TableWidthMode.Auto }
-        let (th, tw) = layout_table_container(doc, styles, fonts, mut boxes, box_id, node_id, st, cx, cy, cw, child_avail_h, tbl_mode, child_ctx, depth)
+        let (th, tw) = layout_table_container(doc, styles, fonts, mut boxes, box_id, node_id, st, cx, cy, cw, child_avail_h, tbl_mode, mut pending, depth)
         content_h = th
         max_used_w = tw
     } else if st.display is .TableRow {
@@ -621,7 +608,7 @@ priv fn layout_node_with_floats(
                 let cell_x = cx + ci.to_f32() * cell_w
                 let cell_floats: Vec<FloatRect> = []
                 let cell_ov = LayoutOverrides { has_forced_bw: true, forced_bw: cell_w }
-                let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, cells[ci], cell_x, cy, cell_w, child_avail_h, false, child_ctx, cell_ov, mut cell_floats, depth + 1u64)
+                let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, cells[ci], cell_x, cy, cell_w, child_avail_h, false, mut pending, cell_ov, mut cell_floats, depth + 1u64)
                 if cb.is_some() {
                     let ch = boxes[cb.index()].border_rect.h
                     if ch > row_h { row_h = ch }
@@ -633,7 +620,7 @@ priv fn layout_node_with_floats(
         }
     } else if st.display is .Flex {
         let shrink_ref: Option<f32> = if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width { .Some(avail_w) } else { .None }
-        let (fh, fw) = layout_flex_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, avail_h, def_h_opt, child_ctx, mut abs_kids, depth, shrink_ref)
+        let (fh, fw) = layout_flex_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, avail_h, def_h_opt, mut pending, mut abs_kids, depth, shrink_ref)
         content_h = fh
         max_used_w = fw
     } else {
@@ -645,12 +632,12 @@ priv fn layout_node_with_floats(
         let flex_item = doc.is_valid(parent) && styles.get(parent).display is .Flex
         if flex_item || establishes_new_bfc(st, depth) {
             let bfc_floats: Vec<FloatRect> = []
-            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, child_ctx, mut abs_kids, mut bfc_floats, depth)
+            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut bfc_floats, depth)
             let float_h = crimson.core.max_f32(0.0, max_float_bottom(bfc_floats) - cy)
             content_h = crimson.core.max_f32(bh, float_h)
             max_used_w = bw
         } else {
-            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, child_ctx, mut abs_kids, mut parent_floats, depth)
+            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut parent_floats, depth)
             content_h = bh
             max_used_w = bw
         }
@@ -725,7 +712,8 @@ priv fn layout_node_with_floats(
         }
     }
 
-    // Build containing block for out-of-flow descendants and out-of-flow `::before`/`::after`
+    // Positioned descendants never contribute to normal-flow sizing.
+    // Keep their real host and source order across static intermediaries.
     let has_oof_before = if styles.before_style(node_id) is .Some(bst) {
         !(bst.display is .None) && is_out_of_flow(bst) && styles.before_content(node_id).is_some()
     } else {
@@ -737,74 +725,65 @@ priv fn layout_node_with_floats(
         false
     }
     if !abs_kids.is_empty() || has_oof_before || has_oof_after {
-        let flow_count = boxes[box_id.index()].children.len()
-        let abs_ctx = if is_positioned {
-            let pr = boxes[box_id.index()].padding_rect
-            LayoutCtx {
-                vp_w: ctx.vp_w
-                vp_h: ctx.vp_h
-                cb_x: pr.x
-                cb_y: pr.y
-                cb_w: pr.w
-                cb_h: pr.h
-            }
-        } else {
-            ctx
-        }
-        if has_oof_before {
-            if styles.before_style(node_id) is .Some(bst) {
-                if styles.before_content(node_id) is .Some(bcont) {
-                    let pb = layout_pseudo_out_of_flow(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, abs_ctx, depth)
-                    if pb.is_some() { boxes[box_id.index()].children.push(pb) }
-                }
-            }
-        }
-        for ak in abs_kids {
-            let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, ak, abs_ctx, depth)
-            if ab.is_some() {
-                boxes[box_id.index()].children.push(ab)
-            }
-        }
-        if has_oof_after {
-            if styles.after_style(node_id) is .Some(ast) {
-                if styles.after_content(node_id) is .Some(acont) {
-                    let pa = layout_pseudo_out_of_flow(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, abs_ctx, depth)
-                    if pa.is_some() { boxes[box_id.index()].children.push(pa) }
-                }
-            }
-        }
-        if flow_count > 0u64 && boxes[box_id.index()].children.len() > flow_count {
-            restore_child_order(doc, mut boxes, box_id.index(), kids)
-        }
+        let order: Vec<crimson.core.NodeId> = if boxes[box_id.index()].children.is_empty() { [] } else { move kids }
+        pending.push(PositionedGroup {
+            order: move order, children: move abs_kids, before: has_oof_before, after: has_oof_after, depth
+        })
+        boxes[box_id.index()].positioned_slot = pending.len().to_u32()
     }
-
-    // Record inner scroll container overflow extents (`overflow: scroll | auto`)
     if st.overflow is .Scroll {
         let pr = boxes[box_id.index()].padding_rect
-        let (sub_r, sub_b) = measure_content_overflow_extent(boxes, box_id, 0u64)
-        let ext_w = crimson.core.max_f32(
-            st.padding_left + max_used_w + st.padding_right
-            (sub_r + st.padding_right) - pr.x
-        )
-        let ext_h = crimson.core.max_f32(
-            st.padding_top + content_h + st.padding_bottom
-            (sub_b + st.padding_bottom) - pr.y
-        )
-        if ext_w > pr.w + 0.5 {
-            boxes[box_id.index()].scroll_width = ext_w
-        }
-        if ext_h > pr.h + 0.5 {
-            boxes[box_id.index()].scroll_height = ext_h
+        let w = st.padding_left + max_used_w + st.padding_right
+        let h = st.padding_top + content_h + st.padding_bottom
+        if w > pr.w + 0.5 { boxes[box_id.index()].scroll_width = w }
+        if h > pr.h + 0.5 { boxes[box_id.index()].scroll_height = h }
+    }
+    box_id
+}
+
+priv fn place_positioned_children(
+    doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet
+    mut boxes: Vec<LayoutBox>, box_id: crimson.core.BoxId, ctx: LayoutCtx, mut pending: Vec<PositionedGroup>
+) {
+    let node_id = boxes[box_id.index()].node
+    let flow_count = boxes[box_id.index()].children.len()
+    let slot = boxes[box_id.index()].positioned_slot.to_u64() - 1u64
+    boxes[box_id.index()].positioned_slot = 0u32
+    // Laying out a child can append its own group and reallocate the queue.
+    let group = std.mem.replace(mut pending[slot], PositionedGroup {})
+    if group.before {
+        if styles.before_style(node_id) is .Some(bst) {
+            if styles.before_content(node_id) is .Some(bcont) {
+                let pb = layout_pseudo_out_of_flow(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, ctx, mut pending, group.depth)
+                if pb.is_some() { boxes[box_id.index()].children.push(pb) }
+            }
         }
     }
-
-    box_id
+    for ak in group.children {
+        let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, ak, ctx, mut pending, group.depth)
+        if ab.is_some() {
+            boxes[box_id.index()].children.push(ab)
+        }
+    }
+    if group.after {
+        if styles.after_style(node_id) is .Some(ast) {
+            if styles.after_content(node_id) is .Some(acont) {
+                let pa = layout_pseudo_out_of_flow(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, ctx, mut pending, group.depth)
+                if pa.is_some() { boxes[box_id.index()].children.push(pa) }
+            }
+        }
+    }
+    if flow_count > 0u64 && boxes[box_id.index()].children.len() > flow_count {
+        restore_child_order(doc, mut boxes, box_id.index(), group.order)
+    }
 }
 
 /// Visit only the final tree, once. Flex and grid can produce intermediate
 /// boxes whose provisional widths must not influence responsive images.
 priv fn finish_layout(
-    doc: crimson.dom.Document, mut boxes: Vec<LayoutBox>, id: crimson.core.BoxId, mut images: ImageSelection
+    doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet
+    mut boxes: Vec<LayoutBox>, id: crimson.core.BoxId, mut images: ImageSelection
+    mut pending: Vec<PositionedGroup>, containing: crimson.core.BoxId
 ) {
     if id.is_none() || id.index() >= boxes.len() { return }
     let idx = id.index()
@@ -823,12 +802,22 @@ priv fn finish_layout(
         }
         boxes[idx].img_src = move source
     }
+    let owner = if st.position is .Static && !st.has_transform { containing } else { id }
+    if boxes[idx].positioned_slot != 0u32 {
+        let pr = if owner.is_some() { boxes[owner.index()].padding_rect } else {
+            crimson.core.Rect.new(0.0, 0.0, images.vp_w, images.vp_h)
+        }
+        let ctx = LayoutCtx {
+            vp_w: images.vp_w, vp_h: images.vp_h, cb_x: pr.x, cb_y: pr.y, cb_w: pr.w, cb_h: pr.h
+        }
+        place_positioned_children(doc, styles, fonts, mut boxes, id, ctx, mut pending)
+    }
     let p_min_y = boxes[idx].content_rect.y
     let p_max_y = boxes[idx].content_rect.bottom()
     for i in 0..boxes[idx].children.len() {
         let k = boxes[idx].children[i]
         if k.is_some() && k.index() < boxes.len() {
-            finish_layout(doc, mut boxes, k, mut images)
+            finish_layout(doc, styles, fonts, mut boxes, k, mut images, mut pending, owner)
             // A sticky child's own transform does not move its containing block.
             if boxes[k.index()].style.position is .Sticky {
                 boxes[k.index()].sticky_min_x = boxes[idx].content_rect.x
@@ -838,6 +827,16 @@ priv fn finish_layout(
                 boxes[k.index()].has_sticky_bounds = true
             }
         }
+    }
+    // Placing children can reallocate boxes. Read the scrollport again by ID.
+    if boxes[idx].style.overflow is .Scroll {
+        let st = boxes[idx].style
+        let pr = boxes[idx].padding_rect
+        let (right, bottom) = measure_content_overflow_extent(boxes, id, 0u64)
+        let w = right + st.padding_right - pr.x
+        let h = bottom + st.padding_bottom - pr.y
+        if w > pr.w + 0.5 && w > boxes[idx].scroll_width { boxes[idx].scroll_width = w }
+        if h > pr.h + 0.5 && h > boxes[idx].scroll_height { boxes[idx].scroll_height = h }
     }
 }
 
@@ -863,18 +862,11 @@ priv fn canvas_source(doc: crimson.dom.Document, styles: crimson.css.StyleTable,
 pub fn layout_document_with_fonts(doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet, viewport_w: f32, viewport_h: f32) -> LayoutTree {
     let boxes: Vec<LayoutBox> = []
     let start_node = doc.find_first_tag("body") ?? (doc.find_first_tag("html") ?? doc.root)
-    let ctx = LayoutCtx {
-        vp_w: viewport_w
-        vp_h: viewport_h
-        cb_x: 0.0
-        cb_y: 0.0
-        cb_w: viewport_w
-        cb_h: viewport_h
-    }
+    let pending: Vec<PositionedGroup> = []
     let root_floats: Vec<FloatRect> = []
-    let root = layout_node_with_floats(doc, styles, fonts, mut boxes, start_node, 0.0, 0.0, viewport_w, viewport_h, false, ctx, LayoutOverrides {}, mut root_floats, 0u64)
+    let root = layout_node_with_floats(doc, styles, fonts, mut boxes, start_node, 0.0, 0.0, viewport_w, viewport_h, false, mut pending, LayoutOverrides {}, mut root_floats, 0u64)
     let images = ImageSelection { vp_w: viewport_w, vp_h: viewport_h }
-    if root.is_some() { finish_layout(doc, mut boxes, root, mut images) }
+    if root.is_some() { finish_layout(doc, styles, fonts, mut boxes, root, mut images, mut pending, crimson.core.BoxId.none()) }
     let content_w = viewport_w
     let content_h = viewport_h
     if root.is_some() && root.index() < boxes.len() {

@@ -72,7 +72,7 @@ priv struct TableCellSlot {
 priv fn layout_top_captions(
     doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet
     mut boxes: Vec<LayoutBox>, box_id: crimson.core.BoxId, node_id: crimson.core.NodeId
-    cx: f32, cy: f32, width: f32, avail_h: f32, child_ctx: LayoutCtx, depth: u64
+    cx: f32, cy: f32, width: f32, avail_h: f32, mut pending: Vec<PositionedGroup>, depth: u64
 ) -> f32 {
     let y = cy
     for k in doc.flat_tree_children(node_id) {
@@ -80,7 +80,7 @@ priv fn layout_top_captions(
         let st = styles.get(k)
         if st.display is .None || is_out_of_flow(st) { continue }
         let floats: Vec<FloatRect> = []
-        let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, cx, y, width, avail_h, false, child_ctx, LayoutOverrides {}, mut floats, depth + 1u64)
+        let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, cx, y, width, avail_h, false, mut pending, LayoutOverrides {}, mut floats, depth + 1u64)
         if cb.is_some() {
             boxes[box_id.index()].children.push(cb)
             y += boxes[cb.index()].margin_rect.h
@@ -104,14 +104,14 @@ priv fn layout_table_container(
     cw: f32
     avail_h: f32
     width_mode: TableWidthMode
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     depth: u64
 ) -> (f32, f32) {
     let rows: Vec<crimson.core.NodeId> = []
     collect_table_rows(doc, styles, node_id, mut rows, 0u64)
     let rn = rows.len()
     if rn == 0u64 {
-        let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, cw, avail_h, child_ctx, depth)
+        let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, cw, avail_h, mut pending, depth)
         return (caption_h, if caption_h > 0.0 { cw } else { 0.0 })
     }
 
@@ -165,7 +165,7 @@ priv fn layout_table_container(
     }
 
     if num_cols == 0u64 {
-        let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, cw, avail_h, child_ctx, depth)
+        let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, cw, avail_h, mut pending, depth)
         return (caption_h, if caption_h > 0.0 { cw } else { 0.0 })
     }
     let sn = slots.len()
@@ -413,7 +413,7 @@ priv fn layout_table_container(
         }
         let cell_floats: Vec<FloatRect> = []
         let cell_avail_h = if sl.row_span == 1u64 && row_h[sl.row_start] > 0.0 { row_h[sl.row_start] } else { avail_h }
-        let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, sl.node, cell_x, cy, cell_w, cell_avail_h, false, child_ctx, cell_ov, mut cell_floats, depth + 1u64)
+        let cb = layout_node_with_floats(doc, styles, fonts, mut boxes, sl.node, cell_x, cy, cell_w, cell_avail_h, false, mut pending, cell_ov, mut cell_floats, depth + 1u64)
         slot_boxes[si] = cb
         if cb.is_some() {
             boxes[row_boxes[sl.row_start].index()].children.push(cb)
@@ -445,7 +445,7 @@ priv fn layout_table_container(
     }
 
     // Compute final row Y positions
-    let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, total_table_w, avail_h, child_ctx, depth)
+    let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, total_table_w, avail_h, mut pending, depth)
     let row_y: Vec<f32> = Vec.filled<f32>(rn, cy + caption_h)
     for ri in 1..rn {
         row_y[ri] = row_y[ri - 1u64] + row_h[ri - 1u64] + spacing

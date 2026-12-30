@@ -110,7 +110,7 @@ priv fn layout_pseudo_box(
     avail_w: f32
     avail_h: f32
     shrink_mode: ShrinkMode
-    ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     ov: LayoutOverrides
     depth: u64
 ) -> crimson.core.BoxId {
@@ -159,7 +159,7 @@ priv fn layout_pseudo_box(
         }]
         let empty_fl: Vec<FloatRect> = []
         let runs: Vec<TextFragment> = []
-        let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, cw, avail_h, pst, ctx, depth, mut runs)
+        let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, cw, avail_h, pst, mut pending, depth, mut runs)
         content_h = res.height
         max_used_w = res.max_w
         for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
@@ -198,6 +198,7 @@ priv fn layout_pseudo_out_of_flow(
     pst: crimson.css.ComputedStyle
     raw_content: str
     ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     depth: u64
 ) -> crimson.core.BoxId {
     if pst.display is .None { return crimson.core.BoxId.none() }
@@ -227,7 +228,7 @@ priv fn layout_pseudo_out_of_flow(
     let target_x = if has_left { ref_x + pst.left.resolve_px(ref_w, 0.0) } else { ref_x }
     let target_y = if has_top { ref_y + pst.top.resolve_px(ref_h, 0.0) } else { ref_y }
 
-    let kb = layout_pseudo_box(doc, styles, fonts, mut boxes, origin_node, pseudo_tag, pst, raw_content, target_x, target_y, avail_w, ref_h, shrink_mode, ctx, ov, depth + 1u64)
+    let kb = layout_pseudo_box(doc, styles, fonts, mut boxes, origin_node, pseudo_tag, pst, raw_content, target_x, target_y, avail_w, ref_h, shrink_mode, mut pending, ov, depth + 1u64)
     if kb.is_some() {
         if !has_left && has_right {
             let rpx = pst.right.resolve_px(ref_w, 0.0)
@@ -256,14 +257,14 @@ priv fn place_pseudo_float(
     container_w: f32
     start_y: f32
     avail_h: f32
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     mut floats: Vec<FloatRect>
     depth: u64
 ) -> crimson.core.BoxId {
     let is_left = pst.float_mode is .Left
     let fy = clear_floats_y(floats, start_y, pst.clear_mode)
     let shrink_mode = if pst.width.is_auto() { ShrinkMode.ShrinkToFit } else { ShrinkMode.Fill }
-    let kb = layout_pseudo_box(doc, styles, fonts, mut boxes, origin_node, pseudo_tag, pst, raw_content, container_x, fy, container_w, avail_h, shrink_mode, child_ctx, LayoutOverrides {}, depth + 1u64)
+    let kb = layout_pseudo_box(doc, styles, fonts, mut boxes, origin_node, pseudo_tag, pst, raw_content, container_x, fy, container_w, avail_h, shrink_mode, mut pending, LayoutOverrides {}, depth + 1u64)
     if kb.is_none() { return kb }
     let fw = boxes[kb.index()].margin_rect.w
     let fh = boxes[kb.index()].margin_rect.h
@@ -291,6 +292,7 @@ priv fn layout_out_of_flow_child(
     mut boxes: Vec<LayoutBox>
     k: crimson.core.NodeId
     ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     depth: u64
 ) -> crimson.core.BoxId {
     if !doc.is_valid(k) { return crimson.core.BoxId.none() }
@@ -324,7 +326,7 @@ priv fn layout_out_of_flow_child(
     let target_y = if has_top { ref_y + kst.top.resolve_px(ref_h, 0.0) } else { ref_y }
 
     let empty_floats: Vec<FloatRect> = []
-    let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, target_x, target_y, avail_w, ref_h, shrink, ctx, ov, mut empty_floats, depth + 1u64)
+    let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, target_x, target_y, avail_w, ref_h, shrink, mut pending, ov, mut empty_floats, depth + 1u64)
     if kb.is_some() {
         if !has_left && has_right {
             let rpx = kst.right.resolve_px(ref_w, 0.0)
@@ -350,7 +352,7 @@ priv fn place_float_child(
     container_w: f32
     start_y: f32
     avail_h: f32
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     mut floats: Vec<FloatRect>
     depth: u64
 ) -> crimson.core.BoxId {
@@ -361,7 +363,7 @@ priv fn place_float_child(
 
     // Lay out float to obtain its exact margin-box width and height
     let empty_floats: Vec<FloatRect> = []
-    let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, container_x, fy, container_w, avail_h, shrink, child_ctx, LayoutOverrides {}, mut empty_floats, depth + 1u64)
+    let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, container_x, fy, container_w, avail_h, shrink, mut pending, LayoutOverrides {}, mut empty_floats, depth + 1u64)
     if kb.is_none() { return kb }
 
     let fw = boxes[kb.index()].margin_rect.w
@@ -413,7 +415,7 @@ priv fn layout_block_flow(
     cw: f32
     avail_h: f32
     shrink_children: bool
-    child_ctx: LayoutCtx
+    mut pending: Vec<PositionedGroup>
     mut abs_kids: Vec<crimson.core.NodeId>
     mut active_floats: Vec<FloatRect>
     depth: u64
@@ -446,7 +448,7 @@ priv fn layout_block_flow(
         if styles.before_content(node_id) is .Some(bcont) {
             if !(bst.display is .None) && !is_out_of_flow(bst) {
                 if !(bst.float_mode is .None) {
-                    let fb = place_pseudo_float(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, cx, cw, cursor_y, avail_h, child_ctx, mut active_floats, depth)
+                    let fb = place_pseudo_float(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
                     if fb.is_some() {
                         let fw = boxes[fb.index()].margin_rect.w
                         if fw > max_used_w { max_used_w = fw }
@@ -455,7 +457,7 @@ priv fn layout_block_flow(
                 } else if pseudo_is_block_level(bst) {
                     let cleared_y = clear_floats_y(active_floats, cursor_y, bst.clear_mode)
                     if cleared_y > cursor_y { cursor_y = cleared_y }
-                    let pb = layout_pseudo_box(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, cx, cursor_y, cw, avail_h, ShrinkMode.Fill, child_ctx, LayoutOverrides {}, depth + 1u64)
+                    let pb = layout_pseudo_box(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, cx, cursor_y, cw, avail_h, ShrinkMode.Fill, mut pending, LayoutOverrides {}, depth + 1u64)
                     if pb.is_some() {
                         let mh = boxes[pb.index()].margin_rect.h
                         let mw = boxes[pb.index()].margin_rect.w
@@ -506,7 +508,7 @@ priv fn layout_block_flow(
                 continue
             }
             pending_inline = []
-            let fb = place_float_child(doc, styles, fonts, mut boxes, k, cx, cw, cursor_y, avail_h, child_ctx, mut active_floats, depth)
+            let fb = place_float_child(doc, styles, fonts, mut boxes, k, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
             if fb.is_some() {
                 let rect = boxes[fb.index()].margin_rect
                 // Shrink-to-fit includes the occupied span of adjacent floats.
@@ -523,7 +525,7 @@ priv fn layout_block_flow(
             // Flush pending inline items first
             if !pending_inline.is_empty() {
                 let runs: Vec<TextFragment> = []
-                let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, child_ctx, depth, mut runs)
+                let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
                 pending_inline = []
                 if res.max_w > max_used_w { max_used_w = res.max_w }
                 for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
@@ -536,7 +538,7 @@ priv fn layout_block_flow(
             }
             if !pending_floats.is_empty() {
                 for fk in pending_floats {
-                    let fb = place_float_child(doc, styles, fonts, mut boxes, fk, cx, cw, cursor_y, avail_h, child_ctx, mut active_floats, depth)
+                    let fb = place_float_child(doc, styles, fonts, mut boxes, fk, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
                     if fb.is_some() {
                         boxes[box_id.index()].children.push(fb)
                     }
@@ -579,7 +581,7 @@ priv fn layout_block_flow(
             }
 
             let child_shrink = shrink_children && kst.width.is_auto()
-            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, child_x, cursor_y, child_w, avail_h, child_shrink, child_ctx, LayoutOverrides {}, mut active_floats, depth + 1u64)
+            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, child_x, cursor_y, child_w, avail_h, child_shrink, mut pending, LayoutOverrides {}, mut active_floats, depth + 1u64)
             if kb.is_some() {
                 let mh = boxes[kb.index()].margin_rect.h
                 let mw = boxes[kb.index()].margin_rect.w
@@ -597,7 +599,7 @@ priv fn layout_block_flow(
             collect_inline_items(doc, styles, k, mut pending_inline, mut abs_kids, mut pending_floats, 0u64)
             if !pending_floats.is_empty() {
                 for fk in pending_floats {
-                    let fb = place_float_child(doc, styles, fonts, mut boxes, fk, cx, cw, cursor_y, avail_h, child_ctx, mut active_floats, depth)
+                    let fb = place_float_child(doc, styles, fonts, mut boxes, fk, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
                     if fb.is_some() {
                         boxes[box_id.index()].children.push(fb)
                     }
@@ -614,7 +616,7 @@ priv fn layout_block_flow(
                 if !(ast.float_mode is .None) {
                     if !pending_inline.is_empty() {
                         let runs: Vec<TextFragment> = []
-                        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, child_ctx, depth, mut runs)
+                        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
                         pending_inline = []
                         if res.max_w > max_used_w { max_used_w = res.max_w }
                         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
@@ -625,7 +627,7 @@ priv fn layout_block_flow(
                             for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
                         }
                     }
-                    let fb = place_pseudo_float(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, cx, cw, cursor_y, avail_h, child_ctx, mut active_floats, depth)
+                    let fb = place_pseudo_float(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
                     if fb.is_some() {
                         let fw = boxes[fb.index()].margin_rect.w
                         if fw > max_used_w { max_used_w = fw }
@@ -634,7 +636,7 @@ priv fn layout_block_flow(
                 } else if pseudo_is_block_level(ast) {
                     if !pending_inline.is_empty() {
                         let runs: Vec<TextFragment> = []
-                        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, child_ctx, depth, mut runs)
+                        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
                         pending_inline = []
                         if res.max_w > max_used_w { max_used_w = res.max_w }
                         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
@@ -653,7 +655,7 @@ priv fn layout_block_flow(
                     if collapses_vertical_margin(ast) {
                         cursor_y -= margins.overlap(ast.margin_top)
                     }
-                    let pb = layout_pseudo_box(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, cx, cursor_y, cw, avail_h, ShrinkMode.Fill, child_ctx, LayoutOverrides {}, depth + 1u64)
+                    let pb = layout_pseudo_box(doc, styles, fonts, mut boxes, node_id, "::after", ast, acont, cx, cursor_y, cw, avail_h, ShrinkMode.Fill, mut pending, LayoutOverrides {}, depth + 1u64)
                     if pb.is_some() {
                         let mh = boxes[pb.index()].margin_rect.h
                         let mw = boxes[pb.index()].margin_rect.w
@@ -671,7 +673,7 @@ priv fn layout_block_flow(
     // Flush remaining inline items
     if !pending_inline.is_empty() {
         let runs: Vec<TextFragment> = []
-        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, child_ctx, depth, mut runs)
+        let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
         if res.max_w > max_used_w { max_used_w = res.max_w }
         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
         if res.height > 0.0 {
