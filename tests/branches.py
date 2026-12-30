@@ -8,6 +8,7 @@ import json
 import socket
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from crimson_sessions import Client, Refused
@@ -101,11 +102,50 @@ class Branches(unittest.TestCase):
                 setTimeout(()=>{let el=document.querySelector('p');
                 el.textContent='Ready';el.className='ready'},950)
                 </script>""", live=True)
+            self.assertEqual(page.last_warning, 'pending_work')
             with self.assertRaisesRegex(Refused, 'pending_work'):
                 page.read_verified('text', selector='p', expected='Initial')
             self.assertEqual(page.read_verified('text', selector='p', wait='.ready',
                                                 expected='Ready'), 'Ready')
             self.assertIsNone(page.last_warning)
+
+    def test_pending_action(self):
+        with Client(EXE) as client:
+            page = client.document("""<button>Apply</button><p>Initial</p><script>
+                document.querySelector('button').addEventListener('click', () => {
+                    setTimeout(() => { const p = document.querySelector('p');
+                        p.textContent = 'Ready'; p.className = 'ready' }, 450)
+                })</script>""", live=True)
+            self.assertIsNone(page.last_warning)
+            self.assertEqual(page.call('click', target='button', selector='p'), 'Initial')
+            self.assertIs(page.last_receipt['settled'], False)
+            self.assertEqual(page.last_warning, 'pending_work')
+            self.assertEqual(page.call('text', selector='p', wait='.ready'), 'Ready')
+            self.assertIsNone(page.last_warning)
+            self.assertIsNone(page.last_receipt)
+
+    @unittest.skipIf(STATIC, 'requires native branch support')
+    def test_pending_checkpoint(self):
+        # Supply the checkpoint document inline. The browser, branch and
+        # subsequent reads are real and no HTTP request is sent.
+        from crimson_sessions import _Wire
+        send = _Wire.send
+        origin = 'https://example.invalid'
+        url = origin + '/page'
+        def inline(wire, request):
+            self.assertEqual(json.loads(request), dict(op='open', mode='live', url=url))
+            html = """<p>Initial</p><script>setTimeout(()=>{
+                document.querySelector('p').className='done'},450)</script>"""
+            return send(wire, json.dumps(dict(op='open', mode='live', html=html)).encode())
+        with Client(EXE, allow_get=[url], allow_live_fork=True) as client:
+            with patch.object(_Wire, 'send', inline):
+                seed = client.checkpoint(url, grant_script_origin=origin)
+            self.assertEqual(seed.last_warning, 'pending_work')
+            child = seed.fork()
+            self.assertEqual(child.last_warning, 'pending_work')
+            self.assertTrue(child.call('wait', wait='.done'))
+            self.assertIsNone(child.last_warning)
+            self.assertEqual(seed.last_warning, 'pending_work')
 
     def test_limit(self):
         with Client(EXE, limit=2) as client:

@@ -2,7 +2,7 @@
 
 Run this Python 3.10+ client from a source checkout on macOS or Linux with a matching Crimson executable. It uses the standard library and a private JSONL stream. Each client belongs to one trusted caller. Use separate clients for separate identities.
 
-The source client exposes `page.last_warning` for a missing stylesheet, pending work, or an empty text or Markdown result. `read_verified` refuses these responses even if the provisional value equals the caller’s expected string. For a delayed change, wait for a selector that appears only when the value is ready. An action’s local effects are recorded separately in `page.last_receipt`.
+The source client exposes `page.last_warning` for a missing stylesheet, pending work, or an empty text or Markdown result. `read_verified` refuses these responses even if the provisional value equals the caller’s expected string. For a delayed change, wait for a selector that appears only when the value is ready. Live opens and checkpoints expose pending work immediately. Forks inherit the warning, then update it independently on each call. An unsettled action also sets `pending_work` unless the response carries a more specific warning. Inspect `page.last_receipt` for the action’s local effects.
 
 ## Read the same signed-in response 50 ways
 

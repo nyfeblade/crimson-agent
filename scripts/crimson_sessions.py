@@ -19,6 +19,17 @@ def _pack(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
 
 
+def _warning(reply):
+    if reply.get("warning") is not None:
+        return reply["warning"]
+    receipt = reply.get("receipt")
+    if reply.get("settled") is False or (receipt and receipt.get("settled") is False):
+        return "pending_work"
+    if reply.get("empty") is True:
+        return "empty_result"
+    return None
+
+
 def _origin(url):
     if not url.isascii() or re.search(r'[\s\x00-\x1f\x7f\\#]', url):
         raise ValueError('invalid URL')
@@ -211,6 +222,7 @@ class Client:
                 # branches depend on this immutable process for offline replay.
                 seed = Page(self, os.urandom(32), True, pipe)
                 seed._revision = reply['revision']
+                seed.last_warning = _warning(reply)
                 seed._child = False
                 seed._sealed = True
                 return seed
@@ -306,6 +318,7 @@ class Page:
                 if 'error' in reply:
                     raise Refused(reply['error'])
                 self._revision = reply['revision']
+                self.last_warning = _warning(reply)
                 self._pipe = pipe
             except BaseException:
                 pipe.close()
@@ -328,6 +341,7 @@ class Page:
             if self._sealed:
                 page._source = self
             page._revision = self._revision
+            page.last_warning = self.last_warning
             page._history = self._history.copy()
             page._bytes = self._bytes
             return page
@@ -351,12 +365,7 @@ class Page:
                 raise Refused('argument_limit')
             self.last_receipt = self.last_warning = None
             answer = self._pipe.send(request)
-            self.last_warning = answer.get("warning")
-            if self.last_warning is None:
-                if answer.get("settled") is False:
-                    self.last_warning = "pending_work"
-                elif answer.get("empty") is True:
-                    self.last_warning = "empty_result"
+            self.last_warning = _warning(answer)
             self.last_receipt = answer.get("receipt")
             self._bytes += len(request)
             self._revision = answer.get('revision', self._revision)
