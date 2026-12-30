@@ -674,7 +674,7 @@ pub fn optimize_chunk(mut chunk: FnChunk) -> OptimizerStats {
 // Both compaction passes only shrink the instruction stream. Reuse their
 // storage, recomputing branch destinations only when the code has changed.
 // Each pass writes the full active map, including the end sentinel.
-priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut mapping: Vec<u32>) -> OptimizerStats {
+priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut mapping: Vec<u32>, single_pass: bool = false) -> OptimizerStats {
     let stats = OptimizerStats.empty()
     let pass_num: u32 = 0u32
     let flow = compute_jump_targets(chunk.code.view_of(), mut targets)
@@ -682,6 +682,7 @@ priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut ma
         let c1 = pass_peephole_fold(mut chunk, mut stats, targets.view_of(), mut mapping)
         if c1 { flow = compute_jump_targets(chunk.code.view_of(), mut targets) }
         let c2 = pass_dead_code(mut chunk, mut stats, targets.view_of(), mut mapping, flow)
+        if single_pass { break }
         let c3 = flow.has_jump && pass_thread_jumps(mut chunk, mut stats)
         if !c1 && !c2 && !c3 { break }
         pass_num += 1u32
@@ -697,7 +698,7 @@ pub fn optimize_chunks(mut chunks: Vec<FnChunk>) -> OptimizerStats {
 
 // Earlier chunks have already been optimized and linked. Their instruction
 // positions and inline caches must survive later compilations unchanged.
-priv fn optimize_chunk_range(mut chunks: Vec<FnChunk>, first: u64) -> OptimizerStats {
+priv fn optimize_chunk_range(mut chunks: Vec<FnChunk>, first: u64, single_pass: bool = false) -> OptimizerStats {
     let total = OptimizerStats.empty()
     let n = chunks.len()
     let capacity = 1u64
@@ -707,7 +708,7 @@ priv fn optimize_chunk_range(mut chunks: Vec<FnChunk>, first: u64) -> OptimizerS
     let targets = Vec.filled<bool>(capacity, false)
     let mapping = Vec.filled<u32>(capacity, 0u32)
     for i in first..n {
-        let st = optimize_with_scratch(mut chunks[i], mut targets, mut mapping)
+        let st = optimize_with_scratch(mut chunks[i], mut targets, mut mapping, single_pass)
         total.merge(st)
     }
     total

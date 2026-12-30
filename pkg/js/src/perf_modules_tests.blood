@@ -1598,3 +1598,23 @@ test "destructured vars participate in global declaration checks" {
     assert s.eval("class q {}").error.is_some()
     assert s.eval("const y = 4; [x,z,q,y].join('|')").value == "1|2|3|4"
 }
+
+test "session pass preserves control flow across folds and later calls" {
+    let src = """
+        function pick(x) {
+            let n = 1 + 2 * 3;
+            try {
+                if (!x) return n;
+                if (x === 1) throw n;
+                return x + n;
+            } catch (e) { return e + 10; }
+        }
+        pick(0) + ',' + pick(1) + ',' + pick(2)
+        """
+    let s = JsSession.new()
+    let first = s.eval(src)
+    assert first.error.is_none()
+    assert first.value == "7,17,9"
+    assert first.value == eval_unoptimized(src).value
+    assert s.eval("pick(3)").value == "10"
+}

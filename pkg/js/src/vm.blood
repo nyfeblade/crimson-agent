@@ -627,9 +627,9 @@ priv fn vm_exec_chunk_loop_inner(
     while pc < code_len && vm.steps < 2000000u64 {
         vm.steps += 1u64
         let op_pc = pc
-        let op = vm.chunks[chunk_id].code[pc]
         pc += 1u64
-        match op {
+        // Match in place. The extended path alone needs a copy of the opcode.
+        match vm.chunks[chunk_id].code[op_pc] {
             .PushConst { idx } => vm.stack.push(vm.chunks[chunk_id].consts[idx.to_u64()])
             .PushUndef => {
                 // Most synchronous functions end with an implicit return.
@@ -750,10 +750,10 @@ priv fn vm_exec_chunk_loop_inner(
                     return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
                 if !stored { bind_id(mut vm.heap, vm.global_env_id, name_id, val, false) }
-                if op is .StoreVar { .. } { vm.stack.push(val) }
+                if vm.chunks[chunk_id].code[op_pc] is .StoreVar { .. } { vm.stack.push(val) }
             }
             .LoadGetProp { var_id, prop_id } | .LoadLocalProp { offset: var_id, prop_id } => {
-                let lookup: Option<JsVal> = if op is .LoadLocalProp { .. } {
+                let lookup: Option<JsVal> = if vm.chunks[chunk_id].code[op_pc] is .LoadLocalProp { .. } {
                     .Some(vm.stack[bp - var_id.to_u64()])
                 } else { lookup_binding(vm, cur_env, var_id) }
                 if lookup.is_none() {
@@ -796,7 +796,7 @@ priv fn vm_exec_chunk_loop_inner(
             }
             .StrictEq | .StrictNeq => {
                 let (a, b) = pop_pair(mut vm)
-                let equal = JsHeap.strict_eq(a, b) == (op is .StrictEq)
+                let equal = JsHeap.strict_eq(a, b) == (vm.chunks[chunk_id].code[op_pc] is .StrictEq)
                 // Keep both bytecodes addressable. Only fold the branch when
                 // we would otherwise dispatch it with a fresh Boolean.
                 if vm.enable_optimizer && pc < code_len && vm.steps < 2000000u64 {
@@ -953,8 +953,16 @@ priv fn vm_exec_chunk_loop_inner(
                 return ret_val
             }
             _ => {
-                match vm_step_extended(mut vm, chunk_id, op, mut pc, fn_env, mut cur_env, async_promise,
-                    gen_oid, depth, bp, base_try, base_env_len, cur_env_slot) {
+                let op = vm.chunks[chunk_id].code[op_pc]
+                // Give the slow path its own writable cursor so the dispatch
+                // loop does not spill the program counter on every operation.
+                let resumed_pc = pc
+                let resumed_env = cur_env
+                let signal = vm_step_extended(mut vm, chunk_id, op, mut resumed_pc, fn_env, mut resumed_env, async_promise,
+                    gen_oid, depth, bp, base_try, base_env_len, cur_env_slot)
+                pc = resumed_pc
+                cur_env = resumed_env
+                match signal {
                     .Next => ()
                     .Exit { value } => return value
                     .Raised => {

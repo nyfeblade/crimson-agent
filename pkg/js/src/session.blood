@@ -476,7 +476,9 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
     c.lexemes = []
     c.name_ids = []
     if vm.enable_optimizer {
-        let _ = optimize_chunk_range(mut vm.chunks, first)
+        // Page scripts pay for one fold and dead-code pass up front. Repeated
+        // folding and jump threading stay available to the offline optimizer.
+        let _ = optimize_chunk_range(mut vm.chunks, first, true)
     }
     vm.next_brand_id = c.next_brand_id
     vm.tmp_counter = c.tmp_counter
