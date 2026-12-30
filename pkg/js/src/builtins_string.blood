@@ -114,8 +114,8 @@ priv fn build_re_exec_result(mut vm: Vm, m: ReMatch, input_str: str) -> JsVal {
 
 priv fn call_regexp_method(mut vm: Vm, oid: crimson.core.ObjId, method: str, args: Vec<JsVal>) -> JsVal {
     let oi = oid.index()
-    let pat = vm.heap.objects[oi].re_pattern.clone()
-    let flags = vm.heap.objects[oi].re_flags.clone()
+    let pat = vm.heap.objects[oi].regexp_pattern()
+    let flags = vm.heap.objects[oi].regexp_flags()
     if method == "toString" {
         let p = if pat.is_empty() { "(?:)" } else { pat }
         return vm.heap.intern_str("/$p/$flags")
@@ -372,8 +372,8 @@ priv fn call_string_method(mut vm: Vm, s: str, method: str, args: Vec<JsVal>, de
         if !args.is_empty() {
             if args[0u64] is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len()
                 && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-                pat = vm.heap.objects[roid.index()].re_pattern.clone()
-                flags = vm.heap.objects[roid.index()].re_flags.clone()
+                pat = vm.heap.objects[roid.index()].regexp_pattern()
+                flags = vm.heap.objects[roid.index()].regexp_flags()
                 if !str_contains_byte(flags, 103u8) {
                     vm_throw_error(mut vm, "TypeError", "String.prototype.matchAll called with a non-global RegExp argument")
                     return .Undefined
@@ -420,8 +420,8 @@ priv fn call_string_method(mut vm: Vm, s: str, method: str, args: Vec<JsVal>, de
         if !args.is_empty() {
             if args[0u64] is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len()
                 && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-                pat = vm.heap.objects[roid.index()].re_pattern.clone()
-                flags = vm.heap.objects[roid.index()].re_flags.clone()
+                pat = vm.heap.objects[roid.index()].regexp_pattern()
+                flags = vm.heap.objects[roid.index()].regexp_flags()
             } else if !(args[0u64] is .Undefined) {
                 pat = vm.heap.val_to_string(args[0u64])
             }
@@ -470,8 +470,8 @@ priv fn call_string_method(mut vm: Vm, s: str, method: str, args: Vec<JsVal>, de
         if !args.is_empty() {
             if args[0u64] is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len()
                 && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-                pat = vm.heap.objects[roid.index()].re_pattern.clone()
-                flags = vm.heap.objects[roid.index()].re_flags.clone()
+                pat = vm.heap.objects[roid.index()].regexp_pattern()
+                flags = vm.heap.objects[roid.index()].regexp_flags()
             } else if !(args[0u64] is .Undefined) {
                 pat = vm.heap.val_to_string(args[0u64])
             }
@@ -504,8 +504,8 @@ priv fn call_string_method(mut vm: Vm, s: str, method: str, args: Vec<JsVal>, de
         // RegExp split
         if args[0u64] is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len()
             && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-            let pat = vm.heap.objects[roid.index()].re_pattern.clone()
-            let flags = vm.heap.objects[roid.index()].re_flags.clone()
+            let pat = vm.heap.objects[roid.index()].regexp_pattern()
+            let flags = vm.heap.objects[roid.index()].regexp_flags()
             let prog = match compile_regexp(pat, flags) {
                 .Ok(p) => p
                 .Err(msg) => {
@@ -587,8 +587,8 @@ priv fn call_string_method(mut vm: Vm, s: str, method: str, args: Vec<JsVal>, de
 
         if !args.is_empty() && args[0u64] is .Obj { id: roid } && roid.is_some()
             && roid.index() < vm.heap.objects.len() && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-            let pat = vm.heap.objects[roid.index()].re_pattern.clone()
-            let flags = vm.heap.objects[roid.index()].re_flags.clone()
+            let pat = vm.heap.objects[roid.index()].regexp_pattern()
+            let flags = vm.heap.objects[roid.index()].regexp_flags()
             let prog = match compile_regexp(pat, flags) {
                 .Ok(p) => p
                 .Err(msg) => {

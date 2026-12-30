@@ -895,8 +895,8 @@ priv fn call_native_fn(
         if !args.is_empty() {
             if args[0u64] is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len()
                 && vm.heap.objects[roid.index()].obj_kind == OBJ_REGEXP {
-                pat = vm.heap.objects[roid.index()].re_pattern.clone()
-                flags = vm.heap.objects[roid.index()].re_flags.clone()
+                pat = vm.heap.objects[roid.index()].regexp_pattern()
+                flags = vm.heap.objects[roid.index()].regexp_flags()
             } else if !(args[0u64] is .Undefined) {
                 pat = vm.heap.val_to_string(args[0u64])
             }

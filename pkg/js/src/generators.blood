@@ -23,7 +23,7 @@ priv fn step_builtin_iterator(mut vm: Vm, oid: crimson.core.ObjId) -> (JsVal, bo
     let oi = oid.index()
     if vm.heap.objects[oi].iter_done { return (.Undefined, true) }
     let kind = vm.heap.objects[oi].iter_kind
-    let target = vm.heap.objects[oi].iter_target
+    let .Iterator { target } = vm.heap.objects[oi].payload else { return (.Undefined, true) }
     let idx = vm.heap.objects[oi].iter_index
 
     if kind == ITER_ARRAY || kind == ITER_ARRAY_KEYS || kind == ITER_ARRAY_ENTRIES {

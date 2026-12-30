@@ -740,8 +740,8 @@ priv fn structured_clone_inner(
                 return .Obj { id: cid }
             }
             if kind == OBJ_REGEXP {
-                let pat = vm.heap.objects[oi].re_pattern.clone()
-                let flg = vm.heap.objects[oi].re_flags.clone()
+                let pat = vm.heap.objects[oi].regexp_pattern()
+                let flg = vm.heap.objects[oi].regexp_flags()
                 let cid = vm.heap.alloc_regexp_object(pat, flg, vm.regexp_proto_oid)
                 src_ids.push(id)
                 dst_ids.push(cid)

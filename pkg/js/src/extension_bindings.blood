@@ -513,7 +513,7 @@ priv fn extension_dispatch(mut vm: Vm, click: bool, json: str, sender_tab_id: u6
                 vm_throw_error(mut vm, "TypeError", "extension response still pending at end of turn")
                 return
             }
-            reply = vm.heap.objects[id.index()].promise_val
+            reply = vm.heap.objects[id.index()].promise_result()
             if state == PROMISE_REJECTED {
                 vm.exception_val = reply
                 vm.has_exception = true
