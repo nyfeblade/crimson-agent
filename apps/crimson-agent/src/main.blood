@@ -202,6 +202,12 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
     .Err("not_ready")
 }
 
+priv fn fill_target_type(doc: crimson.dom.Document, node: crimson.core.NodeId) -> str {
+    if doc.nodes[node.index()].tag != "input" { return "" }
+    let kind = crimson.core.ascii_lower((doc.get_attr(node, "type") ?? "").trim())
+    if kind.is_empty() { "text" } else { kind }
+}
+
 priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
     if r.op == "reset" {
         b.cookies.clear()
@@ -250,13 +256,14 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                     b.tab = .Live { page: move page }
                     return .Err("target_missing_or_ambiguous")
                 }
+                let original_type = if r.op == "fillAndEnter" { fill_target_type(page.doc, node) } else { "" }
                 if apply_to_node(mut page, node, r, fonts) is .Err(err) {
                     b.tab = .Live { page: move page }
                     return .Err(err)
                 }
                 if r.op == "fillAndEnter" {
                     // Preserve the fill checkpoint. Its handlers can replace or
-                    // disable the input, move focus, or change its value.
+                    // disable the input, move focus, or change its type or value.
                     b.receipt = "{\"action\":\"fillAndEnter\",\"phase\":\"filled\",\"settled\":false}"
                     if settle(mut b, mut page, "", fonts, true) is .Err(err) {
                         if err == "not_ready" { b.tab = .Live { page: move page } }
@@ -264,7 +271,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                     }
                     if page.doc.focused_node != node || action_node(page, r.target, b.document_id) != .Some(node) ||
                         !page.doc.is_valid(node) || page.doc.input_value(node) != r.value ||
-                        page.doc.has_attribute(node, "readonly") {
+                        page.doc.has_attribute(node, "readonly") || fill_target_type(page.doc, node) != original_type {
                         b.tab = .Live { page: move page }
                         return .Err("target_changed")
                     }

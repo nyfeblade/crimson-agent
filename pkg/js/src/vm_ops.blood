@@ -113,7 +113,8 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     }
                     if dom_control_flag(vm.heap.objects[oi].dom_tag, k.name) {
                         if k.name == "checked" && vm.heap.get_own_prop(id, "checked") is .Some(live) { return live }
-                        return .Bool { v: vm_dom_get_attr(vm, dom_id, k.name).is_some() }
+                        let name = if k.name == "readOnly" { "readonly" } else { k.name }
+                        return .Bool { v: vm_dom_get_attr(vm, dom_id, name).is_some() }
                     }
                     if k.name == "classList" {
                         return vm_get_dom_proxy(mut vm, id, "__classList", 2u8)
@@ -459,7 +460,8 @@ priv fn vm_set_property(
                 vm.mutations.push(.SetCheckedById { element_id: key, checked: enabled })
             }
         } else {
-            script_set_flag(mut vm, key, k.name, enabled)
+            let name = if k.name == "readOnly" { "readonly" } else { k.name }
+            script_set_flag(mut vm, key, name, enabled)
         }
         return true
     }
@@ -477,6 +479,7 @@ priv fn vm_set_property(
     }
     if !k.is_sym && vm.heap.objects[idx].dom_kind == 1u8
         && (((k.name == "src" || k.name == "type") && crimson.core.ascii_lower(vm.heap.objects[idx].dom_tag) == "script")
+            || (k.name == "type" && vm.heap.objects[idx].dom_tag == "input")
             || ((k.name == "src" || k.name == "srcdoc") && crimson.core.ascii_lower(vm.heap.objects[idx].dom_tag) == "iframe")) {
         let key = vm.heap.objects[idx].dom_id.clone()
         let saved = vm.temp_roots.len()
@@ -636,6 +639,7 @@ priv fn vm_set_property(
 
 priv fn dom_control_flag(tag: str, name: str) -> bool {
     if name == "checked" { return tag == "input" }
+    if name == "readOnly" { return tag == "input" || tag == "textarea" }
     name == "disabled" && (tag == "input" || tag == "select" || tag == "button" || tag == "textarea" ||
         tag == "optgroup" || tag == "option" || tag == "fieldset")
 }

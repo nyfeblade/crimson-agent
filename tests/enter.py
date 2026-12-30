@@ -57,6 +57,31 @@ for extra in [
     _, rejected, after = session(dict(start, html=form.replace('EXTRA', extra)), edit, read)
     assert 'error' in rejected and after['result'] == 'input', (extra, rejected, after)
     assert rejected['receipt']['phase'] == 'filled' and not rejected['receipt']['settled'], rejected
+
+# An input handler can change the control without replacing it or its value.
+text = '<input id="q">'
+number = '<input id="q" type="number">'
+textarea = '<textarea id="q"></textarea>'
+for control, extra in [
+        (text, "q.setAttribute('type','submit')"),
+        (text, "q.type='checkbox'"),
+        (text, "q.type='password'"),
+        (text, "q.type='hidden'"),
+        (text, "q.readOnly=true"),
+        (number, "q.type='text'"),
+        (textarea, "setTimeout(()=>{ q.readOnly=true }, 0)")]:
+    page = dict(start, html=form.replace(text, control).replace('EXTRA', extra))
+    _, rejected, after = session(page, dict(edit, value='12'), read)
+    assert rejected.get('error') == 'target_changed' and after['result'] == 'input', (extra, rejected, after)
+    assert rejected['receipt']['phase'] == 'filled' and not rejected['receipt']['settled'], rejected
+for control, value, extra in [
+        (text, 'foo', "q.type='TEXT'"),
+        (number, '12.5', ''),
+        (textarea, 'note', 'q.readOnly=true; q.readOnly=false')]:
+    page = dict(start, html=form.replace(text, control).replace('EXTRA', extra))
+    _, result, after = session(page, dict(edit, value=value), read)
+    assert result.get('result') == [value] and after['result'] == 'input-Enter-up', (control, result, after)
+
 _, no_read, after = session(start, dict(edit, selector='#absent'), read)
 assert no_read['error'] == 'no_match' and no_read['receipt']['action'] == 'fillAndEnter', no_read
 assert after['result'] == 'input-Enter-up'
