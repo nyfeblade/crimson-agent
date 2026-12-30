@@ -78,6 +78,7 @@ priv struct Vm {
     primitive_protos: Vec<crimson.core.ObjId> = []
     stack: Vec<JsVal>
     method_args: Vec<JsVal> = []
+    for_keys: Vec<u32> = []
     active_envs: Vec<u32>
     temp_roots: Vec<JsVal>
     try_frames: Vec<TryFrame>
@@ -383,7 +384,10 @@ priv fn vm_exec_chunk_entry(
             let values = arguments_object(mut vm, args)
             vm.stack[end - 1u64] = values
         }
+        // A return, throw or interrupted turn can leave a key snapshot open.
+        let key_base = vm.for_keys.len()
         let result = vm_exec_chunk_loop(mut vm, chunk_id, 0u64, parent_env, parent_env, .None, depth)
+        if vm.for_keys.len() > key_base { vm.for_keys.truncate(key_base) }
         vm_truncate_stack(mut vm, base)
         return result
     }
@@ -1065,7 +1069,7 @@ priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> Op
 
 // An ordinary object with no inherited enumerable keys already has
 // unique names. Snapshot those names in order without a second hash table.
-priv fn snapshot_plain_keys(mut vm: Vm, id: crimson.core.ObjId, dest: crimson.core.ObjId) -> bool {
+priv fn plain_keys(vm: Vm, id: crimson.core.ObjId) -> bool {
     if id.is_none() || id.index() >= vm.heap.objects.len() { return false }
     let i = id.index()
     if !heap_is_fast_shape_obj(vm.heap, i) { return false }
@@ -1077,12 +1081,40 @@ priv fn snapshot_plain_keys(mut vm: Vm, id: crimson.core.ObjId, dest: crimson.co
             if p.enumerable && !p.is_symbol { return false }
         }
     }
-    for j in 0..vm.heap.objects[i].props.len() {
-        if !vm.heap.objects[i].props[j].enumerable || vm.heap.objects[i].props[j].is_symbol { continue }
-        let value = JsVal.Str { id: vm.heap.objects[i].props[j].key_id }
-        vm.heap.objects[dest.index()].elements.push(value)
-    }
     true
+}
+
+// The linker only puts nonsuspending, noncapturing functions on the
+// stack. Require the compiler's private #keys store and matching reload.
+priv fn linked_key_loop(ch: FnChunk, pc: u64) -> bool {
+    if !ch.stack_frame || pc + 2u64 >= ch.code.len() { return false }
+    let .StoreLocal { offset, keep } = ch.code[pc] else { return false }
+    let .LoadLocal { offset: load } = ch.code[pc + 1u64] else { return false }
+    !keep && offset == load && ch.code[pc + 2u64] is .NextForIn { .. }
+}
+
+// Each snapshot holds [next, end, key IDs]. A loop's cursor is a private
+// index, never an object reference. Interned names survive collection.
+priv fn snapshot_plain_keys(mut vm: Vm, id: crimson.core.ObjId, linked: bool) -> JsVal {
+    let i = id.index()
+    let n = vm.heap.objects[i].props.len()
+    let base = vm.for_keys.len()
+    if linked && base + n + 2u64 <= 1024u64 {
+        vm.for_keys.push((base + 2u64).to_u32())
+        vm.for_keys.push(0u32)
+        for prop in vm.heap.objects[i].props {
+            if prop.enumerable && !prop.is_symbol { vm.for_keys.push(prop.key_id) }
+        }
+        vm.for_keys[base + 1u64] = vm.for_keys.len().to_u32()
+        return .Num { v: base.to_f64() }
+    }
+    let dest = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
+    for prop in vm.heap.objects[i].props {
+        if prop.enumerable && !prop.is_symbol {
+            vm.heap.objects[dest.index()].elements.push(.Str { id: prop.key_id })
+        }
+    }
+    .Obj { id: dest }
 }
 
 @derive(Copy)
@@ -1793,12 +1825,14 @@ priv fn vm_step_extended(
         }
         .GetForInKeys => {
             let obj = vm.stack.pop() ?? .Undefined
+            if obj is .Obj { id } && plain_keys(vm, id) {
+                let linked = linked_key_loop(vm.chunks[chunk_id], pc)
+                let keys = snapshot_plain_keys(mut vm, id, linked)
+                vm.stack.push(keys)
+                return .Next
+            }
             let keys_arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
             if obj is .Obj { id } {
-                if snapshot_plain_keys(mut vm, id, keys_arr) {
-                    vm.stack.push(.Obj { id: keys_arr })
-                    return .Next
-                }
                 let seen: Map<str, bool> = Map.new<str, bool>()
                 let cur = id
                 let guard: u64 = 0u64
@@ -1956,9 +1990,19 @@ priv fn vm_step_extended(
             vm.stack.push(.Obj { id: out })
         }
         .NextForIn { done_target } => {
-            // GetForInKeys produces a private array. Its iterator slot
-            // replaces two bindings and an arithmetic update per key.
             let keys = vm.stack.pop() ?? .Undefined
+            if keys is .Num { v } && vm.chunks[chunk_id].stack_frame && v >= 0.0 &&
+                v + 1.0 < vm.for_keys.len().to_f64() {
+                let base = v.to_u64()
+                let next = vm.for_keys[base].to_u64()
+                let end = vm.for_keys[base + 1u64].to_u64()
+                if next < end && end <= vm.for_keys.len() {
+                    vm.for_keys[base] += 1u32
+                    vm.stack.push(.Str { id: vm.for_keys[next] })
+                    return .Next
+                }
+                vm.for_keys.truncate(base)
+            }
             if keys is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
                 let i = id.index()
                 let cursor = vm.heap.objects[i].iter_index

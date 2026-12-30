@@ -3981,3 +3981,46 @@ test "string and symbol keys stay distinct across replacement, collection and fa
     assert r.error.is_none()
     assert r.value == "two|two4|7|:π:name|{\"\":4,\"π\":7,\"name\":\"two4\"}|true"
 }
+
+test "private for in snapshots survive reentry and restore the caller after throws and returns" {
+    let src = """
+        function head(o,fail) {
+            for(var k in o) { if(fail) throw k; return k; }
+        }
+        function nested() {
+            try { head({one:1,two:2},true); } catch(e) { return e; }
+        }
+        function walk(o) {
+            var out='';
+            for(var k in o) {
+                out+=k+nested()+head({z:1});
+                o.later=42;
+            }
+            return out;
+        }
+        var obj={a:1,b:2};
+        Object.defineProperty(obj,'hidden',{value:true});
+        obj[Symbol('tag')]=1;
+        [walk(obj),walk({}),head({end:1})].join('|')
+    """
+    let js = JsSession.new()
+    js.vm.heap.gc_threshold = 4u64
+    let r = js.eval(src)
+    assert r.error.is_none() && r.value == "aonezbonez||end"
+    assert js.vm.for_keys.cap() > 0u64 && js.vm.for_keys.is_empty()
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "for in falls back for inherited keys and snapshots larger than the scratch buffer" {
+    let src = """
+        function count(o) { var n=0; for(var k in o) n++; return n; }
+        var big={}; for(var i=0;i<1100;i++) big['k'+i]=true;
+        var child=Object.create({outer:1}); child.inner=2;
+        [count(big),count(child),count({a:1})].join('|')
+    """
+    let js = JsSession.new()
+    let r = js.eval(src)
+    assert r.error.is_none() && r.value == "1100|2|1"
+    assert js.vm.for_keys.is_empty()
+    assert r.value == eval_unoptimized(src).value
+}
