@@ -7,6 +7,7 @@
   <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
   <a href="#connect-an-agent">MCP</a> &nbsp; · &nbsp;
   <a href="#docker">Docker</a> &nbsp; · &nbsp;
+  <a href="docs/benchmarks.md">Benchmarks</a> &nbsp; · &nbsp;
   <a href="docs/MIGRATION.md">From Blood Browser</a> &nbsp; · &nbsp;
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
@@ -130,6 +131,20 @@ For offline input, keep stdin open and disable networking.
 ```sh
 printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text - --selector h1
 ```
+
+## How it performed
+
+On an Apple M1 Pro, Crimson passed **975 of 1,000 tasks**. Blood Browser 0.1.12 passed 925. Both passed all 300 local app and 100 synthetic session tasks. Crimson missed 25 live questions against the frozen answers. Chromium matched 24 of those answers on identical HTML. The last query used a table ID that had changed.
+
+| Shared successful tasks | Crimson median | Blood Browser median |
+| --- | ---: | ---: |
+| 523 live HTTPS reads | 146.51 ms | 494.85 ms |
+| 300 local app workflows | 35.64 ms | 102.99 ms |
+| 100 synthetic sessions | 3.33 ms | 10.93 ms |
+
+In a separate run with 20 concurrent React browsers, the median individual peak footprint was 17.91 MiB. The maximum was 20.42 MiB. Editing took 10.70 ms at the median and 21.34 ms at p95.
+
+These are regression tests on known tasks. Public reads used static HTML and included network time. Interactive tasks used local software and disposable identities. [Read the methodology and limitations](docs/benchmarks.md) or [inspect every result](docs/results.csv).
 
 ## Work on the engine
 

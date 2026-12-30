@@ -1,5 +1,5 @@
 BLOOD ?= blood
-export BLOOD_CACHE_DIR ?= $(CURDIR)/.build/cache
+export BLOOD_CACHE_DIR ?= $(HOME)/.cache/crimson-agent/blood
 export BLOOD_CACHE_MAX_GB ?= 1
 export BLOOD_RT_SCRUB := 1
 export BLOOD_RT_NOCACHE := 1
