@@ -371,6 +371,15 @@ priv fn layout_node_with_floats(
         resolve_width(st, avail_w)
     }
 
+    // Descendants that consume available width (including ratio-only SVGs)
+    // need the shrink-to-fit width before they can be laid out.
+    if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width &&
+        (tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
+        let (minimum, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node_id, 0u64, false)
+        let border_w = crimson.core.min_f32(preferred, crimson.core.max_f32(minimum, cw + horiz_extra))
+        cw = clamp_content_width(st, crimson.core.max_f32(0.0, border_w - horiz_extra), avail_w)
+    }
+
     // Check HTML width attribute on <table> when CSS width is auto
     let table_has_explicit_w = !st.width.is_auto()
     if st.display is .Table && st.width.is_auto() && !ov.has_forced_bw {
@@ -428,8 +437,8 @@ priv fn layout_node_with_floats(
         let attr_w = parse_html_dim(doc.get_attr(node_id, "width") ?? "0")
         let attr_h = parse_html_dim(doc.get_attr(node_id, "height") ?? "0")
         let (vb_w, vb_h) = parse_svg_viewbox(doc.get_attr(node_id, "viewbox") ?? "")
-        let nat_w = svg_auto_width(st, attr_w, attr_h, vb_w, vb_h, crimson.core.min_f32(300.0, cw))
-        let nat_h = if attr_h > 0.0 { attr_h } else if vb_h > 0.0 { vb_h } else { 150.0 }
+        let nat_w = svg_auto_width(st, attr_w, attr_h, vb_w, vb_h, if vb_w > 0.0 { cw } else { 300.0 })
+        let nat_h = if attr_h > 0.0 { attr_h } else { 150.0 }
         let final_w = if ov.has_forced_bw || has_ar_width {
             cw
         } else if st.width.is_auto() {
@@ -439,8 +448,8 @@ priv fn layout_node_with_floats(
         }
         let ih = if st.height.is_auto() && st.aspect_ratio > 0.0 {
             aspect_ratio_content_h(st, final_w)
-        } else if st.height.is_auto() && nat_w > 0.0 && nat_h > 0.0 && !st.width.is_auto() {
-            final_w * (nat_h / nat_w)
+        } else if st.height.is_auto() && vb_w > 0.0 && attr_h <= 0.0 {
+            final_w * (vb_h / vb_w)
         } else {
             nat_h
         }

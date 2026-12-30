@@ -42,12 +42,13 @@ priv fn parse_svg_viewbox(vb: str) -> (f32, f32) {
     }
 }
 
-// The viewBox specifies an aspect ratio, not a fixed CSS pixel width.
+// A viewBox supplies a ratio. The containing block supplies available
+// width in layout. A ratio alone contributes no intrinsic inline size.
 priv fn svg_auto_width(st: crimson.css.ComputedStyle, aw: f32, ah: f32, vw: f32, vh: f32, fallback: f32) -> f32 {
     if aw > 0.0 { return aw }
     if vw <= 0.0 || vh <= 0.0 { return fallback }
     let height = if st.height is .Px { v } { v } else { ah }
-    if height > 0.0 { height * vw / vh } else { vw }
+    if height > 0.0 { height * vw / vh } else { fallback }
 }
 
 priv fn escape_xml_str(s: str, for_attr: bool) -> str {
@@ -270,7 +271,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                 let aw = parse_html_dim(doc.get_attr(id, "width") ?? "0")
                 let (vb_w, vb_h) = parse_svg_viewbox(doc.get_attr(id, "viewbox") ?? "")
                 let ah = parse_html_dim(doc.get_attr(id, "height") ?? "0")
-                let iw = svg_auto_width(st, aw, ah, vb_w, vb_h, 32.0) + extra
+                let iw = svg_auto_width(st, aw, ah, vb_w, vb_h, if vb_w > 0.0 { 0.0 } else { 300.0 }) + extra
                 return (iw, iw)
             }
             if tag == "canvas" {

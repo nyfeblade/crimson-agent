@@ -273,8 +273,9 @@ test "replaced img and svg boxes and text-transform" {
     assert tree.boxes[bsvg].svg_markup.starts_with("<svg")
     assert tree.boxes[bsvg].svg_markup.contains("<circle")
     assert tree.boxes[bsvg].svg_markup.ends_with("</svg>")
-    assert tree.boxes[bsvg].border_rect.w == 48.0
-    assert tree.boxes[bsvg].border_rect.h == 48.0
+    // An unconstrained square takes the available inline size after body margins.
+    assert tree.boxes[bsvg].border_rect.w == 784.0
+    assert tree.boxes[bsvg].border_rect.h == 784.0
     assert tree.boxes[bsvg].children.is_empty()
 
     let .Some(bh) = find_box_for_node(tree, h) else { assert false; return }
@@ -4446,4 +4447,42 @@ test "reused box storage resets positioned children, clips, text and hit testing
     assert rebuilt.to_json() == expected.to_json()
     assert find_box_for_node(rebuilt, button).is_none()
     assert rebuilt.hit_test(24.0, 18.0) == expected.hit_test(24.0, 18.0)
+}
+
+test "a ratio-only SVG uses its containing width and respects explicit axes" {
+    let doc = crimson.dom.Document.new()
+    let wrap = doc.create_element("div")
+    doc.append_child(doc.root, wrap)
+    let graphic = doc.create_element("svg")
+    doc.set_attr(graphic, "viewBox", "0 0 40 20")
+    doc.append_child(wrap, graphic)
+    for width in [128u64, 640u64] {
+        doc.set_attr(wrap, "style", "width:${width}px")
+        let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 900.0, 600.0)
+        let .Some(rect) = tree.get_bounding_client_rect(graphic) else { assert false; return }
+        assert rect.w == width.to_f32() && rect.h == width.to_f32() * 0.5
+    }
+    doc.set_attr(graphic, "width", "120")
+    let sized = layout_document(doc, crimson.css.compute_styles(doc, []), 900.0, 600.0)
+    let .Some(rect) = sized.get_bounding_client_rect(graphic) else { assert false; return }
+    assert rect.w == 120.0 && rect.h == 60.0
+}
+
+test "a nested SVG resolves its ratio after the button label establishes width" {
+    let doc = crimson.dom.Document.new()
+    let button = doc.create_element("button")
+    let heading = doc.create_element("h3")
+    let span = doc.create_element("span")
+    let graphic = doc.create_element("svg")
+    doc.set_attr(graphic, "viewBox", "0 0 16 16")
+    doc.append_child(doc.root, button)
+    doc.append_child(button, heading)
+    doc.append_child(heading, doc.create_text("Options"))
+    doc.append_child(heading, span)
+    doc.append_child(span, graphic)
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 500.0, 600.0)
+    let .Some(box) = tree.get_bounding_client_rect(heading) else { assert false; return }
+    let .Some(icon) = tree.get_bounding_client_rect(graphic) else { assert false; return }
+    assert box.w > 20.0 && box.w < 150.0
+    assert icon.h == icon.w && icon.w == box.w && icon.y > box.y
 }
