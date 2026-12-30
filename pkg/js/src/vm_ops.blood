@@ -1465,6 +1465,7 @@ priv fn vm_try_ic_get_prop(
     read_plain(mut vm, oi, name_id.to_u64(), ic_idx)
 }
 
+@inline(always)
 priv fn can_read_named(vm: Vm, id: crimson.core.ObjId, name: u32) -> bool {
     id != vm.doc_oid && id != vm.location_oid &&
         id != vm.history_oid && id != vm.crypto_oid && heap_is_fast_shape_obj(vm.heap, id.index()) &&

@@ -1833,3 +1833,69 @@ test "call result delivery stops at the instruction budget and roots through col
     assert s.vm.heap.objects[id.index()].alive
     assert s.vm.stack.len() == 1u64 && s.vm.steps == 1u64
 }
+
+test "strict short circuit keeps skipped booleans and evaluates the right side once" {
+    let code = r#"
+        let calls = 0;
+        function next(x) { calls++; return x; }
+        function test(v) {
+            return [v === null || next('A'), v !== null && next('B'),
+                    v === 3 && next('C'), v !== 3 || next('D')].join(',');
+        }
+        let thrown = false;
+        function fail(){ throw "expected" }
+        function guarded(n){ return n === 0 || fail() }
+        try { guarded(0); guarded(1) } catch (e) { thrown = e === "expected" }
+        [test(null),test(3),test(0),calls,thrown].join('|')
+    "#
+    let session = JsSession.new()
+    let result = session.eval(code)
+    assert result.error.is_none()
+    assert result.value == "true,false,false,true|A,B,C,D|A,B,false,true|6|true"
+    assert result.value == eval_unoptimized(code).value
+    assert session.vm.stack.is_empty() && session.vm.active_envs.is_empty()
+}
+
+test "comparison consumers keep each step and respect interruption" {
+    let s = JsSession.new()
+    let c = s.vm.chunks.len()
+    s.vm.chunks.push(FnChunk {
+        name: "short", params: [], consts: []
+        code: [.Dup, .JumpIfTrue { target: 4u32 }, .Pop, .PushNull, .Return]
+    })
+    s.vm.steps = 1999997u64
+    assert receive_boolean(mut s.vm, c, 0u64, 5u64, false) == 3u64
+    assert s.vm.stack.is_empty() && s.vm.steps == 2000000u64
+    s.vm.steps = 1999997u64
+    assert receive_boolean(mut s.vm, c, 0u64, 5u64, true) == 4u64
+    assert s.vm.steps == 1999999u64 && s.vm.stack.len() == 1u64
+    assert s.vm.stack[0u64] is .Bool { v } && v
+    s.vm.stack.clear()
+    s.vm.steps = 1999998u64
+    assert receive_boolean(mut s.vm, c, 0u64, 5u64, false) == 0u64
+    assert s.vm.steps == 1999998u64 && s.vm.stack.len() == 1u64
+    assert s.vm.stack[0u64] is .Bool { v } && !v
+}
+
+test "atom reads respect symbols, getters, deletion and the large-object transition" {
+    let code = r#"
+        let out = [], symbol = Symbol("k6");
+        for (let size of [7,8,9,47,48,49,50]) {
+            const o = {};
+            for (let i=0; i<size; i++) o["k"+i] = i;
+            let last="k"+(size-1);
+            if(o[last]!==size-1 || o["absent"]!==undefined)throw "bad slot";
+            o[symbol]=31;
+            delete o["k1"];
+            let calls=0;
+            Object.defineProperty(o,"k6",{get(){return ++calls}});
+            out.push(o[symbol]+o["k6"]+o["k6"]+(o["k1"]===undefined?1:0));
+        }
+        out.join('|')
+    "#
+    let sess = JsSession.new()
+    let result = sess.eval(code)
+    assert result.error.is_none()
+    assert result.value == "35|35|35|35|35|35|35"
+    assert result.value == eval_unoptimized(code).value
+}

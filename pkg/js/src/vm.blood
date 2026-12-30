@@ -660,6 +660,35 @@ priv fn receive_call(mut vm: Vm, cid: u64, pc: u64, end: u64, bp: u64, value: Js
     pc
 }
 
+// Discard or retain a comparison directly for a short-circuiting
+// expression. Never jump across an incomplete comparison or the budget.
+@inline(always)
+priv fn receive_boolean(mut vm: Vm, cid: u64, pc: u64, end: u64, equal: bool) -> u64 {
+    if vm.enable_optimizer && pc < end && vm.steps < 2000000u64 {
+        let keep = vm.chunks[cid].code[pc] is .Dup
+        let branch = if keep { pc + 1u64 } else { pc }
+        if !keep || (vm.steps <= 1999997u64 && pc + 2u64 < end && vm.chunks[cid].code[pc + 2u64] is .Pop) {
+            let next = vm.chunks[cid].code[branch]
+            match next {
+                .JumpIfFalse { target } | .JumpIfTrue { target } => {
+                    let take = (next is .JumpIfTrue { .. }) == equal
+                    vm.steps += 1u64
+                    if keep {
+                        vm.steps += 1u64
+                        if take { vm.stack.push(.Bool { v: equal }) }
+                        else { vm.steps += 1u64 }
+                    }
+                    if take { return target.to_u64() }
+                    return if keep { pc + 3u64 } else { pc + 1u64 }
+                }
+                _ => {}
+            }
+        }
+    }
+    vm.stack.push(.Bool { v: equal })
+    pc
+}
+
 priv fn vm_exec_chunk_loop_inner(
     mut vm: Vm
     chunk_id: u64
@@ -763,9 +792,8 @@ priv fn vm_exec_chunk_loop_inner(
                     let cmp = vm.chunks[chunk_id].code[pc + 1u64]
                     if cmp is .StrictEq || cmp is .StrictNeq {
                         let equal = (local is .Null) == (cmp is .StrictEq)
-                        vm.stack.push(.Bool { v: equal })
-                        pc += 2u64
                         vm.steps += 2u64
+                        pc = receive_boolean(mut vm, chunk_id, pc + 2u64, code_len, equal)
                         continue
                     }
                 }
@@ -863,21 +891,7 @@ priv fn vm_exec_chunk_loop_inner(
             .StrictEq | .StrictNeq => {
                 let (a, b) = pop_pair(mut vm)
                 let equal = JsHeap.strict_eq(a, b) == (vm.chunks[chunk_id].code[op_pc] is .StrictEq)
-                // Keep both bytecodes addressable. Only fold the branch when
-                // we would otherwise dispatch it with a fresh Boolean.
-                if vm.enable_optimizer && pc < code_len && vm.steps < 2000000u64 {
-                    let next = vm.chunks[chunk_id].code[pc]
-                    match next {
-                        .JumpIfFalse { target } | .JumpIfTrue { target } => {
-                            let positive = next is .JumpIfTrue { .. }
-                            pc = if positive == equal { target.to_u64() } else { pc + 1u64 }
-                            vm.steps += 1u64
-                            continue
-                        }
-                        _ => {}
-                    }
-                }
-                vm.stack.push(.Bool { v: equal })
+                pc = receive_boolean(mut vm, chunk_id, pc, code_len, equal)
             }
             .Jump { target } => {
                 pc = target.to_u64()

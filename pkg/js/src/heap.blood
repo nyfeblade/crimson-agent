@@ -1052,9 +1052,16 @@ pub fn JsHeap.find_own_prop_idx(heap: JsHeap, oid: crimson.core.ObjId, k: PropKe
 
 // Small objects dominate computed property reads. Compare atoms directly
 // when the VM already has a name ID. Keep the hash index for larger sets.
+@inline(always)
 priv fn atom_slot(heap: JsHeap, idx: u64, id: u32) -> Option<u64> {
     let n = heap.objects[idx].props.len()
-    if n >= 8u64 { return named_slot(heap, idx, heap.strings[id.to_u64()]) }
+    if n >= 8u64 {
+        let name = heap.strings[id.to_u64()]
+        if n == heap.objects[idx].indexed_keys.to_u64() && (heap.objects[idx].property_bits & property_bit(name)) == 0u64 {
+            return .None
+        }
+        if n >= 49u64 { return lookup_possible_key(heap, idx, name, n) }
+    }
     for i in 0..n {
         if heap.objects[idx].props[i].key_id == id && !heap.objects[idx].props[i].is_symbol { return .Some(i) }
     }
