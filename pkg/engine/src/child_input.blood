@@ -68,14 +68,14 @@ priv fn clear_child_focus(mut rt: RealmRuntime) {
     rt.dirty = true
 }
 
-priv fn child_dispatch(mut slot: FrameSlot, mut doc: crimson.dom.Document, node: crimson.core.NodeId, kind: str) {
+priv fn child_dispatch(mut slot: FrameSlot, mut doc: crimson.dom.Document, node: crimson.core.NodeId, kind: str, mut errors: Vec<str>) {
     if slot.sessions.is_empty() || slot.restrict_scripts { return }
     let target = find_enclosing_id(doc, node) ?? "document"
     let result = slot.sessions[0u64].dispatch_event(target, kind)
-    let _ = apply_child_result(mut slot, mut doc, result)
+    let _ = apply_child_result(mut slot, mut doc, result, mut errors)
 }
 
-priv fn child_control(mut slot: FrameSlot, mut doc: crimson.dom.Document, hit: FrameHit) {
+priv fn child_control(mut slot: FrameSlot, mut doc: crimson.dom.Document, hit: FrameHit, mut errors: Vec<str>) {
     let node = if doc.is_valid(hit.control) { hit.control } else {
         find_enclosing_label_target(doc, hit.node) ?? hit.node
     }
@@ -94,7 +94,7 @@ priv fn child_control(mut slot: FrameSlot, mut doc: crimson.dom.Document, hit: F
     if !slot.sessions.is_empty() && doc.get_attr(node, "id") is .Some(id) {
         slot.sessions[0u64].set_dom_value(id, "value", doc.input_value(node))
     }
-    child_dispatch(mut slot, mut doc, node, "change")
+    child_dispatch(mut slot, mut doc, node, "change", mut errors)
 }
 
 priv fn child_click(mut page: Page, hit: FrameHit, fonts: crimson.font.FontSet) -> ClickAction {
@@ -108,22 +108,29 @@ priv fn child_click(mut page: Page, hit: FrameHit, fonts: crimson.font.FontSet) 
     page.doc.set_focused(hit.root_owner)
     page.realms.focused = hit.frame
     let target = ""
+    let before = page.js_errors.len()
     if doc.is_valid(hit.node) {
         if find_enclosing_tag(doc, hit.node, "a") is .Some(anchor) {
             target = crimson.core.ascii_lower(doc.get_attr(anchor, "target") ?? "")
         }
-        child_dispatch(mut page.realms.tree.frames[i], mut doc, hit.node, "click")
-        if find_enclosing_onclick(doc, hit.node) is .Some(code) && inline_script_allowed(page.realms.tree.frames[i], .Attribute, "", code) {
+        child_dispatch(mut page.realms.tree.frames[i], mut doc, hit.node, "click", mut page.js_errors)
+        if !activation_interrupted(page, before) && find_enclosing_onclick(doc, hit.node) is .Some(code) && inline_script_allowed(page.realms.tree.frames[i], .Attribute, "", code) {
             ensure_child_session(mut page.realms.tree, i, doc)
             let res = page.realms.tree.frames[i].sessions[0u64].eval(code)
-            let _ = apply_child_result(mut page.realms.tree.frames[i], mut doc, res)
+            let _ = apply_child_result(mut page.realms.tree.frames[i], mut doc, res, mut page.js_errors)
         }
-        child_control(mut page.realms.tree.frames[i], mut doc, hit)
-        if !page.realms.tree.frames[i].sessions.is_empty() { reconcile_child(mut page.realms.tree, i, doc) }
+        if !activation_interrupted(page, before) {
+            child_control(mut page.realms.tree.frames[i], mut doc, hit, mut page.js_errors)
+        }
+        if !activation_interrupted(page, before) && !page.realms.tree.frames[i].sessions.is_empty() {
+            reconcile_child(mut page.realms.tree, i, doc)
+        }
     }
     page.realms.tree.frames[i].document = .Some(move doc)
     page.realms.dirty = true
+    if activation_interrupted(page, before) { return .Mutated }
     let _ = page.pump_contexts(fonts)
+    if activation_interrupted(page, before) { return .Mutated }
     if link is .Some(url) && page.realms.tree.state(hit.frame) == .Some(.Active) {
         if target == "_top" && page.realms.tree.same_origin(FrameId.root(), hit.frame)
             && !page.realms.tree.frames[i].sandboxed {
@@ -251,7 +258,12 @@ priv fn edit_child(mut page: Page, i: u64, text: str, erase: bool, fonts: crimso
         doc.set_input_value(node, value)
         if !page.realms.tree.frames[i].sessions.is_empty() && doc.get_attr(node, "id") is .Some(id) {
             page.realms.tree.frames[i].sessions[0u64].set_dom_value(id, "value", value)
-            child_dispatch(mut page.realms.tree.frames[i], mut doc, node, "input")
+            let before = page.js_errors.len()
+            child_dispatch(mut page.realms.tree.frames[i], mut doc, node, "input", mut page.js_errors)
+            if activation_interrupted(page, before) {
+                page.realms.tree.frames[i].document = .Some(move doc)
+                return true
+            }
             reconcile_child(mut page.realms.tree, i, doc)
         }
         page.realms.dirty = true

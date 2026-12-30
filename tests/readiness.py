@@ -262,6 +262,14 @@ for tag, event, action in [
                             dict(action, revision=1, target='#t'), dict(op='text', selector='#t'))
     assert failed.get('error') == 'script_limit' and stale.get('error') == 'no_document', (failed, stale)
 
+# A child frame that exceeded its budget cannot certify the parent.
+framed = '<p>Ready</p><iframe srcdoc="<script>while(true){}</script>"></iframe>'
+failed, stale = send(dict(op='text', selector='p', mode='live', html=framed), dict(op='text',selector='p'))
+assert failed.get('error') == 'script_limit' and 'result' not in failed, failed
+assert stale.get('error') == 'no_document', stale
+ok, = send(dict(op='text', selector='p', mode='live', html=framed.replace('while(true){}', '1+1')))
+assert ok.get('result') == 'Ready', ok
+
 module = '<p>partial</p><script type="module">while (true) {}</script>'
 cli = invoke(['text', '-', '--live', '--selector', 'p'], module)
 assert cli.returncode == 2 and not cli.stdout and 'script_limit' in cli.stderr, cli

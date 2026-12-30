@@ -507,6 +507,7 @@ pub fn Page.from_document(
         }
         if res.error is .Some(err) {
             js_errors.push(err.clone())
+            if err == crimson.js.TURN_BUDGET_EXCEEDED { break }
         }
         for b in res.canvas_batches { canvas_batches.push(clone_canvas_batch(b)) }
         let had_muts = !res.mutations.is_empty()
@@ -552,9 +553,9 @@ pub fn Page.from_document(
     }
     bind_animations(mut page)
     index_animated_boxes(mut page)
-    if !source.host_tasks { finish_document(mut page, fonts) }
-    let _ = deliver_layout_changes(mut page, fonts)
-    let _ = page.pump_contexts(fonts)
+    if !source.host_tasks && !activation_interrupted(page, 0u64) { finish_document(mut page, fonts) }
+    if !activation_interrupted(page, 0u64) { let _ = deliver_layout_changes(mut page, fonts) }
+    if !activation_interrupted(page, 0u64) { let _ = page.pump_contexts(fonts) }
     move page
 }
 

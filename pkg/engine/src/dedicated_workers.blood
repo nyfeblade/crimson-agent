@@ -78,6 +78,7 @@ priv fn has_worker_tasks(rt: RealmRuntime) -> bool {
 
 priv fn pump_workers(mut page: Page, mut rt: RealmRuntime, fonts: crimson.font.FontSet) -> bool {
     let changed = false
+    let before = page.js_errors.len()
     for i in 0u64..rt.workers.len() {
         if rt.workers[i].stopped { continue }
         let owner = rt.workers[i].owner
@@ -88,6 +89,7 @@ priv fn pump_workers(mut page: Page, mut rt: RealmRuntime, fonts: crimson.font.F
             if deliver_to_window(mut page, mut rt, owner, port, 0u64, url, error, true, fonts) {
                 changed = true
             }
+            if activation_interrupted(page, before) { return changed }
             if rt.workers[i].sessions.is_empty() {
                 stop_worker(mut rt, owner, port)
                 continue
@@ -102,6 +104,7 @@ priv fn pump_workers(mut page: Page, mut rt: RealmRuntime, fonts: crimson.font.F
                 if deliver_to_window(mut page, mut rt, owner, port, 0u64, url, worker_error(message), true, fonts) {
                     changed = true
                 }
+                if activation_interrupted(page, before) { return changed }
             }
         }
         let replies = rt.workers[i].sessions[0u64].take_realm_tasks()
@@ -114,6 +117,7 @@ priv fn pump_workers(mut page: Page, mut rt: RealmRuntime, fonts: crimson.font.F
                 if deliver_to_window(mut page, mut rt, owner, port, 0u64, "", payload, false, fonts) {
                     changed = true
                 }
+                if activation_interrupted(page, before) { return changed }
             }
         }
     }

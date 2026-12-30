@@ -136,3 +136,34 @@ test "nested editing loses access when the intermediate iframe owner becomes hid
     assert !page.can_insert_text()
     assert !page.insert_text("blocked", fonts)
 }
+
+test "script budget interruption stops subsequent document and child scripts" {
+    let root = Page.load_html("https://site.test/", """
+        <script>while (true) {}</script>
+        <script>console.log('later')</script>
+    """, [], 320.0, 220.0)
+    assert root.js_errors.len() == 1u64 && root.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert root.console_logs.is_empty()
+    let child = Page.load_html("https://site.test/", """
+        <iframe srcdoc="<script>while (true) {}</script><script>parent.postMessage(12, '/')</script>"></iframe>
+        <script>onmessage = e => console.log(e.data);</script>
+    """, [], 320.0, 220.0)
+    assert child.js_errors.len() == 1u64 && child.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert child.console_logs.is_empty()
+}
+
+test "interrupted child click suppresses inline handlers and top navigation" {
+    let page = Page.load_html("https://site.test/", """
+        <style>body { margin:0 } iframe { display:block }</style>
+        <iframe srcdoc="<body style='margin:0'>
+            <a id='go' target='_top' href='/next' style='display:block;height:50px'
+               onclick='parent.postMessage(12, &quot;/&quot;)'>Go</a>
+            <script>document.getElementById('go').addEventListener('click', () => { while (true) {} });</script>
+        </body>"></iframe>
+        <script>onmessage = e => console.log(e.data);</script>
+    """, [], 320.0, 220.0)
+    assert page.js_errors.is_empty()
+    assert page.interact_click(10.0, 10.0, crimson.font.FontSet.empty()) == .Mutated
+    assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+    assert page.console_logs.is_empty()
+}
