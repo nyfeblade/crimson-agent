@@ -197,6 +197,8 @@ make integration
 make test-release-gate
 ```
 
+For an experimental local build on macOS arm64, `make profiled` uses LLVM instrumentation and generated offline pages to train and check `bin/crimson-profiled`. Set `LLVM_PROFDATA` if you need to select the compiler's matching tool. The command removes training data on exit and leaves `bin/crimson` alone. Untouched functions may be unprofiled. A stale profile stops the build.
+
 Before packaging, run the [release gate](docs/RELEASE-GATE.md) against the exact candidate and its paired measurements. The gate checks work completed, CPU cost, memory, latency, throughput and answer accuracy.
 
 Start with the [CLI and protocol adapters](apps/crimson-agent/), the [JavaScript VM](pkg/js/), or the [page engine](pkg/engine/). The repository contains the agent and its transitive engine packages. The desktop host lives in [crimson-browser](https://github.com/nyfeblade/crimson-browser).

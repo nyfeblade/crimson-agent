@@ -10,6 +10,11 @@ build: deps
 	mkdir -p bin
 	$(BLOOD) build crimson.agent.main --release --opt 3 --lto full -o bin/crimson
 
+# Opt-in experiment. Keep the regular binary and packaging gates unchanged.
+.PHONY: profiled
+profiled: deps
+	BLOOD="$(BLOOD)" $(PYTHON) scripts/profile-build.py
+
 deps:
 	@$(BLOOD) --version | grep -Eq '^blood 0\.0\.25( |$$)' || { echo 'Use Blood 0.0.25 for this preview.' >&2; exit 1; }
 	$(BLOOD) pkg fetch
