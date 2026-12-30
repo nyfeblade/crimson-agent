@@ -2,6 +2,8 @@
 
 Run this Python 3.10+ client from a source checkout on macOS or Linux with a matching Crimson executable. It uses the standard library and a private JSONL stream. Each client belongs to one trusted caller. Use separate clients for separate identities.
 
+The source client exposes `page.last_warning` for a missing stylesheet, pending work, or an empty text or Markdown result. `read_verified` refuses these responses even if the provisional value equals the caller’s expected string. For a delayed change, wait for a selector that appears only when the value is ready. An action’s local effects are recorded separately in `page.last_receipt`.
+
 ## Read the same signed-in response 50 ways
 
 Network access defaults to off. A trusted host may grant exact GET URLs on one HTTPS origin. The loopback exception is HTTP on 127.0.0.1 at a port of 1024 or higher for tests. Grant only endpoints known to be safe to read. Even GET can change server state. No POST, checkout, message, deletion, navigation from a page or arbitrary JavaScript command is available.

@@ -346,6 +346,11 @@ class Page:
             self.last_receipt = self.last_warning = None
             answer = self._pipe.send(request)
             self.last_warning = answer.get("warning")
+            if self.last_warning is None:
+                if answer.get("settled") is False:
+                    self.last_warning = "pending_work"
+                elif answer.get("empty") is True:
+                    self.last_warning = "empty_result"
             self.last_receipt = answer.get("receipt")
             self._bytes += len(request)
             self._revision = answer.get('revision', self._revision)

@@ -12,11 +12,18 @@
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
 
-Ask for the price of a product and get a single field back. Keep a page open, fill a form, press Enter and read the result. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
+Extract a price, collect links or read a paragraph without sending an entire page to a model. Keep one trusted page open for a sequence of actions. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
 
 > **Pre-alpha** · Blood and its TLS implementation are unaudited. Use trusted test pages, disposable sessions and isolated environments. Avoid real credentials. Read the [security notice](SECURITY.md) before granting network access.
 
-The installation commands below fetch **0.4.5-preview**. [Newer agent tools](#agent-tools-in-the-source-build) currently require a [source build](#work-on-the-engine).
+**Check `crimson --version` before choosing an example.**
+
+| Build | Where to get it | What to use |
+| --- | --- | --- |
+| `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
+| `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
+
+Neither build can establish that a price is current or a purchase succeeded. Require an independent check for consequential actions.
 
 ## Quick start
 
@@ -56,9 +63,9 @@ printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
 
 | Task | Command |
 | --- | --- |
-| Read the page as Markdown | `crimson markdown https://example.org/` |
-| Get a heading | `crimson text https://example.org/ --selector h1` |
-| List links with their labels | `crimson links https://example.org/` |
+| Read a saved page as Markdown | `crimson markdown - < page.html` |
+| Get the HTML title | `crimson text https://example.com/ --selector title` |
+| List links with their labels | `crimson links - < page.html` |
 | Inspect HTML from a pipe | `crimson html - < page.html` |
 | Run scripts on a trusted page | `crimson text - --live --selector main < app.html` |
 | Capture a page | `crimson screenshot - -o page.png < page.html` |
@@ -71,8 +78,8 @@ Reads default to static HTML. Use `--live` when scripts must run. Support for mo
 The built-in MCP server exposes a `browse` tool over standard input and output. Use the line for your client.
 
 ```sh
-codex mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.org
-claude mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.org
+codex mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.com
+claude mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.com
 ```
 
 For clients that accept `mcpServers`, use the full executable path if the client cannot find `crimson`.
@@ -82,11 +89,13 @@ For clients that accept `mcpServers`, use the full executable path if the client
   "mcpServers": {
     "crimson": {
       "command": "crimson",
-      "args": ["mcp", "--origin", "https://example.org"]
+      "args": ["mcp", "--origin", "https://example.com"]
     }
   }
 }
 ```
+
+Test the `browse` tool with `{"op":"text","mode":"static","selector":"b","html":"<main><b>$24</b></main>"}`. Expect `"$24"` in the result. An attempt to read a different origin returns `origin_denied`.
 
 Omit `--origin` for inline HTML only. The launcher grants one exact origin. On macOS, `crimson mcp --offline-sandbox` adds operating-system restrictions for offline documents.
 
@@ -136,6 +145,8 @@ printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text -
 
 ## How it performed
 
+**These figures describe the public 0.4.5 preview.** See [current source results and release gates](docs/benchmarks.md) for the newest candidate.
+
 On an Apple M1 Pro, Crimson passed **975 of 1,000 tasks**. Blood Browser 0.1.12 passed 925. Both passed all 300 local app and 100 synthetic session tasks. Crimson missed 25 live questions against the frozen answers. Chromium matched 24 of those answers on identical HTML. The last query used a table ID that had changed.
 
 | Shared successful tasks | Crimson median | Blood Browser median |
@@ -147,6 +158,12 @@ On an Apple M1 Pro, Crimson passed **975 of 1,000 tasks**. Blood Browser 0.1.12 
 In a separate run with 20 concurrent React browsers, the median individual peak footprint was 17.91 MiB. The maximum was 20.42 MiB. Editing took 10.70 ms at the median and 21.34 ms at p95.
 
 These are regression tests on known tasks. Public reads used static HTML and included network time. Interactive tasks used local software and disposable identities. [Read the methodology and limitations](docs/benchmarks.md) or [inspect every result](docs/results.csv).
+
+## Automation compatibility on main
+
+The source build supports a subset of Playwright over CDP, one page per connection. [The local test](tests/playwright.cjs) reads by selector and heading role, replaces text twice, checks a primary click and verifies the result after reload. Partial selections, full pointer and keyboard input, password fills and arbitrary promise waits remain unsupported. Check every interaction before depending on it.
+
+Run `node tests/playwright.cjs ./bin/crimson` with `playwright-core` available. The optional [price comparison](tests/prices.cjs) also requires Playwright’s Chromium. Run `CB="$PWD/bin/crimson" node tests/prices.cjs` to compare 100 synthetic cases locally. Chromium supplies the reference only. Neither test changes Crimson’s runtime dependencies.
 
 ## Native networking on main
 

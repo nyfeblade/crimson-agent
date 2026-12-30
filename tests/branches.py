@@ -91,6 +91,21 @@ class Branches(unittest.TestCase):
             with self.assertRaisesRegex(Refused,'stylesheet_unavailable'):
                 partial.read_verified('text',selector='p',expected='$500')
 
+    def test_provisional_answers(self):
+        with Client(EXE) as client:
+            empty = client.document('<p></p>')
+            with self.assertRaisesRegex(Refused, 'empty_result'):
+                empty.read_verified('text', selector='p', expected='')
+            page = client.document("""<p>Initial</p><script>
+                setTimeout(()=>{let el=document.querySelector('p');
+                el.textContent='Ready';el.className='ready'},950)
+                </script>""", live=True)
+            with self.assertRaisesRegex(Refused, 'pending_work'):
+                page.read_verified('text', selector='p', expected='Initial')
+            self.assertEqual(page.read_verified('text', selector='p', wait='.ready',
+                                                expected='Ready'), 'Ready')
+            self.assertIsNone(page.last_warning)
+
     def test_limit(self):
         with Client(EXE, limit=2) as client:
             p = client.document('<p>demo</p>')

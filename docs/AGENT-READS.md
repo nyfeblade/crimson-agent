@@ -2,6 +2,29 @@
 
 These examples use the source build of Crimson Agent. The 0.4.5 preview predates these capabilities. Each line is a request to the JSONL executable. The same fields are available on the MCP browse tool.
 
+## Check a result before using it
+
+The development CLI and MCP server identify themselves as `0.4.6-dev`. Check the version before sending new fields to a preview release. Unknown request or column keys fail on this build.
+
+```sh
+crimson <<'JSONL'
+{"op":"text","mode":"live","selector":"#price","wait":".ready","visible":true,"html":"<main id='price'>Loading</main><script>setTimeout(()=>{const p=document.querySelector('main');p.textContent='$24';p.className='ready'},450)</script>"}
+JSONL
+```
+
+Expect `"result":"$24"`. The ready class appears when the price changes. Waiting for `#price` alone only confirms that the container exists. For each live read or action, the engine can advance through four short timer turns within 320 ms of virtual time. Explicit waits for a missing selector have a separate bound of 80 loop iterations. Repeating timers can remain pending indefinitely.
+
+| Signal | How to handle it |
+| --- | --- |
+| `settled: false`, `pendingTimers` | Treat the value as provisional. Wait for an application-specific state and check the returned value. |
+| `empty: true`, CLI `empty_result` | A text or Markdown result is empty. Check the selector, frames and required scripts. CLI exits with status 2. |
+| `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The visible CLI read fails. Markdown prints a warning to stderr. |
+| `row_limit` | JSONL and MCP default to 256 rows. Retry a read with `limit` up to 4,096 or narrow the query. The CLI already uses 4,096. |
+| `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
+| `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
+
+The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text` or `extract` URL reads with `--visible`. Prefer JSONL or MCP for automation that needs machine-readable warnings. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
+
 ## Choose what counts as an answer
 
 | Request | Evidence | Limits |
@@ -46,7 +69,7 @@ This supports static imports, re-exports and a limited form of top-level literal
 
 Controls include a role, accessible name, hidden and disabled flags, and a document-scoped reference such as `@n1-4`. Use the returned reference or one unambiguous CSS selector. Reuse the reference only while that node remains attached in the same document. A new navigation invalidates it. Send the latest revision with each action. Duplicate matches, disabled or missing nodes and stale revisions fail. Hidden flags describe DOM and CSS visibility. They do not guarantee that an element is unobscured.
 
-Live receipts report DOM mutation, pending timers and whether the bounded settlement loop reached quiescence. Crimson drains pending fetches and advances a few short timer or animation turns. `wait` requests an explicit selector when a later state matters. A recurring timer may leave `settled` false. A quiet page does not prove a server change. Use `observe` to compare a short region before and after a live action. Missing regions return null. Oversized text is omitted. The change flag compares these summaries. `selector` on an action returns the resulting text as the normal result.
+Live receipts report document revision changes, pending timers and whether the bounded settlement loop reached quiescence. Crimson drains pending fetches and advances a few short timer or animation turns. `wait` requests an explicit selector when a later state matters. A recurring timer may leave `settled` false. A quiet page does not prove a server change. Use `observe` to compare a short region before and after a live action. Missing regions return null. Oversized text is omitted. The change flag compares these summaries. `selector` on an action returns the resulting text as the normal result.
 
 ## Verify a server form
 
