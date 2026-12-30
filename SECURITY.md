@@ -22,7 +22,7 @@ The JSONL flag `--with-source` adds decoded HTML to a static URL reply, includin
 
 ## Unreleased source controls
 
-The JSONL and MCP launchers accept one optional HTTPS stylesheet origin, separately from the page origin. Stylesheet requests omit cookies. The HTTPS host limits each process to 16 requests per rolling second. This is a local ceiling. Processes and pool workers have independent budgets. The Python session client also paces top-level reads across clients sharing one interpreter and origin.
+The JSONL and MCP launchers accept one optional HTTPS stylesheet origin, separately from the page origin. Stylesheet requests omit cookies. The HTTPS host limits each process to 16 requests per rolling second. At the ceiling, a GET can wait up to one second for a free slot before it starts. A POST fails immediately. This is a local ceiling. Processes and pool workers have independent budgets. The Python session client also paces top-level reads across clients sharing one interpreter and origin.
 
 The optional `--allow-form` permission and the script POST grant are mutually exclusive. Each permits one request at an exact URL. The permission does not constrain the business meaning or guarantee the contents of a POST. Grant neither for untrusted pages. Even a GET might change server state. No general purchase or deletion detector is provided.
 

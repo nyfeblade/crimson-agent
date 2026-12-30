@@ -17,9 +17,20 @@ static int fake_clock(clockid_t id, struct timespec *now) {
     now->tv_nsec = simulated_ns % 1000000000;
     return 0;
 }
+static int sleep_calls, interrupted;
+static int fake_sleep(const struct timespec *delay, struct timespec *left) {
+    (void)left;
+    sleep_calls++;
+    assert(delay->tv_nsec >= 0 && delay->tv_nsec < 1000000000);
+    if (interrupted) return -1;
+    simulated_ns += delay->tv_sec * INT64_C(1000000000) + delay->tv_nsec;
+    return 0;
+}
+#define nanosleep fake_sleep
 #define clock_gettime fake_clock
 #include "https.c"
 #undef clock_gettime
+#undef nanosleep
 
 static int calls, closed, no_info, fail_timeout, simulate_send;
 static long reason, bytes, timeout;
@@ -137,6 +148,19 @@ int main(void) {
     reset(); first=CURLE_OPERATION_TIMEDOUT;
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-3);
     assert(calls==1 && saw_minimum==2 && saw_host==2 && saw_peer==2 && saw_h2==1 && saw_agent==2);
+    simulated_ns = INT64_C(10000000000);
+    for (int i = 0; i < 16; i++) assert(reserve_request_slot(1) == 0);
+    assert(sleep_calls == 0 && reserve_request_slot(0) == -6);
+    assert(reserve_request_slot(1) == 0 && sleep_calls == 1);
+    assert(simulated_ns == INT64_C(11000000000));
+    for (int i = 0; i < 15; i++) assert(reserve_request_slot(0) == 0);
+    simulated_ns += 400000001;
+    interrupted = 1;
+    assert(reserve_request_slot(1) == -6 && reserve_request_slot(0) == -6);
+    interrupted = 0;
+    assert(reserve_request_slot(1) == 0 && simulated_ns == INT64_C(12000000000));
+    assert(sleep_calls == 3);
+    puts("PASS rolling ceiling, bounded GET wait, interruption and immediate POST rejection");
     puts("PASS TLS minimum, verifier settings, HTTP/2 capability and client identity");
     puts("PASS mocked HTTPS POST payload, cap and no reconnect");
     puts("PASS socket policy, shared 4 s deadline, one reconnect maximum, TLS/DNS/HTTP/partial-response and post-handshake replay guards");

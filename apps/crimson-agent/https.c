@@ -140,6 +140,31 @@ static CURLcode perform_get(CURL *h, const int *no_reconnect) {
     return easy_perform(h);
 }
 
+// One synchronous worker, one rolling budget across all HTTPS grants.
+// A burst of imported modules can fill the window. Wait once for the oldest
+// slot before issuing a GET. Never queue a POST or replay a sent request.
+static int reserve_request_slot(int may_wait) {
+    static struct timespec samples[16];
+    static unsigned next;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    const struct timespec prev = samples[next];
+    if ((prev.tv_sec || prev.tv_nsec) && now.tv_sec - prev.tv_sec <= 1) {
+        int64_t remaining = (prev.tv_sec + 1 - now.tv_sec) * INT64_C(1000000000)
+                          + prev.tv_nsec - now.tv_nsec;
+        if (remaining > 0) {
+            if (!may_wait || remaining > 1000000000) return -6;
+            const struct timespec delay = {remaining / 1000000000, remaining % 1000000000};
+            if (nanosleep(&delay, NULL) || clock_gettime(CLOCK_MONOTONIC, &now)) return -6;
+            if (now.tv_sec < prev.tv_sec + 1 ||
+                (now.tv_sec == prev.tv_sec + 1 && now.tv_nsec < prev.tv_nsec)) return -6;
+        }
+    }
+    samples[next] = now;
+    next = (next + 1) % (sizeof(samples) / sizeof(samples[0]));
+    return 0;
+}
+
 int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cookie,
                             uint64_t len, const uint8_t *fields, uint64_t size,
                             uint32_t post, const uint8_t *payload, uint64_t payload_len,
@@ -149,17 +174,8 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     if (len > 32768 || size > 16384 || payload_len > 262144) return -2;
     if (post > 1 || (payload_len && (!post || !payload))) return -1;
     for (uint64_t i = 0; i < len; i++) if (cookie[i] < 32 || cookie[i] == 127) return -1;
-    // Each JSONL worker has one site grant. Bound all HTTPS traffic in
-    // that process, including scripted subrequests and optional styles.
-    static struct timespec samples[16];
-    static unsigned next;
-    struct timespec now;
-    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
-    struct timespec prev = samples[next];
-    if ((prev.tv_sec || prev.tv_nsec) && (now.tv_sec == prev.tv_sec ||
-        (now.tv_sec == prev.tv_sec + 1 && now.tv_nsec < prev.tv_nsec))) return -6;
-    samples[next] = now;
-    next = (next + 1) % 16;
+    int slot = reserve_request_slot(post == 0);
+    if (slot) return slot;
     char url[8193];
     memcpy(url,src,n);
     url[n] = 0;
