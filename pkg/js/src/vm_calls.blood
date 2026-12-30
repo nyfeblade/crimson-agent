@@ -215,14 +215,15 @@ priv fn vm_promise_coerce(mut vm: Vm, val: JsVal) -> crimson.core.ObjId {
 priv fn vm_attach_promise_reaction(mut vm: Vm, p_oid: crimson.core.ObjId, reaction: PromiseReaction) {
     if p_oid.is_none() || p_oid.index() >= vm.heap.objects.len() { return }
     let pi = p_oid.index()
+    if vm.heap.objects[pi].obj_kind != OBJ_PROMISE { return }
     let st = vm.heap.objects[pi].promise_state
     if st == PROMISE_PENDING {
         vm.heap.objects[pi].promise_reactions.push(reaction)
     } else if st == PROMISE_FULFILLED {
-        let v = vm.heap.objects[pi].promise_val
+        let v = vm.heap.objects[pi].promise_result()
         vm.microtasks.push(.PromiseReactionTask { reaction, is_reject: false, value: v })
     } else {
-        let v = vm.heap.objects[pi].promise_val
+        let v = vm.heap.objects[pi].promise_result()
         vm.microtasks.push(.PromiseReactionTask { reaction, is_reject: true, value: v })
     }
 }
@@ -230,6 +231,7 @@ priv fn vm_attach_promise_reaction(mut vm: Vm, p_oid: crimson.core.ObjId, reacti
 priv fn vm_resolve_promise(mut vm: Vm, p_oid: crimson.core.ObjId, val: JsVal) {
     if p_oid.is_none() || p_oid.index() >= vm.heap.objects.len() { return }
     let pi = p_oid.index()
+    if vm.heap.objects[pi].obj_kind != OBJ_PROMISE { return }
     if vm.heap.objects[pi].promise_state != PROMISE_PENDING { return }
     if val is .Obj { id: vid } && vid.is_some() && vid.index() < vm.heap.objects.len() {
         if vid == p_oid {
@@ -247,7 +249,7 @@ priv fn vm_resolve_promise(mut vm: Vm, p_oid: crimson.core.ObjId, val: JsVal) {
         }
     }
     vm.heap.objects[pi].promise_state = PROMISE_FULFILLED
-    vm.heap.objects[pi].promise_val = val
+    vm.heap.objects[pi].payload = .Settled { value: val }
     let reactions = vm.heap.objects[pi].promise_reactions.clone()
     vm.heap.objects[pi].promise_reactions.clear()
     for r in reactions {
@@ -258,9 +260,10 @@ priv fn vm_resolve_promise(mut vm: Vm, p_oid: crimson.core.ObjId, val: JsVal) {
 priv fn vm_reject_promise(mut vm: Vm, p_oid: crimson.core.ObjId, reason: JsVal) {
     if p_oid.is_none() || p_oid.index() >= vm.heap.objects.len() { return }
     let pi = p_oid.index()
+    if vm.heap.objects[pi].obj_kind != OBJ_PROMISE { return }
     if vm.heap.objects[pi].promise_state != PROMISE_PENDING { return }
     vm.heap.objects[pi].promise_state = PROMISE_REJECTED
-    vm.heap.objects[pi].promise_val = reason
+    vm.heap.objects[pi].payload = .Settled { value: reason }
     let reactions = vm.heap.objects[pi].promise_reactions.clone()
     vm.heap.objects[pi].promise_reactions.clear()
     for r in reactions {
@@ -472,12 +475,9 @@ priv fn vm_invoke_val(mut vm: Vm, callee: JsVal, this_val: JsVal, args: Vec<JsVa
                     }
                     return call_native_fn(mut vm, nid, this_val, args, depth)
                 }
-                if kind == OBJ_BOUND_FN {
-                    let target = vm.heap.objects[oi].bound_target
-                    let b_this = vm.heap.objects[oi].bound_this
+                if kind == OBJ_BOUND_FN && vm.heap.objects[oi].payload is .Bound { target, receiver: b_this, args: bound_args } {
                     let merged: Vec<JsVal> = []
-                    let bn = vm.heap.objects[oi].bound_args.len()
-                    for bi in 0..bn { merged.push(vm.heap.objects[oi].bound_args[bi]) }
+                    for arg in bound_args { merged.push(arg) }
                     for a in args { merged.push(a) }
                     return vm_invoke_val(mut vm, target, b_this, merged, depth + 1u64)
                 }
@@ -555,11 +555,9 @@ priv fn vm_construct_val(mut vm: Vm, callee: JsVal, call_args: Vec<JsVal>, depth
                     if r is .Obj { .. } { return r }
                     return .Obj { id: inst }
                 }
-                if kind == OBJ_BOUND_FN {
-                    let target = vm.heap.objects[id.index()].bound_target
+                if kind == OBJ_BOUND_FN && vm.heap.objects[id.index()].payload is .Bound { target, args: bound_args, .. } {
                     let merged: Vec<JsVal> = []
-                    let bn = vm.heap.objects[id.index()].bound_args.len()
-                    for bi in 0..bn { merged.push(vm.heap.objects[id.index()].bound_args[bi]) }
+                    for arg in bound_args { merged.push(arg) }
                     for a in call_args { merged.push(a) }
                     return vm_construct_val(mut vm, target, merged, depth + 1u64)
                 }

@@ -186,6 +186,16 @@ pub struct PromiseReaction {
     pub all_index: u32 = 0u32
 }
 
+// These slots belong to disjoint object kinds. Keep the payload inline so
+// creating an ordinary object needs neither their combined space nor a box.
+priv enum ObjectPayload {
+    Empty
+    Bound { target: JsVal, receiver: JsVal, args: Vec<JsVal> }
+    RegExp { pattern: str, flags: str }
+    Iterator { target: JsVal }
+    Settled { value: JsVal }
+}
+
 /// Heap-allocated JS object, array, function, Map, Set, WeakMap, WeakSet, RegExp, Promise,
 /// Generator, Proxy, ArrayBuffer, TypedArray, DataView, Iterator, or DOM handle/proxy.
 /// `dom_kind`: 0 = normal JS object/array, 1 = DOM element, 2 = classList proxy, 3 = style proxy.
@@ -229,12 +239,7 @@ pub struct JsObject {
     pub dom_tag: str = ""
     priv boxed_primitive: JsVal = .Undefined
     pub priv_brands: Vec<u32> = []
-    pub bound_target: JsVal = .Undefined
-    pub bound_this: JsVal = .Undefined
-    pub bound_args: Vec<JsVal> = []
-    pub re_pattern: str = ""
-    pub re_flags: str = ""
-    pub promise_val: JsVal = .Undefined
+    priv payload: ObjectPayload = .Empty
     pub promise_reactions: Vec<PromiseReaction> = []
     pub proxy_target: crimson.core.ObjId = crimson.core.ObjId.none()
     pub proxy_handler: crimson.core.ObjId = crimson.core.ObjId.none()
@@ -243,10 +248,24 @@ pub struct JsObject {
     priv buf_maximum: Option<u64> = .None
     pub view_byte_offset: u64 = 0u64
     pub view_byte_length: u64 = 0u64
-    pub iter_target: JsVal = .Undefined
     pub iter_index: u64 = 0u64
     pub num_data: f64 = 0.0
     priv xhr: Vec<XhrData> = []
+}
+
+pub fn JsObject.promise_result(obj: JsObject) -> JsVal {
+    if obj.payload is .Settled { value } { return value }
+    .Undefined
+}
+
+pub fn JsObject.regexp_pattern(obj: JsObject) -> str {
+    if obj.payload is .RegExp { pattern, .. } { return pattern.clone() }
+    ""
+}
+
+pub fn JsObject.regexp_flags(obj: JsObject) -> str {
+    if obj.payload is .RegExp { flags, .. } { return flags.clone() }
+    ""
 }
 
 priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject {
@@ -265,15 +284,9 @@ priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject
         priv_fields: []
         fn_id: 0u32
         env_id: 0u32
-        bound_target: .Undefined
-        bound_this: .Undefined
-        bound_args: []
         map_keys: []
         map_vals: []
-        re_pattern: ""
-        re_flags: ""
         promise_state: PROMISE_PENDING
-        promise_val: .Undefined
         promise_reactions: []
         gen_id: 0u32
         proxy_target: crimson.core.ObjId.none()
@@ -285,7 +298,6 @@ priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject
         view_byte_length: 0u64
         ta_kind: 0u8
         iter_kind: 0u8
-        iter_target: .Undefined
         iter_index: 0u64
         iter_done: false
         dom_id: ""
@@ -507,9 +519,7 @@ pub fn JsHeap.alloc_bound_fn_object(
     let oid = heap.alloc_object_with_proto(false, proto)
     let idx = oid.index()
     heap.objects[idx].obj_kind = OBJ_BOUND_FN
-    heap.objects[idx].bound_target = target
-    heap.objects[idx].bound_this = this_val
-    heap.objects[idx].bound_args = bound_args.clone()
+    heap.objects[idx].payload = .Bound { target, receiver: this_val, args: bound_args.clone() }
     oid
 }
 
@@ -594,7 +604,7 @@ pub fn JsHeap.alloc_iterator_object(
     let idx = oid.index()
     heap.objects[idx].obj_kind = OBJ_ITERATOR
     heap.objects[idx].iter_kind = iter_kind
-    heap.objects[idx].iter_target = target
+    heap.objects[idx].payload = .Iterator { target }
     heap.objects[idx].iter_index = 0u64
     heap.objects[idx].iter_done = false
     oid
@@ -609,8 +619,7 @@ pub fn JsHeap.alloc_regexp_object(
     let oid = heap.alloc_object_with_proto(false, proto)
     let idx = oid.index()
     heap.objects[idx].obj_kind = OBJ_REGEXP
-    heap.objects[idx].re_pattern = pattern.clone()
-    heap.objects[idx].re_flags = flags.clone()
+    heap.objects[idx].payload = .RegExp { pattern: pattern.clone(), flags: flags.clone() }
     let has_g = str_contains_byte(flags, 103u8)
     let has_i = str_contains_byte(flags, 105u8)
     let has_m = str_contains_byte(flags, 109u8)
@@ -1445,12 +1454,9 @@ priv fn val_to_string_depth(heap: JsHeap, val: JsVal, depth: u64) -> str {
                     return "[Function]"
                 }
                 if kind == OBJ_REGEXP {
-                    let pat = if heap.objects[oi].re_pattern.is_empty() {
-                        "(?:)"
-                    } else {
-                        heap.objects[oi].re_pattern.clone()
-                    }
-                    let flg = heap.objects[oi].re_flags.clone()
+                    let pat = heap.objects[oi].regexp_pattern()
+                    if pat.is_empty() { pat = "(?:)" }
+                    let flg = heap.objects[oi].regexp_flags()
                     return "/$pat/$flg"
                 }
                 if kind == OBJ_MAP { return "[object Map]" }
@@ -1733,10 +1739,10 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 if okind == OBJ_FN {
                     mark_env_id(heap.objects[cur].env_id, env_n, mut env_marked, mut env_work)
                 }
-                if okind == OBJ_BOUND_FN {
-                    mark_val_into(heap.objects[cur].bound_target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    mark_val_into(heap.objects[cur].bound_this, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    for ba in heap.objects[cur].bound_args {
+                if okind == OBJ_BOUND_FN && heap.objects[cur].payload is .Bound { target, receiver, args } {
+                    mark_val_into(target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    mark_val_into(receiver, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    for ba in args {
                         mark_val_into(ba, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     }
                 }
@@ -1772,7 +1778,7 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 mark_obj_id(heap.objects[cur].owner_oid, obj_n, mut obj_marked, mut obj_work)
                 if okind == OBJ_PLAIN || okind == OBJ_FN { continue }
                 if okind == OBJ_PROMISE {
-                    mark_val_into(heap.objects[cur].promise_val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    mark_val_into(heap.objects[cur].promise_result(), obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     for pr in heap.objects[cur].promise_reactions {
                         mark_val_into(pr.on_fulfilled, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                         mark_val_into(pr.on_rejected, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
@@ -1791,8 +1797,8 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 if okind == OBJ_URL_SEARCH_PARAMS {
                     mark_obj_id(heap.objects[cur].url_parent, obj_n, mut obj_marked, mut obj_work)
                 }
-                if okind == OBJ_ITERATOR {
-                    mark_val_into(heap.objects[cur].iter_target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                if okind == OBJ_ITERATOR && heap.objects[cur].payload is .Iterator { target } {
+                    mark_val_into(target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                 }
                 if okind == OBJ_GENERATOR {
                     let gid = heap.objects[cur].gen_id
@@ -1911,4 +1917,25 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
 /// Returns the number of unreachable objects reclaimed.
 pub fn JsHeap.gc_collect(mut heap: JsHeap, roots: Vec<JsVal>) -> u64 {
     heap.gc_collect_with_envs(roots, [])
+}
+
+test "collector traces inline payloads and resets them before slot reuse" {
+    let h = JsHeap.new()
+    let proto = crimson.core.ObjId.none()
+    let receiver = h.alloc_object(false)
+    let target = h.alloc_fn_object(0u32, 0u32, proto)
+    let re = h.alloc_regexp_object("ab", "i", proto)
+    let bound = h.alloc_bound_fn_object(.Obj { id: target }, .Obj { id: receiver }, [.Obj { id: re }], proto)
+    let iter = h.alloc_iterator_object(ITER_ARRAY, .Obj { id: bound }, proto)
+    let p = h.alloc_promise_object(proto)
+    h.objects[p.index()].promise_state = PROMISE_FULFILLED
+    h.objects[p.index()].payload = .Settled { value: .Obj { id: iter } }
+    assert h.gc_collect([.Obj { id: p }]) == 0u64
+    assert h.objects[re.index()].regexp_pattern() == "ab"
+    assert h.objects[re.index()].regexp_flags() == "i"
+    assert h.gc_collect([]) == 6u64
+    for _ in 0..6u64 {
+        let id = h.alloc_object(false)
+        assert h.objects[id.index()].payload is .Empty
+    }
 }

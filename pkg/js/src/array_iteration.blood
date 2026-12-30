@@ -215,8 +215,8 @@ priv fn vm_is_constructor(vm: Vm, val: JsVal) -> bool {
                 current = .Obj { id: vm.heap.objects[id.index()].proxy_target }
                 continue
             }
-            if o == OBJ_BOUND_FN {
-                current = vm.heap.objects[id.index()].bound_target
+            if o == OBJ_BOUND_FN && vm.heap.objects[id.index()].payload is .Bound { target, .. } {
+                current = target
                 continue
             }
             if o == OBJ_NATIVE_FN {
