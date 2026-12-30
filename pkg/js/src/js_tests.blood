@@ -3792,3 +3792,43 @@ test "string positions count UTF-16 units on both sides of a surrogate pair" {
     assert result.value == "6|3|4|2|6|1|4|true|false|true|true|false|55357|56960|128640|56960|233|65|true"
     assert result.value == eval_unoptimized(code).value
 }
+
+test "cached string tests preserve flags and input identity through collisions and program eviction" {
+    let js = JsSession.new()
+    let code = r#"
+        const r=/^n[02468]$/, g=/a/g;
+        let n=0;
+        for(let i=0;i<320;i++) if(r.test('n'+(i%64))) n++;
+        const v=[n,/a/i.test('A'),/a/i.test('A'),/a/.test('A'),/a/.test('A'),g.test('a'),g.lastIndex,g.test('a'),g.lastIndex];
+        for(let i=0;i<32;i++){
+            const a=new RegExp('^n'+i+'$');
+            if(a.test('n0')) n++;
+            if(a.test('n0')) n++;
+            if(a.test('n0')) n++;
+        }
+        v.push(n,r.test('n0'),r.test('n11'));
+        v.join('|')
+    "#
+    let r = js.eval(code)
+    assert r.error.is_none()
+    assert r.value == "25|true|true|false|false|true|1|false|0|28|true|false"
+    assert js.vm.tests.len() <= 8u64
+    for t in js.vm.tests { assert t.results.len() <= 16u64 }
+}
+
+test "cached tests do not own inputs or share captures and lastIndex" {
+    let code = r#"
+        const r=/^(cat|猫)$/u;
+        r.lastIndex=7;
+        let n=0;
+        for (let i=0; i<1600; i++) {
+            const x={key:i%2?'cat':'猫'};
+            if (r.test(x.key)) n++;
+        }
+        [n,r.lastIndex,r.exec('cat')[1],r.test(''),r.test(''),r.test('猫')].join('|')
+    "#
+    let r = eval(code)
+    assert r.error.is_none() && r.gc_runs > 0u64
+    assert r.value == "1600|7|cat|false|false|true"
+    assert eval_unoptimized(code).value == r.value
+}

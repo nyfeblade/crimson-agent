@@ -62,6 +62,42 @@ priv struct CompiledTest {
     pattern: str
     flags: str
     program: ReProg
+    results: Vec<StringTest> = []
+}
+
+@derive(Copy)
+priv struct StringTest {
+    input: u32
+    matched: bool
+    valid: bool
+}
+
+// Only primitive strings and stateless patterns qualify. Published string
+// IDs are stable in this heap. Retain neither input bytes nor match state,
+// and evict results together with the owning compiled program.
+priv fn cached_string_test(
+    mut tests: Vec<CompiledTest>
+    obj: JsObject
+    id: u32
+    input: str
+) -> Option<JsVal> {
+    let .RegExp { pattern, flags } = obj.payload else { return .None }
+    if str_contains_byte(flags, 103u8) || str_contains_byte(flags, 121u8) { return .None }
+    for i in 0..tests.len() {
+        if tests[i].pattern != pattern || tests[i].flags != flags { continue }
+        if tests[i].results.is_empty() {
+            tests[i].results = Vec.filled<StringTest>(16u64, StringTest {
+                input: 0u32, matched: false, valid: false
+            })
+        }
+        let slot = id.to_u64() & 15u64
+        let entry = tests[i].results[slot]
+        if entry.valid && entry.input == id { return .Some(.Bool { v: entry.matched }) }
+        let matched = re_test(tests[i].program, input)
+        tests[i].results[slot] = StringTest { input: id, matched, valid: true }
+        return .Some(.Bool { v: matched })
+    }
+    .None
 }
 
 // The compiler emits slot 0 before the entire pattern. A leading

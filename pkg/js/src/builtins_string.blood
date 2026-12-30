@@ -114,6 +114,11 @@ priv fn build_re_exec_result(mut vm: Vm, m: ReMatch, input_str: str) -> JsVal {
 
 priv fn call_regexp_method(mut vm: Vm, oid: crimson.core.ObjId, method: str, args: Vec<JsVal>) -> JsVal {
     let oi = oid.index()
+    if method == "test" && !args.is_empty() && args[0u64] is .Str { id } &&
+        id.to_u64() < vm.heap.strings.len() &&
+        cached_string_test(mut vm.tests, vm.heap.objects[oi], id, vm.heap.strings[id.to_u64()]) is .Some(result) {
+        return result
+    }
     let pat = vm.heap.objects[oi].regexp_pattern()
     let flags = vm.heap.objects[oi].regexp_flags()
     if method == "toString" {
