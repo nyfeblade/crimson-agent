@@ -51,6 +51,53 @@ test "delegated key events capture then bubble and respect once and removal by p
     assert result.value == "outer1:field,inner1:field,field2:field,inner3:field,doc,field2:field,inner3:field,doc"
 }
 
+test "delegated handlers resnapshot between phases after same-size listener changes" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([DomNodeSnapshot { id: "field", tag: "input" }])
+    let setup = sess.eval("""
+        const field = document.getElementById('field'), trace = [];
+        const dropped = () => trace.push('removed'), other = () => trace.push('wrong');
+        const late = () => trace.push('next'), added = () => trace.push('target');
+        document.addEventListener('keydown', () => {
+            trace.push('first');
+            document.removeEventListener('keydown', dropped, true);
+            document.addEventListener('keydown', late, true);
+            field.removeEventListener('keyup', other);
+            field.addEventListener('keydown', added);
+        }, true);
+        document.addEventListener('keydown', dropped, true);
+        document.addEventListener('keydown', () => trace.push('kept'), true);
+        field.addEventListener('keyup', other);
+    """)
+    assert setup.error.is_none()
+    assert sess.dispatch_event("field", "keydown").error.is_none()
+    assert sess.dispatch_event("field", "keydown").error.is_none()
+    assert sess.eval("trace.join(',')").value == "first,kept,target,first,kept,next,target"
+}
+
+test "nested event dispatch has an independent listener snapshot and preserves cancellation" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([DomNodeSnapshot { id: "field", tag: "input" }])
+    let setup = sess.eval("""
+        const field = document.getElementById('field'), trace = [];
+        field.addEventListener('keydown', e => {
+            trace.push('once');
+            field.dispatchEvent(new Event('keyup', {bubbles:true}));
+            e.preventDefault();
+        }, {once:true});
+        field.addEventListener('keyup', () => trace.push('inner'));
+        field.addEventListener('keydown', () => trace.push('outer'));
+        document.addEventListener('keyup', () => trace.push('inner-doc'));
+        document.addEventListener('keydown', () => trace.push('outer-doc'));
+    """)
+    assert setup.error.is_none()
+    let first = sess.dispatch_event("field", "keydown")
+    assert first.error.is_none() && first.default_prevented
+    let second = sess.dispatch_event("field", "keydown")
+    assert second.error.is_none() && !second.default_prevented
+    assert sess.eval("trace.join(',')").value == "once,inner,inner-doc,outer,outer-doc,outer,outer-doc"
+}
+
 test "borrowed methods support delegated arrays, promise callbacks and proxy pushes" {
     let sess = JsSession.new()
     let r = sess.eval("""

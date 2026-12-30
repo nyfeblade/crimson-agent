@@ -8,16 +8,44 @@ priv fn dom_capture_option(heap: JsHeap, args: Vec<JsVal>) -> bool {
     heap.is_truthy(args[2u64])
 }
 
+// Delegated handlers often register an adjacent pair for each event type.
+// Bound subsequent phase scans to the first and last matching entries.
+// Additions advance the serial, removals shrink the registry. Read target
+// keys and callbacks live, since neither edit changes these bounds.
+priv struct DispatchWindow {
+    serial: u64 = 0u64
+    count: u64 = 0u64
+    first: u64 = 0u64
+    end: u64 = 0u64
+    queue: Vec<(u64, u64)> = []
+}
+
 priv fn dom_listener_phase(
-    mut vm: Vm, key: str, event: crimson.core.ObjId, name: str, capture: bool, at_target: bool, depth: u64
+    mut vm: Vm, mut window: DispatchWindow, key: str, event: crimson.core.ObjId,
+    name: str, capture: bool, at_target: bool, depth: u64
 ) -> JsVal needs { ScriptLayout } {
-    let queue: Vec<u64> = []
-    for entry in vm.event_listeners {
-        if entry.capture == capture && entry.event_type == name && entry.target_id == key {
-            queue.push(entry.serial)
+    window.queue.clear()
+    let refresh = window.serial != vm.listener_serial || window.count != vm.event_listeners.len()
+    let begin = if refresh { 0u64 } else { window.first }
+    let limit = if refresh { vm.event_listeners.len() } else { window.end }
+    if refresh {
+        window.serial = vm.listener_serial
+        window.count = limit
+        window.first = limit
+        window.end = limit
+    }
+    for i in begin..limit {
+        let entry = vm.event_listeners[i]
+        if entry.event_type != name { continue }
+        if refresh {
+            if i < window.first { window.first = i }
+            window.end = i + 1u64
+        }
+        if entry.capture == capture && entry.target_id == key {
+            window.queue.push((i, entry.serial))
         }
     }
-    if queue.is_empty() { return .Undefined }
+    if window.queue.is_empty() { return .Undefined }
     let current = if key == "document" { vm.doc_oid } else { dom_make_element_handle(mut vm, key) }
     let phase: f64 = if at_target { 2.0 } else if capture { 1.0 } else { 3.0 }
     let target = JsVal.Obj { id: current }
@@ -25,12 +53,19 @@ priv fn dom_listener_phase(
     vm.heap.set_prop(event, "currentTarget", target)
     vm.heap.set_prop(event, "eventPhase", .Num { v: phase })
     let result: JsVal = .Undefined
-    for serial in queue {
-        let live: Option<(JsVal, bool)> = for listener in vm.event_listeners {
-            if listener.serial == serial { break .Some((listener.callback, listener.once)) }
-        } else { .None }
-        if live is .Some(entry) {
-            let (cb, once) = entry
+    for slot in window.queue {
+        let (index, serial) = slot
+        // A preceding callback may have removed or shifted this listener.
+        let live: Option<u64> = if index < vm.event_listeners.len() && vm.event_listeners[index].serial == serial {
+            .Some(index)
+        } else {
+            for i in 0..vm.event_listeners.len() {
+                if vm.event_listeners[i].serial == serial { break .Some(i) }
+            } else { .None }
+        }
+        if live is .Some(i) {
+            let cb = vm.event_listeners[i].callback
+            let once = vm.event_listeners[i].once
             let saved = vm.temp_roots.len()
             vm.temp_roots.push(cb)
             if once { remove_listener_serial(mut vm, serial) }
@@ -64,21 +99,22 @@ priv fn dom_dispatch_path(
         }
         if attached { path.push("document") }
     }
+    let window = DispatchWindow {}
     let remaining = path.len()
     while remaining > 0u64 {
         remaining -= 1u64
-        let _ = dom_listener_phase(mut vm, path[remaining], event, name, true, false, depth)
+        let _ = dom_listener_phase(mut vm, mut window, path[remaining], event, name, true, false, depth)
         if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { return .Undefined }
     }
-    let result = dom_listener_phase(mut vm, target, event, name, true, true, depth)
+    let result = dom_listener_phase(mut vm, mut window, target, event, name, true, true, depth)
     if !vm.has_exception && !vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) {
-        result = dom_listener_phase(mut vm, target, event, name, false, true, depth)
+        result = dom_listener_phase(mut vm, mut window, target, event, name, false, true, depth)
     }
     if bubbles {
         vm.temp_roots.push(result)
         for parent in path {
             if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { break }
-            let _ = dom_listener_phase(mut vm, parent, event, name, false, false, depth)
+            let _ = dom_listener_phase(mut vm, mut window, parent, event, name, false, false, depth)
         }
         let _ = vm.temp_roots.pop() ?? .Undefined
     }

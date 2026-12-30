@@ -223,11 +223,66 @@ test "Enter handlers replace live values without changing defaults before the ne
     let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
     page.doc.set_focused(field)
     assert page.insert_text("B", fonts)
+    let revision = page.layout_revision
     assert page.dispatch_control_key("Enter", fonts)
+    assert page.layout_revision == revision
     assert page.doc.input_value(field) == ""
     assert (page.doc.get_attr(field, "value") ?? "") == "A"
     assert page.layout.to_json().contains("empty")
     assert page.console_logs.len() == 2u64
     assert page.console_logs[0u64] == "AB"
     assert page.console_logs[1u64] == "after="
+}
+
+test "keyboard value refresh preserves listener changes, cancellation and event order" {
+    let page = Page.load_html("about:edit", """
+        <input id="entry">
+        <script>
+          const box = document.querySelector('#entry');
+          function old() { console.log('old'); }
+          function added(e) { console.log('press:'+e.target.value); }
+          box.addEventListener('keypress', old);
+          box.addEventListener('keydown', function(e) {
+            console.log('down:'+box.value);
+            if (box.value==='ab') { e.preventDefault(); return; }
+            box.removeEventListener('keypress', old);
+            box.addEventListener('keypress', added);
+            box.value='new';
+          });
+          box.addEventListener('change', function() { console.log('change:'+box.value); });
+          box.addEventListener('keyup', function() { console.log('up:'+box.value); });
+        </script>
+    """, [], 420.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    assert page.focus_next_control(false, fonts)
+    assert page.insert_text("ab", fonts)
+    let revision = page.layout_revision
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.console_logs.len() == 2u64
+    assert page.console_logs[0u64] == "down:ab" && page.console_logs[1u64] == "up:ab"
+    assert page.insert_text("c", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.js_errors.is_empty() && page.console_logs.len() == 6u64
+    assert page.console_logs[2u64] == "down:abc" && page.console_logs[3u64] == "press:new"
+    assert page.console_logs[4u64] == "change:new" && page.console_logs[5u64] == "up:new"
+    assert page.layout_revision == revision
+    let reference = crimson.layout.layout_document_with_fonts(page.doc, page.styles, fonts, 420.0, 200.0)
+    assert page.layout.to_json() == reference.to_json()
+}
+
+test "keyboard writes to a different input require a new layout" {
+    let page = Page.load_html("about:edit", """
+        <input id="a"><input id="b" placeholder="before">
+        <script>
+          document.querySelector('#a').addEventListener('keydown', function() {
+            document.querySelector('#b').value = 'after';
+          });
+        </script>
+    """, [], 420.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    assert page.focus_next_control(false, fonts)
+    let revision = page.layout_revision
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.js_errors.is_empty() && page.layout_revision > revision
+    assert page.layout.to_json().contains("after")
 }
