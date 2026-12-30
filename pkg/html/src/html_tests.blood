@@ -1233,3 +1233,26 @@ test "byte scans retain invalid entity spellings, normalize line endings and rep
     assert doc.get_attr(p, "title") is .Some("é&A&bogus;�B\nC\n")
     assert doc.text_content(p) == "π&bogus;<\n茶\n"
 }
+
+test "owned parser retains node data and normalizes CR and CRLF exactly once" {
+    let input = "<!doctype html><title>A &amp; B</title><p id='p'>start\r\n雪\rend</p>"
+    let source = ""
+    source.push(input)
+    let doc = parse_owned(move source)
+    let .Some(p) = doc.query_selector("#p") else { assert false; return }
+    assert doc.text_content(p) == "start\n雪\nend"
+    let borrowed = parse(input)
+    assert doc.serialize_html(doc.root) == borrowed.serialize_html(borrowed.root)
+}
+
+test "owned parser grows beyond a sparse initial node estimate" {
+    let input = "<main> "
+    // Both tags start at odd offsets. The even-byte sample sees almost
+    // no markup, so the arena must grow to retain all elements and text.
+    for _ in 0..2200u64 { input.push("<i>x</i>") }
+    input.push("<b id='last'>tail &amp; end</b></main>")
+    let doc = parse_owned(move input)
+    assert doc.find_all_tag("i").len() == 2200u64
+    let .Some(last) = doc.query_selector("#last") else { assert false; return }
+    assert doc.text_content(last) == "tail & end"
+}

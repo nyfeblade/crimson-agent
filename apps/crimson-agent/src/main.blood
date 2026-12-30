@@ -131,16 +131,17 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         if resp.status < 200u16 || resp.status >= 300u16 { return .Err("http_${resp.status}") }
         url = resp.url.clone()
         b.protocol.status = resp.status
-        html = resp.body_text()
         policy = resp.csp_header.clone()
+        html = std.Vec.into_str(move resp.body) ?? ""
         b.live_origin = b.origin.clone()
     }
-    let doc = if r.mode == "head" { crimson.html.parse_head(html) } else { crimson.html.parse(html) }
+    // Only the source-returning channel needs the original bytes after parsing.
+    if b.channel == "--with-source" && r.mode == "static" && r.html.is_none() {
+        b.response_source = .Some(html.clone())
+    }
+    let doc = if r.mode == "head" { crimson.html.parse_head(html) } else { crimson.html.parse_owned(move html) }
     if !b.style_origin.is_empty() || b.document_mode { b.policy = crimson.net.SecurityContext.for_child(url, policy) }
     if b.document_mode || r.mode == "head" || r.mode == "static" || (r.mode == "auto" && r.op != "snapshot" && !is_render(r.op) && !requires_live(doc, r.op)) {
-        if b.channel == "--with-source" && r.mode == "static" && r.html.is_none() {
-            b.response_source = .Some(move html)
-        }
         exclude_template_contents(mut doc)
         doc.base_url = if url == "about:blank" { "" } else { url.clone() }
         if crimson.html.extract_base_href(doc) is .Some(href) && crimson.core.Url.parse(url) is .Some(base) {

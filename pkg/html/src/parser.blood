@@ -131,9 +131,9 @@ priv struct TreeBuilder {
     stop_parsing: bool
 }
 
-priv fn tb_new(html_src: str, move frag: Option<FragmentCtx>) -> TreeBuilder {
+priv fn tb_new(move html_src: str, move frag: Option<FragmentCtx>) -> TreeBuilder {
     TreeBuilder {
-        tok: tokenizer_new(html_src)
+        tok: tokenizer_new(move html_src)
         doc: crimson.dom.Document.new()
         mode: .Initial
         original_mode: .Initial
@@ -247,7 +247,7 @@ priv fn tb_run(mut tb: TreeBuilder, head_only: bool = false) {
 /// raw text, entities, comments and template rules. Stop before processing
 /// body contents. This API explicitly makes no claim about later mutations.
 pub fn parse_head(html_src: str) -> crimson.dom.Document {
-    let tb = tb_new(html_src, move .None)
+    let tb = tb_new(html_src.clone(), move .None)
     tb_run(mut tb, true)
     move tb.doc
 }
@@ -255,15 +255,24 @@ pub fn parse_head(html_src: str) -> crimson.dom.Document {
 /// Parse an HTML5 document string into a `ParseOutput` containing the DOM `Document`,
 /// detected `QuirksMode`, and parse error count.
 pub fn parse_with_meta(html_src: str) -> ParseOutput {
-    let tb = tb_new(html_src, move .None)
+    parse_source(html_src.clone())
+}
+
+priv fn parse_source(move html_src: str) -> ParseOutput {
+    let tb = tb_new(move html_src, move .None)
     // Estimate the initial node arena from a bounded sample. Growth remains
     // dynamic for malformed inputs and for dense sections later in the page.
-    if html_src.len() >= 16384u64 {
+    let n = tb.tok.len
+    if n >= 16384u64 {
         let starts = 0u64
-        let step = html_src.len() / 8192u64
-        for i in 0..8192u64 { if html_src.byte(i * step) == 60u8 { starts += 1u64 } }
-        let estimate = starts * html_src.len() / 8192u64
-        tb.doc.nodes.reserve(if estimate > 32768u64 { 32768u64 } else { estimate })
+        let step = n / 8192u64
+        for i in 0..8192u64 { if tb.tok.src.byte(i * step) == 60u8 { starts += 1u64 } }
+        let estimate = starts * n / 8192u64
+        // Round the initial capacity to the vector's natural growth
+        // buckets. Small estimation errors then avoid a full relocation.
+        let capacity = 1u64
+        while capacity < 32768u64 && capacity <= estimate { capacity *= 2u64 }
+        tb.doc.nodes.reserve(capacity - 1u64)
     }
     tb_run(mut tb)
     let total_errors = tb.parse_errors + tb.tok.parse_errors
@@ -276,8 +285,14 @@ pub fn parse_with_meta(html_src: str) -> ParseOutput {
 
 /// Parse an HTML5 document string into an arena-backed `crimson.dom.Document`.
 pub fn parse(html_src: str) -> crimson.dom.Document {
-    let out = parse_with_meta(html_src)
-    out.doc
+    parse_owned(html_src.clone())
+}
+
+/// Consume a decoded response into the tokenizer. The returned tree owns
+/// all node text, so it does not keep the input buffer alive.
+pub fn parse_owned(move html_src: str) -> crimson.dom.Document {
+    let out = parse_source(move html_src)
+    move out.doc
 }
 
 /// Parse an HTML5 fragment string in the context of `context_tag` per WHATWG §13.4
@@ -292,7 +307,7 @@ pub fn parse_fragment(html: str, context_tag: str) -> crimson.dom.Document {
     } else {
         HtmlNs.Html
     }
-    let tb = tb_new(html, move .Some(FragmentCtx { tag: ctx.clone(), ns: ctx_ns }))
+    let tb = tb_new(html.clone(), move .Some(FragmentCtx { tag: ctx.clone(), ns: ctx_ns }))
     // WHATWG §13.4 step 4: initial tokenizer state for context element
     if ctx == "title" || ctx == "textarea" {
         tokenizer_switch_raw(mut tb.tok, .Rcdata, "")

@@ -97,10 +97,10 @@ priv struct Tokenizer {
 }
 
 /// WHATWG §13.2.3.5 input stream preprocessing: normalize CR LF and CR to LF in O(N).
-priv fn preprocess_input(raw: str) -> str {
+priv fn preprocess_input(move raw: str) -> str {
     let n = raw.len()
     let cr = std.bytes.find_byte(raw, 0u64, n, 13u8)
-    if cr == n { return raw.clone() }
+    if cr == n { return move raw }
 
     let out = std.bytes.Bytes.with_capacity(n)
     let start = 0u64
@@ -112,14 +112,14 @@ priv fn preprocess_input(raw: str) -> str {
         cr = std.bytes.find_byte(raw, start, n, 13u8)
     }
     out.push_str(raw[start..n])
-    out.to_str() ?? raw.clone()
+    out.into_str() ?? raw.clone()
 }
 
-priv fn Tokenizer.new(raw_src: str) -> Tokenizer {
-    let norm = preprocess_input(raw_src)
+priv fn Tokenizer.new(move raw_src: str) -> Tokenizer {
+    let norm = preprocess_input(move raw_src)
     let n = norm.len()
     Tokenizer {
-        src: norm
+        src: move norm
         pos: 0u64
         len: n
         state: .Data
@@ -963,8 +963,8 @@ priv fn Tokenizer.next_token(mut t: Tokenizer, cdata: CdataMode) -> Token {
     }
 }
 
-priv fn tokenizer_new(raw_src: str) -> Tokenizer {
-    Tokenizer.new(raw_src)
+priv fn tokenizer_new(move raw_src: str) -> Tokenizer {
+    Tokenizer.new(move raw_src)
 }
 
 priv fn tokenizer_switch_raw(mut t: Tokenizer, new_state: TokState, end_tag_lower: str) {
