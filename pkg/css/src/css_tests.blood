@@ -3005,3 +3005,78 @@ test "clearing inline styles preserves semicolons in values and custom property 
     assert without_inline_property(kept, "--case") == "--Case:'two;parts';"
     assert without_inline_property(css, "missing") == css
 }
+
+test "agent slots preserve stable IDs across detachment, reattachment and dense regrowth" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    let group = doc.create_element("section")
+    doc.append_child(body, group)
+    for _ in 0..270 {
+        let item = doc.create_element("div")
+        doc.append_child(group, item)
+    }
+    let _ = doc.remove_child(body, group)
+    let ol = doc.create_element("ol")
+    doc.set_attr(ol, "reversed", "")
+    let first = doc.create_element("li")
+    let second = doc.create_element("li")
+    doc.append_child(body, ol)
+    doc.append_child(ol, first)
+    doc.append_child(ol, second)
+    let sheet = parse_stylesheet("""
+        body {color:blue}
+        ol {container-type:inline-size; width:600px}
+        section {padding:4px}
+        @container (min-width:400px) { li {font-size:22px} }
+        li::before {content:'prefix'}
+        li::after {content:'tail'}
+    """)
+    let sheets: Vec<Stylesheet> = [move sheet]
+    let dense = compute_styles_vp(doc, sheets, 640.0, 480.0)
+    let prior = compute_styles_vp(doc, sheets, 640.0, 480.0)
+    let packed = compute_agent_styles(doc, sheets, 640.0, 480.0, mut prior)
+    assert dense.styles.len() == doc.nodes.len() && packed.styles.len() < first.index()
+    for node in doc.nodes { assert packed.get(node.id) == dense.get(node.id) }
+    assert packed.get(first).font_size == 22.0
+    assert packed.get(first).list_ordinal == 2i32 && packed.get(second).list_ordinal == 1i32
+    assert packed.before_styles.len() <= packed.styles.len()
+    assert packed.after_styles.len() <= packed.styles.len()
+    assert packed.before_style(first) == dense.before_style(first)
+    assert packed.after_style(second) == dense.after_style(second)
+    assert packed.before_content(first) is .Some(b) && b == "prefix"
+    assert packed.after_content(second) is .Some(a) && a == "tail"
+    let fallback = ComputedStyle {}
+    assert packed.get(crimson.core.NodeId.none()) == fallback
+    let _ = doc.remove_child(ol, first)
+    let next = compute_agent_styles(doc, sheets, 640.0, 480.0, mut packed)
+    assert next.get(first) == fallback && next.get(second).list_ordinal == 1i32
+    assert next.before_content(first).is_none() && next.after_content(first).is_none()
+    doc.append_child(ol, first)
+    doc.append_child(body, group)
+    let reattached = compute_agent_styles(doc, sheets, 640.0, 480.0, mut next)
+    let restored = compute_agent_styles(doc, sheets, 640.0, 480.0, mut reattached)
+    let fresh = compute_styles_vp(doc, sheets, 640.0, 480.0)
+    assert restored.styles.len() == doc.nodes.len() && restored.get(group).padding_top == 4.0
+    assert restored.get(second).list_ordinal == 2i32 && restored.get(first).list_ordinal == 1i32
+    for node in doc.nodes { assert restored.get(node.id) == fresh.get(node.id) }
+}
+
+test "agent slots preserve shadow and slotted inheritance even at high node IDs" {
+    let doc = crimson.dom.Document.new()
+    for _ in 0..270 { let _ = doc.create_element("i") }
+    let host = doc.create_element("x-box")
+    let light = doc.create_element("span")
+    doc.append_child(doc.root, host)
+    doc.append_child(host, light)
+    let .Some(root) = doc.attach_shadow(host, .Open) else { assert false; return }
+    let slot = doc.create_element("slot")
+    doc.set_attr(slot, "style", "color:#123456")
+    doc.append_child(root, slot)
+    let prior = compute_styles_vp(doc, [], 640.0, 480.0)
+    let packed = compute_agent_styles(doc, [], 640.0, 480.0, mut prior)
+    let dense = compute_styles_vp(doc, [], 640.0, 480.0)
+    assert packed.styles.len() < host.index()
+    for node in doc.nodes { assert packed.get(node.id) == dense.get(node.id) }
+    assert packed.get(light).color == packed.get(slot).color
+}

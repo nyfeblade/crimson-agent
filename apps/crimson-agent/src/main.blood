@@ -153,6 +153,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         appearance(mut b, source)
     } else { [] }
     let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32())
+    page.enable_agent_style_storage()
     page.js_session.set_virtual_frame_period(16u64)
     b.tab = .Live { page: move page }
     .Ok(())

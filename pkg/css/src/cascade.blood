@@ -13,6 +13,10 @@ pub struct ImageDimensions {
 pub struct StyleTable {
     pub image_sizes: Map<u64, ImageDimensions> = Map.new<u64, ImageDimensions>()
     pub styles: Vec<ComputedStyle>
+    // Empty for the normal, node-indexed table. An agent can opt in to
+    // storing only visited styles while retaining stable document IDs.
+    pub slots: Vec<u32> = []
+    pub visited: u64 = 0u64
     pub grid_col_tracks: Vec<Vec<GridTrack>> = []
     pub grid_row_tracks: Vec<Vec<GridTrack>> = []
     pub grid_col_named_ranges: Vec<Vec<GridNamedRange>> = []
@@ -30,12 +34,18 @@ pub struct StyleTable {
     pub after_contents: Vec<Option<str>> = []
 }
 
+/// Return the style slot for a node, or an out-of-range index for an invalid ID.
+/// A detached node in a packed table reads the default style at slot zero.
+pub fn StyleTable.style_slot(table: StyleTable, id: crimson.core.NodeId) -> u64 {
+    if id.is_none() { return table.styles.len() }
+    if table.slots.is_empty() { return id.index() }
+    if id.index() >= table.slots.len() { return table.styles.len() }
+    table.slots[id.index()].to_u64()
+}
+
 pub fn StyleTable.get(table: StyleTable, id: crimson.core.NodeId) -> ComputedStyle {
-    if id.is_some() && id.index() < table.styles.len() {
-        table.styles[id.index()]
-    } else {
-        ComputedStyle {}
-    }
+    let i = table.style_slot(id)
+    if i < table.styles.len() { table.styles[i] } else { ComputedStyle {} }
 }
 
 pub fn StyleTable.col_tracks(table: StyleTable, track_id: u32) -> Vec<GridTrack> {
@@ -143,16 +153,18 @@ pub fn StyleTable.bg_image_url(table: StyleTable, url_id: u32) -> str {
 }
 
 pub fn StyleTable.before_style(table: StyleTable, id: crimson.core.NodeId) -> Option<ComputedStyle> {
-    if id.is_some() && id.index() < table.before_styles.len() {
-        table.before_styles[id.index()]
+    let slot = table.style_slot(id)
+    if slot < table.before_styles.len() {
+        table.before_styles[slot]
     } else {
         .None
     }
 }
 
 pub fn StyleTable.before_content(table: StyleTable, id: crimson.core.NodeId) -> Option<str> {
-    if id.is_some() && id.index() < table.before_contents.len() {
-        if table.before_contents[id.index()] is .Some(s) {
+    let slot = table.style_slot(id)
+    if slot < table.before_contents.len() {
+        if table.before_contents[slot] is .Some(s) {
             return .Some(s.clone())
         }
     }
@@ -160,16 +172,18 @@ pub fn StyleTable.before_content(table: StyleTable, id: crimson.core.NodeId) -> 
 }
 
 pub fn StyleTable.after_style(table: StyleTable, id: crimson.core.NodeId) -> Option<ComputedStyle> {
-    if id.is_some() && id.index() < table.after_styles.len() {
-        table.after_styles[id.index()]
+    let slot = table.style_slot(id)
+    if slot < table.after_styles.len() {
+        table.after_styles[slot]
     } else {
         .None
     }
 }
 
 pub fn StyleTable.after_content(table: StyleTable, id: crimson.core.NodeId) -> Option<str> {
-    if id.is_some() && id.index() < table.after_contents.len() {
-        if table.after_contents[id.index()] is .Some(s) {
+    let slot = table.style_slot(id)
+    if slot < table.after_contents.len() {
+        if table.after_contents[slot] is .Some(s) {
             return .Some(s.clone())
         }
     }
@@ -527,7 +541,7 @@ priv fn matches_ancestor_container(
     doc: crimson.dom.Document
     id: crimson.core.NodeId
     cq: str
-    styles: Vec<ComputedStyle>
+    styles: StyleTable
     node_avail_w: Vec<f32>
     node_avail_h: Vec<f32>
     interned_names: Vec<str>
@@ -537,7 +551,7 @@ priv fn matches_ancestor_container(
     let steps: u64 = 0
     while cur.is_some() && doc.is_valid(cur) && steps < 512u64 {
         let ci = cur.index()
-        let cst = styles[ci]
+        let cst = styles.get(cur)
         if !(cst.container_type is .Normal) {
             let cname = lookup_interned_name(interned_names, cst.container_name_id)
             if want_name.is_empty() || cname == want_name {
@@ -590,7 +604,7 @@ priv fn test_bucket(
     index: RuleIndex
     bucket: Vec<u64>
     layer_ranks: Map<str, u32>
-    styles: Vec<ComputedStyle>
+    styles: StyleTable
     node_avail_w: Vec<f32>
     node_avail_h: Vec<f32>
     interned_names: Vec<str>
@@ -673,9 +687,15 @@ priv fn store_pseudo(
     move content: Option<str>
 ) {
     if style.is_none() { return }
+    // Packed tables grow as the cascade visits new nodes. A pseudo-element
+    // uses the same slot as its originating element, including on Leave.
     if styles.is_empty() {
         styles = Vec.filled<Option<ComputedStyle>>(node_count, .None)
         contents = Vec.filled<Option<str>>(node_count, .None)
+    }
+    while styles.len() <= idx {
+        styles.push(.None)
+        contents.push(.None)
     }
     styles[idx] = style
     contents[idx] = move content
@@ -956,14 +976,50 @@ pub fn compute_styles_vp(doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_
 /// Reuse the previous backing storage across relayouts. Only the capacity
 /// survives. Every slot, including detached nodes, starts at its default.
 pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32, move styles: Vec<ComputedStyle>) -> StyleTable {
+    cascade_styles(doc, sheets, vp_w, vp_h, move styles, [])
+}
+
+/// Agent relayout only. Use the last walk to estimate density without
+/// another traversal. A stale estimate affects only the choice of storage.
+pub fn compute_agent_styles(
+    doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32
+    mut previous: StyleTable
+) -> StyleTable {
     let n = doc.nodes.len()
-    if styles.is_empty() {
-        styles = Vec.filled<ComputedStyle>(n, ComputedStyle {})
-    } else {
-        styles.clear()
-        styles.reserve(n)
-        for _ in 0..n { styles.push(ComputedStyle {}) }
+    let prior = if previous.slots.is_empty() { previous.styles.len() } else { previous.slots.len() }
+    let slots: Vec<u32> = []
+    if prior >= 256u64 && previous.visited * 2u64 < prior && n <= 0xFFFF_FFFFu64 {
+        slots = std.mem.take(mut previous.slots)
+        slots.clear()
+        if slots.cap() < n { slots.reserve(n + n / 4u64) }
+        // Do not keep a large dense style buffer after a subtree is removed.
+        if previous.styles.cap() > 4u64 * previous.visited {
+            previous.styles = []
+        }
+        for _ in 0..n { slots.push(0u32) }
     }
+    cascade_styles(doc, sheets, vp_w, vp_h, std.mem.take(mut previous.styles), move slots)
+}
+
+priv fn cascade_styles(
+    doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32
+    move storage: Vec<ComputedStyle>, move slots: Vec<u32>
+) -> StyleTable {
+    let n = doc.nodes.len()
+    let packed = !slots.is_empty()
+    if packed {
+        storage.clear()
+        storage.push(ComputedStyle {})
+    } else if storage.is_empty() {
+        storage = Vec.filled<ComputedStyle>(n, ComputedStyle {})
+    } else {
+        storage.clear()
+        // Reserve geometric headroom on growth rather than reallocating the
+        // entire style vector for each node appended to a live document.
+        if storage.cap() < n { storage.reserve(n + n / 4u64) }
+        for _ in 0..n { storage.push(ComputedStyle {}) }
+    }
+    let styles = StyleTable { styles: move storage, slots: move slots }
     let before_styles: Vec<Option<ComputedStyle>> = []
     let before_contents: Vec<Option<str>> = []
     let after_styles: Vec<Option<ComputedStyle>> = []
@@ -1019,8 +1075,8 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
                 if doc.is_valid(id) {
                     let idx = id.index()
                     let active_scope = node_var_scope[idx]
-                    let (ast, acont) = compute_pseudo_element(doc, id, styles[idx], after_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
-                    store_pseudo(mut after_styles, mut after_contents, n, idx, ast, move acont)
+                    let (ast, acont) = compute_pseudo_element(doc, id, styles.get(id), after_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
+                    store_pseudo(mut after_styles, mut after_contents, styles.styles.len(), styles.style_slot(id), ast, move acont)
                     pop_child_counters(mut counters, depth)
                 }
                 continue
@@ -1028,6 +1084,9 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
             .Enter { id, depth, scope_idx } => {
                 if !doc.is_valid(id) { continue }
                 let idx = id.index()
+                let slot = if !packed { idx } else if styles.slots[idx] == 0u32 {
+                    styles.styles.len()
+                } else { styles.slots[idx].to_u64() }
                 let parent_id = if has_shadows && (doc.nodes[idx].kind is .ShadowRoot) {
                     doc.nodes[idx].shadow_host
                 } else if has_shadows {
@@ -1040,7 +1099,7 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
                     doc.nodes[idx].parent
                 }
                 let parent_st = if parent_id.is_some() && doc.is_valid(parent_id) {
-                    styles[parent_id.index()]
+                    styles.get(parent_id)
                 } else {
                     ComputedStyle { display: .Block }
                 }
@@ -1331,7 +1390,7 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
                     // Compute `::before` immediately; defer `::after` until after children finish
                     if !lists.before_matched.is_empty() && !(st.display is .None) {
                         let (bst, bcont) = compute_pseudo_element(doc, id, st, lists.before_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
-                        store_pseudo(mut before_styles, mut before_contents, n, idx, bst, move bcont)
+                        store_pseudo(mut before_styles, mut before_contents, styles.styles.len(), slot, bst, move bcont)
                         pop_child_counters(mut counters, depth)
                     }
                     if !lists.after_matched.is_empty() && !(st.display is .None) {
@@ -1339,7 +1398,13 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
                         has_after = true
                     }
                 }
-                styles[idx] = st
+                styles.visited += 1u64
+                if slot == styles.styles.len() {
+                    styles.slots[idx] = slot.to_u32()
+                    styles.styles.push(st)
+                } else {
+                    styles.styles[slot] = st
+                }
 
                 stack.push(.Leave { id, depth, has_after })
 
@@ -1359,7 +1424,10 @@ pub fn compute_styles_reusing(doc: crimson.dom.Document, sheets: Vec<Stylesheet>
     }
 
     StyleTable {
-        styles: move styles
+        image_sizes: move styles.image_sizes
+        visited: styles.visited
+        styles: move styles.styles
+        slots: move styles.slots
         grid_col_tracks: move arena.col_tracks
         grid_row_tracks: move arena.row_tracks
         grid_col_named_ranges: move arena.col_named_ranges

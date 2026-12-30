@@ -4419,3 +4419,31 @@ test "a translated static wrapper supplies the absolute positioning origin once"
     let .Some(rect) = tree.get_bounding_client_rect(child) else { assert false; return }
     assert rect.y == 56.0
 }
+
+test "reused box storage resets positioned children, clips, text and hit testing" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    let old = doc.create_element("div")
+    doc.set_attr(old, "style", "position:relative;overflow:hidden;height:40px")
+    doc.append_child(body, old)
+    let button = doc.create_element("button")
+    doc.set_attr(button, "style", "position:absolute;top:0;bottom:0;left:20px;z-index:1")
+    let text = doc.create_text("Old label")
+    doc.append_child(button, text)
+    doc.append_child(old, button)
+    let fonts = crimson.font.FontSet.empty()
+    let styles = crimson.css.compute_styles(doc, [])
+    let original = layout_document(doc, styles, 360.0, 120.0)
+    assert find_box_for_node(original, button).is_some()
+    let _ = doc.remove_child(body, old)
+    let fresh = doc.create_element("div")
+    doc.set_attr(fresh, "style", "height:28px;background:red")
+    doc.append_child(body, fresh)
+    let next = crimson.css.compute_styles(doc, [])
+    let rebuilt = layout_document_reusing_boxes(doc, next, fonts, 480.0, 160.0, std.mem.take(mut original.boxes))
+    let expected = layout_document(doc, next, 480.0, 160.0)
+    assert rebuilt.to_json() == expected.to_json()
+    assert find_box_for_node(rebuilt, button).is_none()
+    assert rebuilt.hit_test(24.0, 18.0) == expected.hit_test(24.0, 18.0)
+}

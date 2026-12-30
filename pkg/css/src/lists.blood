@@ -157,7 +157,7 @@ priv fn list_integer(raw: str) -> Option<i64> {
 /// lists finish first, so a reversed list already knows its rendered count.
 priv fn number_children(
     doc: crimson.dom.Document, id: crimson.core.NodeId
-    mut items: Vec<crimson.core.NodeId>, mut styles: Vec<ComputedStyle>
+    mut items: Vec<crimson.core.NodeId>, mut styles: StyleTable
 ) {
     let end = items.len()
     let first = end
@@ -172,7 +172,8 @@ priv fn number_children(
         if doc.nodes[item.index()].tag == "li" && doc.get_attr(item, "value") is .Some(raw) {
             n = list_integer(raw) ?? n
         }
-        styles[item.index()].list_ordinal = n.to_i32()
+        let slot = styles.style_slot(item)
+        styles.styles[slot].list_ordinal = n.to_i32()
         if descending {
             if n > -2147483648 { n -= 1 }
         } else if n < 2147483647 { n += 1 }

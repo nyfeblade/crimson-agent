@@ -10,6 +10,7 @@ pub struct Page {
     priv pending_change: crimson.core.NodeId = crimson.core.NodeId.none()
     priv extension_css: str = ""
     pub styles: crimson.css.StyleTable
+    priv pack_agent_styles: bool = false
     pub layout: crimson.layout.LayoutTree
     pub layout_revision: u64 = 0u64
     priv input_layout_revision: u64 = 0u64
@@ -696,7 +697,11 @@ pub fn Page.resize_with_fonts(mut page: Page, w: f32, h: f32, fonts: crimson.fon
     page.viewport_w = w
     page.viewport_h = h
     page.js_session.update_style_viewport(w, h)
-    let styles = crimson.css.compute_styles_vp(page.doc, page.sheets, w, h)
+    let styles = if page.pack_agent_styles {
+        crimson.css.compute_agent_styles(page.doc, page.sheets, w, h, mut page.styles)
+    } else {
+        crimson.css.compute_styles_vp(page.doc, page.sheets, w, h)
+    }
     layout_new_styles(mut page, move styles, fonts)
     finish_reflow(mut page, fonts)
 }
@@ -952,6 +957,12 @@ pub fn Page.hit_link_at(page: Page, vx: f32, vy: f32) -> Option<str> {
     .Some(href)
 }
 
+/// Opt in only for hosts that read node styles through StyleTable.get().
+/// Ordinary embedders retain the dense node-indexed public styles vector.
+pub fn Page.enable_agent_style_storage(mut page: Page) {
+    page.pack_agent_styles = true
+}
+
 priv fn relayout_after_dom_change(mut page: Page, fonts: crimson.font.FontSet) {
     relayout_tree(mut page, fonts)
     let _ = deliver_layout_changes(mut page, fonts)
@@ -963,8 +974,12 @@ priv fn relayout_tree(mut page: Page, fonts: crimson.font.FontSet) {
         if !page.extension_css.is_empty() { page.sheets.push(crimson.css.parse_stylesheet(page.extension_css)) }
         page.keyframes = collect_all_keyframes(page.sheets)
     }
-    let storage = std.mem.take(mut page.styles.styles)
-    let styles = crimson.css.compute_styles_reusing(page.doc, page.sheets, page.viewport_w, page.viewport_h, move storage)
+    let styles = if page.pack_agent_styles {
+        crimson.css.compute_agent_styles(page.doc, page.sheets, page.viewport_w, page.viewport_h, mut page.styles)
+    } else {
+        let storage = std.mem.take(mut page.styles.styles)
+        crimson.css.compute_styles_reusing(page.doc, page.sheets, page.viewport_w, page.viewport_h, move storage)
+    }
     layout_new_styles(mut page, move styles, fonts)
     rasterize_inline_svgs(page.layout, mut page.images)
     reconcile_root(mut page.realms, page.doc, mut page.js_session)

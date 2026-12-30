@@ -1,9 +1,9 @@
-/// Cache only animated styles. Rule and node indices live for one cascade,
+/// Cache only animated styles. Rule and style slot indices live for one cascade,
 /// while layout box indices live for one layout (including image reflows).
 namespace crimson.engine
 
 priv struct AnimationTarget {
-    priv node: u64
+    priv slot: u64
     priv rule: u64
     priv base: crimson.css.ComputedStyle
 }
@@ -14,7 +14,7 @@ priv fn bind_animations(mut page: Page) {
         for i in 0..page.styles.styles.len() {
             if page.styles.styles[i].animation_name_id == 0u32 { continue }
             if crimson.css.running_keyframes(page.styles, page.keyframes, i) is .Some(rule) {
-                page.animations.push(AnimationTarget { node: i, rule, base: page.styles.styles[i] })
+                page.animations.push(AnimationTarget { slot: i, rule, base: page.styles.styles[i] })
             }
         }
     }
@@ -26,7 +26,7 @@ priv fn index_animated_boxes(mut page: Page) {
     if page.animations.is_empty() { return }
     for i in 0..page.layout.boxes.len() {
         let b = page.layout.boxes[i]
-        if b.style.animation_name_id != 0u32 && b.node.is_some() && b.node.index() < page.styles.styles.len() {
+        if b.style.animation_name_id != 0u32 && b.node.is_some() && page.styles.style_slot(b.node) < page.styles.styles.len() {
             page.animated_boxes.push(i)
         }
     }
@@ -47,20 +47,20 @@ pub fn Page.tick_css_animations(mut page: Page, elapsed_ms: f64, fonts: crimson.
             running = true
         }
         let next = crimson.css.sample_keyframes(base, page.keyframes[target.rule], elapsed_ms)
-        let prev = page.styles.styles[target.node]
+        let prev = page.styles.styles[target.slot]
         if prev == next { continue }
         changed = true
         if (prev.opacity < 1.0) != (next.opacity < 1.0) { changed_context = true }
         prev.opacity = next.opacity
         if prev != next { needs_layout = true }
-        page.styles.styles[target.node] = next
+        page.styles.styles[target.slot] = next
     }
     page.has_active_animations = running
     if !changed { return false }
     if !needs_layout {
         for i in page.animated_boxes {
             let node = page.layout.boxes[i].node
-            page.layout.boxes[i].style.opacity = page.styles.styles[node.index()].opacity
+            page.layout.boxes[i].style.opacity = page.styles.get(node).opacity
         }
         if changed_context { page.layout.rebuild_stacking() }
         return true

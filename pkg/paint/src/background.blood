@@ -10,7 +10,7 @@ pub fn build_page_display_list(
     let cmds: Vec<DisplayCommand> = []
     let clear = crimson.core.Color.white()
     let propagated = false
-    if doc.is_valid(tree.canvas_node) && tree.canvas_node.index() < styles.styles.len() {
+    if doc.is_valid(tree.canvas_node) && styles.style_slot(tree.canvas_node) < styles.styles.len() {
         let st = styles.get(tree.canvas_node)
         if use_clear && st.bg_color.a == 255u8 {
             clear = st.bg_color

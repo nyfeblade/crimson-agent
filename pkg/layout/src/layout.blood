@@ -295,8 +295,9 @@ priv fn flatten_contents_children(
     // allocate a second list when a display:contents child needs splicing.
     let children = doc.flat_tree_children(parent_id)
     let flatten = for k in children {
-        if doc.is_valid(k) && k.index() < styles.styles.len() && doc.nodes[k.index()].kind is .Element
-            && styles.styles[k.index()].display is .Contents { break true }
+        let slot = styles.style_slot(k)
+        if doc.is_valid(k) && slot < styles.styles.len() && doc.nodes[k.index()].kind is .Element
+            && styles.styles[slot].display is .Contents { break true }
     } else { false }
     if !flatten && out.is_empty() {
         out = move children
@@ -860,7 +861,21 @@ priv fn canvas_source(doc: crimson.dom.Document, styles: crimson.css.StyleTable,
 
 /// Lay out `doc` with `styles` and TrueType `fonts` into a viewport of `(viewport_w, viewport_h)`.
 pub fn layout_document_with_fonts(doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet, viewport_w: f32, viewport_h: f32) -> LayoutTree {
-    let boxes: Vec<LayoutBox> = []
+    layout_document_reusing_boxes(doc, styles, fonts, viewport_w, viewport_h, [])
+}
+
+/// Release each box's resources before rebuilding the tree. Only the vector's
+/// allocation survives, never IDs, text fragments, or positioned groups.
+pub fn layout_document_reusing_boxes(
+    doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet
+    viewport_w: f32, viewport_h: f32, move boxes: Vec<LayoutBox>
+) -> LayoutTree {
+    // Release an exceptional high-water mark after the tree shrinks.
+    if boxes.cap() > 256u64 && boxes.len() < boxes.cap() / 4u64 {
+        boxes = []
+    } else {
+        boxes.clear()
+    }
     let start_node = doc.find_first_tag("body") ?? (doc.find_first_tag("html") ?? doc.root)
     let pending: Vec<PositionedGroup> = []
     let root_floats: Vec<FloatRect> = []

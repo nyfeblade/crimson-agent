@@ -52,3 +52,36 @@ test "animation bindings follow media changes, duplicate names and CSS edits" {
     let .Some(reset) = page.layout.get_bounding_client_rect(id) else { assert false; return }
     assert reset.w == 30.0
 }
+
+test "agent style storage preserves high-ID display contents, animation and resize" {
+    let page = Page.load_html("about:motion", """
+        <style>body{margin:0}section{display:contents}
+        #target{height:30px;background:red;animation:enter 1s linear both}
+        @keyframes enter{from{opacity:0}to{opacity:1}}</style><body></body>
+    """, [], 160.0, 100.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(body) = page.doc.find_first_tag("body") else { assert false; return }
+    for _ in 0..270 { let _ = page.doc.create_element("i") }
+    let wrapper = page.doc.create_element("section")
+    let id = page.doc.create_element("div")
+    page.doc.set_attr(id, "id", "target")
+    page.doc.append_child(body, wrapper)
+    page.doc.append_child(wrapper, id)
+    relayout_tree(mut page, fonts)
+    assert page.styles.styles.len() == page.doc.nodes.len()
+    page.enable_agent_style_storage()
+    relayout_tree(mut page, fonts)
+    assert page.styles.styles.len() < id.index() && page.styles.get(wrapper).display is .Contents
+    assert page.layout.get_bounding_client_rect(id).is_some()
+    let before = page.layout_revision
+    assert page.tick_css_animations(500.0, fonts)
+    assert page.layout_revision == before && page.styles.get(id).opacity == 0.5
+    let fb = crimson.paint.Framebuffer.empty()
+    assert page.render_incremental(1.0, false, mut fonts, mut fb)
+    let green = fb.get_pixel(4u32, 4u32).g
+    assert green > 120u8 && green < 135u8
+    page.resize(240.0, 160.0)
+    assert page.styles.styles.len() < id.index()
+    assert page.tick_css_animations(250.0, fonts)
+    assert page.styles.get(id).opacity == 0.25
+}
