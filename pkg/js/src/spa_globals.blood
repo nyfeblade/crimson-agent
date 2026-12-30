@@ -350,6 +350,7 @@ priv fn spa_init_globals(mut vm: Vm) {
     let agent = vm.heap.intern_str(crimson.core.AGENT_USER_AGENT)
     vm.heap.set_prop_non_enum(navigator, "userAgent", agent)
     vm.heap.set_prop_non_enum(navigator, "webdriver", .Bool { v: true })
+    vm.heap.set_prop_non_enum(navigator, "cookieEnabled", .Bool { v: false })
     // The agent exposes one active document and has no background tabs.
     let visibility = vm.heap.intern_str("visible")
     vm.heap.set_prop_non_enum(vm.doc_oid, "visibilityState", visibility)

@@ -8,6 +8,8 @@ priv const NAT_FIRST_CHILD: u32 = 4682u32
 priv const NAT_NEXT_SIBLING: u32 = 4683u32
 priv const NAT_HIDDEN_GET: u32 = 4685u32
 priv const NAT_HIDDEN_SET: u32 = 4686u32
+priv const NAT_COOKIE_GET: u32 = 4687u32
+priv const NAT_COOKIE_SET: u32 = 4688u32
 
 priv fn dom_interface(mut vm: Vm, name: str, parent: crimson.core.ObjId) -> crimson.core.ObjId {
     let proto = vm.heap.alloc_object_with_proto(false, parent)
@@ -45,6 +47,8 @@ priv fn install_dom_interfaces(mut vm: Vm) {
     }
     let doc = dom_interface(mut vm, "Document", node)
     vm.heap.objects[vm.doc_oid.index()].proto = doc
+    heap_define_accessor_key(mut vm.heap, doc, PropKey.from_str("cookie"), false, .NativeFn { id: NAT_COOKIE_GET }, true)
+    heap_define_accessor_key(mut vm.heap, doc, PropKey.from_str("cookie"), true, .NativeFn { id: NAT_COOKIE_SET }, true)
     install_dom_methods(mut vm, node, element, doc)
     let implementation = vm.heap.alloc_object_with_proto(false, obj)
     vm.heap.set_prop_non_enum(implementation, "createHTMLDocument", .NativeFn { id: NAT_CREATE_HTML_DOCUMENT })
@@ -66,6 +70,8 @@ priv fn install_dom_interfaces(mut vm: Vm) {
     let _ = dom_interface(mut vm, "HTMLSelectElement", html)
     let _ = dom_interface(mut vm, "HTMLAnchorElement", html)
     let _ = dom_interface(mut vm, "HTMLMediaElement", html)
+    let _ = dom_interface(mut vm, "HTMLFieldSetElement", html)
+    let _ = dom_interface(mut vm, "HTMLLegendElement", html)
     let root = vm.p9.shadow_root_proto_oid
     let ctor = install_constructor(mut vm, "ShadowRoot", NAT_DOM_INTERFACE, root)
     vm.heap.set_prop_non_enum(vm.p9.realm.global, "ShadowRoot", .Obj { id: ctor })
@@ -88,6 +94,8 @@ priv fn element_prototype(vm: Vm, tag: str) -> crimson.core.ObjId {
         "select" => 15u64
         "a" => 16u64
         "audio" | "video" => 17u64
+        "fieldset" => 18u64
+        "legend" => 19u64
         _ => return vm.p9.html_element_proto_oid
     }
     vm.p9.realm.node_protos[idx]

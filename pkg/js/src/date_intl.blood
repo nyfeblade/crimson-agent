@@ -456,6 +456,31 @@ priv fn date_make_from_components(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> f
     date_time_clip(total)
 }
 
+/// Seed Date independently of relative timer and animation deadlines.
+pub fn JsSession.set_date_epoch(mut sess: JsSession, epoch_ms: i64) {
+    sess.vm.date_now_base_ms = epoch_ms
+}
+
+priv const NAT_DATE_SET_DATE: u32 = 272u32
+priv const NAT_DATE_SET_UTC_DATE: u32 = 273u32
+
+// This realm uses UTC for both local and UTC date methods. Keep the original
+// time of day and use the day delta so month and year boundaries normalize.
+priv fn set_date_day(mut vm: Vm, receiver: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
+    if receiver is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() && vm.heap.objects[id.index()].obj_kind == OBJ_DATE {
+        let ms = vm.heap.objects[id.index()].num_data
+        let day = if args.is_empty() { std.f64.NAN } else { vm_to_number(mut vm, args[0u64], depth + 1u64) }
+        if vm.has_exception { return .Undefined }
+        let result = if date_decompose(ms) is .Some(parts) && std.f64.is_finite(day) {
+            date_time_clip(ms + (std.f64.trunc(day) - parts.day.to_f64()) * 86400000.0)
+        } else { std.f64.NAN }
+        vm.heap.objects[id.index()].num_data = result
+        return .Num { v: result }
+    }
+    vm_throw_error(mut vm, "TypeError", "Date method called on incompatible receiver")
+    .Undefined
+}
+
 priv fn vm_date_now_ms(vm: Vm) -> f64 {
     (vm.date_now_base_ms + vm.current_time_ms.to_i64()).to_f64()
 }
@@ -782,6 +807,67 @@ priv fn call_intl_numfmt_format(mut vm: Vm, this_val: JsVal, args: Vec<JsVal>, d
     if vm.has_exception { return .Undefined }
     let out = intl_format_number(vm.intl_numfmts[cid], num)
     vm.heap.intern_str(out)
+}
+
+priv const NAT_INTL_NUMFMT_PARTS: u32 = 274u32
+
+priv fn add_number_part(mut vm: Vm, out: crimson.core.ObjId, kind: str, value: str) {
+    let part = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    let label = vm.heap.intern_str(kind)
+    let data = vm.heap.intern_str(value)
+    vm.heap.set_prop(part, "type", label)
+    vm.heap.set_prop(part, "value", data)
+    vm.heap.objects[out.index()].elements.push(.Obj { id: part })
+}
+
+// Partition exactly what format() produced so rounding, grouping and the
+// existing locale subset agree, without allocating parts for format() calls.
+priv fn intl_number_parts(mut vm: Vm, receiver: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
+    let oid = if receiver is .Obj { id } { id } else { crimson.core.ObjId.none() }
+    if oid.is_none() || oid.index() >= vm.heap.objects.len() || vm.heap.objects[oid.index()].obj_kind != OBJ_INTL_NUMFMT {
+        vm_throw_error(mut vm, "TypeError", "Expected Intl.NumberFormat")
+        return .Undefined
+    }
+    let cid = vm.heap.objects[oid.index()].aux_id.to_u64()
+    let num = if args.is_empty() { std.f64.NAN } else { vm_to_number(mut vm, args[0u64], depth + 1u64) }
+    if vm.has_exception || cid >= vm.intl_numfmts.len() { return .Undefined }
+    let formatted = intl_format_number(vm.intl_numfmts[cid], num)
+    let group = vm.intl_numfmts[cid].group_sep.clone()
+    let decimal = vm.intl_numfmts[cid].dec_sep.clone()
+    let out = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
+    let start = 0u64
+    if formatted.starts_with("-") {
+        add_number_part(mut vm, out, "minusSign", "-")
+        start = 1u64
+    }
+    if vm.intl_numfmts[cid].style == "currency" {
+        let sym = intl_currency_symbol(vm.intl_numfmts[cid].currency)
+        if formatted[start..formatted.len()].starts_with(sym) {
+            add_number_part(mut vm, out, "currency", sym.trim())
+            if sym.ends_with(" ") { add_number_part(mut vm, out, "literal", " ") }
+            start += sym.len()
+        }
+    }
+    let percent = formatted.ends_with("%")
+    let end = if percent { formatted.len() - 1u64 } else { formatted.len() }
+    let digits = formatted[start..end].clone()
+    if digits == "NaN" { add_number_part(mut vm, out, "nan", digits) }
+    else if digits == "∞" { add_number_part(mut vm, out, "infinity", digits) }
+    else {
+        let fields = digits.split(decimal)
+        let first = true
+        for integer in fields[0u64].split(group) {
+            if !first { add_number_part(mut vm, out, "group", group) }
+            add_number_part(mut vm, out, "integer", integer)
+            first = false
+        }
+        if fields.len() == 2u64 {
+            add_number_part(mut vm, out, "decimal", decimal)
+            add_number_part(mut vm, out, "fraction", fields[1u64])
+        }
+    }
+    if percent { add_number_part(mut vm, out, "percentSign", "%") }
+    .Obj { id: out }
 }
 
 priv fn call_intl_numfmt_resolved_options(mut vm: Vm, oid: crimson.core.ObjId) -> JsVal {

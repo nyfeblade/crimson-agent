@@ -1480,9 +1480,12 @@ priv fn rewrite_imported_refs(code_chunk: str, import_exprs: Map<str, str>) -> s
                     let next_k: ModTokKind = if i + 1u64 < n { toks[i + 1u64].kind } else { ModTokKind.Eof }
                     let prev_k: ModTokKind = if i > 0u64 { toks[i - 1u64].kind } else { ModTokKind.Eof }
 
+                    // Method definitions were consumed above by the matching
+                    // ')' + '{' check. A comma can also precede a call inside
+                    // an array, grouped expression or nested argument list.
                     let is_obj_key = cur_brace == 1u8
                         && (prev_k is .LBrace || prev_k is .Comma)
-                        && (next_k is .Colon || next_k is .LParen)
+                        && next_k is .Colon
                     let is_class_member = cur_brace == 2u8
                         && (next_k is .LParen || next_k is .Eq || next_k is .Semi)
                         && (prev_k is .LBrace || prev_k is .RBrace || prev_k is .Semi

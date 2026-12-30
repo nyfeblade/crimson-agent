@@ -1,0 +1,35 @@
+namespace crimson.engine
+
+test "document Date uses an explicit navigation epoch before scripts and stays deterministic by default" {
+    let html = "<script>document.title=String(new Date().getFullYear())</script>"
+    let captured = PreparedDocument.parse("https://store.example/", html)
+    captured.date_epoch_ms = .Some(1798761600000i64)
+    let page = Page.from_document(move captured, [], [], crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.title == "2027"
+    for i in 0..2u64 {
+        let offline = PreparedDocument.parse("https://store.example/", html)
+        let replay = Page.from_document(move offline, [], [], crimson.font.FontSet.empty(), 320.0, 200.0)
+        assert replay.title == "2024"
+    }
+}
+
+test "mixed direct children beyond eager snapshot preserve text, id anchors and element order" {
+    let html = "<main>"
+    for i in 0..520u64 { html.push("<span></span>") }
+    html.push("""
+        <section id="later"><h3 class="title">Heading</h3>text<a id="jump">Link</a><div><i id="leaf">End</i></div></section>
+        </main>
+        <script>
+          const section=document.getElementById('later');
+          const title=section.firstChild;
+          const link=document.getElementById('jump');
+          document.title = [title.nodeName,title.className,title.textContent,
+            title.nextSibling.nodeValue, title.nextSibling.nextSibling===link,
+            link.nextSibling.firstChild===document.getElementById('leaf'),
+            section.childNodes.length].join('|');
+        </script>
+    """)
+    let source = PreparedDocument.parse("https://example.test/", html)
+    let page = Page.from_document(move source, [], [], crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.title == "H3|title|Heading|text|true|true|4"
+}

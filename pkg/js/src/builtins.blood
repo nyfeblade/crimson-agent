@@ -162,6 +162,42 @@ priv const NAT_MAP_KEYS: u32 = 150u32
 priv const NAT_ARRAY_MAP: u32 = 151u32
 priv const NAT_ARRAY_FILTER: u32 = 152u32
 
+// Detached references (callbacks, aliases, destructuring) must be callable
+// and share the implementation used by Math.method() calls.
+priv const NAT_MATH_FIRST: u32 = 5500u32
+priv const NAT_MATH_LAST: u32 = 5524u32
+
+priv fn math_method_name(id: u32) -> str {
+    match id {
+        5500u32 => "random"
+        5501u32 => "min"
+        5502u32 => "max"
+        5503u32 => "sumPrecise"
+        5504u32 => "f16round"
+        5505u32 => "hypot"
+        5506u32 => "imul"
+        5507u32 => "atan2"
+        5508u32 => "abs"
+        5509u32 => "floor"
+        5510u32 => "ceil"
+        5511u32 => "round"
+        5512u32 => "trunc"
+        5513u32 => "sqrt"
+        5514u32 => "cbrt"
+        5515u32 => "log"
+        5516u32 => "log2"
+        5517u32 => "log10"
+        5518u32 => "exp"
+        5519u32 => "sin"
+        5520u32 => "cos"
+        5521u32 => "tan"
+        5522u32 => "clz32"
+        5523u32 => "pow"
+        5524u32 => "sign"
+        _ => ""
+    }
+}
+
 priv fn call_math_method(mut vm: Vm, method: str, args: Vec<JsVal>) -> JsVal needs { ScriptLayout } {
     if method == "random" {
         // A reproducible per-VM stream for page scripts, separate from Web Crypto.
@@ -486,6 +522,16 @@ priv fn call_native_fn(
     if id == NAT_CREATE_HTML_DOCUMENT { return dom_create_html_document(mut vm, args) }
     if id >= NAT_ARRAY_FOREACH && id <= NAT_ARRAY_INCLUDES {
         return borrowed_array_method(mut vm, id, this_val, args, depth)
+    }
+    if id == NAT_COOKIE_GET || id == NAT_COOKIE_SET {
+        // Script cookie access is disabled. The network jar belongs to the
+        // host; never expose its contents or store raw assignment strings.
+        if this_val is .Obj { id: root } && root == vm.doc_oid {
+            if id == NAT_COOKIE_GET { return vm.heap.intern_str("") }
+            return .Undefined
+        }
+        vm_throw_error(mut vm, "TypeError", "Expected a Document")
+        return .Undefined
     }
     if id == NAT_HIDDEN_GET || id == NAT_HIDDEN_SET {
         return dom_hidden_accessor(mut vm, this_val, args, id == NAT_HIDDEN_SET, depth)
@@ -1137,7 +1183,11 @@ priv fn call_native_fn(
         // Calling Date() without `new` returns the current date/time string per ECMAScript spec
         return vm.heap.intern_str(date_format_to_string(vm_date_now_ms(vm)))
     }
+    if id >= NAT_MATH_FIRST && id <= NAT_MATH_LAST {
+        return call_math_method(mut vm, math_method_name(id), args)
+    }
     if id == NAT_DATE_NOW { return .Num { v: vm_date_now_ms(vm) } }
+    if id == NAT_DATE_SET_DATE || id == NAT_DATE_SET_UTC_DATE { return set_date_day(mut vm, this_val, args, depth) }
     if id == NAT_DATE_PARSE {
         if args.is_empty() { return .Num { v: std.f64.NAN } }
         return .Num { v: date_parse_iso_str(vm.heap.val_to_string(args[0u64])) }
@@ -1149,6 +1199,7 @@ priv fn call_native_fn(
     if id == NAT_COLLATE { return collate_values(vm, args) }
     if id == NAT_INTL_NUMFMT { return construct_intl_numfmt(mut vm, args, depth) }
     if id == NAT_INTL_NUMFMT_FORMAT { return call_intl_numfmt_format(mut vm, this_val, args, depth) }
+    if id == NAT_INTL_NUMFMT_PARTS { return intl_number_parts(mut vm, this_val, args, depth) }
     if id == NAT_SET_UNION || id == NAT_SET_INTERSECTION || id == NAT_SET_DIFFERENCE
         || id == NAT_SET_SYM_DIFF || id == NAT_SET_IS_SUBSET || id == NAT_SET_IS_SUPERSET
         || id == NAT_SET_IS_DISJOINT {

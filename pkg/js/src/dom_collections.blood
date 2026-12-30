@@ -94,6 +94,46 @@ priv fn dom_tree_property(mut vm: Vm, key: str, prop: str) -> Option<JsVal> need
     .Some(.Obj { id: arr })
 }
 
+// The initial element snapshot is intentionally bounded. Materialize a
+// missing immediate child only on traversal, preserving existing JS-created
+// nodes and in-flight removals. A sparse snapshot may contain an empty
+// placeholder for an ancestor of a seeded element.
+priv fn dom_unseeded_child(mut vm: Vm, doc: crimson.dom.Document, kid: crimson.core.NodeId, parent: str) -> Option<str> {
+    // Match the host snapshot's depth and inert-subtree boundaries.
+    let ancestor = doc.nodes[kid.index()].parent
+    let active = for i in 0..256u64 {
+        if !doc.is_valid(ancestor) { return .None }
+        if ancestor.raw == doc.root.raw { break true }
+        let tag = doc.nodes[ancestor.index()].tag
+        if tag == "template" || tag == "noscript" { return .None }
+        ancestor = doc.nodes[ancestor.index()].parent
+    } else { false }
+    if !active { return .None }
+    let key = vm.style_surface.created_keys.lookup(kid.index()) ?? "__dom_${kid.index()}"
+    if dom_find_node_idx(vm, key) is .Some(old) {
+        if vm.dom_nodes[old].removed || !vm.dom_nodes[old].attached || !vm.dom_nodes[old].tag.is_empty() { return .None }
+    } else if vm.dom_nodes.len() >= 100000u64 {
+        vm.turn_interrupted = true
+        return .None
+    }
+    let tag = doc.nodes[kid.index()].tag
+    let idx = dom_ensure_node(mut vm, key, "", tag, .AttachedExisting)
+    vm.dom_nodes[idx].node_id = kid.index()
+    vm.dom_nodes[idx].parent_key = parent.clone()
+    vm.dom_nodes[idx].html_id = ""
+    for attr in doc.nodes[kid.index()].attrs {
+        vm_dom_set_attr(mut vm, key, attr.name, attr.value)
+        if attr.name == "class" { vm.dom_classes.insert(key.clone(), parse_class_tokens(attr.value)) }
+    }
+    if tag == "input" || tag == "textarea" || tag == "select" {
+        vm.dom_values.insert(key.clone(), doc.input_value(kid))
+    } else {
+        let text = doc.text_content(kid)
+        if !text.is_empty() { vm.dom_texts.insert(key.clone(), text) }
+    }
+    .Some(key)
+}
+
 // Text and comment records are absent from the initial element snapshot.
 // Import them only when a script asks for non-element children, retaining the
 // original arena indices for writes and preserving the order of mixed nodes.
@@ -124,11 +164,17 @@ priv fn dom_child_data(mut vm: Vm, pi: u64, doc: crimson.dom.Document) {
             vm.dom_nodes[i].node_id = kid.index()
             vm.dom_texts.insert(key.clone(), doc.nodes[kid.index()].text.clone())
             next.push(key)
-        } else if kind is .Element && pos < vm.dom_nodes[pi].children.len() {
-            let key = vm.dom_nodes[pi].children[pos]
-            if dom_lookup_node_id(vm, key) == kid.index() {
-                next.push(key.clone())
-                pos += 1u64
+        } else if kind is .Element {
+            if pos < vm.dom_nodes[pi].children.len() {
+                let key = vm.dom_nodes[pi].children[pos]
+                if dom_lookup_node_id(vm, key) == kid.index() {
+                    next.push(key.clone())
+                    pos += 1u64
+                    continue
+                }
+            }
+            if doc.get_attr(kid, "id").is_none() && dom_unseeded_child(mut vm, doc, kid, parent) is .Some(key) {
+                next.push(key)
             }
         }
     }

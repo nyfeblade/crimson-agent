@@ -99,6 +99,8 @@ priv fn vm_new() -> Vm {
     heap.set_prop_non_enum(set_proto_oid, "isDisjointFrom", .NativeFn { id: NAT_SET_IS_DISJOINT })
     heap.set_prop_non_enum(date_proto_oid, "valueOf", .NativeFn { id: NAT_DATE_VALUE_OF })
     heap.set_prop_non_enum(date_proto_oid, "getTime", .NativeFn { id: NAT_DATE_VALUE_OF })
+    heap.set_prop_non_enum(date_proto_oid, "setDate", .NativeFn { id: NAT_DATE_SET_DATE })
+    heap.set_prop_non_enum(date_proto_oid, "setUTCDate", .NativeFn { id: NAT_DATE_SET_UTC_DATE })
     heap.set_prop_non_enum(date_proto_oid, "toString", .NativeFn { id: NAT_DATE_TO_STRING })
     heap.set_prop_non_enum(date_proto_oid, "toISOString", .NativeFn { id: NAT_DATE_TO_ISO })
     heap.set_prop_non_enum(date_proto_oid, "toJSON", .NativeFn { id: NAT_DATE_TO_JSON })
@@ -241,6 +243,7 @@ priv fn vm_new() -> Vm {
     heap.set_prop_non_enum(date_oid, "UTC", .NativeFn { id: NAT_DATE_UTC })
     heap.set_prop_non_enum(intl_numfmt_oid, "prototype", .Obj { id: intl_numfmt_proto_oid })
     heap.set_prop_non_enum(intl_numfmt_proto_oid, "constructor", .Obj { id: intl_numfmt_oid })
+    heap.set_prop_non_enum(intl_numfmt_proto_oid, "formatToParts", .NativeFn { id: NAT_INTL_NUMFMT_PARTS })
     heap.set_prop_non_enum(intl_oid, "Collator", .NativeFn { id: NAT_COLLATOR })
     heap.set_prop_non_enum(intl_oid, "NumberFormat", .Obj { id: intl_numfmt_oid })
 
@@ -297,6 +300,9 @@ priv fn vm_new() -> Vm {
     heap.set_prop_non_enum(reflect_oid, "preventExtensions", .NativeFn { id: NAT_REFLECT_PREVENT_EXT })
 
     // Built-in constants and static methods
+    for id in NAT_MATH_FIRST..(NAT_MATH_LAST + 1u32) {
+        heap.set_prop_non_enum(math_oid, math_method_name(id), .NativeFn { id })
+    }
     heap.set_prop(math_oid, "PI", .Num { v: std.f64.PI })
     heap.set_prop(math_oid, "E", .Num { v: std.f64.E })
     heap.set_prop(math_oid, "LN2", .Num { v: JS_LN2 })

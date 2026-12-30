@@ -102,6 +102,10 @@ Open the URL in live mode and request `inspect` before acting. That inspection o
 
 The live engine keeps separate localStorage and sessionStorage within one approved origin and process. A reset clears both. Inline HTML cannot acquire that origin’s storage by specifying a base URL. Module URLs resolve relative to their script or document base. An unresolved import returns an error. No other browser runs on failure.
 
+**Cookies and time.** The network client can keep session cookies for approved requests. Page scripts cannot read or set them. `document.cookie` returns an empty string, writes have no effect and `navigator.cookieEnabled` is false. A site that relies on scripts reading a cookie can behave differently. Confirm the expected account or page state before acting.
+
+Live URL loads seed JavaScript dates from the host clock. Inline HTML keeps the fixed January 2024 starting date for repeatable tests. Relative timer deadlines remain on the virtual clock. Local date operations currently use UTC.
+
 ### Check a live application
 
 The source build loads same-origin JavaScript modules. If a trusted app imports modules from a CDN, the operator can add one public HTTPS origin at launch. Use JSONL or MCP. This example assumes the page creates a global named `app` with a boolean `ready` property.

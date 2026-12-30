@@ -1,0 +1,71 @@
+namespace crimson.js
+
+test "calendar day setters preserve time and normalize month boundaries" {
+    let r = eval("""
+        const d = new Date('2024-03-01T12:34:56.000Z');
+        d.setDate(0);
+        const saved = d.toISOString();
+        d.setUTCDate(30);
+        [saved, d.toISOString(), Number.isNaN(d.setDate())].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "2024-02-29T12:34:56.000Z|2024-03-01T12:34:56.000Z|true"
+}
+
+test "fieldset and legend interfaces distinguish ancestors" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let r = sess.eval("""
+        const f = document.createElement('fieldset');
+        const l = document.createElement('legend');
+        f.appendChild(l);
+        l instanceof HTMLLegendElement && l.parentNode instanceof HTMLFieldSetElement &&
+          f instanceof HTMLElement && !(l instanceof HTMLFieldSetElement)
+    """)
+    assert r.value == "true"
+}
+
+test "imported function references after commas are not method declarations" {
+    let reg = ModuleRegistry.new()
+    reg.register(ModuleSource { specifier: "/f.js", source: "export function f(x){ return x + 1; }" })
+    reg.register(ModuleSource { specifier: "/entry.js", source: """
+        import { f } from './f.js';
+        const row = {items:[0,f(6)], f(){return 2;}};
+        export const result = row.items[1] + row.f();
+    """ })
+    let .Ok(out) = reg.evaluate("/entry.js") else { assert false; return }
+    assert (out.get_export("result") ?? "") == "9"
+}
+
+test "currency parts use the same rounding and grouping as format" {
+    let r = eval("""
+        const formatter = new Intl.NumberFormat('en-US',{style:'currency', currency:'EUR'});
+        const parts = formatter.formatToParts(-1200.5);
+        const values = parts.map(p => p.value).join('');
+        const names = parts.map(p => p.type).join(',');
+        [names,values,values===formatter.format(-1200.5)].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "minusSign,currency,integer,group,integer,decimal,fraction|-€1,200.50|true"
+}
+
+test "Math methods survive detachment and use the same implementation" {
+    let r = eval("""
+        const up = Math.ceil, log = Math.log, bits = Math.clz32;
+        [up(2.25),up(-1.1),log(1),bits(16),Math.max(3,6)].join('|')
+    """)
+    assert r.value == "3|-1|0|27|6"
+}
+
+test "script cookies stay disabled without leaking raw assignment values" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let result = sess.eval("""
+        'use strict';
+        const before = document.cookie;
+        document.cookie = 'private=one; Path=/';
+        ['cookie' in document,before==='',document.cookie==='' && window.navigator.cookieEnabled===false].join('|')
+    """)
+    assert result.error.is_none()
+    assert result.value == "true|true|true"
+}

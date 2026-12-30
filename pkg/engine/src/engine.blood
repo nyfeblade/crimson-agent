@@ -453,6 +453,7 @@ pub fn Page.from_document(
 
     // Execute external + inline <script> elements in one persistent JsSession and apply DOM mutations
     let js_session = crimson.js.JsSession.new()
+    if source.date_epoch_ms is .Some(epoch) { js_session.set_date_epoch(epoch) }
     js_session.set_location(url)
     if move source.storage is .Some(storage) { js_session.restore_session_storage(move storage) }
     js_session.set_ready_state("loading")
