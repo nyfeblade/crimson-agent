@@ -1642,3 +1642,13 @@ test "folded branches preserve iterator exits and both exception paths" {
     assert result.value == "122,110,116"
     assert result.value == eval_unoptimized(src).value
 }
+
+test "truncated object and array literals fail before running earlier statements" {
+    let s = JsSession.new()
+    assert s.eval("let seen = 0").error.is_none()
+    for src in ["{ price:", "{ price: 42", "[1,2", "[,1,", "[...[]", "[{ value: 4 }"] {
+        let r = s.eval("seen++; const data = $src")
+        assert r.error.is_some()
+    }
+    assert s.eval("const data = [{price: 42,},, ...[7],]; [seen, data[0].price, data[2]].join()").value == "0,42,7"
+}

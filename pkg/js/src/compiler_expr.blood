@@ -1082,7 +1082,6 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     }
                     if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
                 }
-                if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
             } else {
                 let count: u32 = 0u32
                 while !(comp_peek_kind(c) is .RBracket) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
@@ -1090,9 +1089,10 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     count += 1u32
                     if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
                 }
-                if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
                 let _ = comp_emit(mut c, .NewArray { count })
             }
+            if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
+            else if c.error.is_none() { c.error = .Some("SyntaxError: Unterminated array literal") }
         }
         .LBrace => {
             let _ = comp_emit(mut c, .NewObject)
@@ -1233,6 +1233,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
             }
             if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
+            else if c.error.is_none() { c.error = .Some("SyntaxError: Unterminated object literal") }
         }
         _ => {
             let _ = comp_emit(mut c, .PushUndef)
