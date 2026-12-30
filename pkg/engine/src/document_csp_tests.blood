@@ -225,3 +225,18 @@ test "document CSP validates the compiled inline module against the authorized b
     page.complete_script(tasks[0u64], true, tasks[0u64].source, [changed], "/main.js", fonts)
     assert page.title == "initial"
 }
+
+test "module dependencies use the current document element policy before cache or transfer" {
+    let url = "https://assets.example/child.js"
+    let doc = PreparedDocument.parse("https://app.example/", "<script src='/a.js' type='module'></script>")
+    assert doc.import_policy().allows(url)
+    doc.set_content_security_policy("script-src https:; script-src-elem 'self'")
+    assert doc.scripts.len() == 1u64
+    let .Ok(deps) = doc.module_dependencies(["import 'https://assets.example/child.js';"]) else { assert false; return }
+    assert deps.len() == 1u64 && deps[0u64] == url
+    let policy = doc.import_policy()
+    assert !policy.allows(url)
+    assert policy.allows("https://app.example/a.js")
+    doc.set_content_security_policy("script-src 'none'")
+    assert !doc.import_policy().allows("https://app.example/a.js")
+}

@@ -32,12 +32,7 @@ pub fn PreparedDocument.set_content_security_policy(mut source: PreparedDocument
     // Filter discovery before the host makes blocking requests. Tags sharing
     // one URL are still authorized separately at execution time.
     if source.scripts.is_empty() { return }
-    let slot = FrameSlot {
-        id: FrameId.root(), parent: FrameId {}, owner: crimson.core.NodeId.none()
-        depth: 0u64, url: source.url.clone()
-    }
-    install_script_policy(mut slot, source.response_csp)
-    if !slot.restrict_origin && frame_http_url(source.url) is .Some(parsed) { slot.origin = parsed.origin() }
+    let slot = script_policy_frame(source)
     let allowed: Vec<str> = []
     for node in source.doc.find_all_tag("script") {
         if !executable_script(source.doc, node) || (source.host_tasks && late_script(source.doc, node)) { continue }
@@ -47,6 +42,30 @@ pub fn PreparedDocument.set_content_security_policy(mut source: PreparedDocument
         if external_script_allowed(slot, url, source.doc.get_attr(node, "nonce") ?? "") { allowed.push(url) }
     }
     source.scripts = move allowed
+}
+
+priv fn script_policy_frame(source: PreparedDocument) -> FrameSlot {
+    let slot = FrameSlot {
+        id: FrameId.root(), parent: FrameId {}, owner: crimson.core.NodeId.none()
+        depth: 0u64, url: source.url.clone()
+    }
+    install_script_policy(mut slot, source.response_csp)
+    if !slot.restrict_origin && frame_http_url(source.url) is .Some(parsed) { slot.origin = parsed.origin() }
+    move slot
+}
+
+/// Apply the document's element policy to the entire dependency graph.
+/// A tag's nonce alone never authorizes an unrelated module URL.
+pub struct ModuleImportPolicy {
+    priv slot: FrameSlot
+}
+
+pub fn PreparedDocument.import_policy(source: PreparedDocument) -> ModuleImportPolicy {
+    ModuleImportPolicy { slot: script_policy_frame(source) }
+}
+
+pub fn ModuleImportPolicy.allows(policy: ModuleImportPolicy, url: str) -> bool {
+    external_script_allowed(policy.slot, url, "")
 }
 
 priv fn valid_script_nonce(s: str) -> bool {

@@ -31,6 +31,7 @@ priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> 
         let jar = crimson.net.CookieJar.with_max(1u64)
         platform_request(next, mut jar, "Origin: ${b.live_origin}\n", false, "", true, mut headers)
     }
+    if headers is .Some(raw) { clear_module_data(mut b.public_modules, raw) }
     let js = match move response {
         .Ok(resp) => resp
         .Err(err) => return .Err(if err == "rate_limited" { err } else if module { "module_unavailable" } else { "script_unavailable" })
@@ -73,12 +74,15 @@ priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocum
     }
     if b.live_origin.is_empty() { return .Ok(move scripts) }
     let .Ok(requests) = source.module_dependencies(scripts) else { return .Err("module_parse") }
+    if requests.is_empty() { return .Ok(move scripts) }
+    let policy = source.import_policy()
     let queue: Vec<str> = []
     if !enqueue_modules(mut queue, requests) { return .Err("script_limit") }
     let index = 0u64
     while index < queue.len() {
         let url = queue[index].clone()
         index += 1u64
+        if !policy.allows(url) { return .Err("script_denied") }
         let prior = for i in 0..source.scripts.len() {
             if source.scripts[i] == url && source.module_script(i) {
                 source.modules.push(crimson.js.ModuleSource { specifier: url.clone(), source: scripts[i].clone() })

@@ -328,12 +328,7 @@ pub fn PreparedDocument.module_script(source: PreparedDocument, index: u64) -> b
 pub fn PreparedDocument.module_dependencies(source: PreparedDocument, scripts: Vec<str>) -> Result<Vec<str>, str> {
     let requests: Vec<str> = []
     if !source.has_modules { return .Ok(move requests) }
-    let slot = FrameSlot {
-        id: FrameId.root(), parent: FrameId {}, owner: crimson.core.NodeId.none()
-        depth: 0u64, url: source.url.clone()
-    }
-    install_script_policy(mut slot, source.response_csp)
-    if !slot.restrict_origin && frame_http_url(source.url) is .Some(parsed) { slot.origin = parsed.origin() }
+    let slot = script_policy_frame(source)
     for step in script_schedule(source.doc, source.scripts) {
         if !step.is_module { continue }
         let spec = source.doc.base_url.clone()

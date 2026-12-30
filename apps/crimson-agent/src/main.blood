@@ -71,6 +71,9 @@ priv fn exclude_template_contents(mut doc: crimson.dom.Document) {
 }
 
 priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+    if b.public_modules.until != 0u64 && std.sys.Clock.now() >= b.public_modules.until {
+        b.public_modules = ModuleCache {}
+    }
     let old = std.mem.replace(mut b.tab, .Empty)
     match move old {
         .Live { page } => {
