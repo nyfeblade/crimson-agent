@@ -178,12 +178,13 @@ priv fn collect_label_own_text(doc: crimson.dom.Document, id: crimson.core.NodeI
     }
 }
 
-priv fn find_wrapping_label_text(doc: crimson.dom.Document, id: crimson.core.NodeId) -> str {
+priv fn find_wrapping_label_text(doc: crimson.dom.Document, id: crimson.core.NodeId, visible: Option<VisibleText>, mut viewport: TextViewport) -> str {
     let cur = doc.nodes[id.index()].parent
     let steps: u64 = 0u64
     while cur.is_some() && doc.is_valid(cur) && steps < 16u64 {
         let idx = cur.index()
         if doc.nodes[idx].kind is .Element && doc.nodes[idx].tag == "label" {
+            if visible.is_some() { return control_text(doc, cur, visible, mut viewport) }
             let buf = std.bytes.Bytes.new()
             collect_label_own_text(doc, cur, mut buf, 0u64)
             let txt = (buf.to_str() ?? "").trim()
@@ -223,6 +224,8 @@ priv fn agent_accessible_name(
     id: crimson.core.NodeId
     role: str
     label_map: Map<str, str>
+    mut viewport: TextViewport
+    visible: Option<VisibleText> = .None
 ) -> str {
     if doc.get_attr(id, "aria-label") is .Some(al) {
         let t = crimson.core.collapse_whitespace(al).trim()
@@ -234,7 +237,7 @@ priv fn agent_accessible_name(
             let tid = raw_id.trim()
             if !tid.is_empty() {
                 if doc.find_by_id(tid) is .Some(target_node) {
-                    let txt = crimson.core.collapse_whitespace(doc.text_content(target_node)).trim()
+                    let txt = control_text(doc, target_node, visible, mut viewport)
                     if !txt.is_empty() {
                         if !buf.is_empty() { buf.push_byte(32u8) }
                         buf.push_str(txt)
@@ -253,15 +256,17 @@ priv fn agent_accessible_name(
             }
         }
     }
-    let wrap_lbl = find_wrapping_label_text(doc, id)
+    let wrap_lbl = find_wrapping_label_text(doc, id, visible, mut viewport)
     if !wrap_lbl.is_empty() { return wrap_lbl }
 
     let tag = doc.nodes[id.index()].tag
     if tag != "input" && tag != "textarea" && tag != "select" {
-        let inner = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+        let inner = control_text(doc, id, visible, mut viewport)
         if !inner.is_empty() { return inner }
-        let img_alt = find_descendant_img_alt(doc, id, 0u64)
-        if !img_alt.is_empty() { return img_alt }
+        if visible.is_none() {
+            let img_alt = find_descendant_img_alt(doc, id, 0u64)
+            if !img_alt.is_empty() { return img_alt }
+        }
     }
     if doc.get_attr(id, "placeholder") is .Some(ph) {
         let t = crimson.core.collapse_whitespace(ph).trim()
@@ -405,7 +410,8 @@ priv fn collect_ordered_agent_refs(
                     if rect.w > 0.0 && rect.h > 0.0 {
                         counter += 1u64
                         let tag = doc.nodes[idx].tag
-                        let acc_name = agent_accessible_name(doc, id, role, label_map)
+                        let viewport = TextViewport.new()
+                        let acc_name = agent_accessible_name(doc, id, role, label_map, mut viewport)
                         let val = if tag == "textarea" || tag == "select" || (tag == "input" && role != "button" && !password_control(doc, id)) {
                             doc.input_value(id)
                         } else {
@@ -846,8 +852,9 @@ pub fn control_hidden(doc: crimson.dom.Document, id: crimson.core.NodeId) -> boo
     has_dom_hidden_ancestor(doc, id)
 }
 
-pub fn inspect_controls(doc: crimson.dom.Document, epoch: u64, limit: u64, rules: VisibleText) -> Result<str, str> {
-    let labels = build_label_map(doc)
+pub fn inspect_controls(doc: crimson.dom.Document, epoch: u64, limit: u64, move rules: VisibleText) -> Result<str, str> {
+    let visible: Option<VisibleText> = .Some(move rules)
+    let labels = build_label_map(doc, visible)
     let viewport = TextViewport.new()
     let out = std.bytes.Bytes.new()
     out.push_str("{\"controls\":[")
@@ -856,10 +863,10 @@ pub fn inspect_controls(doc: crimson.dom.Document, epoch: u64, limit: u64, rules
         let role = agent_interactive_role(doc, id)
         if role.is_empty() { continue }
         if n >= limit { return .Err("row_limit") }
-        let name = agent_accessible_name(doc, id, role, labels)
+        let name = agent_accessible_name(doc, id, role, labels, mut viewport, visible)
         if doc.nodes[id.index()].tag == "input" && role != "button" &&
             name == (doc.get_attr(id, "value") ?? "") { name = "" }
-        let hidden = control_hidden(doc, id) || rules.hidden_in(doc, id, mut viewport)
+        let hidden = control_hidden(doc, id) || (visible is .Some(surface) && surface.hidden_in(doc, id, mut viewport))
         let disabled = doc.is_disabled(id) || (doc.get_attr(id, "aria-disabled") ?? "") == "true"
         if n > 0u64 { out.push_str(",") }
         out.push_str("{\"ref\":\"@n${epoch}-${id.index()}\",\"role\":\"${role}\",\"name\":")

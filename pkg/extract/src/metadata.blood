@@ -23,14 +23,15 @@ priv fn push_json_kv_str(mut out: std.bytes.Bytes, key: str, val: str, prepend_c
     std.json.push_str(mut out, val)
 }
 
-priv fn build_label_map(doc: crimson.dom.Document) -> Map<str, str> {
+priv fn build_label_map(doc: crimson.dom.Document, visible: Option<VisibleText> = .None) -> Map<str, str> {
+    let viewport = TextViewport.new()
     let map: Map<str, str> = Map.new<str, str>()
     let labels = doc.find_all_tag("label")
     for lid in labels {
         if doc.get_attr(lid, "for") is .Some(target_id) {
             let t = target_id.trim()
             if !t.is_empty() {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(lid)).trim()
+                let txt = control_text(doc, lid, visible, mut viewport)
                 if !txt.is_empty() {
                     map.insert(t, txt)
                 }

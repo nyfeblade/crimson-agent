@@ -309,7 +309,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 .Ok(snapshot(page))
             } else if is_render(r.op) {
                 capture(mut b, mut page, r)
-            } else { read_doc(page.doc, r, b.linked_css, crimson.core.Point.new(page.scroll_x, page.scroll_y)) }
+            } else { read_doc(page.doc, r, b.linked_css, crimson.core.Point.new(page.scroll_x, page.scroll_y), true) }
             b.tab = .Live { page: move page }
             result
         }

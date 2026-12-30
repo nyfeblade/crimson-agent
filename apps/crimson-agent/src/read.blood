@@ -23,9 +23,9 @@ priv fn append_readable(doc: crimson.dom.Document, id: crimson.core.NodeId, mut 
     if block { out.push_byte(32u8) }
 }
 
-priv fn visible_context(doc: crimson.dom.Document, req: Request, linked_css: str, scroll: crimson.core.Point) -> Option<crimson.extract.VisibleText> {
+priv fn visible_context(doc: crimson.dom.Document, req: Request, linked_css: str, scroll: crimson.core.Point, live: bool) -> Option<crimson.extract.VisibleText> {
     if !req.visible { return .None }
-    .Some(crimson.extract.VisibleText.new(doc, req.width.to_f32(), req.height.to_f32(), linked_css, scroll))
+    .Some(crimson.extract.VisibleText.new(doc, req.width.to_f32(), req.height.to_f32(), linked_css, scroll, !live))
 }
 
 priv fn query_text(doc: crimson.dom.Document, node: crimson.core.NodeId, readable: bool) -> str {

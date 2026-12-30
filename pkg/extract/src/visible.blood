@@ -18,6 +18,7 @@ pub struct VisibleText {
     height: f32
     linked_css: str
     scroll: crimson.core.Point
+    scripting_disabled: bool
 }
 
 /// Preserve escaped punctuation in a single CSS class selector. The normal
@@ -61,17 +62,28 @@ priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
     crimson.css.Stylesheet { rules: move rules }
 }
 
-pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}) -> VisibleText {
+priv fn inside_html(doc: crimson.dom.Document, id: crimson.core.NodeId, tag: str) -> bool {
+    let parent = doc.nodes[id.index()].parent
+    while doc.is_valid(parent) {
+        let node = doc.nodes[parent.index()]
+        if node.tag == tag && node.element_namespace is .Html { return true }
+        parent = node.parent
+    }
+    false
+}
+
+pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false) -> VisibleText {
     let sheets: Vec<crimson.css.Stylesheet> = []
     if !linked_css.is_empty() { sheets.push(text_sheet(linked_css)) }
     for id in doc.find_all_tag("style") {
+        if !scripting_disabled && inside_html(doc, id, "noscript") { continue }
         if doc.get_attr(id, "media") is .Some(m) {
             if !crimson.css.eval_media_query(m, width, height) { continue }
         }
         sheets.push(text_sheet(doc.text_content(id)))
     }
     let index = crimson.css.RuleIndex.build(sheets, width, height)
-    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), scroll }
+    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), scroll, scripting_disabled }
 }
 
 @derive(Copy)
@@ -137,14 +149,20 @@ priv fn apply_text(mut c: TextCascade, declarations: Vec<crimson.css.Declaration
     }
 }
 
-priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle) -> TextStyle {
+priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, check_control: bool = false) -> TextStyle {
     let tag = doc.nodes[id.index()].tag
-    if should_skip_tag(tag) || tag == "iframe" || tag == "title" || tag == "textarea" || tag == "canvas" {
+    // Only a scripting-disabled body renders fallback children. The head
+    // and non-HTML namespaces never contribute noscript text here.
+    if tag == "noscript" {
+        if !rules.scripting_disabled || !(doc.nodes[id.index()].element_namespace is .Html) ||
+            !inside_html(doc, id, "body") { return TextStyle { skip: true } }
+    } else if should_skip_tag(tag) || tag == "iframe" || tag == "title" || (tag == "textarea" && !check_control) || tag == "canvas" {
         return TextStyle { skip: true }
     }
     let c = TextCascade { style: TextStyle {
         skip: doc.hidden_by_default(id),
-        block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form",
+        block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form" ||
+            tag == "option" || tag == "optgroup" || tag == "fieldset" || tag == "legend",
         invisible: parent.invisible, transform: parent.transform
     } }
     if !rules.index.entries.is_empty() {
@@ -215,6 +233,7 @@ priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core
         let sheets: Vec<crimson.css.Stylesheet> = []
         if !rules.linked_css.is_empty() { sheets.push(crimson.css.parse_stylesheet(rules.linked_css)) }
         for node in doc.find_all_tag("style") {
+            if !rules.scripting_disabled && inside_html(doc, node, "noscript") { continue }
             if doc.get_attr(node, "media") is .Some(m) {
                 if !crimson.css.eval_media_query(m, rules.width, rules.height) { continue }
             }
@@ -238,7 +257,7 @@ priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core
     true
 }
 
-priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, mut out: std.bytes.Bytes, depth: u64, trim_start: bool, mut viewport: TextViewport) -> bool {
+priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, mut out: std.bytes.Bytes, depth: u64, trim_start: bool, mut viewport: TextViewport, naming: bool = false) -> bool {
     if depth > 256u64 { viewport.unresolved = true; return false }
     let i = id.index()
     if doc.nodes[i].kind is .Text {
@@ -252,14 +271,33 @@ priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crims
     }
     if !(doc.nodes[i].kind is .Element) { return false }
     let style = text_style(rules, doc, id, parent)
+    if naming {
+        let tag = doc.nodes[i].tag
+        if tag == "input" || tag == "textarea" || tag == "select" || (tag == "button" && depth > 0u64) { return false }
+        if depth == 0u64 {
+            // Explicitly referenced labels and hidden controls still have
+            // names. Filter their descendants instead of using textContent.
+            if is_non_content_tag(tag) || tag == "canvas" { return false }
+            style.skip = false
+            style.invisible = false
+        } else if is_hidden_element(doc, id) || doc.has_attribute(id, "inert") { return false }
+    }
     if style.skip || deferred(rules, doc, id, style, mut viewport) { return false }
+    if naming && doc.nodes[i].tag == "img" && !style.invisible {
+        if doc.get_attr(id, "alt") is .Some(alt) {
+            out.push_byte(32u8)
+            out.push_str(alt)
+            out.push_byte(32u8)
+        }
+        return false
+    }
     if style.block { out.push_byte(32u8) }
     let closed = closed_details(doc, id)
     let trim = false
     let child = doc.nodes[i].first_child
     while doc.is_valid(child) {
         if !closed || doc.nodes[child.index()].tag == "summary" {
-            trim = collect_visible(rules, doc, child, style, mut out, depth + 1u64, trim, mut viewport)
+            trim = collect_visible(rules, doc, child, style, mut out, depth + 1u64, trim, mut viewport, naming)
             if closed { break }
         }
         child = doc.nodes[child.index()].next_sibling
@@ -309,8 +347,15 @@ pub fn VisibleText.hidden_in(rules: VisibleText, doc: crimson.dom.Document, id: 
     if !doc.is_valid(id) { return true }
     let .Some(parent) = ancestor_style(rules, doc, id, mut viewport) else { return true }
     if parent.skip { return true }
-    let style = text_style(rules, doc, id, parent)
+    let style = text_style(rules, doc, id, parent, true)
     style.skip || style.invisible || deferred(rules, doc, id, style, mut viewport)
+}
+
+priv fn control_text(doc: crimson.dom.Document, id: crimson.core.NodeId, visible: Option<VisibleText>, mut viewport: TextViewport) -> str {
+    let .Some(rules) = visible else { return crimson.core.collapse_whitespace(doc.text_content(id)).trim() }
+    let out = std.bytes.Bytes.new()
+    let _ = collect_visible(rules, doc, id, TextStyle {}, mut out, 0u64, false, mut viewport, true)
+    crimson.core.collapse_whitespace(out.to_str() ?? "").trim()
 }
 
 pub fn VisibleText.text(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId) -> str {

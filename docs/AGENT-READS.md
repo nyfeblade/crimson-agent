@@ -87,6 +87,8 @@ This supports static imports, re-exports and a limited form of top-level literal
 
 Controls include a role, accessible name, hidden and disabled flags, and a document-scoped reference such as `@n1-4`. Use the returned reference or one unambiguous CSS selector. Reuse the reference only while that node remains attached in the same document. A new navigation invalidates it. Send the latest revision with each action. Duplicate matches, disabled or missing nodes and stale revisions fail. Hidden flags describe DOM and CSS visibility. They do not guarantee that an element is unobscured.
 
+`inspect` derives names from explicit ARIA labels, associated labels and control content. A directly referenced label can be hidden. Control names omit scripts, styles and hidden descendants. Submit buttons can use their displayed value. Text fields and textareas keep their editable values out of the name.
+
 Live receipts report document revision changes, pending timers and whether the bounded settlement loop reached quiescence. Crimson drains pending fetches and advances a few short timer or animation turns. `wait` requests an explicit selector when a later state matters. A recurring timer may leave `settled` false. A quiet page does not prove a server change. Use `observe` to compare a short region before and after a live action. Missing regions return null. Oversized text is omitted. The change flag compares these summaries. `selector` on an action returns the resulting text as the normal result.
 
 ## Verify a server form

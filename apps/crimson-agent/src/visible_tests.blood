@@ -116,3 +116,58 @@ test "unavailable geometry fails only the affected visible reads" {
     assert read_doc(doc, fields) is .Ok("[\"/later\"]")
     assert read_doc(doc, Request { op: "text", selector: "a", visible: true }) is .Err("visibility_unresolved")
 }
+
+test "inspect filters hidden content from names and retains hidden controls" {
+    let doc = crimson.html.parse("""
+        <a href="/">Shop<script>const unwanted=1;</script><style>.unwanted{color:blue}</style><span hidden>unwanted</span></a>
+        <button>Buy <span class="gone">unwanted</span><i aria-hidden="true">unwanted</i><em>Now</em></button>
+        <a href="/x"><img hidden alt="unwanted"><img alt="Logo"></a>
+        <button hidden>Undo<script>const unwanted=1;</script></button>
+        <button title="Hint"><img style="visibility:hidden" alt="unwanted"></button>
+    """)
+    let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0, ".gone{display:none}")
+    let .Ok(data) = crimson.extract.inspect_controls(doc, 1u64, 20u64, move rules) else { assert false; return }
+    assert !data.contains("unwanted")
+    assert data.contains("\"name\":\"Shop\",\"hidden\":false")
+    assert data.contains("\"name\":\"Buy Now\",\"hidden\":false")
+    assert data.contains("\"name\":\"Logo\"") && data.contains("\"name\":\"Hint\"")
+    assert data.contains("\"name\":\"Undo\",\"hidden\":true")
+}
+
+test "inspect preserves assigned labels and button values without exposing editable values" {
+    let doc = crimson.html.parse("""
+        <button disabled aria-label="Explicit">unwanted</button>
+        <span hidden id="h">Hidden label<style>unwanted</style></span><span id="s">suffix</span>
+        <button aria-labelledby="h s">unwanted</button>
+        <label for="q">Account <i hidden>unwanted</i> ID</label><input id="q" value="unwanted">
+        <label>Plan<select><option>unwanted</option></select></label>
+        <input type="submit" value="Send">
+        <textarea placeholder="Memo">unwanted</textarea><textarea style="display:none" placeholder="Other">unwanted</textarea>
+    """)
+    let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0)
+    let .Ok(data) = crimson.extract.inspect_controls(doc, 1u64, 20u64, move rules) else { assert false; return }
+    assert !data.contains("unwanted")
+    assert data.contains("\"name\":\"Explicit\",\"hidden\":false,\"disabled\":true")
+    assert data.contains("\"name\":\"Hidden label suffix\"")
+    assert data.contains("\"name\":\"Account ID\"") && data.contains("\"name\":\"Plan\"")
+    assert data.contains("\"role\":\"button\",\"name\":\"Send\"")
+    assert data.contains("\"name\":\"Memo\",\"hidden\":false")
+    assert data.contains("\"name\":\"Other\",\"hidden\":true")
+}
+
+test "projected form text separates choices and legends while retaining inline adjacency" {
+    let doc = crimson.html.parse("""
+        <main>One<fieldset><legend>Pick <b>one</b></legend><span>Colour</span></fieldset>Two<select><optgroup label="A"><option>Blue</option><option>Red</option></optgroup><optgroup label="B"><option hidden>None</option><option>Gold</option></optgroup></select>Three</main>
+    """)
+    assert read_doc(doc, Request { op: "text", selector: "main", visible: true }) is .Ok("\"One Pick one Colour Two Blue Red Gold Three\"")
+    assert read_doc(doc, Request { op: "text", selector: "select" }) is .Ok("\"BlueRedNoneGold\"")
+    let inline = crimson.html.parse("<main>A<fieldset style='display:contents'><legend style='display:inline'>B</legend>C</fieldset>D</main>")
+    assert read_doc(inline, Request { op: "text", selector: "main", visible: true }) is .Ok("\"ABCD\"")
+}
+
+test "a scripting-disabled body includes noscript content but excludes raw style and head text" {
+    let doc = crimson.html.parse("<head><title>Ignore</title></head><body><noscript><style>.old{display:none}</style><p>Try <i class='old'>old</i>again</p></noscript><p>Done</p></body>")
+    let read = Request { op: "text", selector: "html", visible: true }
+    assert read_doc(doc, read) is .Ok("\"Try again Done\"")
+    assert read_doc(doc, read, "", crimson.core.Point {}, true) is .Ok("\"Done\"")
+}

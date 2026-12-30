@@ -48,6 +48,22 @@ cli_links = invoke(['links', '-', '--visible'], cards)
 cli_links.check_returncode()
 assert [i['text'] for i in json.loads(cli_links.stdout)] == ['Partner $5 $8', '2', '', 'Extra3']
 
+# Reuse the document with no mode hint. The active tab controls whether
+# fallback markup and its CSS participate in projected reads.
+fallback = """<!doctype html><head><title>Omit</title>
+<noscript><style>.scripted{display:none}</style></noscript></head>
+<body><main><p class="scripted">Interactive</p>
+<noscript><p>Alternative<span hidden> wrong</span></p></noscript></main></body>"""
+for mode, expected in [('static', 'Alternative'), ('live', 'Interactive')]:
+    first, rows, md_result, reuse = send(
+        dict(op='text', html=fallback, mode=mode, selector='html', visible=True),
+        dict(op='extract', selector='main', fields=[dict(name='label')], flat=True, visible=True),
+        dict(op='markdown'),
+        dict(op='text', selector='body', mode='static' if mode == 'live' else 'live', visible=True))
+    assert first['result'] == reuse['result'] == expected, (first, reuse)
+    assert rows['result'] == [expected] and md_result['result'].strip() == expected, (rows, md_result)
+    assert all(x['verified'] is False for x in (first, rows, md_result, reuse))
+
 md = invoke(['markdown', '-'], html)
 assert md.returncode == 0 and 'wrong' not in md.stdout, md
 for expected in ('# Now $24', '[Sale](/sale)', 'literal', 'shown', '| Size |', 'More'):

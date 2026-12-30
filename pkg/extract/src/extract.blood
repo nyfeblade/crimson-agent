@@ -11,7 +11,7 @@ pub struct LinkInfo {
 }
 
 priv fn should_skip_tag(tag: str) -> bool {
-    tag == "script" || tag == "style" || tag == "noscript" || tag == "template" || tag == "head" || tag == "svg"
+    tag == "script" || tag == "style" || tag == "template" || tag == "head" || tag == "svg"
 }
 
 priv fn resolve_href(base_url: str, href: str) -> str {
@@ -181,8 +181,8 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, keep: 
 }
 
 /// Convert a parsed DOM `Document` directly into clean Markdown with zero layout or rasterization.
-pub fn to_markdown(doc: crimson.dom.Document, width: f32 = 1280.0, height: f32 = 720.0, linked_css: str = "") -> str {
-    let rules = VisibleText.new(doc, width, height, linked_css)
+pub fn to_markdown(doc: crimson.dom.Document, width: f32 = 1280.0, height: f32 = 720.0, linked_css: str = "", scripting_disabled: bool = false) -> str {
+    let rules = VisibleText.new(doc, width, height, linked_css, crimson.core.Point {}, scripting_disabled)
     let keep = Vec.filled<bool>(doc.nodes.len(), false)
     mark_content(doc, rules, doc.root, TextStyle {}, mut keep, 0u64)
     let out = std.bytes.Bytes.new()

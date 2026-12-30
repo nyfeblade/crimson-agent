@@ -80,7 +80,7 @@ priv fn document_action(mut b: Browser, doc: crimson.dom.Document, r: Request, f
 
 priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request) -> Result<str, str> {
     let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), b.linked_css)
-    crimson.extract.inspect_controls(doc, b.document_id, r.limit, rules)
+    crimson.extract.inspect_controls(doc, b.document_id, r.limit, move rules)
 }
 
 // Styles never inherit credentials and cannot upgrade their origin to a
