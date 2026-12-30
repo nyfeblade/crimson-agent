@@ -541,6 +541,7 @@ priv fn comp_parse_postfix(mut c: Compiler) {
         }
     }
 
+    let start = c.chunks[c.cur_chunk].code.len()
     comp_parse_primary(mut c)
     let opt_jumps: Vec<u32> = []
 
@@ -777,7 +778,13 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                 c.chunks[c.cur_chunk].code[n - 1u64] = .WithLoad { name_id, call: true }
                 receiver = true
             }
-            if comp_parse_call_args(mut c) is .Some(argc) {
+            // Parentheses preserve an identifier reference. A sequence,
+            // property access or optional call is indirect, even for eval.
+            if n == start + 1u64 && c.chunks[c.cur_chunk].code[start] is .LoadVar { name_id }
+                && c.heap.strings[name_id.to_u64()] == "eval" {
+                let argc = comp_parse_call_args(mut c) ?? NO_TARGET
+                let _ = comp_emit(mut c, .EvalCall { argc })
+            } else if comp_parse_call_args(mut c) is .Some(argc) {
                 let _ = comp_emit(mut c, if receiver { Op.CallWithThis { argc } } else { Op.Call { argc } })
             } else {
                 let _ = comp_emit(mut c, if receiver { Op.CallWithThisSpread } else { Op.CallSpread })

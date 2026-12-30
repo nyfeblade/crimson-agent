@@ -454,10 +454,10 @@ priv fn register_script_names(mut c: Compiler, root: u64, mut names: Set<u64>, o
     .None
 }
 
-priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false, global_eval: bool = false) -> Result<u64, str> {
+priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false, global_eval: bool = false, strict: bool = false) -> Result<u64, str> {
     install_style_globals(mut vm)
     let (tokens, lexemes, hints) = tokenize_program(source)
-    let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true }
+    let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true, strict }
     // Append directly so declarations, closures and class initializers
     // receive their final function IDs during parsing.
     let chunks = std.mem.take(mut vm.chunks)

@@ -2080,6 +2080,23 @@ priv fn vm_step_extended(
             }
             pc = done_target.to_u64()
         }
+        .EvalCall { argc } => {
+            let args = if argc == NO_TARGET {
+                let arr = vm.stack.pop() ?? .Undefined
+                vm_collect_iterable(mut vm, arr)
+            } else { pop_args(mut vm, argc) }
+            let callee = vm.stack.pop() ?? .Undefined
+            if vm.has_exception || vm_exceeded_depth(mut vm, depth + 1u64) { return .Raised }
+            let res = if callee is .NativeFn { id } && id == NAT_EVAL {
+                let strict = vm.chunks[chunk_id].strict
+                call_language_intrinsic(mut vm, NAT_EVAL, .Undefined, args, depth + 1u64, .Some(strict))
+            } else {
+                vm_invoke_val(mut vm, callee, .Undefined, args, depth + 1u64)
+            }
+            if vm.has_exception { return .Raised }
+            vm.stack.push(res)
+            vm_maybe_gc(mut vm)
+        }
         .CallSpread => {
             let args_arr = vm.stack.pop() ?? .Undefined
             let callee = vm.stack.pop() ?? .Undefined

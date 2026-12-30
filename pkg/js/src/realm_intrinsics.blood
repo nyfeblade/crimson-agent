@@ -80,6 +80,7 @@ priv fn install_language_intrinsics(mut vm: Vm) {
     vm.heap.set_prop_non_enum(vm.global_oid, "Array", .Obj { id: vm.array_oid })
     vm.heap.set_prop_non_enum(vm.global_oid, "Object", .Obj { id: vm.object_oid })
     vm.heap.set_prop_non_enum(vm.global_oid, "Function", .Obj { id: function_ctor })
+    vm.heap.set_prop_non_enum(vm.global_oid, "eval", .NativeFn { id: NAT_EVAL })
     let restricted: Vec<str> = ["undefined", "Infinity", "NaN"]
     for key in restricted {
         let i = vm.global_oid.index()
@@ -121,7 +122,6 @@ priv fn install_language_intrinsics(mut vm: Vm) {
     vm.heap.set_prop_non_enum(vm.array_proto_oid, "reduceRight", .NativeFn { id: NAT_ARRAY_REDUCE_RIGHT })
     let array_ctor = vm.array_oid
     install_array_species(mut vm.heap, array_ctor)
-    vm.heap.env_define(vm.global_env_id, "eval", .NativeFn { id: NAT_EVAL })
     let names: Vec<str> = ["Boolean", "Number", "String", "BigInt", "Symbol"]
     for i in 0..names.len() {
         let proto = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
@@ -144,7 +144,7 @@ priv fn install_language_intrinsics(mut vm: Vm) {
     let _ = install_constructor(mut vm, "EvalError", NAT_EVAL_ERROR, eproto)
 }
 
-priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
+priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec<JsVal>, depth: u64, direct: Option<bool> = .None) -> JsVal needs { ScriptLayout } {
     let first: JsVal = if args.is_empty() { .Undefined } else { args[0u64] }
     if nid == NAT_ARRAY_SPECIES { return this_val }
     if nid == NAT_EVAL_ERROR { return make_error_obj(mut vm, "EvalError", args) }
@@ -254,10 +254,10 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
             if vm.has_exception { return .Undefined }
             source.push("\n})")
         } else { source = vm.heap.val_to_string(first) }
-        let n = vm.active_envs.len()
+        let n = if direct.is_some() { vm.active_envs.len() } else { 0u64 }
         let caller = if n >= 2u64 { vm.active_envs[n - 2u64] } else { vm.global_env_id }
         let global_eval = nid == NAT_EVAL && caller == vm.global_env_id
-        let cid = match compile_and_append_script(mut vm, source, false, global_eval) {
+        let cid = match compile_and_append_script(mut vm, source, false, global_eval, direct ?? false) {
             .Ok(c) => c
             .Err(message) => {
                 vm_throw_error(mut vm, "SyntaxError", message)
@@ -269,6 +269,23 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
             // current lexical environment. Eval always gets a fresh lexical
             // scope, while sloppy var and function declarations target the caller.
             let outer = if n >= 2u64 { vm.active_envs[n - 1u64] } else { vm.global_env_id }
+            // A sloppy var cannot cross an intervening lexical scope.
+            if !vm.chunks[cid].strict && (outer != caller || caller != vm.global_env_id) {
+                for name in vm.chunks[cid].local_ids {
+                    let env = outer
+                    while env != 0u32 {
+                        let i = (env - 1u32).to_u64()
+                        let j = binding_index(vm.heap.envs[i], name)
+                        if j < vm.heap.envs[i].bindings.len() && vm.heap.envs[i].bindings[j].name == name &&
+                            vm.heap.envs[i].bindings[j].lexical {
+                            vm_throw_error(mut vm, "SyntaxError", "Identifier has already been declared")
+                            return .Undefined
+                        }
+                        if env == caller { break }
+                        env = vm.heap.envs[i].parent
+                    }
+                }
+            }
             let lexical = vm.heap.alloc_env(outer)
             let variable = if vm.chunks[cid].strict { lexical } else { caller }
             return vm_exec_chunk_entry(mut vm, cid, variable, .Undefined, [], depth + 1u64, 0u64, lexical)

@@ -37,6 +37,7 @@ pub enum Op {
     SetProp { name_id: u32 }
     GetIndex
     Call { argc: u32 }
+    EvalCall { argc: u32 }
     CallMethod { name_id: u32, argc: u32 }
     Return
     Dup2
@@ -471,7 +472,7 @@ priv fn parse_num_literal(raw: str) -> f64 {
 }
 
 priv fn compile_program(mut c: Compiler) {
-    c.chunks[c.cur_chunk].strict = comp_peek_kind(c) is .Str && comp_peek_text_at(c, 0u64) == "use strict"
+    if comp_peek_kind(c) is .Str && comp_peek_text_at(c, 0u64) == "use strict" { c.chunks[c.cur_chunk].strict = true }
     comp_parse_program(mut c)
 }
 

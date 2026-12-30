@@ -398,6 +398,7 @@ priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject
 pub struct EnvBinding {
     pub name: u32
     priv pending_initialization: bool
+    priv lexical: bool = false
     // A nonzero hint identifies a global property. In that case val
     // points to the owner object instead of storing the property value.
     priv global_slot: u16 = 0u16
@@ -864,11 +865,14 @@ priv fn bind_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal, pending: b
     let idx = (env_id - 1u32).to_u64()
     let i = binding_index(heap.envs[idx], name)
     heap.envs[idx].names |= 1u64 << (name.to_u64() & 63u64)
-    let binding = EnvBinding { name, val, pending_initialization: pending, global_slot }
+    let binding = EnvBinding { name, val, pending_initialization: pending, lexical: pending, global_slot }
     if i == heap.envs[idx].bindings.len() {
         heap.envs[idx].bindings.push(binding)
     } else if heap.envs[idx].bindings[i].name == name {
-        if !preserve { heap.envs[idx].bindings[i] = binding }
+        if !preserve {
+            if heap.envs[idx].bindings[i].pending_initialization { binding.lexical = true }
+            heap.envs[idx].bindings[i] = binding
+        }
     } else {
         let inserted = try { heap.envs[idx].bindings.insert_copy(i, binding)? }
         assert inserted.is_ok()

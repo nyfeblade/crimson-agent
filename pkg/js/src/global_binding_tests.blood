@@ -72,3 +72,37 @@ test "global read follows prototypes while value properties remain restricted" {
     assert s.eval("Object.setPrototypeOf(window,{get extra(){return this===window?5:0}}); extra").value == "5"
     assert s.eval("window.Array=2; Array").value == "2"
 }
+
+test "direct eval inherits strictness, indirect eval targets only the realm" {
+    let s = JsSession.new()
+    let a = s.eval(r#"
+        "use strict";
+        function check() {
+            let local = 5;
+            let direct = eval("var privateValue=1; typeof local");
+            let indirect = (0, eval)("var sharedValue=4; typeof local");
+            return [direct, indirect, typeof privateValue, window.sharedValue, typeof globalThis.eval].join("|")
+        }
+        check()
+    "#)
+    assert a.error.is_none()
+    assert a.value == "number|undefined|undefined|4|function"
+    assert s.eval("function f(eval){return eval('test')} f(x=>x)").value == "test"
+}
+
+test "sloppy eval vars cannot cross lexical bindings, including a function body" {
+    let s = JsSession.new()
+    let a = s.eval(r#"
+        function check() {
+            let outer = 1;
+            let errors = [];
+            try{ eval("var outer=3") }catch(e){ errors.push(e.name) }
+            { let inner=2; try{ eval("function inner(){}") }catch(e){ errors.push(e.name) } }
+            eval("var allowed=3");
+            return [outer,errors.join("+"),allowed].join("|")
+        }
+        check()
+    "#)
+    assert a.error.is_none()
+    assert a.value == "1|SyntaxError+SyntaxError|3"
+}
