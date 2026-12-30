@@ -9,6 +9,9 @@ pub struct Url {
     pub path: str
     pub query: str
     pub fragment: str
+    // An explicit trailing '?' or '#' is distinct from no delimiter.
+    pub empty_query: bool = false
+    pub empty_fragment: bool = false
 }
 
 pub fn Url.clone_url(u: Url) -> Url {
@@ -19,6 +22,8 @@ pub fn Url.clone_url(u: Url) -> Url {
         path: u.path.clone()
         query: u.query.clone()
         fragment: u.fragment.clone()
+        empty_query: u.empty_query
+        empty_fragment: u.empty_fragment
     }
 }
 
@@ -64,11 +69,17 @@ pub fn Url.origin(u: Url) -> str {
     }
 }
 
+priv fn opaque_path(scheme: str, path: str) -> bool {
+    if scheme == "about" || scheme == "data" || scheme == "javascript" { return true }
+    !path.starts_with("/") && scheme != "http" && scheme != "https" && scheme != "file" &&
+        scheme != "ws" && scheme != "wss" && scheme != "ftp"
+}
+
 pub fn Url.to_string(u: Url) -> str {
-    if u.scheme == "about" || u.scheme == "data" || u.scheme == "javascript" {
+    if u.host.is_empty() && opaque_path(u.scheme, u.path) {
         let out = "${u.scheme}:${u.path}"
-        if !u.query.is_empty() { out.push("?${u.query}") }
-        if !u.fragment.is_empty() { out.push("#${u.fragment}") }
+        if !u.query.is_empty() || u.empty_query { out.push("?${u.query}") }
+        if !u.fragment.is_empty() || u.empty_fragment { out.push("#${u.fragment}") }
         return out
     }
     let out = "${u.scheme}://"
@@ -84,10 +95,10 @@ pub fn Url.to_string(u: Url) -> str {
     } else {
         out.push(u.path)
     }
-    if !u.query.is_empty() {
+    if !u.query.is_empty() || u.empty_query {
         out.push("?${u.query}")
     }
-    if !u.fragment.is_empty() {
+    if !u.fragment.is_empty() || u.empty_fragment {
         out.push("#${u.fragment}")
     }
     out
@@ -114,25 +125,27 @@ priv fn normalize_path(raw: str) -> str {
     if raw.is_empty() {
         return "/"
     }
-    let parts = raw.split("/")
+    // Empty path segments carry information (including nested archive URLs).
+    // Only literal dot segments need rewriting here.
+    if raw.starts_with("/") && !raw.contains("/.") { return raw.clone() }
     let stack: Vec<str> = []
-    for p in parts {
-        if p == "" || p == "." {
-            // skip empty/current segments
-        } else if p == ".." {
-            let _ = stack.pop() ?? ""
+    let start = if raw.starts_with("/") { 1u64 } else { 0u64 }
+    while start <= raw.len() {
+        let end = find_byte(raw, 47u8, start) ?? raw.len()
+        let p = raw[start..end]
+        if p == "." || p == ".." {
+            if p == ".." { let _ = stack.pop() ?? "" }
+            if end == raw.len() { stack.push("") }
         } else {
             stack.push(p.clone())
         }
+        start = end + 1u64
     }
     let out = "/"
     let count = stack.len()
     for i in 0..count {
         if i > 0u64 { out.push("/") }
         out.push(stack[i])
-    }
-    if raw.ends_with("/") && out != "/" {
-        out.push("/")
     }
     out
 }
@@ -180,8 +193,8 @@ pub fn Url.parse(raw: str) -> Option<Url> {
         end_no_frag = hash_idx
     }
 
-    // Opaque schemes: about:, data:, javascript:
-    if scheme == "about" || scheme == "data" || scheme == "javascript" {
+    // Opaque paths such as tel: and mailto: have neither host nor leading slash.
+    if opaque_path(scheme, input[rest_start..end_no_frag]) {
         let opaque = input[rest_start..end_no_frag].clone()
         return .Some(Url {
             scheme
@@ -190,6 +203,7 @@ pub fn Url.parse(raw: str) -> Option<Url> {
             path: opaque
             query: ""
             fragment
+            empty_fragment: end_no_frag + 1u64 == input.len()
         })
     }
 
@@ -240,6 +254,8 @@ pub fn Url.parse(raw: str) -> Option<Url> {
         path: normalize_path(path)
         query
         fragment
+        empty_query: end_no_query + 1u64 == end_no_frag
+        empty_fragment: end_no_frag + 1u64 == input.len()
     })
 }
 
@@ -247,11 +263,15 @@ pub fn Url.parse(raw: str) -> Option<Url> {
 pub fn Url.resolve(base: Url, href: str) -> Option<Url> {
     let trimmed = href.trim()
     if trimmed.is_empty() {
-        return .Some(Url.clone_url(base))
+        let out = Url.clone_url(base)
+        out.fragment = ""
+        out.empty_fragment = false
+        return .Some(out)
     }
     if trimmed.starts_with("#") {
         let out = Url.clone_url(base)
         out.fragment = trimmed[1..trimmed.len()].clone()
+        out.empty_fragment = trimmed.len() == 1u64
         return .Some(out)
     }
     if trimmed.starts_with("//") {
@@ -313,5 +333,7 @@ pub fn Url.resolve(base: Url, href: str) -> Option<Url> {
         path: final_path
         query
         fragment
+        empty_query: end_no_query + 1u64 == end_no_frag
+        empty_fragment: end_no_frag + 1u64 == trimmed.len()
     })
 }

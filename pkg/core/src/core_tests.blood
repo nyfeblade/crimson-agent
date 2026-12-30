@@ -56,3 +56,32 @@ test "ASCII folding preserves non-ASCII bytes before and after the first capital
     assert ascii_lower("π-É-ViewBox") == "π-É-viewbox"
     assert ascii_lower("IMG-É") == "img-É"
 }
+
+test "URL resolution keeps significant empty path segments and terminal dots" {
+    let .Some(base) = Url.parse("https://EXAMPLE.test:443/a//b/file?q=1#old") else { assert false; return }
+    assert base.to_string() == "https://example.test/a//b/file?q=1#old"
+    let pairs: Vec<(str, str)> = [
+        ("a//b", "/a//b/a//b"), ("../x", "/a//x"), ("../../x", "/a/x"),
+        ("./", "/a//b/"), (".", "/a//b/"), ("..", "/a//"), ("../..", "/a/"),
+        ("/", "/"), ("/a/..", "/"), ("/a//", "/a//"), ("/../x", "/x"),
+        ("/web/123/https://docs.test/chapter", "/web/123/https://docs.test/chapter"),
+        ("?page=2", "/a//b/file?page=2"), ("#", "/a//b/file?q=1#"), ("?", "/a//b/file?"),
+        ("?#", "/a//b/file?#"), ("", "/a//b/file?q=1")
+    ]
+    for pair in pairs {
+        let (href, path) = pair
+        let .Some(url) = base.resolve(href) else { assert false; return }
+        assert url.to_string() == "https://example.test$path"
+    }
+    let .Some(other) = base.resolve("//CDN.example:8443/assets//a") else { assert false; return }
+    assert other.to_string() == "https://cdn.example:8443/assets//a"
+}
+
+test "opaque absolute links do not gain an authority or lose internal slashes" {
+    let .Some(base) = Url.parse("https://example.test/a") else { assert false; return }
+    let hrefs: Vec<str> = ["tel:+12025550101", "sms:+12025550101?body=Hi", "mailto:reader@example.test", "about:blank", "data:text/plain,a//b#t", "urn:book:1234", "https://site.test/docs//index?#"]
+    for href in hrefs {
+        let .Some(url) = base.resolve(href) else { assert false; return }
+        assert url.to_string() == href
+    }
+}
