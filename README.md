@@ -25,6 +25,8 @@ Extract a field, collect links or read a paragraph without sending an entire pag
 
 The [measured candidate at `098e3f6`](https://github.com/nyfeblade/crimson-agent/tree/098e3f67a4bdf2c106dc3a30e6b3cec9be3e2754) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
 
+If an agent must withhold answers while a page still has timers, [try the follow-up CLI example](https://github.com/nyfeblade/crimson-agent/blob/3ee0b2467b9ce9b4599fb9a57cc73b7888e9e436/README.md#reject-a-provisional-result). That development branch adds `--require-settled`. The current installer and main branch predate this flag.
+
 **For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
 
 ## Quick start
