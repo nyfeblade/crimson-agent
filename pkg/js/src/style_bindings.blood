@@ -25,7 +25,7 @@ priv struct StyleSurface {
     height: f32 = 0.0
     sheets: Vec<LiveSheet> = []
     external_count: u64 = 0u64
-    projected: Vec<crimson.css.Stylesheet> = []
+    projected: Vec<(u64, crimson.css.Stylesheet)> = []
     active: Vec<u64> = []
     adopted: Vec<u64> = []
     sheet_proto: crimson.core.ObjId = crimson.core.ObjId.none()
@@ -191,18 +191,54 @@ pub fn JsSession.sync_style_dom(mut sess: JsSession) {
     sync_live_sheets(mut sess.vm)
 }
 
-/// Linked styles acquired after navigation apply before document rules. Keep
-/// the host projection separate from the page's script-readable CSSOM.
-pub fn JsSession.set_projected_css(mut sess: JsSession, css: str) {
+/// Keep host-projected sheets separate from script-readable CSSOM.
+pub fn JsSession.set_projected_css(mut sess: JsSession, css: str, linked: Vec<crimson.dom.LinkedStyle> = []) {
     sess.vm.style_surface.projected.clear()
-    if !css.is_empty() { sess.vm.style_surface.projected.push(crimson.css.parse_stylesheet(css)) }
+    if !css.is_empty() { sess.vm.style_surface.projected.push((0u64, crimson.css.parse_stylesheet(css))) }
+    for link in linked {
+        sess.vm.style_surface.projected.push((link.before, crimson.css.parse_stylesheet(link.source)))
+    }
     style_changed(mut sess.vm)
+}
+
+// Keep inactive style owners in the ordinal count and CSSOM, but not
+// in the screen cascade used to lay out an interaction.
+priv fn inline_sheet_active(vm: Vm, owner: str) -> bool {
+    if vm_dom_get_attr(vm, owner, "type") is .Some(t) && !t.trim().is_empty() && crimson.core.ascii_lower(t.trim()) != "text/css" { return false }
+    if vm_dom_get_attr(vm, owner, "media") is .Some(m) && !crimson.css.eval_media_query(m, vm.style_surface.width, vm.style_surface.height) { return false }
+    let key = owner.clone()
+    for _ in 0..vm.dom_nodes.len() {
+        let .Some(i) = dom_find_node_idx(vm, key) else { break }
+        let tag = vm.dom_nodes[i].tag
+        if tag == "template" || tag == "noscript" { return false }
+        key = vm.dom_nodes[i].parent_key.clone()
+        if key.is_empty() { break }
+    }
+    true
 }
 
 priv fn cascade_sheets(vm: Vm) -> Vec<crimson.css.Stylesheet> {
     let out: Vec<crimson.css.Stylesheet> = []
-    for sheet in vm.style_surface.projected { out.push(sheet.clone()) }
-    for idx in vm.style_surface.active { out.push(vm.style_surface.sheets[idx].sheet.clone()) }
+    let placed = 0u64
+    let seen = 0u64
+    for idx in vm.style_surface.active {
+        while placed < vm.style_surface.projected.len() {
+            let (before, sheet) = vm.style_surface.projected[placed]
+            if before > seen { break }
+            out.push(sheet.clone())
+            placed += 1u64
+        }
+        if idx >= vm.style_surface.external_count {
+            seen += 1u64
+            if !inline_sheet_active(vm, vm.style_surface.sheets[idx].owner) { continue }
+        }
+        out.push(vm.style_surface.sheets[idx].sheet.clone())
+    }
+    while placed < vm.style_surface.projected.len() {
+        let (_, sheet) = vm.style_surface.projected[placed]
+        out.push(sheet.clone())
+        placed += 1u64
+    }
     for idx in vm.style_surface.adopted { out.push(vm.style_surface.sheets[idx].sheet.clone()) }
     out
 }

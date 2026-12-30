@@ -616,23 +616,28 @@ pub fn Page.stylesheet_urls(page: Page) -> Vec<str> {
 // dozens of small stylesheets. Only active, unique URLs consume slots.
 priv const MAX_EXTERNAL_STYLESHEETS: u64 = 128u64
 
+priv fn stylesheet_url(doc: crimson.dom.Document, base: str, id: crimson.core.NodeId, width: f32, height: f32) -> str {
+    if !active_document_node(doc, id) || doc.has_attribute(id, "disabled") { return "" }
+    let media = crimson.core.ascii_lower((doc.get_attr(id, "media") ?? "").trim())
+    if media == "print" || width > 0.0 && !media.is_empty() && !crimson.css.eval_media_query(media, width, height) { return "" }
+    let rel = crimson.core.ascii_lower(doc.get_attr(id, "rel") ?? "")
+    if !rel.contains("stylesheet") || rel.contains("alternate") { return "" }
+    resolve_href_against(base, doc.get_attr(id, "href") ?? "")
+}
+
+/// Look up an active link using the same resolution as resource discovery.
+/// This performs no request. A new viewport can select an already loaded sheet.
+pub fn projected_stylesheet_url(doc: crimson.dom.Document, id: crimson.core.NodeId, width: f32, height: f32) -> str {
+    if !doc.is_valid(id) || doc.nodes[id.index()].tag != "link" { return "" }
+    stylesheet_url(doc, doc.base_url, id, width, height)
+}
+
 pub fn document_stylesheets(doc: crimson.dom.Document, base: str) -> Vec<str> {
     let out: Vec<str> = []
-    let links = doc.find_all_tag("link")
-    for lid in links {
+    for lid in doc.find_all_tag("link") {
         if out.len() >= MAX_EXTERNAL_STYLESHEETS { break }
-        if !active_document_node(doc, lid) || doc.has_attribute(lid, "disabled") { continue }
-        let media = crimson.core.ascii_lower((doc.get_attr(lid, "media") ?? "").trim())
-        if media == "print" { continue }
-        let rel = crimson.core.ascii_lower(doc.get_attr(lid, "rel") ?? "")
-        if rel.contains("stylesheet") && !rel.contains("alternate") {
-            if doc.get_attr(lid, "href") is .Some(href) {
-                let resolved = resolve_href_against(base, href)
-                if !resolved.is_empty() && resource_slot(out, resolved).is_none() {
-                    out.push(resolved)
-                }
-            }
-        }
+        let resolved = stylesheet_url(doc, base, lid, 0.0, 0.0)
+        if !resolved.is_empty() && resource_slot(out, resolved).is_none() { out.push(resolved) }
     }
     out
 }
@@ -966,8 +971,8 @@ pub fn Page.enable_agent_style_storage(mut page: Page) {
 }
 
 /// Refresh hit testing without dispatching observer callbacks inside a read.
-pub fn Page.set_projected_css(mut page: Page, css: str, fonts: crimson.font.FontSet) {
-    page.js_session.set_projected_css(css)
+pub fn Page.set_projected_css(mut page: Page, css: str, fonts: crimson.font.FontSet, linked: Vec<crimson.dom.LinkedStyle> = []) {
+    page.js_session.set_projected_css(css, linked)
     relayout_tree(mut page, fonts)
 }
 

@@ -1582,6 +1582,13 @@ pub fn Document.title(doc: Document) -> str {
     crimson.core.collapse_whitespace(doc.text_content(t)).trim()
 }
 
+/// A host-provided sheet and its insertion point in the document style list.
+/// Count all preceding style elements, even when a media condition is false.
+pub struct LinkedStyle {
+    pub before: u64
+    pub source: str
+}
+
 pub fn Document.extract_style_sheets(doc: Document) -> Vec<str> {
     let sheets: Vec<str> = []
     let styles = doc.find_all_tag("style")

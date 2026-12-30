@@ -17,6 +17,7 @@ pub struct VisibleText {
     width: f32
     height: f32
     linked_css: str
+    linked: Vec<crimson.dom.LinkedStyle>
     scroll: crimson.core.Point
     scripting_disabled: bool
 }
@@ -96,15 +97,31 @@ pub fn inline_import(doc: crimson.dom.Document, width: f32, height: f32, scripti
     false
 }
 
-pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false) -> VisibleText {
+// Text and deferred geometry must use identical stylesheet precedence.
+priv fn projection_sheets(doc: crimson.dom.Document, width: f32, height: f32, scripting_disabled: bool, css: str, linked: Vec<crimson.dom.LinkedStyle>, full: bool) -> Vec<crimson.css.Stylesheet> {
     let sheets: Vec<crimson.css.Stylesheet> = []
-    if !linked_css.is_empty() { sheets.push(text_sheet(linked_css)) }
-    for id in doc.find_all_tag("style") {
+    if !css.is_empty() { sheets.push(if full { crimson.css.parse_stylesheet(css) } else { text_sheet(css) }) }
+    let ids = doc.find_all_tag("style")
+    let next = 0u64
+    for i in 0..(ids.len() + 1u64) {
+        while next < linked.len() && linked[next].before <= i {
+            let source = linked[next].source
+            sheets.push(if full { crimson.css.parse_stylesheet(source) } else { text_sheet(source) })
+            next += 1u64
+        }
+        if i == ids.len() { break }
+        let id = ids[i]
         if !active_style(doc, id, width, height, scripting_disabled) { continue }
-        sheets.push(text_sheet(doc.text_content(id)))
+        let source = doc.text_content(id)
+        sheets.push(if full { crimson.css.parse_stylesheet(source) } else { text_sheet(source) })
     }
+    move sheets
+}
+
+pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false, linked: Vec<crimson.dom.LinkedStyle> = []) -> VisibleText {
+    let sheets = projection_sheets(doc, width, height, scripting_disabled, linked_css, linked, false)
     let index = crimson.css.RuleIndex.build(sheets, width, height)
-    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), scroll, scripting_disabled }
+    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), linked: linked.clone(), scroll, scripting_disabled }
 }
 
 @derive(Copy)
@@ -251,12 +268,7 @@ priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core
         focus = doc.nodes[focus.index()].parent
     }
     if viewport.geometry.is_none() {
-        let sheets: Vec<crimson.css.Stylesheet> = []
-        if !rules.linked_css.is_empty() { sheets.push(crimson.css.parse_stylesheet(rules.linked_css)) }
-        for node in doc.find_all_tag("style") {
-            if !active_style(doc, node, rules.width, rules.height, rules.scripting_disabled) { continue }
-            sheets.push(crimson.css.parse_stylesheet(doc.text_content(node)))
-        }
+        let sheets = projection_sheets(doc, rules.width, rules.height, rules.scripting_disabled, rules.linked_css, rules.linked, true)
         let styles = crimson.css.compute_styles_vp(doc, sheets, rules.width, rules.height)
         let tree = crimson.layout.layout_document(doc, styles, rules.width, rules.height)
         viewport.geometry = .Some(tree.view_geometry(doc, styles, rules.scroll))

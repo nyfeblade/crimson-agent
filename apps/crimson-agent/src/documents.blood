@@ -61,7 +61,7 @@ priv fn document_action(mut b: Browser, doc: crimson.dom.Document, r: Request, f
     }
     let .Some(id) = node else { return .Err("target_missing_or_ambiguous") }
     if crimson.extract.control_hidden(doc, id) || doc.is_disabled(id) || (doc.get_attr(id, "aria-disabled") ?? "") == "true" { return .Err("disabled") }
-    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), b.linked_css, crimson.core.Point {}, true)
+    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), "", crimson.core.Point {}, true, b.style_order)
     if rules.hidden(doc, id) { return .Err("hidden") }
     let tag = doc.nodes[id.index()].tag
     if tag == "button" && crimson.core.ascii_lower(doc.get_attr(id, "type") ?? "submit") == "submit" {
@@ -79,15 +79,15 @@ priv fn document_action(mut b: Browser, doc: crimson.dom.Document, r: Request, f
 }
 
 priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request, scripting_disabled: bool) -> Result<str, str> {
-    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), b.linked_css, crimson.core.Point {}, scripting_disabled)
+    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), "", crimson.core.Point {}, scripting_disabled, b.style_order)
     crimson.extract.inspect_controls(doc, b.document_id, r.limit, move rules)
 }
 
-// Retain each sheet boundary. A normal rule in a previous sheet must
-// not make an import in the next one look like a late, invalid import.
+// The resource list is unique by URL. The cascade also needs repeated
+// references, their current positions, and the original sheet boundaries.
 priv struct LoadedStyle {
     url: str
-    end: u64
+    source: str
 }
 
 // Styles never inherit credentials and cannot upgrade their origin to a
@@ -98,6 +98,7 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https
     b.styles_revision = doc.revision
     let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
     let count = 0u64
+    let bytes = 0u64
     for href in sheets {
         if b.style_origin.is_empty() || b.live_origin.is_empty() || count >= 8u64 { b.css_unavailable = true; break }
         let .Ok(url) = b.policy.prepare_resource(href, .Stylesheet) else { b.css_unavailable = true; continue }
@@ -106,45 +107,67 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https
         let jar = crimson.net.CookieJar.with_max(1u64)
         let .Ok(res) = get(b.style_origin, url, mut jar) else { b.css_unavailable = true; continue }
         let mime = crimson.core.ascii_lower(res.content_type)
-        if res.status != 200u16 || res.body.len() + b.linked_css.len() > 2097152u64 ||
+        if res.status != 200u16 || res.body.len() + bytes > 2097152u64 ||
             (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
-        b.linked_css.push(res.body_text())
-        b.linked_css.push("\n")
-        b.loaded_styles.push(LoadedStyle { url: href.clone(), end: b.linked_css.len() })
+        bytes += res.body.len()
+        b.loaded_styles.push(LoadedStyle { url: href.clone(), source: res.body_text() })
     }
 }
 
-// A timer or action can change the active sheets after the first projection.
-// Compare with the URLs actually loaded, without granting another fetch.
-priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document) {
+// Replay granted bytes in tree order. Link removal and reordering need no
+// requests. Unknown URLs and oversized cascades make strict reads fail.
+priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f32, height: f32) {
     b.styles_revision = doc.revision
-    let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
-    b.css_unavailable = true
-    if sheets.len() != b.loaded_styles.len() { return }
-    for i in 0..sheets.len() {
-        if sheets[i] != b.loaded_styles[i].url { return }
-    }
     b.css_unavailable = false
+    let order: Vec<crimson.dom.LinkedStyle> = []
+    let before = 0u64
+    let bytes = 0u64
+    for id in doc.query_selector_all("style,link") {
+        if doc.nodes[id.index()].tag == "style" { before += 1u64; continue }
+        let url = crimson.engine.projected_stylesheet_url(doc, id, width, height)
+        if url.is_empty() { continue }
+        if order.len() >= 8u64 { b.css_unavailable = true; break }
+        let found = false
+        for sheet in b.loaded_styles {
+            if sheet.url != url { continue }
+            if bytes + sheet.source.len() > 2097152u64 { break }
+            order.push(crimson.dom.LinkedStyle { before, source: sheet.source.clone() })
+            bytes += sheet.source.len()
+            found = true
+            break
+        }
+        if !found { b.css_unavailable = true }
+    }
+    let same = order.len() == b.style_order.len()
+    if same {
+        for i in 0..order.len() {
+            if order[i].before != b.style_order[i].before || order[i].source != b.style_order[i].source {
+                same = false
+                break
+            }
+        }
+    }
+    if !same {
+        b.style_order = move order
+        b.styles_applied = false
+    }
 }
 
-// A read can change the viewport without changing the document. Re-evaluate
-// import media conditions while retaining the original stylesheet budget.
 priv fn check_projection(mut b: Browser, doc: crimson.dom.Document, r: Request, scripting_disabled: bool) {
     let changed = b.styles_revision != doc.revision
     if !changed && b.styles_width == r.width && b.styles_height == r.height { return }
-    if changed || b.styles_width != 0u64 { check_linked_styles(mut b, doc) }
+    let w = r.width.to_f32()
+    let h = r.height.to_f32()
+    if !b.loaded_styles.is_empty() { check_linked_styles(mut b, doc, w, h) }
+    else if changed || b.styles_width != 0u64 {
+        b.styles_revision = doc.revision
+        b.css_unavailable = !crimson.engine.document_stylesheets(doc, doc.base_url).is_empty()
+    }
     b.styles_width = r.width
     b.styles_height = r.height
     if b.css_unavailable { return }
-    let w = r.width.to_f32()
-    let h = r.height.to_f32()
-    let start = 0u64
-    for sheet in b.loaded_styles {
-        if crimson.extract.active_import(b.linked_css[start..sheet.end], w, h) {
-            b.css_unavailable = true
-            return
-        }
-        start = sheet.end
+    for sheet in b.style_order {
+        if crimson.extract.active_import(sheet.source, w, h) { b.css_unavailable = true; return }
     }
     b.css_unavailable = crimson.extract.inline_import(doc, w, h, scripting_disabled)
 }

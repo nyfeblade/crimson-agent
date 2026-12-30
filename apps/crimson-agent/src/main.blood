@@ -33,7 +33,7 @@ priv struct Browser {
     style_origin: str = ""
     module_origin: str = ""
     public_modules: ModuleCache = ModuleCache {}
-    linked_css: str = ""
+    style_order: Vec<crimson.dom.LinkedStyle> = []
     css_unavailable: bool = false
     styles_checked: bool = false
     styles_revision: u64 = 0u64
@@ -87,7 +87,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         }
         _ => {}
     }
-    b.linked_css = ""
+    b.style_order.clear()
     b.loaded_styles.clear()
     b.styles_checked = false
     b.styles_applied = false
@@ -257,7 +257,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         b.public_modules = ModuleCache {}
         b.storage = .None
         b.document_mode = false
-        b.linked_css = ""
+        b.style_order.clear()
         b.loaded_styles.clear()
         b.css_unavailable = false
         b.live_origin = ""
@@ -277,7 +277,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         .Empty => .Err("no_document")
         .Static { doc } => {
             if !b.styles_checked && (b.projected || b.document_mode) { document_styles(mut b, doc) }
-            if b.projected { check_projection(mut b, doc, r, true) }
+            if b.projected || b.document_mode && action { check_projection(mut b, doc, r, true) }
             if action && b.document_mode {
                 let epoch = b.document_id
                 let outcome = document_action(mut b, doc, r, fonts)
@@ -286,7 +286,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             }
             let result = if action { .Err("live_required") }
                 else if r.op == "inspect" { controls(b, doc, r, true) }
-                else { read_doc(doc, r, b.linked_css) }
+                else { read_doc(doc, r, "", crimson.core.Point {}, false, b.style_order) }
             b.tab = .Static { doc: move doc }
             result
         }
@@ -295,9 +295,13 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             // Projected reads already compute text visibility. Only a subsequent
             // interaction, snapshot or capture needs the full layout tree.
             let needs_layout = action || r.op == "snapshot" || is_render(r.op)
-            if needs_layout && !b.styles_applied && !b.linked_css.is_empty() {
-                page.set_projected_css(b.linked_css, fonts)
-                b.styles_applied = true
+            if needs_layout && !b.loaded_styles.is_empty() {
+                let view = Request { op: "inspect", width: page.viewport_w.to_u64(), height: page.viewport_h.to_u64() }
+                check_projection(mut b, page.doc, view, false)
+                if !b.styles_applied {
+                    page.set_projected_css("", fonts, b.style_order)
+                    b.styles_applied = true
+                }
             }
             let before = page.doc.revision
             let watched = if r.observe.is_empty() { "" } else { observation(page.doc, r.observe) }
@@ -365,7 +369,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 .Ok(snapshot(page))
             } else if is_render(r.op) {
                 capture(mut b, mut page, r)
-            } else { read_doc(page.doc, r, b.linked_css, crimson.core.Point.new(page.scroll_x, page.scroll_y), true) }
+            } else { read_doc(page.doc, r, "", crimson.core.Point.new(page.scroll_x, page.scroll_y), true, b.style_order) }
             b.tab = .Live { page: move page }
             result
         }

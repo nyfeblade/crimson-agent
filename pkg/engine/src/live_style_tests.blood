@@ -213,3 +213,17 @@ test "restoring the empty inline display reveals a control after repeated hiding
     let .Some(rect) = page.layout.get_bounding_client_rect(node) else { assert false; return }
     assert rect.w == 120.0 && rect.h > 0.0
 }
+
+test "projected sheets follow inline positions without exposing downloads in CSSOM" {
+    let page = Page.load_html("about:order", "<style>#box{width:24px}</style><style media=print>#box{width:99px}</style><div id=box>Text</div>", [], 640.0, 480.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(node) = page.doc.find_by_id("box") else { assert false; return }
+    let source = "#box{width:72px}"
+    page.set_projected_css("", fonts, [crimson.dom.LinkedStyle { before: 1u64, source: source.clone() }])
+    let .Some(after) = page.layout.get_bounding_client_rect(node) else { assert false; return }
+    assert after.w == 72.0
+    assert page.eval_in_session("document.styleSheets.length", fonts).value == "2"
+    page.set_projected_css("", fonts, [crimson.dom.LinkedStyle { before: 0u64, source }])
+    let .Some(before) = page.layout.get_bounding_client_rect(node) else { assert false; return }
+    assert before.w == 24.0
+}

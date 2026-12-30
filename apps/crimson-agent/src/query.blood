@@ -194,13 +194,13 @@ priv fn table_rows(doc: crimson.dom.Document, req: Request) -> Result<Vec<crimso
     .Ok(move rows)
 }
 
-priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, live: bool = false) -> Result<str, str> {
+priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, live: bool = false, linked: Vec<crimson.dom.LinkedStyle> = []) -> Result<str, str> {
     let rows = if req.tableCaption.is_empty() { doc.query_selector_all(req.selector) } else {
         match table_rows(doc, req) { .Ok(items) => items, .Err(e) => return .Err(e) }
     }
     if rows.is_empty() { return .Err("no_match") }
     if rows.len() > req.limit { return .Err("row_limit") }
-    let visible = visible_context(doc, req, linked_css, scroll, live)
+    let visible = visible_context(doc, req, linked_css, scroll, live, linked)
     let viewport = crimson.extract.TextViewport.new()
     let columns: Vec<crimson.dom.SelectorQuery> = []
     for field in req.fields { columns.push(crimson.dom.SelectorQuery.compile(field.selector)) }
@@ -226,10 +226,10 @@ priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = 
     .Ok(out.to_str() ?? "[]")
 }
 
-priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, live: bool = false) -> Result<str, str> {
+priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, live: bool = false, linked: Vec<crimson.dom.LinkedStyle> = []) -> Result<str, str> {
     if !req.wait.is_empty() && doc.query_selector(req.wait).is_none() { return .Err("not_ready") }
     if req.op == "wait" || req.op == "open" || (is_action(req.op) && req.selector.is_empty()) { return .Ok("true") }
-    if req.op == "extract" || (req.op == "fillAndEnter" && !req.fields.is_empty()) { return extract_rows(doc, req, linked_css, scroll, live) }
+    if req.op == "extract" || (req.op == "fillAndEnter" && !req.fields.is_empty()) { return extract_rows(doc, req, linked_css, scroll, live, linked) }
     if req.op == "html" {
         for input in doc.find_all_tag("input") {
             if doc.has_attribute(input, "value") && crimson.core.ascii_lower(doc.get_attr(input, "type") ?? "") == "password" {
@@ -239,7 +239,7 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", 
         return .Ok(quote(doc.serialize_html(doc.root)))
     }
     if req.op == "links" {
-        let visible = visible_context(doc, req, linked_css, scroll, live)
+        let visible = visible_context(doc, req, linked_css, scroll, live, linked)
         let viewport = crimson.extract.TextViewport.new()
         let items = crimson.extract.extract_links_in(doc, visible, mut viewport, req.limit + 1u64)
         if items.len() > req.limit { return .Err("row_limit") }
@@ -253,13 +253,13 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", 
         json.push_str("]")
         return .Ok(json.to_str() ?? "[]")
     }
-    if req.op == "markdown" { return .Ok(quote(crimson.extract.to_markdown(doc, req.width.to_f32(), req.height.to_f32(), linked_css, !live))) }
+    if req.op == "markdown" { return .Ok(quote(crimson.extract.to_markdown(doc, req.width.to_f32(), req.height.to_f32(), linked_css, !live, linked))) }
     if req.op == "snapshot" { return .Err("live_required") }
     if req.selector.is_empty() { return .Err("selector_required") }
     let matches = doc.query_selector_all(req.selector)
     if matches.is_empty() { return .Err("no_match") }
     if matches.len() != 1u64 { return .Err("ambiguous") }
-    if visible_context(doc, req, linked_css, scroll, live) is .Some(rules) {
+    if visible_context(doc, req, linked_css, scroll, live, linked) is .Some(rules) {
         let viewport = crimson.extract.TextViewport.new()
         let text = rules.text_in(doc, matches[0u64], mut viewport)
         if viewport.unresolved { return .Err("visibility_unresolved") }

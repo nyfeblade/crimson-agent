@@ -26,31 +26,35 @@ test "visible links respect linked CSS while preserving anchor identity" {
 
 test "projected reads compare active stylesheet URLs in order without fetching again" {
     let b = Browser { loaded_styles: [
-        LoadedStyle { url: "https://example.org/a.css", end: 0u64 },
-        LoadedStyle { url: "https://example.org/b.css", end: 0u64 }
+        LoadedStyle { url: "https://example.org/a.css", source: "a{}" },
+        LoadedStyle { url: "https://example.org/b.css", source: "b{}" }
     ] }
     let doc = crimson.html.parse("<link rel=stylesheet href='b.css'><link rel=stylesheet href='a.css'>")
     doc.base_url = "https://example.org/"
-    check_linked_styles(mut b, doc)
-    assert b.css_unavailable
+    check_linked_styles(mut b, doc, 800.0, 600.0)
+    assert !b.css_unavailable && b.style_order[0u64].source == "b{}"
     let original = crimson.html.parse("<link rel=stylesheet href='a.css'><link rel=stylesheet href='b.css'>")
     original.base_url = "https://example.org/"
-    check_linked_styles(mut b, original)
+    check_linked_styles(mut b, original, 800.0, 600.0)
     assert !b.css_unavailable && b.styles_revision == original.revision
+    assert b.style_order[0u64].source == "a{}"
+    let changed = crimson.html.parse("<link rel=stylesheet href='unknown.css'>")
+    changed.base_url = "https://example.org/"
+    check_linked_styles(mut b, changed, 800.0, 600.0)
+    assert b.css_unavailable && b.style_order.is_empty()
 }
 
 test "linked imports in a later sheet respect screen conditions without another grant" {
     let doc = crimson.html.parse("<link rel=stylesheet href='a.css'><link rel=stylesheet href='b.css'>")
     doc.base_url = "https://example.org/"
     let a = "b{display:block}\n"
-    let css = "${a}@import 'wide.css' screen and (min-width: 800px);\n"
+    let css = "@import 'wide.css' screen and (min-width: 800px);\n"
     let b = Browser {
         styles_revision: doc.revision
         loaded_styles: [
-            LoadedStyle { url: "https://example.org/a.css", end: a.len() },
-            LoadedStyle { url: "https://example.org/b.css", end: css.len() }
+            LoadedStyle { url: "https://example.org/a.css", source: a },
+            LoadedStyle { url: "https://example.org/b.css", source: css }
         ]
-        linked_css: css
     }
     let read = Request { op: "inspect", width: 600u64 }
     check_projection(mut b, doc, read, true)
@@ -242,4 +246,39 @@ test "projected styles survive page style changes at their original precedence" 
     assert action_rect(page, buy).is_some()
     assert apply_action(mut page, Request { op: "click", target: "#go" }, fonts).is_ok()
     assert action_rect(page, buy).is_none()
+}
+
+test "granted links cascade in document order including duplicates and inactive styles" {
+    let b = Browser { loaded_styles: [
+        LoadedStyle { url: "https://example.org/a.css", source: "b{display:none}" },
+        LoadedStyle { url: "https://example.org/b.css", source: "b{display:block}" }
+    ] }
+    let req = Request { op: "text", selector: "main", visible: true }
+    let a = "<link rel=stylesheet href='a.css'>"
+    let c = "<link rel=stylesheet href='b.css'>"
+    let inline = "<style>b{display:block}</style>"
+    let body = "<main><b>Old</b>New</main>"
+    for head in ["$inline$a", "$a$c$a", "$inline$a<style media=print>b{display:block}</style>"] {
+        let doc = crimson.html.parse("$head$body")
+        doc.base_url = "https://example.org/"
+        check_linked_styles(mut b, doc, 800.0, 600.0)
+        assert !b.css_unavailable
+        assert read_doc(doc, req, "", crimson.core.Point {}, false, b.style_order) is .Ok("\"New\"")
+    }
+    let doc = crimson.html.parse("$a$inline$body")
+    doc.base_url = "https://example.org/"
+    check_linked_styles(mut b, doc, 800.0, 600.0)
+    assert !b.css_unavailable
+    assert read_doc(doc, req, "", crimson.core.Point {}, false, b.style_order) is .Ok("\"Old New\"")
+}
+
+test "replaying a style grant is bounded and media-sensitive" {
+    let b = Browser { loaded_styles: [LoadedStyle { url: "https://example.org/a.css", source: "b{display:none}" }] }
+    let a = "<link rel=stylesheet href='a.css'>"
+    let doc = crimson.html.parse("$a$a$a$a$a$a$a$a<link rel=stylesheet media='(min-width:700px)' href='a.css'>")
+    doc.base_url = "https://example.org/"
+    check_linked_styles(mut b, doc, 600.0, 600.0)
+    assert !b.css_unavailable && b.style_order.len() == 8u64
+    check_linked_styles(mut b, doc, 900.0, 600.0)
+    assert b.css_unavailable && b.style_order.len() == 8u64
 }
