@@ -120,18 +120,13 @@ pub fn PropKey.to_js_val(k: PropKey, mut heap: JsHeap) -> JsVal {
     }
 }
 
-pub fn PropEntry.matches_key(p: PropEntry, k: PropKey) -> bool {
-    if p.is_symbol != k.is_sym { return false }
-    if k.is_sym { p.sym_id == k.sym_id } else { p.key == k.name }
-}
-
 // Data properties only store a value. Getters and setters are sparse
 // even on framework objects, so keep their pair in a per-object table.
 // The one-based ID distinguishes an accessor with two undefined methods.
 pub struct PropEntry {
-    pub key: str
+    // String atom or symbol ID in this heap. The two namespaces are disjoint.
+    pub key_id: u32
     pub val: JsVal
-    pub sym_id: u32 = 0u32
     priv accessor_id: u32 = 0u32
     pub enumerable: bool = true
     pub writable: bool = true
@@ -475,13 +470,15 @@ pub fn JsHeap.new() -> JsHeap {
 
 /// O(1) string interning backed by `str_intern: Map<str, u32>`.
 pub fn JsHeap.intern_str(mut heap: JsHeap, s: str) -> JsVal {
-    if heap.str_intern.get_view_str(s) is .Some(id) {
-        return .Str { id: id.to_owned() }
-    }
+    .Str { id: intern_key(mut heap, s) }
+}
+
+priv fn intern_key(mut heap: JsHeap, s: str) -> u32 {
+    if heap.str_intern.get_view_str(s) is .Some(id) { return id.to_owned() }
     let idx = heap.strings.len().to_u32()
     heap.strings.push(s.clone())
     heap.str_intern.insert(s.clone(), idx)
-    .Str { id: idx }
+    idx
 }
 
 pub fn JsHeap.get_str(heap: JsHeap, id: u32) -> str {
@@ -969,6 +966,7 @@ pub fn JsHeap.object_shape(heap: JsHeap, oid: crimson.core.ObjId) -> ShapeId {
     heap.objects[oid.index()].shape_id
 }
 
+@inline(always)
 priv fn heap_is_fast_shape_obj(heap: JsHeap, idx: u64) -> bool {
     heap.objects[idx].obj_kind == OBJ_PLAIN
         && !heap.objects[idx].is_array
@@ -1002,7 +1000,7 @@ priv fn heap_record_prop_add(mut heap: JsHeap, idx: u64, key: str) {
         let n = heap.objects[idx].props.len()
         if n == 48u64 {
             let chain = Vec.filled<u32>(128u64, 0u32)
-            for j in 0..n { add_chain(mut chain, heap.objects[idx].props[j].key) }
+            for j in 0..n { add_chain(mut chain, heap.strings[heap.objects[idx].props[j].key_id.to_u64()]) }
             ensure_extra(mut heap.objects[idx])
             heap.objects[idx].extra[0u64].property_chain = move chain
         }
@@ -1030,25 +1028,41 @@ pub fn JsHeap.find_own_prop_idx(heap: JsHeap, oid: crimson.core.ObjId, k: PropKe
     if !k.is_sym { return named_slot(heap, idx, k.name) }
     if heap.objects[idx].props.len() != heap.objects[idx].indexed_keys.to_u64() {
         for i in 0..heap.objects[idx].props.len() {
-            if heap.objects[idx].props[i].matches_key(k) { return .Some(i) }
+            if heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key_id == k.sym_id { return .Some(i) }
         }
+    }
+    .None
+}
+
+// Small objects dominate computed property reads. Compare atoms directly
+// when the VM already has a name ID. Keep the hash index for larger sets.
+priv fn atom_slot(heap: JsHeap, idx: u64, id: u32) -> Option<u64> {
+    let n = heap.objects[idx].props.len()
+    if n >= 8u64 { return named_slot(heap, idx, heap.strings[id.to_u64()]) }
+    for i in 0..n {
+        if heap.objects[idx].props[i].key_id == id && !heap.objects[idx].props[i].is_symbol { return .Some(i) }
     }
     .None
 }
 
 // An interned string can be borrowed for the whole lookup. Construct an
 // owning PropKey only when a hook can call back into the VM.
+@inline(always)
 priv fn named_slot(heap: JsHeap, idx: u64, name: str) -> Option<u64> {
     let pn = heap.objects[idx].props.len()
     if pn == 0u64 { return .None }
     if pn == heap.objects[idx].indexed_keys.to_u64() &&
         (heap.objects[idx].property_bits & property_bit(name)) == 0u64 { return .None }
+    lookup_possible_key(heap, idx, name, pn)
+}
+
+priv fn lookup_possible_key(heap: JsHeap, idx: u64, name: str, pn: u64) -> Option<u64> {
     if pn >= 49u64 && pn == heap.objects[idx].indexed_keys.to_u64() &&
         !heap.objects[idx].extra.is_empty() && heap.objects[idx].extra[0u64].property_chain.len() == pn + 128u64 {
         let ref_id = heap.objects[idx].extra[0u64].property_chain[key_bucket(name)]
         while ref_id != 0u32 {
             let slot = ref_id.to_u64() - 1u64
-            if heap.objects[idx].props[slot].key == name { return .Some(slot) }
+            if heap.strings[heap.objects[idx].props[slot].key_id.to_u64()] == name { return .Some(slot) }
             ref_id = heap.objects[idx].extra[0u64].property_chain[128u64 + slot]
         }
         return .None
@@ -1060,7 +1074,7 @@ priv fn named_slot(heap: JsHeap, idx: u64, name: str) -> Option<u64> {
         return .None
     }
     for i in 0..pn {
-        if !heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key == name {
+        if !heap.objects[idx].props[i].is_symbol && heap.strings[heap.objects[idx].props[i].key_id.to_u64()] == name {
             return .Some(i)
         }
     }
@@ -1079,13 +1093,12 @@ pub fn JsHeap.set_sym_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, s
     }
     heap_record_prop_dictionary(mut heap, idx)
     heap.objects[idx].props.push(PropEntry {
-        key: ""
+        key_id: sym_id
         val
         enumerable: false
         writable: true
         configurable: true
         is_symbol: true
-        sym_id
     })
 }
 
@@ -1094,7 +1107,7 @@ pub fn JsHeap.set_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, key: 
     let idx = oid.index()
     let pn = heap.objects[idx].props.len()
     for i in 0..pn {
-        if !heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key == key {
+        if !heap.objects[idx].props[i].is_symbol && heap.strings[heap.objects[idx].props[i].key_id.to_u64()] == key {
             heap.objects[idx].props[i].val = val
             heap.objects[idx].props[i].enumerable = false
             prop_clear_accessor(mut heap.objects[idx], i)
@@ -1102,7 +1115,8 @@ pub fn JsHeap.set_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, key: 
         }
     }
     heap_record_prop_add(mut heap, idx, key)
-    heap.objects[idx].props.push(PropEntry { key: key.clone(), val, enumerable: false })
+    let key_id = intern_key(mut heap, key)
+    heap.objects[idx].props.push(PropEntry { key_id, val, enumerable: false })
 }
 
 priv fn heap_define_accessor_key(
@@ -1123,14 +1137,14 @@ priv fn heap_define_accessor_key(
         return
     }
     let slot = heap.objects[idx].props.len()
+    let key_id = if k.is_sym { k.sym_id } else { intern_key(mut heap, k.name) }
     heap.objects[idx].props.push(PropEntry {
-        key: if k.is_sym { "" } else { k.name.clone() }
+        key_id
         val: .Undefined
         enumerable
         writable: false
         configurable: true
         is_symbol: k.is_sym
-        sym_id: k.sym_id
     })
     prop_set_accessor(mut heap.objects[idx], slot, if is_setter { .Undefined } else { fn_val }, if is_setter { fn_val } else { .Undefined })
 }
@@ -1181,14 +1195,14 @@ priv fn append_data_property(mut heap: JsHeap, idx: u64, k: PropKey, val: JsVal)
     } else {
         heap_record_prop_add(mut heap, idx, k.name)
     }
+    let key_id = if k.is_sym { k.sym_id } else { intern_key(mut heap, k.name) }
     heap.objects[idx].props.push(PropEntry {
-        key: if k.is_sym { "" } else { k.name.clone() }
+        key_id
         val
         enumerable: true
         writable: true
         configurable: true
         is_symbol: k.is_sym
-        sym_id: k.sym_id
     })
 }
 

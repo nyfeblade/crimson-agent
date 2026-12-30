@@ -1652,3 +1652,24 @@ test "truncated object and array literals fail before running earlier statements
     }
     assert s.eval("const data = [{price: 42,},, ...[7],]; [seen, data[0].price, data[2]].join()").value == "0,42,7"
 }
+
+test "cached writes follow changing slots, accessors, frozen objects and a replacement prototype" {
+    let source = """
+        function put(o, value) { o.v = value; return o.v; }
+        let a={v:0, x:7}, b={x:5, v:0}, log=[];
+        log.push(put(a,1), put(b,2), put(a,3));
+        let total=0;
+        Object.defineProperty(a,'v',{get(){return total},set(v){total+=v},configurable:true});
+        log.push(put(a,4), put(a,5));
+        Object.freeze(b);
+        log.push(put(b,6));
+        delete a.v;
+        Object.setPrototypeOf(a,{get v(){return total},set v(v){total+=v}});
+        log.push(put(a,7), Object.hasOwn(a,'v'), a.x, b.x);
+        log.join('|')
+    """
+    let result = eval(source)
+    assert result.error.is_none()
+    assert result.value == "1|2|3|4|9|2|16|false|7|5"
+    assert eval_unoptimized(source).value == result.value
+}

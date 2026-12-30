@@ -32,11 +32,13 @@ priv fn vm_make_closure(mut vm: Vm, fid: u32, env: u32) -> crimson.core.ObjId {
     // Most closures only get name and length. Additional properties, including
     // a lazily created prototype, grow the same vector on demand.
     vm.heap.objects[oid.index()].props = Vec.with_capacity<PropEntry>(2u64)
+    let key_id = intern_key(mut vm.heap, "name")
     vm.heap.objects[oid.index()].props.push(PropEntry {
-        key: "name", val: nv, enumerable: false, writable: false
+        key_id, val: nv, enumerable: false, writable: false
     })
+    let key_id = intern_key(mut vm.heap, "length")
     vm.heap.objects[oid.index()].props.push(PropEntry {
-        key: "length", val: .Num { v: arity }, enumerable: false, writable: false
+        key_id, val: .Num { v: arity }, enumerable: false, writable: false
     })
     oid
 }

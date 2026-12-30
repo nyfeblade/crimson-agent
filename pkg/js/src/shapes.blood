@@ -155,6 +155,7 @@ pub fn ShapeTable.transition_add(mut table: ShapeTable, from: ShapeId, prop_name
 
 // A negative test never proves presence. Recheck the full name on the
 // bounded path, sharing all prior keys instead of copying their maps.
+@inline(always)
 priv fn property_bit(key: str) -> u64 {
     let n = key.len()
     if n == 0u64 { return 1u64 }

@@ -219,10 +219,10 @@ priv fn realm_encode(heap: JsHeap, value: JsVal, mut buf: std.bytes.Bytes, depth
                 let first = true
                 for prop in obj.props {
                     if !prop.enumerable || prop.is_symbol { continue }
-                    if prop.is_accessor() || prop.key.len() > MAX_REALM_PAYLOAD { return false }
+                    if prop.is_accessor() || heap.strings[prop.key_id.to_u64()].len() > MAX_REALM_PAYLOAD { return false }
                     if !first { buf.push_str(",") }
                     first = false
-                    std.json.push_str(mut buf, prop.key)
+                    std.json.push_str(mut buf, heap.strings[prop.key_id.to_u64()])
                     buf.push_str(":")
                     if !realm_encode(heap, prop.val, mut buf, depth + 1u64) { return false }
                 }

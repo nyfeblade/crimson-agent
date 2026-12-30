@@ -237,7 +237,7 @@ priv fn probe_own_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
         let .NativeFn { id: nat } = vm.heap.objects[p.index()].props[slot].val else { return .None }
         if nat != NAT_OBJ_HAS_OWN { return .None }
     }
-    .Some(named_slot(vm.heap, i, vm.heap.strings[key.to_u64()]).is_some())
+    .Some(atom_slot(vm.heap, i, key).is_some())
 }
 
 // Keep all call operands on the traced stack during both getter lookup
@@ -331,7 +331,8 @@ priv fn arguments_object(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
     vm.heap.set_sym_prop_non_enum(values, SYM_ITERATOR, .NativeFn { id: NAT_ARRAY_ITER })
     vm.heap.set_prop_non_enum(values, "length", .Num { v: args.len().to_f64() })
     for j in 0..args.len() {
-        vm.heap.objects[i].props.push(PropEntry { key: "$j", val: args[j] })
+        let key_id = intern_key(mut vm.heap, "$j")
+        vm.heap.objects[i].props.push(PropEntry { key_id, val: args[j] })
     }
     .Obj { id: values }
 }
@@ -1068,12 +1069,7 @@ priv fn snapshot_plain_keys(mut vm: Vm, id: crimson.core.ObjId, dest: crimson.co
     }
     for j in 0..vm.heap.objects[i].props.len() {
         if !vm.heap.objects[i].props[j].enumerable || vm.heap.objects[i].props[j].is_symbol { continue }
-        let value: JsVal = if vm.heap.str_intern.get_view_str(vm.heap.objects[i].props[j].key) is .Some(atom) {
-            .Str { id: atom.to_owned() }
-        } else {
-            let key = vm.heap.objects[i].props[j].key.clone()
-            vm.heap.intern_str(key)
-        }
+        let value = JsVal.Str { id: vm.heap.objects[i].props[j].key_id }
         vm.heap.objects[dest.index()].elements.push(value)
     }
     true
@@ -1826,10 +1822,11 @@ priv fn vm_step_extended(
                     let pn = vm.heap.objects[ci].props.len()
                     for i in 0..pn {
                         if vm.heap.objects[ci].props[i].is_symbol || !vm.heap.objects[ci].props[i].enumerable { continue }
-                        let ks = vm.heap.objects[ci].props[i].key.clone()
+                        let id = vm.heap.objects[ci].props[i].key_id
+                        let ks = vm.heap.get_str(id)
                         if seen.get_view_str(ks).is_none() {
-                            seen.insert(ks.clone(), true)
-                            let sv = vm.heap.intern_str(ks)
+                            seen.insert(move ks, true)
+                            let sv = JsVal.Str { id }
                             vm.heap.objects[keys_arr.index()].elements.push(sv)
                         }
                     }

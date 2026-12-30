@@ -3955,3 +3955,29 @@ test "pending reaction queues and primitive wrappers survive collection before s
     assert flush.error.is_none()
     assert sess.eval("seen.join('|')").value == "first12|second3|error!|again!|late3"
 }
+
+test "string and symbol keys stay distinct across replacement, collection and failed scripts" {
+    let s = JsSession.new()
+    s.vm.heap.gc_threshold = 8u64
+    let setup = s.eval(r#"
+        const item = { name: "one", "": 4, "π": 7 };
+        const tag = Symbol("name");
+        item[tag] = "two";
+        function read(k) { return item[k]; }
+        function setName(x) { item.name = x; }
+        setName("three");
+        delete item.name;
+        Object.defineProperty(item, "name", {
+          enumerable: true, get: function () { return this[tag] + this[""]; }
+        });
+        for (let i=0; i<64; i++) { const other = {name:i}; }
+    "#)
+    assert setup.error.is_none()
+    assert s.eval("'use strict'; const abandoned = 1; with ({}) {}").error.is_some()
+    let r = s.eval(r#"
+        [read(tag), read("name"), read("π"), Object.keys(item).join(":"),
+         JSON.stringify(item), Object.getOwnPropertySymbols(item)[0] === tag].join("|")
+    "#)
+    assert r.error.is_none()
+    assert r.value == "two|two4|7|:π:name|{\"\":4,\"π\":7,\"name\":\"two4\"}|true"
+}

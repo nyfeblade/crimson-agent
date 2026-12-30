@@ -861,7 +861,7 @@ priv fn structured_clone_inner(
                 let pn = vm.heap.objects[oi].props.len()
                 for i in 0..pn {
                     if vm.heap.objects[oi].props[i].is_symbol || !vm.heap.objects[oi].props[i].enumerable { continue }
-                    let pk = vm.heap.objects[oi].props[i].key.clone()
+                    let pk = vm.heap.get_str(vm.heap.objects[oi].props[i].key_id)
                     let pv = vm.heap.objects[oi].props[i].val
                     let cpv = structured_clone_inner(mut vm, pv, mut src_ids, mut dst_ids, depth + 1u64)
                     if vm.has_exception { return .Undefined }
@@ -877,7 +877,7 @@ priv fn structured_clone_inner(
             let pn = vm.heap.objects[oi].props.len()
             for i in 0..pn {
                 if vm.heap.objects[oi].props[i].is_symbol || !vm.heap.objects[oi].props[i].enumerable { continue }
-                let pk = vm.heap.objects[oi].props[i].key.clone()
+                let pk = vm.heap.get_str(vm.heap.objects[oi].props[i].key_id)
                 let pv = vm_get_property(mut vm, .Obj { id }, PropKey.from_str(pk), .Obj { id }, depth + 1u64)
                 if vm.has_exception { return .Undefined }
                 let cpv = structured_clone_inner(mut vm, pv, mut src_ids, mut dst_ids, depth + 1u64)

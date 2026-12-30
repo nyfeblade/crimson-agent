@@ -225,11 +225,11 @@ priv fn extension_write_json(heap: JsHeap, value: JsVal, mut enc: ExtensionEncod
                 let first = true
                 for p in heap.objects[i].props {
                     if !p.enumerable || p.is_symbol { continue }
-                    if p.is_accessor() || p.key.len() > enc.limit { return false }
+                    if p.is_accessor() || heap.strings[p.key_id.to_u64()].len() > enc.limit { return false }
                     if p.val is .Undefined { continue }
                     if !first { enc.text.push(",") }
                     first = false
-                    enc.text.push(json_escape_str(p.key))
+                    enc.text.push(json_escape_str(heap.strings[p.key_id.to_u64()]))
                     enc.text.push(":")
                     if !extension_write_json(heap, p.val, mut enc) { return false }
                 }
@@ -302,7 +302,7 @@ priv fn extension_storage(mut vm: Vm, op: u32, arg: JsVal, cb: JsVal) -> JsVal {
             for p in vm.heap.objects[input.index()].props {
                 if !p.enumerable || p.is_symbol { continue }
                 if p.is_accessor() { return extension_reject(mut vm, "expected data properties", cb) }
-                keys.push(p.key.clone())
+                keys.push(vm.heap.get_str(p.key_id))
                 defaults.push(p.val)
             }
         } else { return extension_reject(mut vm, "invalid storage arguments", cb) }

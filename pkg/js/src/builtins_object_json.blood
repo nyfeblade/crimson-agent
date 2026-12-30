@@ -495,7 +495,7 @@ priv fn call_object_keys(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal need
         let pn = vm.heap.objects[oi].props.len()
         for i in 0..pn {
             if vm.heap.objects[oi].props[i].is_symbol || !vm.heap.objects[oi].props[i].enumerable { continue }
-            let k = vm.heap.objects[oi].props[i].key.clone()
+            let k = vm.heap.get_str(vm.heap.objects[oi].props[i].key_id)
             let sv = vm.heap.intern_str(k)
             vm.heap.objects[out.index()].elements.push(sv)
         }
@@ -701,8 +701,9 @@ priv fn define_property_from_object(mut vm: Vm, target_oid: crimson.core.ObjId, 
                 let old = vm.heap.objects[ti].elements[index]
                 let frozen = vm.heap.objects[ti].frozen
                 let sealed = vm.heap.objects[ti].sealed
+                let key_id = intern_key(mut vm.heap, k.name)
                 vm.heap.objects[ti].props.push(PropEntry {
-                    key: k.name.clone()
+                    key_id
                     val: old
                     writable: !frozen
                     configurable: !sealed && !frozen
@@ -785,14 +786,14 @@ priv fn define_property_from_object(mut vm: Vm, target_oid: crimson.core.ObjId, 
         heap_record_prop_add(mut vm.heap, ti, k.name)
     }
     let slot = vm.heap.objects[ti].props.len()
+    let key_id = if k.is_sym { k.sym_id } else { intern_key(mut vm.heap, k.name) }
     vm.heap.objects[ti].props.push(PropEntry {
-        key: if k.is_sym { "" } else { k.name.clone() }
+        key_id
         val: if is_acc_desc { .Undefined } else { val_v }
         enumerable: enum_v
         writable: if is_acc_desc { false } else { writ_v }
         configurable: conf_v
         is_symbol: k.is_sym
-        sym_id: k.sym_id
     })
     if is_acc_desc { prop_set_accessor(mut vm.heap.objects[ti], slot, get_v, set_v) }
     JsVal.Obj { id: target_oid }

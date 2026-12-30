@@ -46,14 +46,16 @@ priv fn install_array_callback(
         heap.objects[f.index()].owner_oid = id
     }
     let label = heap.intern_str(name)
+    let key_id = intern_key(mut heap, "name")
     heap.objects[f.index()].props.push(PropEntry {
-        key: "name"
+        key_id
         val: label
         enumerable: false
         writable: false
     })
+    let key_id = intern_key(mut heap, "length")
     heap.objects[f.index()].props.push(PropEntry {
-        key: "length"
+        key_id
         val: .Num { v: 1.0 }
         enumerable: false
         writable: false
@@ -75,14 +77,16 @@ priv fn vm_box_primitive(mut vm: Vm, value: JsVal) -> crimson.core.ObjId {
             vm_throw_error(mut vm, "RangeError", "Array-like string exceeds element budget")
             return crimson.core.ObjId.none()
         }
+        let key_id = intern_key(mut vm.heap, "length")
         vm.heap.objects[obj.index()].props.push(PropEntry {
-            key: "length", val: .Num { v: chars.len().to_f64() }
+            key_id, val: .Num { v: chars.len().to_f64() }
             enumerable: false, writable: false, configurable: false
         })
         for i in 0..chars.len() {
             let ch = vm.heap.intern_str(chars_slice_to_str(chars.view_of(), i, i + 1u64))
+            let key_id = intern_key(mut vm.heap, "$i")
             vm.heap.objects[obj.index()].props.push(PropEntry {
-                key: "$i"
+                key_id
                 val: ch
                 writable: false
                 configurable: false
@@ -161,7 +165,7 @@ priv fn array_callback_loop(
         let element: JsVal = if vm.heap.objects[si].is_array && array_has_element(vm.heap.objects[si], i) {
             vm.heap.objects[si].elements[i]
         } else if is_string && i + 1u64 < vm.heap.objects[si].props.len()
-            && vm.heap.objects[si].props[i + 1u64].key == "$i" {
+            && vm.heap.strings[vm.heap.objects[si].props[i + 1u64].key_id.to_u64()] == "$i" {
             // Fixed, non-configurable string indices follow the length descriptor.
             vm.heap.objects[si].props[i + 1u64].val
         } else {

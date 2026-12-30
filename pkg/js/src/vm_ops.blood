@@ -769,12 +769,12 @@ priv fn vm_own_keys(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> Vec<PropK
     // ES spec order: string keys first, then symbol keys
     for i in 0..pn {
         if !vm.heap.objects[oi].props[i].is_symbol {
-            out.push(PropKey.from_str(vm.heap.objects[oi].props[i].key.clone()))
+            out.push(PropKey.from_str(vm.heap.get_str(vm.heap.objects[oi].props[i].key_id)))
         }
     }
     for i in 0..pn {
         if vm.heap.objects[oi].props[i].is_symbol {
-            out.push(PropKey.from_sym(vm.heap.objects[oi].props[i].sym_id))
+            out.push(PropKey.from_sym(vm.heap.objects[oi].props[i].key_id))
         }
     }
     out
@@ -1396,9 +1396,15 @@ priv fn vm_adopt_super_result(mut vm: Vm, this_v: JsVal, res: JsVal) -> JsVal {
         }
         let pn = vm.heap.objects[ri].props.len()
         for pi in 0..pn {
-            let k = vm.heap.objects[ri].props[pi].key.clone()
+            let key_id = vm.heap.objects[ri].props[pi].key_id
             let v = vm.heap.objects[ri].props[pi].val
             let en = vm.heap.objects[ri].props[pi].enumerable
+            if vm.heap.objects[ri].props[pi].is_symbol {
+                if en { let _ = vm.heap.set_prop_key(toid, PropKey.from_sym(key_id), v) }
+                else { vm.heap.set_sym_prop_non_enum(toid, key_id, v) }
+                continue
+            }
+            let k = vm.heap.get_str(key_id)
             if en {
                 vm.heap.set_prop(toid, k, v)
             } else {
@@ -1410,6 +1416,7 @@ priv fn vm_adopt_super_result(mut vm: Vm, this_v: JsVal, res: JsVal) -> JsVal {
     this_v
 }
 
+@inline(always)
 priv fn vm_try_ic_get_prop(
     mut vm: Vm
     chunk_id: u64
@@ -1459,7 +1466,7 @@ priv fn can_read_named(vm: Vm, id: crimson.core.ObjId, name: u32) -> bool {
 // A computed key can change at every step. Share the ordinary-object
 // walk with fixed reads, but never cache a slot by shape alone for it.
 priv fn read_plain(mut vm: Vm, oi: u64, name: u64, ic_idx: u32) -> Option<JsVal> {
-    if named_slot(vm.heap, oi, vm.heap.strings[name]) is .Some(su) {
+    if atom_slot(vm.heap, oi, name.to_u32()) is .Some(su) {
         if vm.heap.objects[oi].props[su].is_accessor() { return .None }
         let shape = vm.heap.objects[oi].shape_id
         if ic_idx != IC_NO_SLOT && su < vm.heap.shapes.property_count(shape).to_u64() && !vm.heap.shapes.is_dictionary(shape) {
@@ -1474,7 +1481,7 @@ priv fn read_plain(mut vm: Vm, oi: u64, name: u64, ic_idx: u32) -> Option<JsVal>
         if parent.is_none() { return .Some(.Undefined) }
         let pi = parent.index()
         if pi >= vm.heap.objects.len() || !heap_is_fast_shape_obj(vm.heap, pi) { return .None }
-        if named_slot(vm.heap, pi, vm.heap.strings[name]) is .Some(slot) {
+        if atom_slot(vm.heap, pi, name.to_u32()) is .Some(slot) {
             if vm.heap.objects[pi].props[slot].is_accessor() { return .None }
             return .Some(vm.heap.objects[pi].props[slot].val)
         }
@@ -1485,6 +1492,7 @@ priv fn read_plain(mut vm: Vm, oi: u64, name: u64, ic_idx: u32) -> Option<JsVal>
 
 // Cache an index, never an object or a value. Recheck the key, object kind
 // and current descriptor on every hit, even after deletion or redefinition.
+@inline(always)
 priv fn write_cached_slot(mut vm: Vm, chunk: u64, pc: u64, id: crimson.core.ObjId, name: u32, value: JsVal) -> bool {
     let i = id.index()
     if id.is_none() || i >= vm.heap.objects.len() || !heap_is_fast_shape_obj(vm.heap, i)
@@ -1494,13 +1502,17 @@ priv fn write_cached_slot(mut vm: Vm, chunk: u64, pc: u64, id: crimson.core.ObjI
     let slot = vm.chunks[chunk].ic_slots[pc].to_u64()
     let n = vm.heap.objects[i].props.len()
     if slot < n && !vm.heap.objects[i].props[slot].is_symbol &&
-        vm.heap.objects[i].props[slot].key == vm.heap.strings[name.to_u64()] &&
+        vm.heap.objects[i].props[slot].key_id == name &&
         !vm.heap.objects[i].props[slot].is_accessor() && vm.heap.objects[i].props[slot].writable &&
         !vm.heap.objects[i].frozen {
         vm.heap.objects[i].props[slot].val = value
         return true
     }
-    if named_slot(vm.heap, i, vm.heap.strings[name.to_u64()]) is .Some(found) {
+    write_rebind(mut vm, chunk, pc, i, name, value, n)
+}
+
+priv fn write_rebind(mut vm: Vm, chunk: u64, pc: u64, i: u64, name: u32, value: JsVal, n: u64) -> bool {
+    if atom_slot(vm.heap, i, name) is .Some(found) {
         vm.chunks[chunk].ic_slots[pc] = found.to_u32()
         if vm.heap.objects[i].props[found].is_accessor() || !vm.heap.objects[i].props[found].writable
             || vm.heap.objects[i].frozen { return false }
@@ -1516,13 +1528,13 @@ priv fn write_cached_slot(mut vm: Vm, chunk: u64, pc: u64, id: crimson.core.ObjI
         if parent.is_none() {
             let key = vm.heap.get_str(name)
             heap_record_prop_add(mut vm.heap, i, key)
-            vm.heap.objects[i].props.push(PropEntry { key: move key, val: value })
+            vm.heap.objects[i].props.push(PropEntry { key_id: name, val: value })
             vm.chunks[chunk].ic_slots[pc] = n.to_u32()
             return true
         }
         let pi = parent.index()
         if pi >= vm.heap.objects.len() || !heap_is_fast_shape_obj(vm.heap, pi)
-            || named_slot(vm.heap, pi, vm.heap.strings[name.to_u64()]).is_some() { return false }
+            || atom_slot(vm.heap, pi, name).is_some() { return false }
         parent = vm.heap.objects[pi].proto
     }
     false
