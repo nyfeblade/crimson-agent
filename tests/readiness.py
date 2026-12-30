@@ -262,6 +262,22 @@ for tag, event, action in [
                             dict(action, revision=1, target='#t'), dict(op='text', selector='#t'))
     assert failed.get('error') == 'script_limit' and stale.get('error') == 'no_document', (failed, stale)
 
+# The action must not look successful if its callback was silently truncated.
+handler = """<button id="run">Waiting</button><script>
+const button = document.querySelector('#run');
+function descend(n) {
+  if (n > 0) return descend(n - 1);
+  button.textContent = 'Done';
+}
+button.addEventListener('click', () => descend(256));
+</script>"""
+click = dict(op='click', revision=1, target='#run', selector='#run', observe='#run')
+_, failed, stale = send(dict(op='open', mode='live', html=handler), click, dict(op='text', selector='#run'))
+assert failed.get('error') == 'script_error' and 'result' not in failed, failed
+assert stale.get('error') == 'no_document', stale
+_, done = send(dict(op='open', mode='live', html=handler.replace('descend(256)', 'descend(8)')), click)
+assert done.get('result') == 'Done' and done['receipt']['changed'], done
+
 # A child frame that exceeded its budget cannot certify the parent.
 framed = '<p>Ready</p><iframe srcdoc="<script>while(true){}</script>"></iframe>'
 failed, stale = send(dict(op='text', selector='p', mode='live', html=framed), dict(op='text',selector='p'))

@@ -439,7 +439,7 @@ priv fn vm_drain_microtasks(mut vm: Vm) needs { ScriptLayout } {
 }
 
 priv fn vm_invoke_val(mut vm: Vm, callee: JsVal, this_val: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) { return .Undefined }
     match callee {
         .Closure { fn_id, env_id } => {
             vm_exec_chunk_entry(mut vm, fn_id.to_u64(), env_id, this_val, args, depth)

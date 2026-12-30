@@ -337,6 +337,16 @@ priv fn arguments_object(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
     .Obj { id: values }
 }
 
+// Returning the fallback value alone would make a skipped call or
+// property access indistinguishable from a successful JavaScript operation.
+priv fn vm_exceeded_depth(mut vm: Vm, depth: u64) -> bool {
+    if depth <= VM_MAX_CALL_DEPTH { return false }
+    if !vm.has_exception {
+        vm_throw_error(mut vm, "RangeError", "Maximum call stack size exceeded")
+    }
+    true
+}
+
 priv fn vm_exec_chunk_entry(
     mut vm: Vm
     chunk_id: u64
@@ -347,7 +357,7 @@ priv fn vm_exec_chunk_entry(
     stack_base: u64 = 0u64
     eval_lexical: u32 = 0u32
 ) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || chunk_id >= vm.chunks.len() { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) || chunk_id >= vm.chunks.len() { return .Undefined }
     if vm.chunks[chunk_id].stack_frame {
         let count = vm.chunks[chunk_id].param_count
         let base = if stack_base != 0u64 { stack_base - 1u64 } else { vm.stack.len() }

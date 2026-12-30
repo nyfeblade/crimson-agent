@@ -24,6 +24,8 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 | `script_limit` | JavaScript stopped partway through a turn. Crimson discarded the page. Open a fresh page for reads. Verify any external side effects before trying an action again. |
 | `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
 
+This experimental branch raises a JavaScript `RangeError` when nested calls or property operations exceed the VM’s call-depth limit. A page can catch it. An uncaught error during a live click returns `script_error` and discards the page. A callback may have made changes before it failed. Confirm the outcome independently before retrying.
+
 For a trusted page, the CLI can run scripts and wait for a selector on `html`, `links`, `markdown`, `text` and `extract` reads.
 
 ```sh

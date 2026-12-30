@@ -165,7 +165,7 @@ priv fn reflected_dom_call(mut vm: Vm, id: u32, recv: JsVal, args: Vec<JsVal>, d
     // Only forward to an operation directly handled by the receiver. Otherwise
     // property fallback could resolve to this same method recursively.
     let name = reflected_method(id)
-    if depth > VM_MAX_CALL_DEPTH || name.is_empty() || (doc && id >= 5415u32) || (!doc && id >= 5409u32 && id <= 5414u32) ||
+    if vm_exceeded_depth(mut vm, depth) || name.is_empty() || (doc && id >= 5415u32) || (!doc && id >= 5409u32 && id <= 5414u32) ||
        (args.is_empty() && id >= 5405u32 && id != 5410u32 && id != 5415u32 && id != 5424u32 && id < 5430u32) ||
        (args.len() < 2u64 && (id == 5418u32 || id == 5419u32 || id == 5420u32)) {
         vm_throw_error(mut vm, "TypeError", "Invalid DOM method call")

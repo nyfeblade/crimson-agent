@@ -93,3 +93,21 @@ test "repeating timers share their nesting level with child timeouts" {
     assert js.eval("n").value == "7"
     assert js.next_timer_ms(10u64).is_none()
 }
+
+test "recursive calls and property traps throw catchable RangeErrors" {
+    let js = JsSession.new()
+    let r = js.eval(r#"
+        const errors = [];
+        function recur(n) { return n > 0 ? recur(n - 1) : 9; }
+        const accessors = { get a() { return this.a }, set b(v) { this.b = v } };
+        const loop = new Proxy({}, { get(obj, key) { return loop[key] } });
+        try { recur(256); } catch (e) { errors.push(e.name); }
+        try { void accessors.a; } catch (e) { errors.push(e.name); }
+        try { accessors.b = 1; } catch (e) { errors.push(e.name); }
+        try { void loop.x; } catch (e) { errors.push(e.name); }
+        errors.join('|')
+    "#)
+    assert r.error.is_none()
+    assert r.value == "RangeError|RangeError|RangeError|RangeError"
+    assert js.eval("recur(5)").value == "9"
+}

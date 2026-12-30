@@ -32,7 +32,7 @@ priv fn proxy_get_trap(mut vm: Vm, proxy_oid: crimson.core.ObjId, trap_name: str
 }
 
 priv fn proxy_get(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, receiver: JsVal, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) { return .Undefined }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "get", depth)
     if vm.has_exception { return .Undefined }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -51,7 +51,7 @@ priv fn proxy_get(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, receive
 }
 
 priv fn proxy_set(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, val: JsVal, receiver: JsVal, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return false }
+    if vm_exceeded_depth(mut vm, depth) { return false }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "set", depth)
     if vm.has_exception { return false }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -72,7 +72,7 @@ priv fn proxy_set(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, val: Js
 }
 
 priv fn proxy_has(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return false }
+    if vm_exceeded_depth(mut vm, depth) { return false }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "has", depth)
     if vm.has_exception { return false }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -91,7 +91,7 @@ priv fn proxy_has(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, depth: 
 }
 
 priv fn proxy_delete_property(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: PropKey, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return false }
+    if vm_exceeded_depth(mut vm, depth) { return false }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "deleteProperty", depth)
     if vm.has_exception { return false }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -111,7 +111,7 @@ priv fn proxy_delete_property(mut vm: Vm, proxy_oid: crimson.core.ObjId, k: Prop
 
 priv fn proxy_own_keys(mut vm: Vm, proxy_oid: crimson.core.ObjId, depth: u64) -> Vec<PropKey> needs { ScriptLayout } {
     let out: Vec<PropKey> = []
-    if depth > VM_MAX_CALL_DEPTH { return out }
+    if vm_exceeded_depth(mut vm, depth) { return out }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "ownKeys", depth)
     if vm.has_exception { return out }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -157,7 +157,7 @@ priv fn proxy_own_keys(mut vm: Vm, proxy_oid: crimson.core.ObjId, depth: u64) ->
 }
 
 priv fn proxy_apply(mut vm: Vm, proxy_oid: crimson.core.ObjId, this_val: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) { return .Undefined }
     if proxy_check_revoked(mut vm, proxy_oid, "apply") { return .Undefined }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
     if !vm.heap.is_callable(.Obj { id: target }) {
@@ -183,7 +183,7 @@ priv fn proxy_apply(mut vm: Vm, proxy_oid: crimson.core.ObjId, this_val: JsVal, 
 }
 
 priv fn proxy_construct(mut vm: Vm, proxy_oid: crimson.core.ObjId, args: Vec<JsVal>, new_target: JsVal, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) { return .Undefined }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "construct", depth)
     if vm.has_exception { return .Undefined }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -209,7 +209,7 @@ priv fn proxy_construct(mut vm: Vm, proxy_oid: crimson.core.ObjId, args: Vec<JsV
 }
 
 priv fn proxy_get_proto(mut vm: Vm, proxy_oid: crimson.core.ObjId, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Null }
+    if vm_exceeded_depth(mut vm, depth) { return .Null }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "getPrototypeOf", depth)
     if vm.has_exception { return .Null }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target
@@ -231,7 +231,7 @@ priv fn proxy_get_proto(mut vm: Vm, proxy_oid: crimson.core.ObjId, depth: u64) -
 }
 
 priv fn proxy_set_proto(mut vm: Vm, proxy_oid: crimson.core.ObjId, proto_val: JsVal, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return false }
+    if vm_exceeded_depth(mut vm, depth) { return false }
     let trap_opt = proxy_get_trap(mut vm, proxy_oid, "setPrototypeOf", depth)
     if vm.has_exception { return false }
     let target = vm.heap.objects[proxy_oid.index()].proxy_target

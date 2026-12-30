@@ -28,7 +28,7 @@ priv fn inline_style_name(name: str) -> str {
 }
 
 priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH { return .Undefined }
+    if vm_exceeded_depth(mut vm, depth) { return .Undefined }
     match obj_val {
         .Obj { id } => {
             if id.is_none() || id.index() >= vm.heap.objects.len() { return .Undefined }
@@ -461,7 +461,7 @@ priv fn vm_set_property(
     receiver: JsVal
     depth: u64
 ) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
     let idx = id.index()
     if vm.heap.objects[idx].obj_kind == OBJ_PROXY {
         return proxy_set(mut vm, id, k, val, receiver, depth + 1u64)
@@ -664,7 +664,7 @@ priv fn dom_control_flag(tag: str, name: str) -> bool {
 }
 
 priv fn vm_has_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
     if vm.heap.objects[id.index()].obj_kind == OBJ_PROXY {
         return proxy_has(mut vm, id, k, depth + 1u64)
     }
@@ -698,7 +698,7 @@ priv fn vm_has_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth: u
 }
 
 priv fn vm_delete_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return true }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return true }
     let oi = id.index()
     if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
         return proxy_delete_property(mut vm, id, k, depth + 1u64)
@@ -740,7 +740,7 @@ priv fn vm_delete_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth
 
 priv fn vm_own_keys(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> Vec<PropKey> needs { ScriptLayout } {
     let out: Vec<PropKey> = []
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return out }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return out }
     let oi = id.index()
     if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
         return proxy_own_keys(mut vm, id, depth + 1u64)
@@ -781,7 +781,7 @@ priv fn vm_own_keys(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> Vec<PropK
 }
 
 priv fn vm_get_proto_of(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> JsVal needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return .Null }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return .Null }
     if vm.heap.objects[id.index()].obj_kind == OBJ_PROXY {
         return proxy_get_proto(mut vm, id, depth + 1u64)
     }
@@ -790,7 +790,7 @@ priv fn vm_get_proto_of(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> JsVal
 }
 
 priv fn vm_set_proto_of(mut vm: Vm, id: crimson.core.ObjId, proto_val: JsVal, depth: u64) -> bool needs { ScriptLayout } {
-    if depth > VM_MAX_CALL_DEPTH || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
+    if vm_exceeded_depth(mut vm, depth) || id.is_none() || id.index() >= vm.heap.objects.len() { return false }
     if vm.heap.objects[id.index()].obj_kind == OBJ_PROXY {
         return proxy_set_proto(mut vm, id, proto_val, depth + 1u64)
     }
