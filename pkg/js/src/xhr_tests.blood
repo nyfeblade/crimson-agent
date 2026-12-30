@@ -74,3 +74,33 @@ test "XMLHttpRequest handles network rejection and abort from a readystatechange
     assert s.eval("a.send()").error.is_some()
     assert s.eval("a.open('TRACE','/y')").error.is_some()
 }
+
+test "fetch exposes only the supplied media type on HTTP errors" {
+    let s = JsSession.new()
+    let start = s.eval("""
+    fetch('/error').then(function(r) {
+        console.log([r.status, r.ok, r.headers.get('CONTENT-TYPE'),
+            r.headers.has('set-cookie'), r.headers.has('set-cookie2'), r.headers.has('x-private')].join('|'))
+    })
+    """)
+    assert start.error.is_none()
+    let q = s.take_pending_fetches()
+    assert q.len() == 1u64
+    let result = s.resolve_fetch_response(q[0u64].id, 404u16, "{}", false, "/error", [
+        FetchHeader { name: "Set-Cookie", value: "private" },
+        FetchHeader { name: "Set-Cookie2", value: "private" },
+        FetchHeader { name: "X-Private", value: "private" },
+        FetchHeader { name: "Content-Type", value: "application/json" }
+    ])
+    assert result.error.is_none()
+    assert result.logs.len() == 1u64
+    assert result.logs[0u64] == "404|false|application/json|false|false|false"
+    let _ = s.eval("fetch('/again').then(r => console.log(r.headers.has('content-type')))")
+    let next = s.take_pending_fetches()
+    assert next.len() == 1u64
+    let duplicate = s.resolve_fetch_response(next[0u64].id, 200u16, "{}", true, "/again", [
+        FetchHeader { name: "content-type", value: "text/html" },
+        FetchHeader { name: "Content-Type", value: "application/json" }
+    ])
+    assert duplicate.logs.len() == 1u64 && duplicate.logs[0u64] == "false"
+}

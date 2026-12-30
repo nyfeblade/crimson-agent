@@ -201,7 +201,14 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
                 if resp.body.len() > budget { return .Err("fetch_limit") }
                 budget -= resp.body.len()
                 let ok = resp.status >= 200u16 && resp.status < 300u16
-                let _ = page.resolve_fetch_response(task.id, resp.status, resp.body_text(), ok, resp.url, [], fonts)
+                // Only relay the same-origin media type. Cookies and transport
+                // headers stay in the host, including on HTTP error responses.
+                if !permitted(b.live_origin, resp.url) { return .Err("fetch_unavailable") }
+                let headers: Vec<crimson.js.FetchHeader> = []
+                if !resp.content_type.is_empty() {
+                    headers.push(crimson.js.FetchHeader { name: "content-type", value: resp.content_type.clone() })
+                }
+                let _ = page.resolve_fetch_response(task.id, resp.status, resp.body_text(), ok, resp.url, headers, fonts)
             }
         } else {
             let frame = b.now + 16u64

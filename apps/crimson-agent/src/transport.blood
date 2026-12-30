@@ -63,9 +63,9 @@ priv fn script_fetch(origin: str, url: str, task: crimson.js.PendingFetch, mut j
     }
     if task.omit_credentials {
         let isolated = crimson.net.CookieJar.with_max(1u64)
-        return request(origin, url, mut isolated, move headers, post, task.body)
+        return request(origin, url, mut isolated, move headers, post, task.body, false, true)
     }
-    request(origin, url, mut jar, move headers, post, task.body)
+    request(origin, url, mut jar, move headers, post, task.body, false, true)
 }
 
 priv fn get(origin: str, url: str, mut jar: crimson.net.CookieJar) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
@@ -80,7 +80,7 @@ priv fn get_with_headers(origin: str, url: str, mut jar: crimson.net.CookieJar, 
     request(origin, url, mut jar, move headers, false, "", true)
 }
 
-priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move headers: Vec<crimson.net.HeaderPair>, post: bool, payload: str, resource: bool = false) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
+priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move headers: Vec<crimson.net.HeaderPair>, post: bool, payload: str, resource: bool = false, script_response: bool = false) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
     if !permitted(origin, url) { return .Err("origin_denied") }
     jar.advance_time(cookie_time_ms())
     if origin.starts_with("https://") {
@@ -92,7 +92,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
             serialized.push("\n")
         }
         let capture: Option<str> = .None
-        return platform_request(url, mut jar, serialized, post, payload, resource, mut capture)
+        return platform_request(url, mut jar, serialized, post, payload, resource, mut capture, script_response)
     }
     let opts = crimson.net.RequestOptions {
         method: if post { "POST" } else { "GET" }
@@ -100,6 +100,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
         headers: move headers
         max_redirects: 0u32
         manual_redirect: true
+        script_response
         block_private: !origin.starts_with("http://127.0.0.1:")
         timeout_ms: 4000u64
     }
@@ -121,7 +122,7 @@ priv extern service Https {
 
 // Read precisely the bytes received, with no 8 MiB allocation for a short page.
 // Both calls execute synchronously without yielding the thread.
-priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str, resource: bool, mut capture: Option<str>) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
+priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str, resource: bool, mut capture: Option<str>, script_response: bool = false) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
     let n = 0u64
     let m = 0u64
     let cookie = if jar.len() == 0u64 { "" } else { jar.cookie_header_for(url) }
@@ -146,13 +147,14 @@ priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, 
     if copied != 1i32 { return .Err("network_error") }
     let .Ok(raw) = (try { std.text.from_utf8_slice(head.view_of())? }) else { return .Err("invalid_headers") }
     jar.advance_time(cookie_time_ms())
-    let result = response_from_headers(url, status.to_u16(), raw, move body, mut jar)
+    let result = response_from_headers(url, status.to_u16(), raw, move body, mut jar, script_response)
     if capture.is_some() { capture = .Some(move raw) }
     move result
 }
 
-priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8>, mut jar: crimson.net.CookieJar) -> Result<crimson.net.FetchResponse, str> {
+priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8>, mut jar: crimson.net.CookieJar, script_response: bool = false) -> Result<crimson.net.FetchResponse, str> {
     let mime = ""
+    let seen_type = false
     let policy = ""
     let cookies: Vec<str> = []
     let hint = ""
@@ -165,8 +167,10 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
         if (try { line.find(":")? }) is .Ok(index) {
             let name = crimson.core.ascii_lower(line[0..index].trim())
             if name == "content-type" {
-                if !mime.is_empty() { return .Err("invalid_headers") }
+                if seen_type { return .Err("invalid_headers") }
+                seen_type = true
                 mime = line[index + 1u64..line.len()].trim().clone()
+                if script_response && !crimson.net.single_content_type(mime) { return .Err("invalid_headers") }
             } else if name == "retry-after" && (status == 429u16 || status == 503u16) {
                 hint = if seen_hint { "" } else { line[index + 1u64..line.len()].trim().clone() }
                 seen_hint = true

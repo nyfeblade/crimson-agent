@@ -115,3 +115,20 @@ test "backoff uses seconds or HTTP dates and rejects malformed and duplicate hin
     let d = response_from_headers(url, 503u16, "${raw}Retry-After: 2\r\n\r\n", [], mut b.cookies)
     assert d is .Ok(v) && v.retry_after.is_empty()
 }
+
+test "script response media types reject duplicates before accepting cookies" {
+    let url = "https://store.example/load"
+    let jar = crimson.net.CookieJar.new()
+    for fields in [
+        "Content-Type:\r\ncONTENT-tYPE: application/json",
+        "Content-Type: application/json, text/html",
+        "Content-Type: text/plain\r\nContent-Type: text/plain"
+    ] {
+        let raw = "HTTP/2 200\r\nSet-Cookie: wrong=1; Path=/\r\n$fields\r\n\r\n"
+        assert response_from_headers(url, 200u16, raw, [], mut jar, true) is .Err("invalid_headers")
+        assert jar.cookie_header_for(url).is_empty()
+    }
+    let mime = "application/json; profile=\"a,b\""
+    let .Ok(resp) = response_from_headers(url, 404u16, "Content-Type: $mime\r\n", [], mut jar, true) else { assert false; return }
+    assert resp.content_type == mime
+}

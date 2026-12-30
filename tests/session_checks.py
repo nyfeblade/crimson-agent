@@ -11,7 +11,45 @@ import time
 class Server(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.seen.append((self.path, self.headers.get('Cookie'), self.headers.get('HX-Request')))
+        if self.path.startswith('/wire/'):
+            types = {
+                '/wire/value': ['application/json; charset=utf-8'],
+                '/wire/error': ['application/json'],
+                '/wire/absent': [],
+                '/wire/duplicate': ['', 'text/html'],
+                '/wire/combined': ['text/plain, application/json'],
+            }[self.path]
+            data = b'{"count":7}'
+            self.send_response(404 if self.path == '/wire/error' else 200)
+            for value in types:
+                self.send_header('cOnTeNt-TyPe', value)
+            self.send_header('Set-Cookie', 'wire=private; Path=/; HttpOnly')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         script = {
+            '/typed': """
+                fetch('/wire/value').then(function(r) {
+                    if (r.headers.get('CONTENT-TYPE') === 'application/json; charset=utf-8'
+                            && r.headers.get('Set-Cookie') === null) return r.json();
+                }).then(function(d) { document.querySelector('p').textContent = 'count=' + d.count });
+            """,
+            '/http-error': """
+                fetch('/wire/error').then(function(r) {
+                    if (r.status === 404 && !r.ok && r.headers.has('content-type')) return r.json();
+                }).then(function(d) { document.querySelector('p').textContent = 'missing=' + d.count });
+            """,
+            '/xhr': """
+                var x = new XMLHttpRequest(); x.open('GET','/wire/value');
+                x.onload = function() {
+                    if (x.getResponseHeader('Set-Cookie') === null)
+                        document.querySelector('p').textContent = x.getResponseHeader('Content-Type');
+                }; x.send();
+            """,
+            '/absent': "fetch('/wire/absent').then(r=>{document.querySelector('p').textContent=String(r.headers.has('content-type'))})",
+            '/duplicate': "fetch('/wire/duplicate')",
+            '/combined': "fetch('/wire/combined')",
             '/omit': "fetch('/ignored',{credentials:'omit'})",
             '/request': "fetch(new Request('/ignored',{credentials:'omit'}))",
             '/fetch': "fetch('/default')",
@@ -61,6 +99,16 @@ def test(exe):
         thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
         thread.start()
         try:
+            with session(exe, origin) as req:
+                for route in ('/duplicate', '/combined'):
+                    assert req(route).get('error') == 'fetch_unavailable'
+                    req('/read')
+                    assert server.seen[-1][1] is None
+                assert req('/typed')['result'] == 'count=7'
+                assert req('/http-error')['result'] == 'missing=7'
+                assert server.seen[-1][1] == 'wire=private'
+                assert req('/xhr')['result'] == 'application/json; charset=utf-8'
+                assert req('/absent')['result'] == 'false'
             with session(exe, origin) as req, session(exe, origin) as other:
                 assert req('/start')['result'] == 'ok'
                 assert 'alpha' not in req('/reflect')['result']

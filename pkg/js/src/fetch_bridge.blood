@@ -350,6 +350,16 @@ priv fn resolve_fetch_response_turn(
         let resp_oid = sess.vm.heap.alloc_object_with_proto(false, sess.vm.response_proto_oid)
         sess.vm.heap.objects[resp_oid.index()].obj_kind = OBJ_RESPONSE
         let hdr_oid = alloc_headers_obj(mut sess.vm)
+        // The response bridge currently exposes only the verified media type.
+        let media: Option<u64> = .None
+        for i in 0..headers.len() {
+            if crimson.core.ascii_lower(headers[i].name) != "content-type" { continue }
+            if media.is_some() { media = .None; break }
+            media = .Some(i)
+        }
+        if media is .Some(i) {
+            headers_set_pair(mut sess.vm.heap, hdr_oid, "content-type", headers[i].value)
+        }
         let st_v = sess.vm.heap.intern_str(http_status_text(status))
         let url_v = sess.vm.heap.intern_str(url)
         let body_v = sess.vm.heap.intern_str(body)

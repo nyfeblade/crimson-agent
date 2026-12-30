@@ -140,7 +140,25 @@ pub struct RequestOptions {
     pub if_modified_since: str = ""
     pub max_redirects: u32 = 10u32
     pub manual_redirect: bool = false
+    // Fetch/XHR must distinguish a missing media type from a document fallback.
+    pub script_response: bool = false
     pub block_private: bool = true
+}
+
+/// A combined Content-Type is ambiguous. Commas inside quoted parameters
+/// are data, including after an escaped quote.
+pub fn single_content_type(value: str) -> bool {
+    let quoted = false
+    let escaped = false
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if (b < 32u8 && b != 9u8) || b == 127u8 { return false }
+        if escaped { escaped = false; continue }
+        if quoted && b == 92u8 { escaped = true; continue }
+        if b == 34u8 { quoted = !quoted }
+        if !quoted && b == 44u8 { return false }
+    }
+    !quoted
 }
 
 pub fn RequestOptions.default() -> RequestOptions {
@@ -998,6 +1016,14 @@ priv fn fetch_http_with_policy(
                 error: .Some("HTTP error: $err")
             }
             .Ok(resp) => {
+                let ct = if options.script_response {
+                    // Reject duplicates before committing any cookies.
+                    let types = resp.headers.get_all("content-type")
+                    if types.len() > 1u64 || (!types.is_empty() && !single_content_type(types[0u64])) {
+                        return refused_script(cur_url, "Ambiguous response Content-Type")
+                    }
+                    if types.is_empty() { "" } else { types[0u64].clone() }
+                } else { resp.headers.get("content-type") ?? "text/html" }
                 if !anonymous_origin.is_empty() {
                     // A combined or repeated ACAO field never qualifies.
                     let origins = resp.headers.get_all("access-control-allow-origin")
@@ -1022,7 +1048,6 @@ priv fn fetch_http_with_policy(
                 let coop_header = resp.headers.get("cross-origin-opener-policy") ?? ""
                 let coep_header = resp.headers.get("cross-origin-embedder-policy") ?? ""
                 let corp_header = resp.headers.get("cross-origin-resource-policy") ?? ""
-                let ct = resp.headers.get("content-type") ?? "text/html"
 
                 if is_redirect_status(resp.status) && !options.manual_redirect {
                     let .Some(loc) = resp.headers.get("location") else {
