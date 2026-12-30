@@ -5,7 +5,7 @@ namespace crimson.js
 
 // Reactive component trees nest getter, proxy and callback frames. They
 // consume the same finite stack budget as direct function calls.
-priv const VM_MAX_CALL_DEPTH: u64 = 96u64
+priv const VM_MAX_CALL_DEPTH: u64 = 128u64
 
 @derive(Eq, Show)
 pub enum DomMutation {

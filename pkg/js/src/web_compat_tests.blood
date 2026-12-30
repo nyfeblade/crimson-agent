@@ -111,3 +111,16 @@ test "recursive calls and property traps throw catchable RangeErrors" {
     assert r.value == "RangeError|RangeError|RangeError|RangeError"
     assert js.eval("recur(5)").value == "9"
 }
+
+test "mutually recursive component walks can visit fifty nested levels" {
+    let js = JsSession.new()
+    let r = js.eval(r#"
+        let count = 0;
+        function visit(n) { if (n) children(n - 1); count++; }
+        function children(n) { visit(n); }
+        visit(50);
+        count
+    "#)
+    assert r.error.is_none()
+    assert r.value == "51"
+}
