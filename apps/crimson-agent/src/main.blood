@@ -209,6 +209,9 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
                     headers.push(crimson.js.FetchHeader { name: "content-type", value: resp.content_type.clone() })
                 }
                 let _ = page.resolve_fetch_response(task.id, resp.status, resp.body_text(), ok, resp.url, headers, fonts)
+                // A response handler can exhaust the turn with more requests in
+                // this batch. Stop before granting any further network effects.
+                if interrupted_turn(page) { return .Err("script_limit") }
             }
         } else {
             let frame = b.now + 16u64

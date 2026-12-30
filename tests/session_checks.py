@@ -29,6 +29,10 @@ class Server(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
         script = {
+            '/interrupt-batch': """
+                fetch('/first').then(() => { while (true) {} });
+                fetch('/second');
+            """,
             '/typed': """
                 fetch('/wire/value').then(function(r) {
                     if (r.headers.get('CONTENT-TYPE') === 'application/json; charset=utf-8'
@@ -100,6 +104,11 @@ def test(exe):
         thread.start()
         try:
             with session(exe, origin) as req:
+                start = len(server.seen)
+                assert req('/interrupt-batch').get('error') == 'script_limit'
+                assert req(op='text', selector='p').get('error') == 'no_document'
+                paths = [row[0] for row in server.seen[start:]]
+                assert paths == ['/interrupt-batch', '/first'], paths
                 for route in ('/duplicate', '/combined'):
                     assert req(route).get('error') == 'fetch_unavailable'
                     req('/read')
