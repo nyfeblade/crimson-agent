@@ -35,3 +35,22 @@ test "incremental linking preserves closure identities, pattern parameters and r
     assert s.eval(setup).error.is_none()
     assert s.eval("[old(3), outer({base:4},7)(9)].join('|')").value == "23|38"
 }
+
+test "large incremental scripts keep old closures across object arena growth" {
+    let s = JsSession.new()
+    assert s.eval("var old = {n:7}; var readOld = () => old.n;").error.is_none()
+    let source = "var handlers=["
+    for i in 0..1400u64 {
+        if i > 0u64 { source.push(",") }
+        source.push("() => readOld()+${i}")
+    }
+    source.push("]; handlers[1399]()")
+    assert s.eval(source).value == "1406"
+    let capacity = s.vm.heap.objects.cap()
+    assert capacity >= 8192u64
+    assert s.vm.heap.objects.len() < capacity
+    assert s.eval("var keep=[]; for(var i=0;i<3200;i++)keep.push({i}); old.n=9; handlers[1]()").value == "10"
+    assert s.vm.heap.objects.cap() == capacity
+    assert s.eval("for(var j=0;j<6000;j++)keep.push({j}); handlers[1399]()+keep[8192].j").value == "6400"
+    assert s.vm.heap.objects.cap() > capacity
+}

@@ -509,9 +509,14 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
     // Grow the object arena once, before the first instruction, rather than
     // repeatedly relocating all the live objects while staging the page.
     if added >= 128u64 {
+        // Match the arena's geometric growth so the first edits don't
+        // relocate the entire startup heap just beyond a bundle estimate.
+        // Only reserve capacity, never initialize unused object slots.
         let estimated = if added > 2048u64 { 6144u64 } else { added * 3u64 }
-        if estimated > vm.heap.objects.len() {
-            vm.heap.objects.reserve(estimated - vm.heap.objects.len())
+        if estimated > vm.heap.objects.cap() {
+            let capacity = 512u64
+            while capacity < estimated { capacity *= 2u64 }
+            vm.heap.objects.reserve(capacity - vm.heap.objects.len())
         }
     }
     for index in first..vm.chunks.len() {
