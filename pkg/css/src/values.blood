@@ -1039,6 +1039,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "overflow" { set_overflow(mut st, src.overflow_x, src.overflow_y) }
     else if prop == "overflow-x" { let y = st.overflow_y; set_overflow(mut st, src.overflow_x, y) }
     else if prop == "overflow-y" { let x = st.overflow_x; set_overflow(mut st, x, src.overflow_y) }
+    else if prop == "overflow-anchor" { st.overflow_anchor_none = src.overflow_anchor_none }
     else if prop == "visibility" { st.visibility_hidden = src.visibility_hidden }
     else if prop == "width" { st.width = src.width }
     else if prop == "height" { st.height = src.height }

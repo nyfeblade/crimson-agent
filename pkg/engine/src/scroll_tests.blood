@@ -127,3 +127,25 @@ test "scroll extent snaps to CSS pixels without rounding intermediate motion" {
     page.resize(320.0, 400.0)
     assert page.scroll_y == 0.0
 }
+
+test "keyboard focus stays in place after upstream reflow unless anchoring is disabled" {
+    for mode in ["auto", "none"] {
+        let html = """
+        <style>body{margin:0}section{overflow-anchor:$mode}</style>
+        <div id=lead style="height:500px"></div>
+        <section><button id=active>Options</button></section>
+        <div style="height:800px"></div>
+        """
+        let page = Page.load_html("about:blank", html, [], 400.0, 300.0)
+        let .Some(active) = page.doc.find_by_id("active") else { assert false; return }
+        let fonts = crimson.font.FontSet.empty()
+        page.scroll_by(400.0)
+        page.doc.set_focused(active)
+        let _ = page.eval_in_session("document.getElementById('lead').style.height='420px'", fonts)
+        let expected = if mode == "none" { 400.0 } else { 320.0 }
+        assert page.scroll_y == expected
+        page.scroll_by(-1000.0)
+        let _ = page.eval_in_session("document.getElementById('lead').style.height='560px'", fonts)
+        assert page.scroll_y == 0.0
+    }
+}

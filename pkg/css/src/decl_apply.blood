@@ -153,6 +153,8 @@ priv fn apply_decl(
             if prop == "overflow-x" { let y = st.overflow_y; set_overflow(mut st, value, y) }
             else { let x = st.overflow_x; set_overflow(mut st, x, value) }
         }
+    } else if prop == "overflow-anchor" {
+        if lv == "none" || lv == "auto" { st.overflow_anchor_none = lv == "none" }
     } else if prop == "visibility" {
         st.visibility_hidden = lv == "hidden" || lv == "collapse"
     } else if prop == "width" {

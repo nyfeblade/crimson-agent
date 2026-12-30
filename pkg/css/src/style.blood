@@ -461,6 +461,7 @@ pub struct ComputedStyle {
     pub grid_cols: u8 = 0u8
     pub grid_min_col_px: f32 = 0.0
     pub text_transform: TextTransform = .None
+    pub overflow_anchor_none: bool = false
     pub visibility_hidden: bool = false
     pub shadow_dx: f32 = 0.0
     pub shadow_dy: f32 = 0.0

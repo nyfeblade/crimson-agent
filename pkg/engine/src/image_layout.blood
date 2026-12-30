@@ -41,11 +41,43 @@ priv fn layout_pass(mut page: Page, fonts: crimson.font.FontSet) {
     page.layout = crimson.layout.layout_document_reusing_boxes(page.doc, page.styles, fonts, page.viewport_w, page.viewport_h, move boxes)
 }
 
+// Preserve the position of the visible focused control when content
+// above it reflows. Skip out-of-flow and scroll-dependent ancestors.
+priv fn flow_top(
+    tree: crimson.layout.LayoutTree, id: crimson.core.BoxId, target: crimson.core.NodeId, depth: u64
+) -> Option<f32> {
+    if id.is_none() || id.index() >= tree.boxes.len() || depth > 512u64 { return .None }
+    let b = tree.boxes[id.index()]
+    if b.style.overflow_anchor_none || b.style.position is .Fixed || b.style.position is .Sticky || b.style.position is .Absolute {
+        return .None
+    }
+    if b.node == target && b.tag != "::before" && b.tag != "::after" {
+        if b.style.visibility_hidden || b.border_rect.w <= 0.0 || b.border_rect.h <= 0.0 { return .None }
+        return .Some(b.border_rect.y)
+    }
+    for child in b.children {
+        if flow_top(tree, child, target, depth + 1u64) is .Some(y) { return .Some(y) }
+    }
+    .None
+}
+
+priv fn focus_anchor(page: Page) -> Option<f32> {
+    if page.scroll_y <= 0.0 || !page.doc.is_valid(page.doc.focused_node) ||
+        page.layout.viewport_h != page.viewport_h || page.layout.viewport_w != page.viewport_w { return .None }
+    let .Some(y) = flow_top(page.layout, page.layout.root, page.doc.focused_node, 0u64) else { return .None }
+    if y < page.scroll_y || y >= page.scroll_y + page.viewport_h { return .None }
+    .Some(y)
+}
+
 // Only clamp and update the animation index once the layout has settled.
 // A provisional image size can temporarily make the document narrower.
 priv fn rebuild_layout(mut page: Page, fonts: crimson.font.FontSet, resolve_images: bool = true) {
+    let anchor = focus_anchor(page)
     layout_pass(mut page, fonts)
     if resolve_images && sync_image_sizes(mut page) { layout_pass(mut page, fonts) }
+    if anchor is .Some(before) && flow_top(page.layout, page.layout.root, page.doc.focused_node, 0u64) is .Some(after) {
+        page.scroll_y += after - before
+    }
     if page.scroll_x != 0.0 { page.scroll_x = crimson.core.clamp_f32(page.scroll_x, 0.0, page.max_scroll_x()) }
     if page.scroll_y != 0.0 { page.scroll_y = crimson.core.clamp_f32(page.scroll_y, 0.0, page.max_scroll_y()) }
     index_animated_boxes(mut page)
