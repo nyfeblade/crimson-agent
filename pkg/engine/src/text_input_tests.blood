@@ -175,3 +175,59 @@ test "keyboard rechecks visibility when keydown hides the target" {
     let .Some(other) = page.doc.find_by_id("other") else { assert false; return }
     assert visible_control(page, other)
 }
+
+test "consecutive input edits update fragments and invalidate on focus, markup and listeners" {
+    let page = Page.load_html("about:edit", """
+        <style>input { width:50px; text-transform:uppercase } input:focus { width:95px } .wide { padding:20px }</style>
+        <div style="display:flex"><input id="field" placeholder="search"><input id="other"></div><p id="out"></p>
+    """, [], 460.0, 220.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    let .Some(other) = page.doc.find_by_id("other") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.insert_text("a", fonts)
+    let first = page.layout_revision
+    page.doc.set_focused(field)
+    page.doc.set_input_value(field, "")
+    assert page.insert_text("some long text that overflows", fonts)
+    assert page.layout_revision == first
+    assert page.layout.to_json().contains("SOME LONG TEXT THAT OVERFLOWS")
+    let reference = crimson.layout.layout_document_with_fonts(page.doc, page.styles, fonts, 460.0, 220.0)
+    assert page.layout.to_json() == reference.to_json()
+    assert page.clear_text(fonts)
+    assert page.layout.to_json().contains("SEARCH")
+    page.doc.set_attr(field, "class", "wide")
+    assert page.insert_text("b", fonts)
+    assert page.layout_revision > first
+    let second = page.layout_revision
+    page.doc.set_focused(other)
+    assert page.insert_text("c", fonts)
+    assert page.layout_revision > second
+    let _ = page.eval_in_session("document.querySelector('#other').addEventListener('input', function(e){document.querySelector('#out').textContent=e.target.value})", fonts)
+    let third = page.layout_revision
+    assert page.insert_text("d", fonts)
+    assert page.layout_revision > third
+    assert page.layout.to_json().contains("cd")
+}
+
+test "Enter handlers replace live values without changing defaults before the next listener" {
+    let page = Page.load_html("about:edit", """
+        <input id="field" value="A" placeholder="empty">
+        <script>
+          const box=document.querySelector('#field');
+          box.addEventListener('keydown', function(e){console.log(e.target.value); e.target.value=''})
+          box.addEventListener('keyup', function(e){console.log('after='+e.target.value)})
+        </script>
+    """, [], 450.0, 210.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.insert_text("B", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.doc.input_value(field) == ""
+    assert (page.doc.get_attr(field, "value") ?? "") == "A"
+    assert page.layout.to_json().contains("empty")
+    assert page.console_logs.len() == 2u64
+    assert page.console_logs[0u64] == "AB"
+    assert page.console_logs[1u64] == "after="
+}

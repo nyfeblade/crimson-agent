@@ -1131,6 +1131,17 @@ priv fn vm_set_obj_prop_dom_hook(mut vm: Vm, id: crimson.core.ObjId, key: str, v
             }
             let v_s = vm.heap.val_to_string(val)
             vm.dom_values.insert(dom_id.clone(), v_s.clone())
+            // Editing a text control writes the live property, leaving the
+            // default attribute and attribute observers untouched.
+            let tag = vm.heap.objects[idx].dom_tag
+            if attached && (tag == "textarea" || tag == "input") {
+                let kind = crimson.core.ascii_lower((vm_dom_get_attr(vm, dom_id, "type") ?? "").trim())
+                if tag == "textarea" || kind == "" || kind == "text" || kind == "number" ||
+                   kind == "search" || kind == "tel" || kind == "email" || kind == "url" || kind == "password" {
+                    vm.mutations.push(.SetInputValue { element_id: dom_id.clone(), value: v_s })
+                    return
+                }
+            }
             if attached || dkind == 0u8 {
                 vm.mutations.push(.SetAttrById { element_id: dom_id.clone(), name: "value", value: v_s })
             }

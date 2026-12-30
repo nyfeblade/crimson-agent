@@ -44,7 +44,7 @@ crimson --version
 | Platform | How to run |
 | --- | --- |
 | macOS on Apple Silicon | Native [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-darwin-arm64). Ad hoc signed, without Developer ID or notarization. Gatekeeper may block it. |
-| Linux | Native [x64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-x64) or [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-arm64). Use glibc, libcurl and current CA certificates. |
+| Linux | Native [x64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-x64) or [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-arm64). Use glibc, libcurl.so.4 (libcurl 7.85 or newer for public HTTPS) and current CA certificates. |
 | Windows | Use the Linux commands in [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) or use Docker with Linux containers. No native Windows executable yet. |
 | Intel Mac | Use Docker with Linux containers. |
 
@@ -171,6 +171,7 @@ These source changes follow the 0.4.5 preview. The tagged downloads and benchmar
 
 - The agent reports the same Crimson identity to HTTP, JavaScript and CDP. It identifies automation through `navigator.webdriver`. The active document exposes a visible 1280 × 720 viewport unless the client requests a different size.
 - The public HTTPS bridge requires TLS 1.2 or later and verifies the host and certificate. It requests HTTP/2 when the system libcurl supports it. Negotiation with the server can also select HTTP/1.1.
+- In the source build, a command can reuse one HTTPS connection for anonymous document and resource reads on the same host and port. Cookie-bearing requests, script fetches and POSTs use fresh connections. The worker closes the connection before returning the command result.
 - A JSONL or MCP session retains cookies in memory until reset or exit. Keep one process per trust boundary. No browser profile is imported.
 - A document navigation returning HTTP 429 or 503 with a valid future `Retry-After` reports `retryAfterSeconds`. The same session declines early navigations to that origin locally. Reset clears cookies and retains the deadline. The agent never schedules an automatic replay.
 - A 403 remains a refusal. No request is retried in another engine. The caller is responsible for coordinating waits across separate processes and stateless HTTP jobs. The document wait does not cover every subresource.

@@ -33,7 +33,7 @@ static int fake_sleep(const struct timespec *delay, struct timespec *left) {
 #undef nanosleep
 
 static int calls, closed, no_info, fail_timeout, simulate_send;
-static long reason, bytes, timeout;
+static long reason, bytes, timeout, http_status = 302;
 static int64_t elapsed;
 static CURLcode first, second;
 static CURLcode mock_perform(CURL *h) {
@@ -73,7 +73,7 @@ static CURLcode mock_info(CURL *h, CURLINFO kind, ...) {
     va_list args;
     va_start(args,kind);
     long *value = va_arg(args,long *);
-    if (kind == CURLINFO_RESPONSE_CODE) *value=302;
+    if (kind == CURLINFO_RESPONSE_CODE) *value=http_status;
     else if (kind == CURLINFO_OS_ERRNO) *value=reason;
     else { assert(kind==CURLINFO_REQUEST_SIZE); *value=bytes; }
     va_end(args);
@@ -93,11 +93,76 @@ static void expect_one(void) {
     assert(perform_get(NULL, &closed)==first);
     assert(calls==1);
 }
+// Keep real option/reset lifetimes and replace only I/O. Counting fresh
+// handles catches cross-command reuse even when malloc recycles an address.
+static __typeof__(&curl_easy_init) real_init;
+static __typeof__(&curl_easy_reset) real_reset;
+static __typeof__(&curl_easy_cleanup) real_cleanup;
+static int created, discarded, cleared;
+static CURL *count_init(void) { created++; return real_init(); }
+static void count_reset(CURL *h) { cleared++; real_reset(h); }
+static void count_cleanup(CURL *h) { discarded++; real_cleanup(h); }
+
+static int resource_get(const char *url, const char *cookie, const char *fields, int resource) {
+    uint64_t n=0,m=0;
+    return crimson_https_start((const uint8_t *)url,strlen(url),
+        (const uint8_t *)cookie,strlen(cookie),(const uint8_t *)fields,strlen(fields),
+        0,resource,NULL,0,&n,&m);
+}
+
+static void check_resource_lifetime(void) {
+    const char *url="https://assets.example.test/a.js";
+    reset();
+    simulated_ns=INT64_C(4000000000);
+    elapsed=0;
+    first=second=CURLE_OK;
+    http_status=200;
+    real_init=easy_init; real_cleanup=easy_cleanup; real_reset=easy_reset;
+    easy_init=count_init; easy_cleanup=count_cleanup; easy_reset=count_reset;
+    assert(resource_get(url,"","Origin: https://shop.example.test\n",1)==200);
+    assert(resource_get("https://assets.example.test/b.css","","",1)==200);
+    assert(idle && created==1 && cleared==2 && discarded==0);
+    assert(resource_get("https://images.example.test/a.js","","",1)==200);
+    assert(idle && created==2 && discarded==1);
+    url="https://images.example.test:443/a.js";
+    assert(resource_get(url,"","",1)==200);
+    assert(idle && created==3 && discarded==2);
+    crimson_https_finish();
+    crimson_https_finish();
+    assert(!idle && !authority[0] && discarded==3);
+
+    // A second command requesting the identical URL must acquire a fresh
+    // handle. A hostname change here would mask missing command cleanup.
+    assert(resource_get(url,"","",1)==200 && created==4 && discarded==3);
+    assert(resource_get(url,"sid=test","",1)==200 && !idle && created==5);
+    assert(resource_get(url,"","",1)==200);
+    assert(resource_get(url,"","HX-Test: custom\n",0)==200 && !idle && created==7);
+    assert(resource_get(url,"","",1)==200);
+    uint64_t n=0,m=0;
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,1,
+                                (const uint8_t *)"x",1,&n,&m)==200);
+    assert(!idle && created==9 && discarded==9);
+
+    assert(resource_get(url,"","",1)==200);
+    second=CURLE_OPERATION_TIMEDOUT;
+    assert(resource_get(url,"","",1)==-3 && !idle && created==10);
+    second=CURLE_OK;
+    http_status=429;
+    assert(resource_get(url,"","",1)==429 && !idle);
+    easy_reset=NULL;
+    http_status=200;
+    assert(resource_get(url,"","",1)==200 && !idle);
+    assert(created==discarded && calls==14);
+    easy_init=real_init; easy_cleanup=real_cleanup; easy_reset=real_reset;
+    puts("PASS request-only HTTPS reuse, credential isolation, errors, origin changes and fresh fallback");
+}
+
 int main(void) {
     const char *url="https://127.0.0.1:9443/";
     uint64_t a=1,b=1;
-    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-1);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,0,NULL,0,&a,&b)==-1);
     assert(easy_perform && easy_setopt && easy_getinfo && !a && !b);
+    __typeof__(&curl_easy_setopt) real_setopt=easy_setopt;
     easy_perform=mock_perform;
     easy_setopt=mock_option;
     easy_getinfo=mock_info;
@@ -140,18 +205,25 @@ int main(void) {
     easy_setopt=inspect_post;
     supports_http2=1;
     const uint8_t payload[]={'a',0,'b'};
-    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,3,&a,&b)==-1);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,0,payload,3,&a,&b)==-1);
     assert(calls==1 && saw_length==1 && saw_data==1);
-    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,262145,&a,&b)==-2);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,0,payload,262145,&a,&b)==-2);
     assert(calls==1);
     assert(saw_minimum==1 && saw_host==1 && saw_peer==1 && saw_h2==1 && saw_agent==1);
     supports_http2=0;
     reset(); first=CURLE_OPERATION_TIMEDOUT;
-    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-3);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,0,NULL,0,&a,&b)==-3);
     assert(calls==1 && saw_minimum==2 && saw_host==2 && saw_peer==2 && saw_h2==1 && saw_agent==2);
     reset(); first=CURLE_OK;
-    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-7);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,0,NULL,0,&a,&b)==-7);
     assert(calls==1 && !a && !b);
+    int attempt=0;
+    assert(before_request(&attempt,NULL,NULL,0,0)==CURL_PREREQFUNC_OK);
+    assert(before_request(&attempt,NULL,NULL,0,0)==CURL_PREREQFUNC_ABORT);
+    assert(public_socket(&attempt,CURLSOCKTYPE_IPCXN,&bad)==CURL_SOCKET_BAD);
+    assert(attempt==REQUEST_STARTED);
+    easy_setopt=real_setopt;
+    check_resource_lifetime();
     simulated_ns = INT64_C(10000000000);
     for (int i = 0; i < 16; i++) assert(reserve_request_slot(1) == 0);
     assert(sleep_calls == 0 && reserve_request_slot(0) == -6);

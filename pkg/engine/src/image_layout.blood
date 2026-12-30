@@ -36,6 +36,7 @@ priv fn sync_image_sizes(mut page: Page) -> bool {
 
 priv fn layout_pass(mut page: Page, fonts: crimson.font.FontSet) {
     page.layout_revision += 1u64
+    page.input_layout_revision = if fonts.has_fonts() { 0u64 } else { page.doc.revision }
     page.layout = crimson.layout.layout_document_with_fonts(page.doc, page.styles, fonts, page.viewport_w, page.viewport_h)
 }
 

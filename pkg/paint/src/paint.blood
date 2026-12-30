@@ -2777,13 +2777,7 @@ priv fn emit_box(
 /// Build an ordered `DisplayList` from `tree` scrolled vertically by `scroll_y`.
 pub fn build_display_list(tree: crimson.layout.LayoutTree, scroll_y: f32) -> DisplayList {
     // Empty tables guarantee that no layout handle resolves to a live node or gradient.
-    let empty = crimson.dom.Document {
-        nodes: []
-        root: crimson.core.NodeId.none()
-        base_url: ""
-        revision: 0u64
-        id_index: Map.new<str, crimson.core.NodeId>()
-    }
+    let empty = crimson.dom.Document.empty()
     build_display_list_with_doc(tree, empty, crimson.css.StyleTable { styles: [] }, scroll_y)
 }
 

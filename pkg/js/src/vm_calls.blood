@@ -64,7 +64,8 @@ priv fn vm_collect_iterable(mut vm: Vm, val: JsVal) -> Vec<JsVal> needs { Script
 /// global env, try frames, suspended async frames, microtask queue, temp roots, and singletons.
 priv fn vm_maybe_gc(mut vm: Vm) {
     if vm.heap.allocs_since_gc < vm.heap.gc_threshold { return }
-    let roots: Vec<JsVal> = []
+    // Size the root buffer once for the stack, fixed intrinsics and listeners.
+    let roots = Vec.with_capacity<JsVal>(80u64 + vm.stack.len() + vm.temp_roots.len() + vm.event_listeners.len())
     for v in vm.stack { roots.push(v) }
     for v in vm.temp_roots { roots.push(v) }
     if vm.has_exception { roots.push(vm.exception_val) }
@@ -162,7 +163,7 @@ priv fn vm_maybe_gc(mut vm: Vm) {
     extension_collect_gc_roots(vm, mut roots)
     p9_collect_gc_roots(vm, mut roots)
 
-    let root_envs: Vec<u32> = []
+    let root_envs = Vec.with_capacity<u32>(1u64 + vm.active_envs.len() + vm.try_frames.len())
     root_envs.push(vm.global_env_id)
     for eid in vm.active_envs { root_envs.push(eid) }
     for tf in vm.try_frames {

@@ -16,12 +16,20 @@ priv fn editable_control(doc: crimson.dom.Document, node: crimson.core.NodeId) -
 }
 
 priv fn commit_text_edit(mut page: Page, node: crimson.core.NodeId, value: str, fonts: crimson.font.FontSet) {
+    let reuse = page.input_layout_revision != 0u64 && !fonts.has_fonts() && !page.has_active_animations &&
+        page.doc.can_refresh_value(node, page.input_layout_revision)
     if page.doc.input_value(node) != value { page.pending_change = node }
     page.doc.set_input_value(node, value)
     let fid = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
     page.js_session.set_dom_value(fid, "value", value)
-    if page.js_session.has_listener("input") { let _ = dispatch_js_event(mut page, fid, "input", fonts) }
-    relayout_after_dom_change(mut page, fonts)
+    let changed = page.js_session.has_listener("input") && dispatch_js_event(mut page, fid, "input", fonts)
+    if reuse && !changed && !page.js_session.sheets_changed() &&
+        page.layout.refresh_input(page.doc, node, fonts) {
+        page.input_layout_revision = page.doc.revision
+        let _ = deliver_layout_changes(mut page, fonts)
+    } else {
+        relayout_after_dom_change(mut page, fonts)
+    }
 }
 
 // The HTML maxlength attribute counts UTF-16 code units, including both halves of a surrogate pair.

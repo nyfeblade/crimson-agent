@@ -12,6 +12,7 @@ pub struct Page {
     pub styles: crimson.css.StyleTable
     pub layout: crimson.layout.LayoutTree
     pub layout_revision: u64 = 0u64
+    priv input_layout_revision: u64 = 0u64
     pub images: crimson.paint.ImageBank
     priv image_schedule: ImageSchedule = ImageSchedule {}
     pub js_session: crimson.js.JsSession
@@ -114,6 +115,11 @@ priv fn apply_dom_edit(
         .SetTextById { element_id, text } => {
             if resolve_dom_target_with_temps(doc, temps, element_id) is .Some(nid) {
                 doc.set_text_content(nid, text)
+            }
+        }
+        .SetInputValue { element_id, value } => {
+            if resolve_dom_target_with_temps(doc, temps, element_id) is .Some(nid) {
+                doc.set_input_value(nid, value)
             }
         }
         .SetCheckedById { element_id, checked } => {

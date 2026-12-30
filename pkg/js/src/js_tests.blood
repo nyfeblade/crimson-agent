@@ -3696,3 +3696,40 @@ test "single-byte lexemes retain their kind through control parentheses and inde
     assert result.error.is_none()
     assert result.value == "number:string:1:x"
 }
+
+test "collector keeps wrapper owners, private slots and captured closure values" {
+    let heap = JsHeap.new()
+    let owner = heap.alloc_object(false)
+    let wrapper = heap.alloc_object(false)
+    heap.objects[wrapper.index()].dom_kind = 3u8
+    heap.objects[wrapper.index()].owner_oid = owner
+    let captured = heap.alloc_env(0u32)
+    heap.env_define(captured, "style", .Obj { id: wrapper })
+    let fn_obj = heap.alloc_fn_object(0u32, captured, crimson.core.ObjId.none())
+    let payload = heap.alloc_object(false)
+    heap.objects[fn_obj.index()].priv_fields.push(PrivateEntry {
+        brand_id: 1u32, key: "payload", val: .Obj { id: payload }
+    })
+    assert heap.gc_collect([.Obj { id: fn_obj }]) == 0u64
+    assert heap.live_object_count() == 4u64
+    assert heap.live_env_count() == 1u64
+    assert heap.gc_collect([]) == 5u64
+}
+
+test "nested stack returns preserve arguments and honor pending finally completions" {
+    let session = JsSession.new()
+    session.vm.heap.gc_threshold = 4u64
+    let result = session.eval(r#"
+        function outer(x) {
+            function read(y) { return x.value + y.value; }
+            function call(y) { return read({value:y}) + read({value:y+1}); }
+            function override(y) { try { return call(y); } finally { return call(y+1); } }
+            return [call(3), override(4), call(5)].join(",");
+        }
+        outer({value:2})
+    "#)
+    assert result.error.is_none()
+    assert result.value == "11,15,15"
+    assert session.vm.active_envs.is_empty()
+    assert session.vm.stack.is_empty()
+}

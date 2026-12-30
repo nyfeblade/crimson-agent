@@ -300,6 +300,9 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     b.last_query = ""
     b.last_value = ""
     let result = execute(mut b, r)
+    // Close the anonymous resource connection even if navigation failed.
+    // Isolated worker jobs and offline branches must never inherit it.
+    Https.finish()
     if remember && b.pending_timers == 0u64 && result is .Ok(text) && text.len() <= 65536u64 {
         b.last_query = key
         b.last_value = text.clone()

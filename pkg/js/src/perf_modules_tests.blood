@@ -1491,3 +1491,25 @@ test "unavailable deferred module cannot silently masquerade as a successful boo
     }], "main.js")
     assert (result.error ?? "").contains("missing.js")
 }
+
+test "optimizer resets jump targets and end mappings between unequal chunks" {
+    let chunks: Vec<FnChunk> = [
+        FnChunk {
+            name: "branch"
+            params: []
+            code: [.JumpIfTrue { target: 2u32 }, .PushUndef, .Pop, .PushNull, .Return]
+            consts: []
+        }
+        FnChunk {
+            name: "short"
+            params: []
+            code: [.JumpIfFalse { target: 4u32 }, .PushNull, .Pop, .Return]
+            consts: []
+        }
+    ]
+    let _ = optimize_chunks(mut chunks)
+    // An incoming branch to Pop prevents the first pair from folding.
+    assert chunks[0u64].code.len() == 5u64
+    assert chunks[1u64].code.len() == 2u64
+    assert chunks[1u64].code[0u64] == .JumpIfFalse { target: 2u32 }
+}

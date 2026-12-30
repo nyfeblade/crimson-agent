@@ -469,42 +469,9 @@ priv fn layout_node_with_floats(
             clamp_content_width(st, crimson.core.min_f32(cw, iw), avail_w)
         }
         let final_h = if ov.has_forced_bh { crimson.core.max_f32(0.0, ov.forced_bh - vert_extra) } else { resolve_height(st, ih, avail_h) }
-        let itype = crimson.core.ascii_lower((doc.get_attr(node_id, "type") ?? "text").trim())
-        if itype != "checkbox" && itype != "radio" && itype != "range" && itype != "color" {
-            let font = st.font_spec()
-            let lh = if st.line_height >= 0.0 { st.line_height } else { fonts.line_height_px(font) }
-            let is_btn = itype == "submit" || itype == "button" || itype == "reset"
-            let value = doc.input_value(node_id)
-            let is_placeholder = !is_btn && value.is_empty()
-            let raw_txt = if is_placeholder {
-                doc.get_attr(node_id, "placeholder") ?? ""
-            } else if is_btn && !doc.has_attribute(node_id, "value") {
-                if itype == "submit" { "Submit" } else if itype == "reset" { "Reset" } else { "" }
-            } else { value }
-            let disp_txt = if itype == "password" && !is_placeholder && !raw_txt.is_empty() {
-                let mask = std.bytes.Bytes.with_capacity(raw_txt.len())
-                for _ in raw_txt.chars() { mask.push_byte(42u8) }
-                mask.to_str() ?? ""
-            } else {
-                apply_text_transform(raw_txt, st.text_transform)
-            }
-            if !disp_txt.is_empty() {
-                let tw = measure_text_ls(fonts, disp_txt, font, st.letter_spacing)
-                let tx = if !is_btn && !is_placeholder && doc.is_focused(node_id) && tw > final_w {
-                    cx + final_w - tw
-                } else if st.text_align is .Center && tw < final_w {
-                    cx + (final_w - tw) * 0.5
-                } else if st.text_align is .Right && tw < final_w {
-                    cx + (final_w - tw)
-                } else {
-                    cx
-                }
-                let ty = cy + crimson.core.max_f32(0.0, (final_h - lh) * 0.5)
-                let txt_col = if is_placeholder { crimson.core.Color.rgb(130u8, 130u8, 140u8) } else { st.color }
-                boxes[box_id.index()].text_runs.push(TextFragment {
-                    node: node_id, text: disp_txt, x: tx, y: ty, w: tw, h: lh, color: txt_col, font, underline: false, strike: false
-                })
-            }
+        let rect = crimson.core.Rect.new(cx, cy, final_w, final_h)
+        if input_text(doc, fonts, node_id, st, rect) is .Some(run) {
+            boxes[box_id.index()].text_runs.push(move run)
         }
         set_box_rects(mut boxes, box_id, cx, cy, final_w, final_h)
         return box_id
@@ -987,4 +954,68 @@ pub fn LayoutTree.hit_form_control(tree: LayoutTree, x: f32, y: f32, scroll_y: f
 /// Serialize computed layout rectangles to JSON for differential comparison against Chromium.
 pub fn LayoutTree.to_json(tree: LayoutTree) -> str {
     layout_tree_to_json(tree)
+}
+
+// Text inputs are replaced elements. Their intrinsic width is set by size,
+// not the current value. Keep initial layout and live edits on the same
+// shaping, placeholder, alignment and password-masking path.
+priv fn input_text(doc: crimson.dom.Document, fonts: crimson.font.FontSet, node_id: crimson.core.NodeId,
+    st: crimson.css.ComputedStyle, rect: crimson.core.Rect) -> Option<TextFragment> {
+    let cx = rect.x
+    let cy = rect.y
+    let final_w = rect.w
+    let final_h = rect.h
+    let itype = crimson.core.ascii_lower((doc.get_attr(node_id, "type") ?? "text").trim())
+    if itype != "checkbox" && itype != "radio" && itype != "range" && itype != "color" {
+        let font = st.font_spec()
+        let lh = if st.line_height >= 0.0 { st.line_height } else { fonts.line_height_px(font) }
+        let is_btn = itype == "submit" || itype == "button" || itype == "reset"
+        let value = doc.input_value(node_id)
+        let is_placeholder = !is_btn && value.is_empty()
+        let raw_txt = if is_placeholder {
+            doc.get_attr(node_id, "placeholder") ?? ""
+        } else if is_btn && !doc.has_attribute(node_id, "value") {
+            if itype == "submit" { "Submit" } else if itype == "reset" { "Reset" } else { "" }
+        } else { value }
+        let disp_txt = if itype == "password" && !is_placeholder && !raw_txt.is_empty() {
+            let mask = std.bytes.Bytes.with_capacity(raw_txt.len())
+            for _ in raw_txt.chars() { mask.push_byte(42u8) }
+            mask.to_str() ?? ""
+        } else {
+            apply_text_transform(raw_txt, st.text_transform)
+        }
+        if !disp_txt.is_empty() {
+            let tw = measure_text_ls(fonts, disp_txt, font, st.letter_spacing)
+            let tx = if !is_btn && !is_placeholder && doc.is_focused(node_id) && tw > final_w {
+                cx + final_w - tw
+            } else if st.text_align is .Center && tw < final_w {
+                cx + (final_w - tw) * 0.5
+            } else if st.text_align is .Right && tw < final_w {
+                cx + (final_w - tw)
+            } else {
+                cx
+            }
+            let ty = cy + crimson.core.max_f32(0.0, (final_h - lh) * 0.5)
+            let txt_col = if is_placeholder { crimson.core.Color.rgb(130u8, 130u8, 140u8) } else { st.color }
+            return .Some(TextFragment {
+                node: node_id, text: disp_txt, x: tx, y: ty, w: tw, h: lh, color: txt_col, font, underline: false, strike: false
+            })
+        }
+    }
+    .None
+}
+
+pub fn LayoutTree.refresh_input(mut tree: LayoutTree, doc: crimson.dom.Document, node: crimson.core.NodeId, fonts: crimson.font.FontSet) -> bool {
+    if !doc.is_valid(node) || doc.nodes[node.index()].tag != "input" { return false }
+    // Flex and grid can retain provisional boxes before the final box.
+    // Refresh every occurrence, each using its own resolved width.
+    let found = false
+    for i in 0..tree.boxes.len() {
+        if tree.boxes[i].node != node || tree.boxes[i].tag != "input" { continue }
+        let run = input_text(doc, fonts, node, tree.boxes[i].style, tree.boxes[i].content_rect)
+        tree.boxes[i].text_runs.clear()
+        if run is .Some(fragment) { tree.boxes[i].text_runs.push(move fragment) }
+        found = true
+    }
+    found
 }

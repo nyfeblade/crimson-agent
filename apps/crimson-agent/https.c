@@ -1,5 +1,5 @@
 // Synchronous libcurl host bridge. Blood checks the exact origin before entry.
-// Each transfer has a fresh easy handle (no inherited cookies or credentials).
+// Each command can reuse one anonymous HTTPS connection for its document and assets.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -22,6 +22,7 @@ static __typeof__(&curl_easy_setopt) easy_setopt;
 static __typeof__(&curl_easy_perform) easy_perform;
 static __typeof__(&curl_easy_getinfo) easy_getinfo;
 static __typeof__(&curl_easy_cleanup) easy_cleanup;
+static __typeof__(&curl_easy_reset) easy_reset;
 static __typeof__(&curl_slist_append) slist_append;
 static __typeof__(&curl_slist_free_all) slist_free;
 
@@ -40,6 +41,7 @@ static void load_https(void) {
     easy_perform = dlsym(lib, "curl_easy_perform");
     easy_getinfo = dlsym(lib, "curl_easy_getinfo");
     easy_cleanup = dlsym(lib, "curl_easy_cleanup");
+    easy_reset = dlsym(lib, "curl_easy_reset");
     slist_append = dlsym(lib, "curl_slist_append");
     slist_free = dlsym(lib, "curl_slist_free_all");
 }
@@ -50,6 +52,17 @@ typedef struct { Bytes body, headers; int failure; } Response;
 
 // There is no suspension between receive and copy in the stdio host.
 static _Thread_local Response reply;
+
+// The synchronous worker owns one document load at a time. Bound the cache
+// more tightly than the session so no connection survives a reply or fork.
+static _Thread_local CURL *idle;
+static _Thread_local char authority[320];
+
+void crimson_https_finish(void) {
+    if (idle) easy_cleanup(idle);
+    idle = NULL;
+    authority[0] = 0;
+}
 
 static void clear_reply(void) {
     free(reply.body.data);
@@ -103,9 +116,14 @@ static int public_ip(const struct sockaddr *addr) {
     return !(p[0] == 0x3f && (p[1] & 0xf0) == 0xf0);
 }
 
+enum { ADDRESS_DENIED = 1, REQUEST_STARTED = 2 };
+
 static curl_socket_t public_socket(void *ctx, curlsocktype purpose, struct curl_sockaddr *s) {
+    // libcurl can try to reopen a stale pooled socket internally. A request
+    // already admitted to the wire must never be replayed on a new socket.
+    if (*(int *)ctx & REQUEST_STARTED) return CURL_SOCKET_BAD;
     if (purpose != CURLSOCKTYPE_IPCXN || !public_ip(&s->addr)) {
-        *(int *)ctx = 1;
+        *(int *)ctx |= ADDRESS_DENIED;
         return CURL_SOCKET_BAD;
     }
     return socket(s->family, s->socktype, s->protocol);
@@ -115,7 +133,8 @@ static curl_socket_t public_socket(void *ctx, curlsocktype purpose, struct curl_
 // a failure with no response bytes must never replay a one-use URL.
 static int before_request(void *ctx, char *remote, char *local, int port, int local_port) {
     (void)remote; (void)local; (void)port; (void)local_port;
-    *(int *)ctx = 1;
+    if (*(int *)ctx & REQUEST_STARTED) return CURL_PREREQFUNC_ABORT;
+    *(int *)ctx |= REQUEST_STARTED;
     return CURL_PREREQFUNC_OK;
 }
 
@@ -167,7 +186,7 @@ static int reserve_request_slot(int may_wait) {
 
 int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cookie,
                             uint64_t len, const uint8_t *fields, uint64_t size,
-                            uint32_t post, const uint8_t *payload, uint64_t payload_len,
+                            uint32_t post, uint32_t resource, const uint8_t *payload, uint64_t payload_len,
                             uint64_t *body, uint64_t *head) {
     clear_reply();
     if (n < 9 || n > 8192 || memcmp(src,"https://",8) || memchr(src,0,n)) return -1;
@@ -181,7 +200,16 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     url[n] = 0;
     pthread_once(&once, load_https);
     if (!easy_init || !easy_setopt || !easy_perform || !easy_getinfo || !easy_cleanup) return -1;
-    CURL *h = easy_init();
+    // Only the host loader can opt in. No script headers, cookies or POST
+    // payloads enter the cache. Separate authorities even for HTTP/2 peers
+    // with a shared certificate. CURL's own origin checks remain in force.
+    size_t host_len = strcspn(url + 8, "/?#");
+    int reuse = resource == 1 && !post && !len && easy_reset &&
+                host_len && host_len < sizeof(authority);
+    if (idle && (!reuse || strlen(authority) != host_len ||
+                 memcmp(authority, url + 8, host_len))) crimson_https_finish();
+    CURL *h = idle ? idle : easy_init();
+    idle = NULL;
     if (!h) return -1;
     int rc = -1;
     long status = 0;
@@ -189,6 +217,10 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
 #define SET(key, value) if (easy_setopt(h, CURLOPT_##key, value) != CURLE_OK) goto done
     struct curl_slist *headers = NULL;
     char *cookies = NULL;
+    if (reuse) {
+        SET(MAXCONNECTS, 1L);
+        SET(MAXAGE_CONN, 5L);
+    }
     if (size) {
         if (!slist_append || !slist_free || fields[size - 1] != '\n') goto done;
         char line[8192 + 128 + 3];
@@ -254,7 +286,14 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     else if (result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_SSL_CONNECT_ERROR) rc = -4;
     else if (result == CURLE_COULDNT_RESOLVE_HOST) rc = -5;
 done:
-    easy_cleanup(h);
+    if (reuse && rc >= 200 && rc < 300) {
+        // Release every option and pointer (headers, callbacks, URL) before
+        // freeing the transfer's storage. We never enable curl's cookie jar.
+        easy_reset(h);
+        memcpy(authority, url + 8, host_len);
+        authority[host_len] = 0;
+        idle = h;
+    } else easy_cleanup(h);
     if (headers) slist_free(headers);
     free(cookies);
     if (rc < 0) clear_reply();

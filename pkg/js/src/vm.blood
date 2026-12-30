@@ -13,6 +13,7 @@ pub enum DomMutation {
     Focus { target_id: str }
     SetTextById { element_id: str, text: str }
     SetCheckedById { element_id: str, checked: bool }
+    SetInputValue { element_id: str, value: str }
     SetAttrById { element_id: str, name: str, value: str }
     RemoveAttrById { element_id: str, name: str }
     SetHtmlById { element_id: str, html: str }
@@ -624,7 +625,18 @@ priv fn vm_exec_chunk_loop_inner(
         pc += 1u64
         match op {
             .PushConst { idx } => vm.stack.push(vm.chunks[chunk_id].consts[idx.to_u64()])
-            .PushUndef => vm.stack.push(.Undefined)
+            .PushUndef => {
+                // Most synchronous functions end with an implicit return.
+                // The caller releases this frame's local slots in one batch.
+                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Return
+                    && vm.try_frames.len() == base_try && async_promise.is_none() && gen_oid.is_none() {
+                    vm.steps += 1u64
+                    vm_truncate_active_envs(mut vm, base_env_len)
+                    vm_truncate_stack(mut vm, bp)
+                    return .Undefined
+                }
+                vm.stack.push(.Undefined)
+            }
             .PushNull => vm.stack.push(.Null)
             .PushBool { v } => vm.stack.push(.Bool { v })
             .Pop => { let _ = vm.stack.pop() ?? .Undefined }
@@ -674,6 +686,18 @@ priv fn vm_exec_chunk_loop_inner(
             }
             .LoadLocal { offset } => {
                 let local = vm.stack[bp - offset.to_u64()]
+                // Keep a direct null test off the operand stack. The original
+                // bytecodes stay addressable and count toward the step budget.
+                if pc + 1u64 < code_len && vm.steps <= 1999998u64 && vm.chunks[chunk_id].code[pc] is .PushNull {
+                    let cmp = vm.chunks[chunk_id].code[pc + 1u64]
+                    if cmp is .StrictEq || cmp is .StrictNeq {
+                        let equal = (local is .Null) == (cmp is .StrictEq)
+                        vm.stack.push(.Bool { v: equal })
+                        pc += 2u64
+                        vm.steps += 2u64
+                        continue
+                    }
+                }
                 vm.stack.push(local)
             }
             .StoreLocal { offset, keep } => {
@@ -697,6 +721,12 @@ priv fn vm_exec_chunk_loop_inner(
                 }
                 let v = lookup ?? .Undefined
                 vm.stack.push(v)
+                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .LoadLocal { offset } {
+                    let arg = vm.stack[bp - offset.to_u64()]
+                    vm.stack.push(arg)
+                    pc += 1u64
+                    vm.steps += 1u64
+                }
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
                 let val = vm.stack.pop() ?? .Undefined
@@ -734,6 +764,13 @@ priv fn vm_exec_chunk_loop_inner(
                 }
                 let obj = lookup ?? .Undefined
                 if vm_try_ic_get_prop(mut vm, chunk_id, op_pc, obj, prop_id) is .Some(fast_v) {
+                    if pc < code_len && vm.steps < 2000000u64 &&
+                        vm.chunks[chunk_id].code[pc] is .StoreLocal { offset, keep } && !keep {
+                        vm.stack[bp - offset.to_u64()] = fast_v
+                        pc += 1u64
+                        vm.steps += 1u64
+                        continue
+                    }
                     vm.stack.push(fast_v)
                 } else {
                     let k = PropKey.from_val(vm.heap, .Str { id: prop_id })
@@ -876,6 +913,12 @@ priv fn vm_exec_chunk_loop_inner(
                 vm_maybe_gc(mut vm)
             }
             .Return => {
+                if vm.try_frames.len() == base_try && async_promise.is_none() && gen_oid.is_none() && vm.stack.len() > bp {
+                    let ret = vm.stack[vm.stack.len() - 1u64]
+                    vm_truncate_active_envs(mut vm, base_env_len)
+                    vm_truncate_stack(mut vm, bp)
+                    return ret
+                }
                 let ret_val = vm.stack.pop() ?? .Undefined
                 if vm_handle_return(mut vm, base_try, cur_env_slot, ret_val) is .Some(target) {
                     cur_env = vm.active_envs[cur_env_slot]

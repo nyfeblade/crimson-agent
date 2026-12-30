@@ -190,8 +190,8 @@ pub struct PromiseReaction {
 /// Generator, Proxy, ArrayBuffer, TypedArray, DataView, Iterator, or DOM handle/proxy.
 /// `dom_kind`: 0 = normal JS object/array, 1 = DOM element, 2 = classList proxy, 3 = style proxy.
 pub struct JsObject {
-    // Group the common lookup fields, keeping flags together to avoid
-    // word-alignment gaps in every slot in the object arena.
+    // Group lookup fields and traversal edges together. Each collection
+    // visits these fields even for objects without exotic payloads.
     pub proto: crimson.core.ObjId = crimson.core.ObjId.none()
     pub shape_id: ShapeId = ShapeId { raw: 0u32 }
     priv indexed_keys: u32 = 0u32
@@ -201,8 +201,15 @@ pub struct JsObject {
     pub is_array: bool
     priv property_bits: u64 = 0u64
     pub props: Vec<PropEntry>
-    priv property_chain: Vec<u32> = []
     pub elements: Vec<JsVal>
+    pub fn_id: u32 = 0u32
+    pub env_id: u32 = 0u32
+    pub owner_oid: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub url_parent: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub priv_fields: Vec<PrivateEntry> = []
+    pub map_keys: Vec<JsVal> = []
+    pub map_vals: Vec<JsVal> = []
+    priv property_chain: Vec<u32> = []
     // A missing bit means a present element, including explicit undefined.
     priv array_holes: Vec<bool> = []
     pub extensible: bool = true
@@ -216,22 +223,15 @@ pub struct JsObject {
     pub promise_state: u8 = 0u8
     pub ta_kind: u8 = 0u8
     pub iter_kind: u8 = 0u8
-    pub fn_id: u32 = 0u32
-    pub env_id: u32 = 0u32
     pub gen_id: u32 = 0u32
     pub aux_id: u32 = 0u32
     pub dom_id: str
     pub dom_tag: str = ""
-    pub owner_oid: crimson.core.ObjId = crimson.core.ObjId.none()
-    pub url_parent: crimson.core.ObjId = crimson.core.ObjId.none()
     priv boxed_primitive: JsVal = .Undefined
     pub priv_brands: Vec<u32> = []
-    pub priv_fields: Vec<PrivateEntry> = []
     pub bound_target: JsVal = .Undefined
     pub bound_this: JsVal = .Undefined
     pub bound_args: Vec<JsVal> = []
-    pub map_keys: Vec<JsVal> = []
-    pub map_vals: Vec<JsVal> = []
     pub re_pattern: str = ""
     pub re_flags: str = ""
     pub promise_val: JsVal = .Undefined
@@ -1769,6 +1769,8 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                         mark_val_into(mv, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     }
                 }
+                mark_obj_id(heap.objects[cur].owner_oid, obj_n, mut obj_marked, mut obj_work)
+                if okind == OBJ_PLAIN || okind == OBJ_FN { continue }
                 if okind == OBJ_PROMISE {
                     mark_val_into(heap.objects[cur].promise_val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     for pr in heap.objects[cur].promise_reactions {
@@ -1789,7 +1791,6 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 if okind == OBJ_URL_SEARCH_PARAMS {
                     mark_obj_id(heap.objects[cur].url_parent, obj_n, mut obj_marked, mut obj_work)
                 }
-                mark_obj_id(heap.objects[cur].owner_oid, obj_n, mut obj_marked, mut obj_work)
                 if okind == OBJ_ITERATOR {
                     mark_val_into(heap.objects[cur].iter_target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                 }

@@ -56,9 +56,23 @@ pub struct Document {
     pub id_index: Map<str, crimson.core.NodeId>
     // Node indices are stable for the document's lifetime. Only edited
     // controls need storage for a value distinct from their attribute.
+    priv last_value_node: crimson.core.NodeId = crimson.core.NodeId.none()
+    priv last_value_revision: u64 = 0u64
     live_values: Map<u64, str> = Map.new<u64, str>()
     pub has_duplicate_ids: bool = false
     pub shadow_root_count: u64 = 0u64
+}
+
+/// A read-only placeholder for callers with no document. Unlike new(),
+/// even a handle at slot zero must fail validation.
+pub fn Document.empty() -> Document {
+    Document {
+        nodes: []
+        root: crimson.core.NodeId.none()
+        base_url: ""
+        revision: 0u64
+        id_index: Map.new<str, crimson.core.NodeId>()
+    }
 }
 
 pub fn Document.new() -> Document {
@@ -1299,7 +1313,7 @@ pub fn Document.focus_element(mut doc: Document, id: crimson.core.NodeId) {
 }
 
 pub fn Document.set_focused(mut doc: Document, id: crimson.core.NodeId) {
-    if id.is_none() || doc.is_valid(id) {
+    if doc.focused_node != id && (id.is_none() || doc.is_valid(id)) {
         doc.focused_node = id
         doc.revision += 1u64
     }
@@ -1391,6 +1405,15 @@ pub fn Document.set_input_value(mut doc: Document, id: crimson.core.NodeId, val:
     if !doc.is_valid(id) { return }
     doc.live_values.insert(id.index(), val.clone())
     doc.revision += 1u64
+    doc.last_value_node = id
+    doc.last_value_revision = doc.revision
+}
+
+// Replacement can clear a field just before insertion. Accept that single
+// pending write only if no other DOM or focus change intervened.
+pub fn Document.can_refresh_value(doc: Document, id: crimson.core.NodeId, revision: u64) -> bool {
+    doc.revision == revision || (doc.revision == revision + 1u64 &&
+        doc.last_value_revision == doc.revision && doc.last_value_node == id)
 }
 
 pub fn Document.is_checked(doc: Document, id: crimson.core.NodeId) -> bool {

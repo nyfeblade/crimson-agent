@@ -77,10 +77,10 @@ priv fn cookie_time_ms() -> i64 needs { std.sys.Clock } {
 }
 
 priv fn get_with_headers(origin: str, url: str, mut jar: crimson.net.CookieJar, move headers: Vec<crimson.net.HeaderPair>) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
-    request(origin, url, mut jar, move headers, false, "")
+    request(origin, url, mut jar, move headers, false, "", true)
 }
 
-priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move headers: Vec<crimson.net.HeaderPair>, post: bool, payload: str) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
+priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move headers: Vec<crimson.net.HeaderPair>, post: bool, payload: str, resource: bool = false) -> Result<crimson.net.FetchResponse, str> needs { Https, http.Client, std.sys.Clock } {
     if !permitted(origin, url) { return .Err("origin_denied") }
     jar.advance_time(cookie_time_ms())
     if origin.starts_with("https://") {
@@ -91,7 +91,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
             serialized.push(h.value)
             serialized.push("\n")
         }
-        return platform_request(url, mut jar, serialized, post, payload)
+        return platform_request(url, mut jar, serialized, post, payload, resource)
     }
     let opts = crimson.net.RequestOptions {
         method: if post { "POST" } else { "GET" }
@@ -113,17 +113,18 @@ priv extern service Https {
     fn branch() -> i32 = "crimson_branch"
     fn supervise(port: u32, workers: u32, timeout_ms: u32, origin: [u8]) -> i32 = "crimson_serve"
     fn restrict_offline() -> i32 = "crimson_restrict_offline"
-    fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
+    fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, resource: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
+    fn finish() = "crimson_https_finish"
     fn copy(mut body: [u8], mut head: [u8]) -> i32 = "crimson_https_copy"
 }
 
 // Read precisely the bytes received, with no 8 MiB allocation for a short page.
 // Both calls execute synchronously without yielding the thread.
-priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
+priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str, resource: bool) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
     let n = 0u64
     let m = 0u64
     let cookie = if jar.len() == 0u64 { "" } else { jar.cookie_header_for(url) }
-    let status = Https.start(url, cookie, custom, if post { 1u32 } else { 0u32 }, payload, mut n, mut m)
+    let status = Https.start(url, cookie, custom, if post { 1u32 } else { 0u32 }, if resource { 1u32 } else { 0u32 }, payload, mut n, mut m)
     if status == -2i32 { return .Err("response_limit") }
     if status == -3i32 { return .Err("network_timeout") }
     if status == -4i32 { return .Err("tls_error") }
