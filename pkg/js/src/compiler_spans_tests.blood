@@ -1,0 +1,85 @@
+namespace crimson.js
+
+test "interned spans preserve exact text, kind and line breaks on collisions" {
+    let src = ";alpha aloha alpha 'alpha' // skip\nalpha #alpha 22 '22' // end"
+    let (tokens, texts) = tokenize(src)
+    assert tokens.len() == 10u64
+    assert texts[tokens[1u64].text_id.to_u64()] == "alpha"
+    assert texts[tokens[2u64].text_id.to_u64()] == "aloha"
+    assert tokens[3u64].text_id == tokens[1u64].text_id
+    assert tokens[3u64].kind is .Ident && tokens[4u64].kind is .Str
+    assert tokens[3u64].text_id == tokens[4u64].text_id
+    assert !tokens[4u64].has_newline_before && tokens[5u64].has_newline_before
+    assert tokens[6u64].kind is .PrivateIdent
+    assert texts[tokens[6u64].text_id.to_u64()] == "#alpha"
+    assert tokens[7u64].kind is .Num && tokens[8u64].kind is .Str
+    assert tokens[7u64].text_id == tokens[8u64].text_id
+}
+
+test "interned primary names and string constants agree across compiler modes" {
+    let code = r#"
+        let alpha = 0, aloha = 3;
+        ((alpha)) ||= aloha;
+        ((alpha)) += 2;
+        ((aloha)) = alpha++;
+        let o = {alpha, aloha};
+        delete o.aloha;
+        [alpha, aloha, typeof o.aloha, typeof (void 0), /a/i.test('A'),
+         `alpha${o?.alpha}β${aloha}${alpha}`, 'alpha', 11n + 2n].join('|');
+    "#
+    let actual = eval(code)
+    assert actual.error.is_none()
+    assert actual.value == "6|5|undefined|undefined|true|alpha6β56|alpha|13"
+    assert actual.value == eval_unoptimized(code).value
+}
+
+test "scans include the final destructuring, hole and spread even across comments" {
+    let code = r#"
+        let a, b;
+        ({a} /* close */ = {a: 3});
+        [b] = [5];
+        function plus(x, y) { return x + y; }
+        let call = plus(...[a, b]);
+        let filled = [0, ...[a, b], , 9];
+        [call, filled.length, 3 in filled, plus(4, 3), [1, {k: 3}][1].k].join("|")
+    "#
+    let actual = eval(code)
+    assert actual.error.is_none()
+    assert actual.value == "8|5|false|7|3"
+    assert actual.value == eval_unoptimized(code).value
+}
+
+test "optimizer preserves branches, catches and lexical bindings after compaction" {
+    let code = r#"
+        function check(x) {
+            let total = 0;
+            for (let i = 0; i < 4; i++) {
+                if (false) { total = -1; }
+                if (i === x) continue;
+                { let next = i + 1; total += next; }
+            }
+            try { if (x) throw total; return 0; }
+            catch (v) { return v + 1; }
+        }
+        [check(0), check(1), check(3)].join("|")
+    "#
+    let actual = eval(code)
+    assert actual.error.is_none()
+    assert actual.value == "0|9|7"
+    assert actual.value == eval_unoptimized(code).value
+}
+
+test "comments respect all ECMAScript line terminators and ignore other punctuation" {
+    let breaks: Vec<str> = ["\n", "\r", "\r\n", std.text.from_scalar(0x2028u32), std.text.from_scalar(0x2029u32)]
+    for sep in breaks {
+        let (tokens, texts) = tokenize("a // — ignored ${sep} b // end")
+        assert tokens.len() == 3u64
+        assert tokens[1u64].has_newline_before
+        assert texts[tokens[1u64].text_id.to_u64()] == "b"
+        let result = eval("function f(){ return /* ${sep} */ 42; } typeof f();")
+        assert result.error.is_none()
+        assert result.value == "undefined"
+    }
+    let (same_line, _) = tokenize("a /* — */ b")
+    assert !same_line[1u64].has_newline_before
+}

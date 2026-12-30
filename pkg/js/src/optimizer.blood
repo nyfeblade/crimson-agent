@@ -40,12 +40,30 @@ priv fn mark_jump_target(mut targets: Vec<bool>, target: u32, limit: u64) {
     if t <= limit { targets[t] = true }
 }
 
-priv fn compute_jump_targets(code: [Op], mut targets: Vec<bool>) {
+// Collect scope and control-flow facts while scanning branch destinations.
+// A branch can only be threaded if an unconditional jump is present.
+@derive(Copy)
+priv struct ControlFlow {
+    has_jump: bool = false
+    has_scope: bool = false
+    has_binding: bool = false
+    may_skip: bool = false
+}
+
+priv fn compute_jump_targets(code: [Op], mut targets: Vec<bool>) -> ControlFlow {
+    let flow = ControlFlow {}
     let n = code.len()
     for i in 0..(n + 1u64) { targets[i] = false }
-    for op in code {
-        match op {
-            .Jump { target } => mark_jump_target(mut targets, target, n)
+    for i in 0..n {
+        match code[i] {
+            .DefineVar { .. } | .PushLexicalScope { .. } | .PushObjectScope => flow.has_binding = true
+            .PushScope | .PopScope => flow.has_scope = true
+            .Return | .Throw => if i + 1u64 < n { flow.may_skip = true }
+            .Jump { target } => {
+                flow.has_jump = true
+                flow.may_skip = true
+                mark_jump_target(mut targets, target, n)
+            }
             .JumpIfFalse { target } => mark_jump_target(mut targets, target, n)
             .JumpIfTrue { target } => mark_jump_target(mut targets, target, n)
             .JumpIfNotNullish { target } => mark_jump_target(mut targets, target, n)
@@ -57,6 +75,7 @@ priv fn compute_jump_targets(code: [Op], mut targets: Vec<bool>) {
             _ => ()
         }
     }
+    flow
 }
 
 priv fn remap_target_pc(t: u32, old_to_new: [u32]) -> u32 {
@@ -525,7 +544,7 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats, target
 
 /// Eliminate unreachable instructions following unconditional `Jump`, `Return`, or `Throw`
 /// up to the next live jump/exception target.
-priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats, targets: [bool], mut old_to_new: Vec<u32>) -> bool {
+priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats, targets: [bool], mut old_to_new: Vec<u32>, flow: ControlFlow) -> bool {
     let n = chunk.code.len()
     if n == 0u64 { return false }
     // All rewrites consume at least as many instructions as they emit.
@@ -535,9 +554,8 @@ priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats, targets: [
     let changed = false
     // Without block bindings all scopes resolve to the same parent.
     // Retain the scope chain whenever a declaration could observe it.
-    let empty_scopes = for op in chunk.code {
-        if op is .DefineVar { .. } || op is .PushLexicalScope { .. } || op is .PushObjectScope { break false }
-    } else { true }
+    let empty_scopes = flow.has_scope && !flow.has_binding
+    if !flow.may_skip && !empty_scopes { return false }
 
     for i in 0..n {
         if targets[i] { reachable = true }
@@ -659,14 +677,15 @@ pub fn optimize_chunk(mut chunk: FnChunk) -> OptimizerStats {
 priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut mapping: Vec<u32>) -> OptimizerStats {
     let stats = OptimizerStats.empty()
     let pass_num: u32 = 0u32
+    let flow = compute_jump_targets(chunk.code.view_of(), mut targets)
     while pass_num < 6u32 {
-        compute_jump_targets(chunk.code.view_of(), mut targets)
         let c1 = pass_peephole_fold(mut chunk, mut stats, targets.view_of(), mut mapping)
-        if c1 { compute_jump_targets(chunk.code.view_of(), mut targets) }
-        let c2 = pass_dead_code(mut chunk, mut stats, targets.view_of(), mut mapping)
-        let c3 = pass_thread_jumps(mut chunk, mut stats)
+        if c1 { flow = compute_jump_targets(chunk.code.view_of(), mut targets) }
+        let c2 = pass_dead_code(mut chunk, mut stats, targets.view_of(), mut mapping, flow)
+        let c3 = flow.has_jump && pass_thread_jumps(mut chunk, mut stats)
         if !c1 && !c2 && !c3 { break }
         pass_num += 1u32
+        if (c2 || c3) && pass_num < 6u32 { flow = compute_jump_targets(chunk.code.view_of(), mut targets) }
     }
     stats
 }
@@ -690,11 +709,12 @@ pub fn optimize_chunks(mut chunks: Vec<FnChunk>) -> OptimizerStats {
 
 /// Compile `source` into unoptimized `FnChunk`s (useful for optimizer inspection and differential testing).
 pub fn compile_chunks_raw(source: str) -> Result<Vec<FnChunk>, str> {
-    let (tokens, lexemes) = tokenize(source)
+    let (tokens, lexemes, hints) = tokenize_program(source)
     let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true }
     let chunks: Vec<FnChunk> = []
     chunks.push(move root_chunk)
     let c = Compiler {
+        hints
         tokens: move tokens
         lexemes: move lexemes
         pos: 0u64

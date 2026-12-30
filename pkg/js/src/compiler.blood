@@ -215,6 +215,7 @@ priv struct Compiler {
     tokens: Vec<TokenRef>
     lexemes: Vec<str>
     name_ids: Vec<u32> = []
+    hints: TokenHints
     pos: u64
     heap: JsHeap
     chunks: Vec<FnChunk>
@@ -1962,10 +1963,10 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
         return false
     }
     if tk is .Ident {
-        let kw = comp_peek_text(c)
-        if kw == "let" || kw == "const" || kw == "var" {
+        let keyword = c.tokens[c.pos].text_id.to_u64()
+        if c.lexemes[keyword] == "let" || c.lexemes[keyword] == "const" || c.lexemes[keyword] == "var" {
             comp_skip(mut c)
-            let bind_mode: u8 = if kw == "var" { BIND_VAR } else { BIND_LEXICAL }
+            let bind_mode: u8 = if c.lexemes[keyword] == "var" { BIND_VAR } else { BIND_LEXICAL }
             while true {
                 if comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace {
                     let pat_start = c.pos
@@ -2006,11 +2007,11 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
             return false
         }
-        if kw == "class" {
+        if c.lexemes[keyword] == "class" {
             comp_compile_class(mut c, false)
             return false
         }
-        if kw == "async" && comp_peek_kind_at(c, 1u64) is .Ident && comp_peek_text_at(c, 1u64) == "function" && !comp_peek_nl_at(c, 1u64) {
+        if c.lexemes[keyword] == "async" && comp_peek_kind_at(c, 1u64) is .Ident && comp_peek_text_at(c, 1u64) == "function" && !comp_peek_nl_at(c, 1u64) {
             comp_skip(mut c) // `async`
             comp_skip(mut c) // `function`
             let fname = comp_advance(mut c).text
@@ -2031,7 +2032,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             }
             return false
         }
-        if kw == "with" {
+        if c.lexemes[keyword] == "with" {
             comp_skip(mut c)
             if c.chunks[c.cur_chunk].strict || !(comp_peek_kind(c) is .LParen) {
                 c.error = .Some("SyntaxError: Invalid with statement")
@@ -2053,7 +2054,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             let _ = comp_emit(mut c, .PopScope)
             return pushed
         }
-        if kw == "if" {
+        if c.lexemes[keyword] == "if" {
             comp_skip(mut c)
             if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
             comp_parse_expr(mut c)
@@ -2073,7 +2074,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             }
             return false
         }
-        if kw == "while" {
+        if c.lexemes[keyword] == "while" {
             comp_skip(mut c)
             let loop_start = comp_cur_pc(c)
             if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
@@ -2106,7 +2107,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
             return false
         }
-        if kw == "do" {
+        if c.lexemes[keyword] == "do" {
             comp_skip(mut c)
             let body_pc = comp_cur_pc(c)
             c.loops.push(LoopInfo {
@@ -2140,27 +2141,27 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
             return false
         }
-        if kw == "for" {
+        if c.lexemes[keyword] == "for" {
             comp_parse_for_stmt(mut c, label)
             return false
         }
-        if kw == "switch" {
+        if c.lexemes[keyword] == "switch" {
             comp_parse_switch_stmt(mut c, label)
             return false
         }
-        if kw == "try" {
+        if c.lexemes[keyword] == "try" {
             comp_parse_try_stmt(mut c)
             return false
         }
-        if kw == "throw" {
+        if c.lexemes[keyword] == "throw" {
             comp_skip(mut c)
             comp_parse_expr(mut c)
             let _ = comp_emit(mut c, .Throw)
             if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
             return false
         }
-        if kw == "break" || kw == "continue" {
-            let continuing = kw == "continue"
+        if c.lexemes[keyword] == "break" || c.lexemes[keyword] == "continue" {
+            let continuing = c.lexemes[keyword] == "continue"
             comp_skip(mut c)
             let target = if !comp_peek_nl(c) && comp_peek_kind(c) is .Ident { comp_advance(mut c).text } else { "" }
             let idx = c.loops.len()
@@ -2189,7 +2190,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
             return false
         }
-        if kw == "return" {
+        if c.lexemes[keyword] == "return" {
             comp_skip(mut c)
             if comp_peek_kind(c) is .Semi || comp_peek_kind(c) is .RBrace || comp_peek_kind(c) is .Eof || comp_peek_nl(c) {
                 let _ = comp_emit(mut c, .PushUndef)
@@ -2200,7 +2201,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
             return false
         }
-        if kw == "function" {
+        if c.lexemes[keyword] == "function" {
             comp_skip(mut c)
             let is_gen = false
             if comp_peek_kind(c) is .Star {

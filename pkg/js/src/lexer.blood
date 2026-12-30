@@ -89,21 +89,22 @@ priv struct TokenStream {
     pool: JsHeap
     // One-byte tokens dominate dense scripts. Avoid hashing the same
     // punctuation, digits and short names throughout a compilation.
-    ascii: Vec<u32> = []
+    // Low 128 slots map ASCII directly. High 128 hold hints for longer spans.
+    short_ids: Vec<u32> = []
 }
 
 priv fn TokenStream.push(mut stream: TokenStream, token: Token) {
-    let short = token.text.len() == 1u64
+    let short = token.text.len() == 1u64 && token.text.byte(0u64) < 128u8
     let byte = if short { token.text.byte(0u64).to_u64() } else { 256u64 }
-    let id = if byte < stream.ascii.len() { stream.ascii[byte] } else { 0u32 }
+    let id = if byte < stream.short_ids.len() { stream.short_ids[byte] } else { 0u32 }
     if id == 0u32 {
         let .Str { id: index } = stream.pool.intern_str(token.text) else { return }
         id = index + 1u32
         if short {
-            if stream.ascii.is_empty() {
-                stream.ascii = Vec.filled<u32>(256u64, 0u32)
+            if stream.short_ids.is_empty() {
+                stream.short_ids = Vec.filled<u32>(256u64, 0u32)
             }
-            stream.ascii[byte] = id
+            stream.short_ids[byte] = id
         }
     }
     stream.items.push(TokenRef {
@@ -116,12 +117,27 @@ priv fn TokenStream.push(mut stream: TokenStream, token: Token) {
 // Dense scripts reuse single-byte names and numbers. Consult the token
 // cache before constructing an owned slice from the source.
 priv fn TokenStream.push_span(mut stream: TokenStream, kind: TokKind, src: str, start: u64, end: u64, nl: bool) {
-    if end == start + 1u64 && !stream.ascii.is_empty() {
-        let id = stream.ascii[src.byte(start).to_u64()]
+    if end == start + 1u64 && !stream.short_ids.is_empty() && src.byte(start) < 128u8 {
+        let id = stream.short_ids[src.byte(start).to_u64()]
         if id != 0u32 {
             stream.items.push(TokenRef { kind, has_newline_before: nl, text_id: id - 1u32 })
             return
         }
+    }
+    // Repeated names need no temporary owner or map
+    // lookup. This is a hint only. Compare the entire span before reuse.
+    if end > start + 1u64 && !stream.short_ids.is_empty() {
+        let hash = src.byte(start).to_u64() * 31u64 + src.byte(end - 1u64).to_u64() * 13u64 + end - start
+        let slot = 128u64 + (hash & 127u64)
+        let cached = stream.short_ids[slot]
+        if cached != 0u32 && stream.pool.strings[(cached - 1u32).to_u64()] == src[start..end] {
+            stream.items.push(TokenRef { kind, has_newline_before: nl, text_id: cached - 1u32 })
+            return
+        }
+        let .Str { id } = stream.pool.intern_str(src[start..end].clone()) else { return }
+        stream.short_ids[slot] = id + 1u32
+        stream.items.push(TokenRef { kind, has_newline_before: nl, text_id: id })
+        return
     }
     stream.push(Token { kind, text: src[start..end].clone(), has_newline_before: nl })
 }
@@ -266,7 +282,30 @@ priv fn prev_allows_regex(out: TokenStream, last_rparen_was_ctrl: bool) -> bool 
     }
 }
 
+// U+2028 and U+2029 are ECMAScript line terminators. Other UTF-8
+// sequences starting with E2, such as an em dash, stay in the comment.
+priv fn comment_line_separator(src: str, i: u64) -> bool {
+    i + 2u64 < src.len() && src.byte(i) == 226u8 && src.byte(i + 1u64) == 128u8
+        && (src.byte(i + 2u64) == 168u8 || src.byte(i + 2u64) == 169u8)
+}
+
+// Record upper bounds during tokenization. These do not classify an
+// expression, they only rule out impossible scans in the parser.
+@derive(Copy)
+priv struct TokenHints {
+    capacity: u64 = 1u64
+    last_pattern: u64 = 0u64
+    last_spread: u64 = 0u64
+    last_hole: u64 = 0u64
+}
+
 priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
+    let (tokens, texts, _) = tokenize_program(src)
+    (move tokens, move texts)
+}
+
+priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
+    let hints = TokenHints {}
     // Reserve for dense scripts, with a bound for comment-heavy inputs.
     let estimate = src.len() / 2u64 + 1u64
     let out = TokenStream {
@@ -295,14 +334,19 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         }
         // Line comment //
         if b == 47u8 && i + 1u64 < n && src.byte(i + 1u64) == 47u8 {
-            while i < n && src.byte(i) != 10u8 { i += 1u64 }
+            i += 2u64
+            while i < n {
+                i = std.bytes.find_byte3(src, i, n, 10u8, 13u8, 226u8)
+                if i == n || src.byte(i) != 226u8 || comment_line_separator(src, i) { break }
+                i += 1u64
+            }
             continue
         }
         // Block comment /* ... */
         if b == 47u8 && i + 1u64 < n && src.byte(i + 1u64) == 42u8 {
             i += 2u64
             while i + 1u64 < n && !(src.byte(i) == 42u8 && src.byte(i + 1u64) == 47u8) {
-                if src.byte(i) == 10u8 || src.byte(i) == 13u8 { seen_nl = true }
+                if src.byte(i) == 10u8 || src.byte(i) == 13u8 || comment_line_separator(src, i) { seen_nl = true }
                 i += 1u64
             }
             if i + 1u64 < n { i += 2u64 }
@@ -468,16 +512,18 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
             while i < n && (crimson.core.is_ascii_alnum(src.byte(i)) || src.byte(i) == 95u8 || src.byte(i) == 36u8) {
                 i += 1u64
             }
-            out.push(Token { kind: .PrivateIdent, text: src[start..i].clone(), has_newline_before: nl })
+            out.push_span(.PrivateIdent, src, start, i, nl)
             last_rparen_was_ctrl = false
             continue
         }
         // Identifier / keyword
         if crimson.core.is_ascii_alpha(b) || b == 95u8 || b == 36u8 {
             let start = i
+            i += 1u64
             while i < n && (crimson.core.is_ascii_alnum(src.byte(i)) || src.byte(i) == 95u8 || src.byte(i) == 36u8) {
                 i += 1u64
             }
+            if i - start == 8u64 && src[start..i] == "function" && hints.capacity < 4096u64 { hints.capacity += 1u64 }
             out.push_span(.Ident, src, start, i, nl)
             last_rparen_was_ctrl = false
             continue
@@ -505,7 +551,16 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         } else if b == 91u8 { out.push(Token { kind: .LBracket, text: "[", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
         else if b == 93u8 { out.push(Token { kind: .RBracket, text: "]", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
         else if b == 59u8 { out.push(Token { kind: .Semi, text: ";", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
-        else if b == 44u8 { out.push(Token { kind: .Comma, text: ",", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
+        else if b == 44u8 {
+            if !out.items.is_empty() {
+                let prev = out.items[out.items.len() - 1u64].kind
+                if prev is .LBracket || prev is .Comma { hints.last_hole = out.items.len() }
+            }
+            out.push(Token { kind: .Comma, text: ",", has_newline_before: nl })
+            i += 1u64
+            last_rparen_was_ctrl = false
+            continue
+        }
 
         // Operators & punctuation (longest match first)
         let b2 = if i + 1u64 < n { src.byte(i + 1u64) } else { 0u8 }
@@ -518,6 +573,7 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         }
         // 3-char
         else if b == 46u8 && b2 == 46u8 && b3 == 46u8 {
+            hints.last_spread = out.items.len()
             out.push(Token { kind: .DotDotDot, text: "...", has_newline_before: nl }); i += 3u64; last_rparen_was_ctrl = false
         } else if b == 63u8 && b2 == 63u8 && b3 == 61u8 {
             out.push(Token { kind: .QuestionQuestionEq, text: "??=", has_newline_before: nl }); i += 3u64; last_rparen_was_ctrl = false
@@ -542,6 +598,7 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         else if b == 63u8 && b2 == 46u8 && !(i + 2u64 < n && crimson.core.is_ascii_digit(b3)) {
             out.push(Token { kind: .QuestionDot, text: "?.", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
         } else if b == 61u8 && b2 == 62u8 {
+            if hints.capacity < 4096u64 { hints.capacity += 1u64 }
             out.push(Token { kind: .Arrow, text: "=>", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
         } else if b == 61u8 && b2 == 61u8 {
             out.push(Token { kind: .EqEq, text: "==", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
@@ -593,7 +650,15 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         else if b == 42u8 { out.push(Token { kind: .Star, text: "*", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 47u8 { out.push(Token { kind: .Slash, text: "/", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 37u8 { out.push(Token { kind: .Percent, text: "%", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
-        else if b == 61u8 { out.push(Token { kind: .Eq, text: "=", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
+        else if b == 61u8 {
+            if !out.items.is_empty() {
+                let prev = out.items[out.items.len() - 1u64].kind
+                if prev is .RBrace || prev is .RBracket || prev is .RParen { hints.last_pattern = out.items.len() }
+            }
+            out.push(Token { kind: .Eq, text: "=", has_newline_before: nl })
+            i += 1u64
+            last_rparen_was_ctrl = false
+        }
         else if b == 60u8 { out.push(Token { kind: .Lt, text: "<", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 62u8 { out.push(Token { kind: .Gt, text: ">", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 33u8 { out.push(Token { kind: .Bang, text: "!", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
@@ -604,5 +669,5 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         else { i += 1u64 }
     }
     out.push(Token { kind: .Eof, text: "", has_newline_before: seen_nl })
-    (move out.items, move out.pool.strings)
+    (move out.items, move out.pool.strings, hints)
 }

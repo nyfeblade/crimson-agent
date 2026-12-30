@@ -1,0 +1,37 @@
+namespace crimson.js
+
+test "linking preserves raw names and duplicate hoisted bindings" {
+    let src = r#"
+        function sum(a, b = 4) {
+            var a, x = a + b, x;
+            for (var i = 0; i < 3; ++i) x += i;
+            return [x, a, b].join(":");
+        }
+        [sum(2), sum(5, 1), sum.length].join("|")
+    "#
+    let .Ok(raw) = compile_chunks_raw(src) else { assert false; return }
+    assert raw.len() == 2u64
+    assert raw[1u64].params.len() == 2u64
+    assert raw[1u64].params[0u64] == "a" && raw[1u64].params[1u64] == "b"
+    assert raw[1u64].var_names.len() == 4u64
+    assert raw[1u64].var_names[0u64] == "a" && raw[1u64].var_names[3u64] == "i"
+    let r = eval(src)
+    assert r.error.is_none()
+    assert r.value == "9:2:4|9:5:1|1"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "incremental linking preserves closure identities, pattern parameters and rest" {
+    let s = JsSession.new()
+    assert s.eval("function first(v){ return v * 3; }").error.is_none()
+    let setup = r#"
+        function outer({base}, ...extra) {
+            var offset = extra[0];
+            function run(n) { return first(n) + base + offset; }
+            return x => run(x);
+        }
+        const old = outer({base: 6}, 8);
+    "#
+    assert s.eval(setup).error.is_none()
+    assert s.eval("[old(3), outer({base:4},7)(9)].join('|')").value == "23|38"
+}

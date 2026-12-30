@@ -403,24 +403,17 @@ priv fn rollback_literals(mut heap: JsHeap, strings: u64, bigints: u64) {
 
 priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     install_style_globals(mut vm)
-    let (tokens, lexemes) = tokenize(source)
+    let (tokens, lexemes, hints) = tokenize_program(source)
     let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true }
     // Avoid repeatedly moving compiled functions when a bundle grows. Method
     // syntax can add more chunks, so this is a reservation, never a limit.
-    let capacity = 1u64
-    if tokens.len() >= 1024u64 {
-        for token in tokens {
-            if token.kind is .Arrow || (token.kind is .Ident && lexemes[token.text_id.to_u64()] == "function") {
-                capacity += 1u64
-                if capacity >= 4096u64 { break }
-            }
-        }
-    }
+    let capacity = if tokens.len() >= 1024u64 { hints.capacity } else { 1u64 }
     let chunks = Vec.with_capacity<FnChunk>(capacity)
     chunks.push(move root_chunk)
     let strings = vm.heap.strings.len()
     let bigints = vm.heap.bigints.len()
     let c = Compiler {
+        hints
         tokens: move tokens
         lexemes: move lexemes
         pos: 0u64
