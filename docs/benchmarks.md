@@ -55,7 +55,15 @@ The comparison ran each of the six possible orderings four times. Every edit req
 
 All 1,631 scrubbed tests passed with zero lint findings. A separate nine-test offline suite verified policy and grant checks, reset, byte accounting and eviction with the network bridge replaced. The integration suite and ten launch probes passed. The new source is on an experimental branch. A separate regular-expression prototype regressed a lone surrogate capture and is excluded.
 
-Build SHA-256 `b3f705ecb2319a98d565ddd2d77d55f007d39a6cce0f0ed41e89dae6b7e80218`. Control SHA-256 `97472387072348d35d6c7950be001e7ac4d9fe4882f89046710abcf32d7750df`.
+### Build inventory
+
+The regular macOS arm64 executable from 54e9e5c is **7,331,532 bytes** (7.332 MB, 6.992 MiB). It used the repository's `--release --opt 3 --lto full` settings and passed smoke checks and the ten launch probes. Timings above used the separate `--release --symbols` build (12,798,674 bytes). The full scored campaign below used a separate profile-guided build of 6f907d8.
+
+The follow-up branch has 175,553 physical lines across 336 Blood files. Including C, headers, Python and CommonJS gives 179,993 lines in 368 files. These totals include tests, comments and blank lines.
+
+- Regular build SHA-256 `cb06f8282bf8f15790e2a747e6cd13abedae02adc65aefb023c73324a40f14b5`
+- Timed build SHA-256 `b3f705ecb2319a98d565ddd2d77d55f007d39a6cce0f0ed41e89dae6b7e80218`
+- Timed control SHA-256 `97472387072348d35d6c7950be001e7ac4d9fe4882f89046710abcf32d7750df`
 
 ## December 30, 2026 · JavaScript parsing, string offsets and guarded extraction
 
