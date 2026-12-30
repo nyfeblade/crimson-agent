@@ -297,8 +297,8 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                 }
                 if k.name == "__proto__" {
                     if vm.heap.find_own_prop_idx(id, k) is .Some(pi) {
-                        if vm.heap.objects[oi].props[pi].is_accessor {
-                            let g = vm.heap.objects[oi].props[pi].getter
+                        if vm.heap.objects[oi].props[pi].is_accessor() {
+                            let g = prop_accessor(vm.heap.objects[oi], pi).getter
                             return if vm.heap.is_callable(g) { vm_invoke_val(mut vm, g, receiver, [], depth + 1u64) } else { .Undefined }
                         }
                         return vm.heap.objects[oi].props[pi].val
@@ -344,8 +344,8 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     }
                 }
                 if vm.heap.find_own_prop_idx(cur, k) is .Some(pi) {
-                    if vm.heap.objects[ci].props[pi].is_accessor {
-                        let g = vm.heap.objects[ci].props[pi].getter
+                    if vm.heap.objects[ci].props[pi].is_accessor() {
+                        let g = prop_accessor(vm.heap.objects[ci], pi).getter
                         if vm.heap.is_callable(g) {
                             let saved = vm.temp_roots.len()
                             vm.temp_roots.push(receiver)
@@ -547,8 +547,8 @@ priv fn vm_set_property(
     }
     // Check own property descriptor first
     if vm.heap.find_own_prop_idx(id, k) is .Some(pi) {
-        if vm.heap.objects[idx].props[pi].is_accessor {
-            let s = vm.heap.objects[idx].props[pi].setter
+        if vm.heap.objects[idx].props[pi].is_accessor() {
+            let s = prop_accessor(vm.heap.objects[idx], pi).setter
             if vm.heap.is_callable(s) {
                 let saved = vm.temp_roots.len()
                 vm.temp_roots.push(receiver)
@@ -580,8 +580,8 @@ priv fn vm_set_property(
             return proxy_set(mut vm, cur, k, val, receiver, depth + 1u64)
         }
         if vm.heap.find_own_prop_idx(cur, k) is .Some(pi) {
-            if vm.heap.objects[ci].props[pi].is_accessor {
-                let s = vm.heap.objects[ci].props[pi].setter
+            if vm.heap.objects[ci].props[pi].is_accessor() {
+                let s = prop_accessor(vm.heap.objects[ci], pi).setter
                 if vm.heap.is_callable(s) {
                     let saved = vm.temp_roots.len()
                     vm.temp_roots.push(receiver)
@@ -1413,7 +1413,7 @@ priv fn vm_try_ic_get_prop(
     if vm.ic_table.lookup_prop(ic_idx, shape) is .Some(slot) {
         let su = slot.to_u64()
         if su < vm.heap.objects[oi].props.len()
-            && !vm.heap.objects[oi].props[su].is_accessor
+            && !vm.heap.objects[oi].props[su].is_accessor()
             && !vm.heap.objects[oi].props[su].is_symbol {
             return .Some(vm.heap.objects[oi].props[su].val)
         }
@@ -1431,7 +1431,7 @@ priv fn can_read_named(vm: Vm, id: crimson.core.ObjId, name: u32) -> bool {
 // walk with fixed reads, but never cache a slot by shape alone for it.
 priv fn read_plain(mut vm: Vm, oi: u64, name: u64, ic_idx: u32) -> Option<JsVal> {
     if named_slot(vm.heap, oi, vm.heap.strings[name]) is .Some(su) {
-        if vm.heap.objects[oi].props[su].is_accessor { return .None }
+        if vm.heap.objects[oi].props[su].is_accessor() { return .None }
         let shape = vm.heap.objects[oi].shape_id
         if ic_idx != IC_NO_SLOT && su < vm.heap.shapes.property_count(shape).to_u64() && !vm.heap.shapes.is_dictionary(shape) {
             vm.ic_table.update_prop(ic_idx, shape, su.to_u32())
@@ -1446,7 +1446,7 @@ priv fn read_plain(mut vm: Vm, oi: u64, name: u64, ic_idx: u32) -> Option<JsVal>
         let pi = parent.index()
         if pi >= vm.heap.objects.len() || !heap_is_fast_shape_obj(vm.heap, pi) { return .None }
         if named_slot(vm.heap, pi, vm.heap.strings[name]) is .Some(slot) {
-            if vm.heap.objects[pi].props[slot].is_accessor { return .None }
+            if vm.heap.objects[pi].props[slot].is_accessor() { return .None }
             return .Some(vm.heap.objects[pi].props[slot].val)
         }
         parent = vm.heap.objects[pi].proto
@@ -1466,14 +1466,14 @@ priv fn write_cached_slot(mut vm: Vm, chunk: u64, pc: u64, id: crimson.core.ObjI
     let n = vm.heap.objects[i].props.len()
     if slot < n && !vm.heap.objects[i].props[slot].is_symbol &&
         vm.heap.objects[i].props[slot].key == vm.heap.strings[name.to_u64()] &&
-        !vm.heap.objects[i].props[slot].is_accessor && vm.heap.objects[i].props[slot].writable &&
+        !vm.heap.objects[i].props[slot].is_accessor() && vm.heap.objects[i].props[slot].writable &&
         !vm.heap.objects[i].frozen {
         vm.heap.objects[i].props[slot].val = value
         return true
     }
     if named_slot(vm.heap, i, vm.heap.strings[name.to_u64()]) is .Some(found) {
         vm.chunks[chunk].ic_slots[pc] = found.to_u32()
-        if vm.heap.objects[i].props[found].is_accessor || !vm.heap.objects[i].props[found].writable
+        if vm.heap.objects[i].props[found].is_accessor() || !vm.heap.objects[i].props[found].writable
             || vm.heap.objects[i].frozen { return false }
         vm.heap.objects[i].props[found].val = value
         return true

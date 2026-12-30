@@ -226,7 +226,7 @@ priv fn probe_own_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
             p.is_none() || p.index() >= vm.heap.objects.len() || !can_read_named(vm, id, name) ||
             named_slot(vm.heap, i, "hasOwnProperty").is_some() { return .None }
         let .Some(slot) = named_slot(vm.heap, p.index(), "hasOwnProperty") else { return .None }
-        if vm.heap.objects[p.index()].props[slot].is_accessor { return .None }
+        if vm.heap.objects[p.index()].props[slot].is_accessor() { return .None }
         let .NativeFn { id: nat } = vm.heap.objects[p.index()].props[slot].val else { return .None }
         if nat != NAT_OBJ_HAS_OWN { return .None }
     }

@@ -225,7 +225,7 @@ priv fn extension_write_json(heap: JsHeap, value: JsVal, mut enc: ExtensionEncod
                 let first = true
                 for p in heap.objects[i].props {
                     if !p.enumerable || p.is_symbol { continue }
-                    if p.is_accessor || p.key.len() > enc.limit { return false }
+                    if p.is_accessor() || p.key.len() > enc.limit { return false }
                     if p.val is .Undefined { continue }
                     if !first { enc.text.push(",") }
                     first = false
@@ -301,7 +301,7 @@ priv fn extension_storage(mut vm: Vm, op: u32, arg: JsVal, cb: JsVal) -> JsVal {
         } else if !vm.heap.objects[input.index()].is_array && (get || set) {
             for p in vm.heap.objects[input.index()].props {
                 if !p.enumerable || p.is_symbol { continue }
-                if p.is_accessor { return extension_reject(mut vm, "expected data properties", cb) }
+                if p.is_accessor() { return extension_reject(mut vm, "expected data properties", cb) }
                 keys.push(p.key.clone())
                 defaults.push(p.val)
             }

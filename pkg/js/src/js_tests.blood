@@ -3733,3 +3733,47 @@ test "nested stack returns preserve arguments and honor pending finally completi
     assert session.vm.active_envs.is_empty()
     assert session.vm.stack.is_empty()
 }
+
+test "property accessor pairs survive deletion, slot movement and descriptor changes" {
+    let session = JsSession.new()
+    session.vm.heap.gc_threshold = 4u64
+    let result = session.eval(r#"
+        let k = Symbol("item");
+        let x = 0;
+        let obj = {first:1, get a(){ return 'a'; }, b:2, get c(){ return 'c'; }};
+        Object.defineProperty(obj,k,{configurable:true,get(){return x;},set(v){x=v+1;}});
+        delete obj.first;
+        delete obj.a;
+        Object.defineProperty(obj,'c',{set(v){ x=v+3; }});
+        obj.c = 7;
+        let values = [obj.c, obj[k]];
+        Object.defineProperty(obj,k,{value:11,writable:true});
+        obj.k = 4;
+        Object.defineProperty(obj,'b',{get(){return 8;},configurable:true});
+        delete obj[k];
+        obj.c = obj.b;
+        let d = Object.getOwnPropertyDescriptor(obj,'c');
+        values.concat([obj.c, obj.b, x, typeof d.get, typeof d.set]).join("/")
+    "#)
+    assert result.error.is_none()
+    assert result.value == "c/10/c/8/11/function/function"
+}
+
+test "collector traces only live getter and setter pairs after a descriptor becomes data" {
+    let h = JsHeap.new()
+    let obj = h.alloc_object(false)
+    let first = h.alloc_object(false)
+    let second = h.alloc_object(false)
+    let k = PropKey.from_str("a")
+    heap_define_accessor_key(mut h, obj, k, false, .Obj { id: first }, true)
+    heap_define_accessor_key(mut h, obj, k, true, .Obj { id: second }, true)
+    let sym = PropKey.from_sym(42u32)
+    heap_define_accessor_key(mut h, obj, sym, false, .Obj { id: second }, true)
+    assert h.gc_collect([.Obj { id: obj }]) == 0u64
+    h.set_prop_non_enum(obj, "a", .Undefined)
+    assert h.gc_collect([.Obj { id: obj }]) == 1u64
+    assert h.delete_own_prop(obj, "a")
+    assert h.gc_collect([.Obj { id: obj }]) == 0u64
+    h.set_sym_prop_non_enum(obj, 42u32, .Null)
+    assert h.gc_collect([.Obj { id: obj }]) == 1u64
+}

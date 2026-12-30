@@ -686,11 +686,10 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
     if vm.heap.find_own_prop_idx(target_oid, k) is .Some(pi) {
         let cur_conf = vm.heap.objects[ti].props[pi].configurable
         let cur_enum = vm.heap.objects[ti].props[pi].enumerable
-        let cur_acc = vm.heap.objects[ti].props[pi].is_accessor
+        let cur_acc = vm.heap.objects[ti].props[pi].is_accessor()
         let cur_writ = vm.heap.objects[ti].props[pi].writable
         let cur_val = vm.heap.objects[ti].props[pi].val
-        let cur_get = vm.heap.objects[ti].props[pi].getter
-        let cur_set = vm.heap.objects[ti].props[pi].setter
+        let cur = prop_accessor(vm.heap.objects[ti], pi)
 
         if !cur_conf {
             if has_conf && conf_v {
@@ -706,11 +705,11 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
                 return .Undefined
             }
             if cur_acc {
-                if has_get && !JsHeap.same_value(get_v, cur_get) {
+                if has_get && !JsHeap.same_value(get_v, cur.getter) {
                     vm_throw_error(mut vm, "TypeError", "Cannot redefine non-configurable property")
                     return .Undefined
                 }
-                if has_set && !JsHeap.same_value(set_v, cur_set) {
+                if has_set && !JsHeap.same_value(set_v, cur.setter) {
                     vm_throw_error(mut vm, "TypeError", "Cannot redefine non-configurable property")
                     return .Undefined
                 }
@@ -730,20 +729,10 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
         if has_conf { vm.heap.objects[ti].props[pi].configurable = conf_v }
         if is_acc_desc {
             heap_record_prop_dictionary(mut vm.heap, ti)
-            if !cur_acc {
-                vm.heap.objects[ti].props[pi].is_accessor = true
-                vm.heap.objects[ti].props[pi].val = .Undefined
-                vm.heap.objects[ti].props[pi].writable = false
-                vm.heap.objects[ti].props[pi].getter = .Undefined
-                vm.heap.objects[ti].props[pi].setter = .Undefined
-            }
-            if has_get { vm.heap.objects[ti].props[pi].getter = get_v }
-            if has_set { vm.heap.objects[ti].props[pi].setter = set_v }
+            prop_set_accessor(mut vm.heap.objects[ti], pi, if has_get { get_v } else { cur.getter }, if has_set { set_v } else { cur.setter })
         } else if is_data_desc {
             if cur_acc {
-                vm.heap.objects[ti].props[pi].is_accessor = false
-                vm.heap.objects[ti].props[pi].getter = .Undefined
-                vm.heap.objects[ti].props[pi].setter = .Undefined
+                prop_clear_accessor(mut vm.heap.objects[ti], pi)
                 vm.heap.objects[ti].props[pi].val = .Undefined
                 vm.heap.objects[ti].props[pi].writable = false
             }
@@ -763,18 +752,17 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
     } else {
         heap_record_prop_add(mut vm.heap, ti, k.name)
     }
+    let slot = vm.heap.objects[ti].props.len()
     vm.heap.objects[ti].props.push(PropEntry {
         key: if k.is_sym { "" } else { k.name.clone() }
         val: if is_acc_desc { .Undefined } else { val_v }
         enumerable: enum_v
         writable: if is_acc_desc { false } else { writ_v }
         configurable: conf_v
-        is_accessor: is_acc_desc
-        getter: if is_acc_desc { get_v } else { .Undefined }
-        setter: if is_acc_desc { set_v } else { .Undefined }
         is_symbol: k.is_sym
         sym_id: k.sym_id
     })
+    if is_acc_desc { prop_set_accessor(mut vm.heap.objects[ti], slot, get_v, set_v) }
     args[0u64]
 }
 
@@ -845,15 +833,14 @@ priv fn call_object_get_own_prop_desc(mut vm: Vm, args: Vec<JsVal>, depth: u64) 
         }
     }
     if vm.heap.find_own_prop_idx(id, k) is .Some(pi) {
-        let is_acc = vm.heap.objects[oi].props[pi].is_accessor
+        let is_acc = vm.heap.objects[oi].props[pi].is_accessor()
         let en = vm.heap.objects[oi].props[pi].enumerable
         let cf = vm.heap.objects[oi].props[pi].configurable
         let d = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
         if is_acc {
-            let g = vm.heap.objects[oi].props[pi].getter
-            let s = vm.heap.objects[oi].props[pi].setter
-            vm.heap.set_prop(d, "get", g)
-            vm.heap.set_prop(d, "set", s)
+            let pair = prop_accessor(vm.heap.objects[oi], pi)
+            vm.heap.set_prop(d, "get", pair.getter)
+            vm.heap.set_prop(d, "set", pair.setter)
         } else {
             let v = vm.heap.objects[oi].props[pi].val
             let w = vm.heap.objects[oi].props[pi].writable
@@ -914,7 +901,7 @@ priv fn call_object_freeze(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
         let pn = vm.heap.objects[oi].props.len()
         for i in 0..pn {
             vm.heap.objects[oi].props[i].configurable = false
-            if !vm.heap.objects[oi].props[i].is_accessor {
+            if !vm.heap.objects[oi].props[i].is_accessor() {
                 vm.heap.objects[oi].props[i].writable = false
             }
         }
@@ -947,7 +934,7 @@ priv fn call_object_is_frozen(vm: Vm, args: Vec<JsVal>) -> JsVal {
             let pn = vm.heap.objects[oi].props.len()
             for i in 0..pn {
                 if vm.heap.objects[oi].props[i].configurable { return .Bool { v: false } }
-                if !vm.heap.objects[oi].props[i].is_accessor && vm.heap.objects[oi].props[i].writable {
+                if !vm.heap.objects[oi].props[i].is_accessor() && vm.heap.objects[oi].props[i].writable {
                     return .Bool { v: false }
                 }
             }

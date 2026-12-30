@@ -13,10 +13,7 @@ priv const MAX_BUFFER_BYTES: u64 = 67108864u64
 priv fn init_buffer_views(mut vm: Vm) {
     vm.heap.set_prop_non_enum(vm.array_buffer_proto_oid, "resize", .NativeFn { id: NAT_RESIZE_BUFFER })
     let typed_proto = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
-    vm.heap.objects[typed_proto.index()].props.push(PropEntry {
-        key: "byteLength", val: .Undefined, is_accessor: true, enumerable: false
-        getter: .NativeFn { id: NAT_TA_BYTE_LENGTH }
-    })
+    heap_define_accessor_key(mut vm.heap, typed_proto, PropKey.from_str("byteLength"), false, .NativeFn { id: NAT_TA_BYTE_LENGTH }, false)
     for i in 1..11 {
         let proto = ta_proto_for_kind(vm, i.to_u8())
         if proto.is_some() { let _ = vm.heap.set_proto_checked(proto, typed_proto) }

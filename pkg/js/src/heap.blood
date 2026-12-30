@@ -123,17 +123,61 @@ pub fn PropEntry.matches_key(p: PropEntry, k: PropKey) -> bool {
     if k.is_sym { p.sym_id == k.sym_id } else { p.key == k.name }
 }
 
+// Data properties only store a value. Getters and setters are sparse
+// even on framework objects, so keep their pair in a per-object table.
+// The one-based ID distinguishes an accessor with two undefined methods.
 pub struct PropEntry {
     pub key: str
     pub val: JsVal
-    pub getter: JsVal = .Undefined
-    pub setter: JsVal = .Undefined
     pub sym_id: u32 = 0u32
+    priv accessor_id: u32 = 0u32
     pub enumerable: bool = true
     pub writable: bool = true
     pub configurable: bool = true
-    pub is_accessor: bool = false
     pub is_symbol: bool = false
+}
+
+@derive(Copy)
+priv struct Accessor {
+    slot: u64
+    getter: JsVal
+    setter: JsVal
+}
+
+pub fn PropEntry.is_accessor(p: PropEntry) -> bool {
+    p.accessor_id != 0u32
+}
+
+priv fn prop_accessor(obj: JsObject, slot: u64) -> Accessor {
+    let id = obj.props[slot].accessor_id
+    if id == 0u32 { return Accessor { slot, getter: .Undefined, setter: .Undefined } }
+    obj.accessors[id.to_u64() - 1u64]
+}
+
+priv fn prop_set_accessor(mut obj: JsObject, slot: u64, getter: JsVal, setter: JsVal) {
+    let id = obj.props[slot].accessor_id
+    let pair = Accessor { slot, getter, setter }
+    obj.props[slot].val = .Undefined
+    obj.props[slot].writable = false
+    if id == 0u32 {
+        obj.accessors.push(pair)
+        obj.props[slot].accessor_id = obj.accessors.len().to_u32()
+    } else {
+        obj.accessors[id.to_u64() - 1u64] = pair
+    }
+}
+
+// Fill the gap with the last pair and update its owner's index. No
+// deleted getter or setter should stay reachable through the table.
+priv fn prop_clear_accessor(mut obj: JsObject, slot: u64) {
+    let id = obj.props[slot].accessor_id
+    if id == 0u32 { return }
+    obj.props[slot].accessor_id = 0u32
+    let .Ok(last) = (try { obj.accessors.pop()? }) else { assert false; return }
+    if id.to_u64() <= obj.accessors.len() {
+        obj.accessors[id.to_u64() - 1u64] = last
+        obj.props[last.slot].accessor_id = id
+    }
 }
 
 pub struct PrivateEntry {
@@ -211,6 +255,7 @@ pub struct JsObject {
     pub is_array: bool
     priv property_bits: u64 = 0u64
     pub props: Vec<PropEntry>
+    priv accessors: Vec<Accessor> = []
     pub elements: Vec<JsVal>
     pub fn_id: u32 = 0u32
     pub env_id: u32 = 0u32
@@ -983,9 +1028,7 @@ pub fn JsHeap.set_sym_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, s
     if heap.find_own_prop_idx(oid, k) is .Some(pi) {
         heap.objects[idx].props[pi].val = val
         heap.objects[idx].props[pi].enumerable = false
-        heap.objects[idx].props[pi].is_accessor = false
-        heap.objects[idx].props[pi].getter = .Undefined
-        heap.objects[idx].props[pi].setter = .Undefined
+        prop_clear_accessor(mut heap.objects[idx], pi)
         return
     }
     heap_record_prop_dictionary(mut heap, idx)
@@ -1008,9 +1051,7 @@ pub fn JsHeap.set_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, key: 
         if !heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key == key {
             heap.objects[idx].props[i].val = val
             heap.objects[idx].props[i].enumerable = false
-            heap.objects[idx].props[i].is_accessor = false
-            heap.objects[idx].props[i].getter = .Undefined
-            heap.objects[idx].props[i].setter = .Undefined
+            prop_clear_accessor(mut heap.objects[idx], i)
             return
         }
     }
@@ -1030,28 +1071,22 @@ priv fn heap_define_accessor_key(
     let idx = oid.index()
     heap_record_prop_dictionary(mut heap, idx)
     if heap.find_own_prop_idx(oid, k) is .Some(pi) {
-        heap.objects[idx].props[pi].is_accessor = true
-        heap.objects[idx].props[pi].val = .Undefined
+        let old = prop_accessor(heap.objects[idx], pi)
         heap.objects[idx].props[pi].enumerable = enumerable
-        if is_setter {
-            heap.objects[idx].props[pi].setter = fn_val
-        } else {
-            heap.objects[idx].props[pi].getter = fn_val
-        }
+        prop_set_accessor(mut heap.objects[idx], pi, if is_setter { old.getter } else { fn_val }, if is_setter { fn_val } else { old.setter })
         return
     }
+    let slot = heap.objects[idx].props.len()
     heap.objects[idx].props.push(PropEntry {
         key: if k.is_sym { "" } else { k.name.clone() }
         val: .Undefined
         enumerable
         writable: false
         configurable: true
-        is_accessor: true
-        getter: if is_setter { .Undefined } else { fn_val }
-        setter: if is_setter { fn_val } else { .Undefined }
         is_symbol: k.is_sym
         sym_id: k.sym_id
     })
+    prop_set_accessor(mut heap.objects[idx], slot, if is_setter { .Undefined } else { fn_val }, if is_setter { fn_val } else { .Undefined })
 }
 
 pub fn JsHeap.set_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: PropKey, val: JsVal) -> bool {
@@ -1080,7 +1115,7 @@ pub fn JsHeap.set_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: PropKey
         return true
     }
     if heap.find_own_prop_idx(oid, k) is .Some(pi) {
-        if heap.objects[idx].props[pi].is_accessor || !heap.objects[idx].props[pi].writable || heap.objects[idx].frozen {
+        if heap.objects[idx].props[pi].is_accessor() || !heap.objects[idx].props[pi].writable || heap.objects[idx].frozen {
             return false
         }
         heap.objects[idx].props[pi].val = val
@@ -1240,26 +1275,12 @@ pub fn JsHeap.delete_own_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: 
         if !heap.objects[idx].props[rem].configurable || heap.objects[idx].sealed || heap.objects[idx].frozen {
             return false
         }
-        let pn = heap.objects[idx].props.len()
-        let next: Vec<PropEntry> = []
-        for i in 0..pn {
-            if i != rem {
-                let p = heap.objects[idx].props[i]
-                next.push(PropEntry {
-                    key: p.key.clone()
-                    val: p.val
-                    enumerable: p.enumerable
-                    writable: p.writable
-                    configurable: p.configurable
-                    is_accessor: p.is_accessor
-                    getter: p.getter
-                    setter: p.setter
-                    is_symbol: p.is_symbol
-                    sym_id: p.sym_id
-                })
-            }
+        prop_clear_accessor(mut heap.objects[idx], rem)
+        let removed = try { heap.objects[idx].props.remove(rem)? }
+        assert removed.is_ok()
+        for i in 0..heap.objects[idx].accessors.len() {
+            if heap.objects[idx].accessors[i].slot > rem { heap.objects[idx].accessors[i].slot -= 1u64 }
         }
-        heap.objects[idx].props = move next
         heap.objects[idx].indexed_keys = 0u32
         heap.objects[idx].property_chain = []
         heap_record_prop_dictionary(mut heap, idx)
@@ -1748,10 +1769,10 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 }
                 for p in heap.objects[cur].props {
                     mark_val_into(p.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    if p.is_accessor {
-                        mark_val_into(p.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                        mark_val_into(p.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    }
+                }
+                for pair in heap.objects[cur].accessors {
+                    mark_val_into(pair.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    mark_val_into(pair.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                 }
                 for pf in heap.objects[cur].priv_fields {
                     mark_val_into(pf.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)

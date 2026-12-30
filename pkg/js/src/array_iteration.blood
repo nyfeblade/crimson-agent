@@ -297,10 +297,7 @@ priv fn intrinsic_prototype(vm: Vm, ctor: crimson.core.ObjId, fallback: crimson.
 }
 
 priv fn install_array_species(mut heap: JsHeap, ctor: crimson.core.ObjId) {
-    heap.objects[ctor.index()].props.push(PropEntry {
-        key: "", is_symbol: true, sym_id: SYM_SPECIES, val: .Undefined
-        enumerable: false, is_accessor: true, getter: .NativeFn { id: NAT_ARRAY_SPECIES }
-    })
+    heap_define_accessor_key(mut heap, ctor, PropKey.from_sym(SYM_SPECIES), false, .NativeFn { id: NAT_ARRAY_SPECIES }, false)
 }
 
 priv fn construct_array_in_realm(mut vm: Vm, proto: crimson.core.ObjId, args: Vec<JsVal>) -> JsVal {
