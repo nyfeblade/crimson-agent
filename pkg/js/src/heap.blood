@@ -123,6 +123,7 @@ pub fn PropKey.to_js_val(k: PropKey, mut heap: JsHeap) -> JsVal {
 // Data properties only store a value. Getters and setters are sparse
 // even on framework objects, so keep their pair in a per-object table.
 // The one-based ID distinguishes an accessor with two undefined methods.
+@derive(Copy)
 pub struct PropEntry {
     // String atom or symbol ID in this heap. The two namespaces are disjoint.
     pub key_id: u32
