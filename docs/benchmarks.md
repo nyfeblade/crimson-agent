@@ -100,6 +100,19 @@ The long-lived Python transport served 1,800 offline requests with a 17.27 MiB l
 - During concurrent work, a local session-copy test failed on the first text read from a clone. The client reported `bad_response`. The previous campaign saw the same symptom. Subsequent separate five-batch runs with 50 children per batch passed 6/6 for this candidate and 6/6 for the prior build. This remains a reliability risk.
 - In 72 paired jQuery runs, Crimson matched 72/72 answers and won 72 timings against Blood Browser. Its median / p95 was 35.28 / 143.61 ms versus 79.22 / 187.31 ms.
 
+### Follow-up experiments
+
+These tests ran after the scored campaign, each with a new control using the measured source. Each row covers 3,840 verified React edits across 480 browser processes. Enter CPU comes from another 1,920 edits per row. The two trials stayed off `main` because median edit latency increased. The control timings also varied between runs.
+
+| Build | Enter CPU median, ms | Edit median, ms | Edit p95, ms | Highest physical peak, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Form state · control | 2.904 | 9.056 | 18.895 | 19.547 |
+| Form state · trial | 3.014 | 9.512 | 17.872 | 19.485 |
+| Collector buffers · control | 2.902 | 8.502 | 16.616 | 19.969 |
+| Collector buffers · trial | 2.878 | 8.823 | 15.938 | 19.438 |
+
+The [form-state branch](https://github.com/nyfeblade/crimson-agent/commit/850382c8e836df8979e7b1878404b10cf32ffd74) separates current values from HTML attributes for detached controls, textarea defaults, clones and reused element IDs. It passed 1,586 tests, 400 local interactive workflows and 600 saved-page reads. The private collector experiment reused temporary stack storage and passed 415 JavaScript tests. Neither received an additional live score.
+
 ### Release blockers
 
 A four-second public request to packages.debian.org timed out. This left no response to compare on that task. Two original selectors also had no matching row. An alternate table selector recovered one answer in a separate check without changing the score.
