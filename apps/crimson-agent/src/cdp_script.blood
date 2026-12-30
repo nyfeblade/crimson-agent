@@ -32,7 +32,9 @@ priv fn cdp_script(mut b: Browser, cmd: str, p: std.json.Cursor) -> Result<str, 
     let id = wire_str(p, "objectId")
     let receiver = if !id.is_empty() { cdp_ref(id) } else { "globalThis" }
     if cmd == "Runtime.releaseObject" {
-        if !id.is_empty() { let _ = script_json(mut b, "delete $receiver") }
+        if !id.is_empty() && script_json(mut b, "delete $receiver") is .Err("script_limit") {
+            return .Err("script_limit")
+        }
         return .Ok("{}")
     }
     let expr = if cmd == "Runtime.evaluate" { wire_str(p, "expression") } else {
@@ -54,7 +56,9 @@ priv fn cdp_script(mut b: Browser, cmd: str, p: std.json.Cursor) -> Result<str, 
         .Ok(value) => {
             b.protocol.automation_ready = true
             if value != "null" { return .Ok("{\"result\":$value}") }
-            let .Ok(resolved) = script_json(mut b, "(()=>{const v=$pending;delete $pending;return v})()") else { return .Err("Cannot resolve promise") }
+            let reply = script_json(mut b, "(()=>{const v=$pending;delete $pending;return v})()")
+            if reply is .Err("script_limit") { return .Err("script_limit") }
+            let .Ok(resolved) = move reply else { return .Err("Cannot resolve promise") }
             if resolved == "null" { return .Err("Promise still pending") }
             let err = wire_str(std.json.Cursor.new(resolved), "error")
             if !err.is_empty() { return .Err(err.clone()) }

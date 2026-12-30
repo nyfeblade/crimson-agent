@@ -7,11 +7,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 seen = []
 scripts = {
+    "/assets/abort.js": 'document.title = "partial"; while (true) {}',
     "/assets/start.js": 'import {name} from "./common.js"; window.label = name; import("./ready.js");',
     "/assets/common.js": 'export const name = "Demo";',
     "/assets/ready.js": 'import "./common.js"; window.app = {ready:true, route:"/ok"}; document.title = window.label;',
 }
 entries = {
+    "/abort": '<script type="module">import "./assets/abort.js";</script>',
     "/": '<script type="module" src="/assets/start.js"></script>',
     "/denied": '<script type="module">import "https://example.invalid/x.js";</script>',
     "/mime": '<script type="module">import "./bad.js";</script>',
@@ -70,6 +72,8 @@ with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                                  ("/redir", "module_unavailable"), ("/limit", "script_limit")]:
                 result = load(path)
                 assert result.get("error") == reason, (path, result)
+            assert load("/abort").get("error") == "script_limit"
+            assert send(op="text", selector="title").get("error") == "no_document"
             assert "/never.js" not in seen and "/0.js" not in seen
             proc.stdin.close()
     finally:

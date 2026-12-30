@@ -272,6 +272,7 @@ priv fn vm_reject_promise(mut vm: Vm, p_oid: crimson.core.ObjId, reason: JsVal) 
 }
 
 priv fn vm_drain_microtasks(mut vm: Vm) needs { ScriptLayout } {
+    if vm.turn_interrupted { return }
     let executed: u64 = 0u64
     while vm.microtask_head < vm.microtasks.len() && vm.steps < 2000000u64 && executed < 50000u64 {
         let idx = vm.microtask_head
@@ -431,6 +432,9 @@ priv fn vm_drain_microtasks(mut vm: Vm) needs { ScriptLayout } {
     if vm.microtask_head >= vm.microtasks.len() {
         vm.microtasks.clear()
         vm.microtask_head = 0u64
+    } else {
+        // Either the step budget or the checkpoint job limit ran out.
+        vm.turn_interrupted = true
     }
 }
 

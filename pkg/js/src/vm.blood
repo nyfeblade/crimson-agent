@@ -150,6 +150,7 @@ priv struct Vm {
     has_exception: bool
     exception_val: JsVal
     steps: u64
+    turn_interrupted: bool = false
     fast_loop_iterations: u64 = 0u64
     enable_numeric_loops: bool = true
     total_steps: u64
@@ -982,6 +983,9 @@ priv fn vm_exec_chunk_loop_inner(
         }
     }
 
+    // A normal fallthrough reaches the end of this chunk. An instruction
+    // left behind at the step limit must never produce a successful turn.
+    if pc < code_len { vm.turn_interrupted = true }
     let final_val: JsVal = if vm.stack.len() > bp { vm.stack.pop() ?? .Undefined } else { .Undefined }
     vm_truncate_try_frames(mut vm, base_try)
     vm_truncate_active_envs(mut vm, base_env_len)

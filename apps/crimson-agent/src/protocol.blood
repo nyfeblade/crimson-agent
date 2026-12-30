@@ -74,6 +74,14 @@ priv fn protocol_open(mut b: Browser, url: str) -> Result<str, str> needs { Http
     run(mut b, req)
 }
 
+// Protocol commands temporarily take ownership of the live document.
+// Do not restore it when execution stopped midway through a script.
+priv fn finish_protocol_turn(mut b: Browser, move page: crimson.engine.Page, drain: bool) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+    let work = settle(mut b, mut page, "", crimson.font.FontSet.empty(), drain)
+    if !(work is .Err("script_limit")) { b.tab = .Live { page: move page } }
+    move work
+}
+
 // A page can redefine JSON.stringify. Never insert a page-controlled string
 // into a protocol reply without validating that it is precisely one JSON value.
 priv fn script_json(mut b: Browser, expr: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
@@ -85,13 +93,12 @@ priv fn script_json(mut b: Browser, expr: str) -> Result<str, str> needs { Https
     b.revision += 1u64
     let output = page.eval_in_session("JSON.stringify((\n$expr\n))", fonts)
     if output.error is .Some(message) {
+        if interrupted_turn(page) { return .Err("script_limit") }
         page.js_errors.clear()
         b.tab = .Live { page: move page }
         return .Err(message.clone())
     }
-    let work = settle(mut b, mut page, "", fonts, output.value == "null")
-    b.tab = .Live { page: move page }
-    if work is .Err(msg) { return .Err(msg.clone()) }
+    if finish_protocol_turn(mut b, move page, output.value == "null") is .Err(msg) { return .Err(msg) }
     let value = output.value
     if value == "undefined" { return .Ok("null") }
     if value.len() > 4194304u64 || value.contains("\n") || value.contains("\r") { return .Err("invalid script result") }

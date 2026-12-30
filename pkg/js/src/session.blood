@@ -551,6 +551,8 @@ priv fn link_chunk(mut ch: FnChunk, mut heap: JsHeap, optimize: bool, eval_id: u
     ch.lexical_scope_pc = NO_TARGET
 }
 
+pub const TURN_BUDGET_EXCEEDED: str = "JavaScript turn budget exceeded"
+
 priv fn finish_turn_result(
     mut vm: Vm
     result_val: JsVal
@@ -559,6 +561,18 @@ priv fn finish_turn_result(
     gc_reclaimed_before: u64
 ) -> EvalResult {
     let err = compile_err
+    if vm.turn_interrupted {
+        // Abandoned jobs must not run during the caller's next command.
+        // Observers can be used again after their queued delivery is lost.
+        vm.turn_interrupted = false
+        vm.microtasks.clear()
+        vm.microtask_head = 0u64
+        for i in 0..vm.mutation_observers.len() {
+            vm.mutation_observers[i].records.clear()
+            vm.mutation_observers[i].delivery_scheduled = false
+        }
+        err = .Some(TURN_BUDGET_EXCEEDED)
+    }
     if err.is_none() && vm.has_exception {
         err = .Some("Uncaught ${vm_format_exception(vm, vm.exception_val)}")
     }
@@ -910,7 +924,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
             }
         }
         vm_drain_microtasks(mut sess.vm)
-        if sess.vm.has_exception { break }
+        if sess.vm.has_exception || sess.vm.turn_interrupted { break }
     }
 
     sess.vm.cancelled_in_tick.clear()

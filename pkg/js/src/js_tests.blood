@@ -1408,7 +1408,7 @@ test "es2023 async functions, arrows, class methods, await suspension/resumption
     assert out.logs[0u64] == "W:100:15:true:too-big|start,after-call,fin"
 }
 
-test "es2023 infinite microtask loop is step-bounded and terminates cleanly" {
+test "es2023 infinite microtask loop reports its limit and terminates cleanly" {
     let code = r#"
     let ticks = 0;
     function spin() {
@@ -1420,7 +1420,7 @@ test "es2023 infinite microtask loop is step-bounded and terminates cleanly" {
     "launched"
     "#
     let out = eval(code)
-    assert out.error.is_none()
+    assert out.error == .Some(TURN_BUDGET_EXCEEDED)
     assert out.value == "launched"
     assert out.logs.len() == 1u64
     assert out.logs[0u64] == "reached-50"
@@ -3866,4 +3866,51 @@ test "descriptor exceptions and invalid getters stop before the next field" {
     assert r.error.is_none() && r.value == "1,stop,3,TypeError,enumerable,has"
     assert s.vm.temp_roots.is_empty()
     assert r.value == eval_unoptimized(code).value
+}
+
+test "interrupted bytecode and queued jobs cannot report success or leak into another turn" {
+    let sess = JsSession.new()
+    let result = sess.eval("""
+        var stale = 0, observed = 0;
+        const el = document.getElementById('demo');
+        const observer = new MutationObserver(records => {observed += records.length});
+        observer.observe(el, {attributes:true});
+        el.setAttribute('title','discarded');
+        queueMicrotask(() => {stale++});
+        Promise.resolve().then(() => {stale++});
+        for (let i=0; i<1000000; i++) {}
+    """)
+    assert result.error == .Some(TURN_BUDGET_EXCEEDED)
+    assert sess.eval("el.setAttribute('title','new')").error.is_none()
+    assert sess.eval("stale + '|' + observed").value == "0|1"
+    let timer = sess.eval("""
+        setTimeout(() => {
+            queueMicrotask(() => {stale++});
+            while (true) {}
+        }, 0)
+    """)
+    assert timer.error.is_none()
+    let fired = sess.tick_timers(1u64)
+    assert fired.error == .Some(TURN_BUDGET_EXCEEDED)
+    assert sess.eval("1+1").value == "2"
+    assert sess.eval("stale").value == "0"
+}
+
+test "microtask checkpoint limit permits the last job but rejects an undrained tail" {
+    let sess = JsSession.new()
+    let last = sess.eval("""
+        let count=0;
+        function next(){ if (++count<50000) queueMicrotask(next) }
+        queueMicrotask(next)
+    """)
+    assert last.error.is_none()
+    assert sess.eval("count").value == "50000"
+    let over = sess.eval("""
+        let extra=0;
+        function again(){ if (++extra<50001) queueMicrotask(again) }
+        queueMicrotask(again)
+    """)
+    assert over.error == .Some(TURN_BUDGET_EXCEEDED)
+    assert sess.eval("1+1").value == "2"
+    assert sess.eval("extra").value == "50000"
 }

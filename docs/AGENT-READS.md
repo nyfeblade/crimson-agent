@@ -21,6 +21,7 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 | `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The visible CLI read fails. Markdown prints a warning to stderr. |
 | `row_limit` | JSONL and MCP default to 256 rows. Retry a read with `limit` up to 4,096 or narrow the query. The CLI already uses 4,096. |
 | `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
+| `script_limit` | JavaScript stopped partway through a turn. Crimson discarded the page. Open a fresh page for reads. Verify any external side effects before trying an action again. |
 | `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
 
 For a trusted page, the CLI can run scripts and wait for a selector on `html`, `links`, `markdown`, `text` and `extract` reads.

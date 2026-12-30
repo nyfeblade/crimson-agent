@@ -232,6 +232,62 @@ for row in (observed, exact):
 assert negative.get('error') == 'not_ready' and negative.get('settled') is False, negative
 assert replaced.get('error') == 'not_ready', replaced
 
+# An interrupted callback must not appear as successful extraction. A
+# subsequent command must not drain jobs belonging to that failed turn.
+exhaust = """queueMicrotask(() => document.querySelector('p').textContent = 'late');
+for(let i=0; i<1000000; i++) {}"""
+for body in [exhaust, "setTimeout(()=>{" + exhaust + "},0)",
+             "Promise.resolve().then(()=>{" + exhaust + "})"]:
+    partial, stale = send(dict(op='text', mode='live', selector='p',
+                               html='<p>partial</p><script>' + body + '</script>'),
+                          dict(op='text', selector='p'))
+    assert partial.get('error') == 'script_limit' and 'result' not in partial, partial
+    assert stale.get('error') == 'no_document', stale
+exhaust_getter = '<p>partial</p><script>window.app={ get ready(){' + exhaust + '; return true}}</script>'
+_, interrupted, stale = send(dict(op='open', html=exhaust_getter), check, dict(op='text', selector='p'))
+assert interrupted.get('error') == 'script_limit' and stale.get('error') == 'no_document', (interrupted, stale)
+
+# Listener errors take priority over a simultaneous action refusal (e.g.
+# an intercepted navigation or a listener changing its own input value).
+for tag, event, action in [
+    ('<a href="/next" id="t">Go</a>', 'click', dict(op='click')),
+    ('<input id="t">', 'input', dict(op='fill', value='edit')),
+]:
+    page = tag + """<script>
+    document.getElementById('t').addEventListener('EVENT', function(){
+        this.value = 'changed';
+        while (true) {}
+    })</script>""".replace('EVENT', event)
+    _, failed, stale = send(dict(op='open', mode='live', html=page),
+                            dict(action, revision=1, target='#t'), dict(op='text', selector='#t'))
+    assert failed.get('error') == 'script_limit' and stale.get('error') == 'no_document', (failed, stale)
+
+module = '<p>partial</p><script type="module">while (true) {}</script>'
+cli = invoke(['text', '-', '--live', '--selector', 'p'], module)
+assert cli.returncode == 2 and not cli.stdout and 'script_limit' in cli.stderr, cli
+request = dict(op='text', mode='live', selector='p', html=module)
+_, failed = send(*rpc[:2], dict(jsonrpc='2.0', id=2, method='tools/call',
+                                 params=dict(name='browse', arguments=request)), mcp=True)
+assert failed['result']['isError'] and json.loads(failed['result']['content'][0]['text'])['error'] == 'script_limit'
+
+# A protocol client cannot read an interrupted page, even when a partial
+# assignment was observable before the interruption.
+for interrupted in ('while (true) {}', 'setTimeout(() => {while (true) {}}, 0)'):
+    script = 'window.partial = 1; ' + interrupted
+    def wd(route, **body):
+        return dict(sid='s', path='/session' + ('/s' + route if route else ''), method='POST', body=body)
+
+    wd_calls = [wd(''), wd('/execute/sync', script=script), wd('/execute/sync', script='return window.partial')]
+    reply = invoke(['--webdriver'], ''.join(json.dumps(q) + '\n' for q in wd_calls))
+    _, failure, stale = [json.loads(row.split(' ', 1)[1])['value'] for row in reply.stdout.splitlines()]
+    assert failure['message'] == 'script_limit' and stale['message'] == 'no live document', reply
+    cd_calls = [dict(id=1, method='Target.createTarget', params=dict(url='about:blank')),
+                dict(id=2, method='Runtime.evaluate', params=dict(expression='(()=>{' + script + '})()')),
+                dict(id=3, method='Runtime.evaluate', params=dict(expression='window.partial'))]
+    reply = invoke(['--cdp'], ''.join(json.dumps(q) + '\n' for q in cd_calls))
+    errors = [r['error']['message'] for r in map(json.loads, reply.stdout.splitlines()) if 'error' in r]
+    assert errors == ['script_limit', 'no live document'], reply
+
 # A focus change does not demonstrate that an observed action succeeded.
 start = dict(op='open', mode='live', html='<button>Click</button><p>Same</p>')
 _, click = send(start, dict(op='click', revision=1, target='button', observe='p'))

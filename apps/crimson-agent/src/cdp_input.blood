@@ -5,9 +5,7 @@ priv fn cdp_insert(mut b: Browser, text: str) -> Result<str, str> needs { Https,
     let .Live { page } = move tab else { return .Err("No page") }
     let fonts = crimson.font.FontSet.empty()
     let edit = cdp_edit(mut page, text, fonts)
-    let work = settle(mut b, mut page, "", fonts, true)
-    b.tab = .Live { page: move page }
-    if work is .Err(err) { return .Err(err.clone()) }
+    if finish_protocol_turn(mut b, move page, true) is .Err(err) { return .Err(err) }
     edit
 }
 
@@ -18,6 +16,7 @@ priv fn cdp_edit(mut page: crimson.engine.Page, text: str, fonts: crimson.font.F
     if kind == "password" || page.doc.has_attribute(node, "readonly") { return .Err("Edit disabled") }
     let .Some(path) = element_expr(page.doc, node) else { return .Err("Detached input") }
     let mode = page.eval_in_session("((e)=>{const a=e.selectionStart,b=e.selectionEnd;const all=a===0&&b===e.value.length;return all?'all':a==null||a===b&&b===e.value.length?'end':'partial'})($path)", fonts)
+    if interrupted_turn(page) { return .Err("script_limit") }
     if mode.value != "end" && mode.value != "all" { return .Err("Partial selection unsupported") }
     if kind == "number" {
         if !page.fill_number(node, text, fonts) { return .Err("Number edit refused") }
@@ -30,6 +29,7 @@ priv fn cdp_edit(mut page: crimson.engine.Page, text: str, fonts: crimson.font.F
             return .Err("Edit refused")
         }
     }
+    if interrupted_turn(page) { return .Err("script_limit") }
     let _ = page.eval_in_session("((e)=>{e.selectionStart=e.value.length;e.selectionEnd=e.value.length})($path)", fonts)
     .Ok("{}")
 }
@@ -90,14 +90,13 @@ priv fn cdp_mouse(mut b: Browser, p: std.json.Cursor, mut out: str) -> Result<st
     let .Live { page } = move tab else { return .Err("No page") }
     let fonts = crimson.font.FontSet.empty()
     let same = page.eval_in_session("((target,hit)=>target&&target.isConnected&&(target===hit||target.contains(hit)))($ref,$path)",fonts)
+    if interrupted_turn(page) { return .Err("script_limit") }
     if same.value != "true" {
         b.tab = .Live { page: move page }
         return .Err("Click intercepted")
     }
     let result = page.interact_click(x,y,fonts)
-    let work = settle(mut b, mut page, "", fonts, true)
-    b.tab = .Live { page: move page }
-    if work is .Err(err) { return .Err(err.clone()) }
+    if finish_protocol_turn(mut b, move page, true) is .Err(err) { return .Err(err) }
     match result {
         .Navigate { url } => return cdp_navigate(mut b, url, mut out)
         .SubmitForm { url: _, method: _, content_type: _, body: _ } => return .Err("Form submission disabled")

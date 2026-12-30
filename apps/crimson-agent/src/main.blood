@@ -158,6 +158,15 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     .Ok(())
 }
 
+// An interrupted turn can leave a partially mutated page. The owning
+// command must report the limit and drop that page, even on other errors.
+priv fn interrupted_turn(page: crimson.engine.Page) -> bool {
+    for error in page.js_errors {
+        if error == crimson.js.TURN_BUDGET_EXCEEDED { return true }
+    }
+    false
+}
+
 priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet, drain: bool = false) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
     let count = 0u64
     let budget = 8388608u64
@@ -165,6 +174,7 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
     let deadline = b.now + 320u64
     for turn in 0..81u64 {
         if !page.js_errors.is_empty() {
+            if interrupted_turn(page) { return .Err("script_limit") }
             if page.js_errors[0u64].starts_with("Module not found:") { return .Err("module_unavailable") }
             return .Err("script_error")
         }
@@ -270,6 +280,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 }
                 let original_type = if r.op == "fillAndEnter" { fill_target_type(page.doc, node) } else { "" }
                 if apply_to_node(mut page, node, r, fonts) is .Err(err) {
+                    if interrupted_turn(page) { return .Err("script_limit") }
                     b.tab = .Live { page: move page }
                     return .Err(err)
                 }
@@ -291,6 +302,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                     page.js_session.advance_clock(b.now)
                     let key = Request { op: "press", value: "Enter" }
                     if apply_to_node(mut page, node, key, fonts) is .Err(err) {
+                        if interrupted_turn(page) { return .Err("script_limit") }
                         b.tab = .Live { page: move page }
                         return .Err(err)
                     }
