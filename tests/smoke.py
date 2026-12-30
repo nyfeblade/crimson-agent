@@ -10,7 +10,8 @@ def call(*args,source=html,ok=True):
     return res.stdout.decode().strip()
 def lines(requests,*args):
     return [json.loads(v) for v in call(*args,source=''.join(json.dumps(x)+'\n' for x in requests)).splitlines()]
-assert '0.4' in call('--version')
+version = call('--version')
+assert version == 'crimson 0.4.6-dev'
 assert 'New arrivals' in call('markdown','-')
 assert '<h1>New arrivals</h1>' in call('html','-')
 assert call('text','-','--selector','h1')=='New arrivals'
@@ -21,12 +22,18 @@ assert json.loads(call('extract','-','--selector','a','--fields','[{"name":"url"
 call('text','http://127.0.0.1:80',ok=False)
 call('extract','-','--fields','[null]',ok=False)
 call('serve','--workers','0',ok=False)
+call('text','-','--visible','--style-origin','https://example.org',ok=False)
+call('text','-','--style-origin','http://127.0.0.1:9001','--visible',ok=False)
+rows = dict(op='links',html='<a href="/a">A</a><a href="/b">B</a>',base='https://example.org/',limit=1)
+limited, ok = lines([rows, dict(rows,limit=2)])
+assert limited['error']=='row_limit' and limited['maxLimit']==4096 and len(ok['result'])==2
 call('screenshot','-','--width','4096','--height','4096','-o','/dev/null',ok=False)
 a,b=lines([dict(op='text',selector='h1',html=html,mode='static'),dict(op='text',selector='h1')],'--worker')
 assert a['result']=='New arrivals' and b['error']=='no_document'
 def rpc(i,method,**params):
     return dict(jsonrpc='2.0',id=i,method=method,params=params)
 m=lines([rpc(1,'initialize'),dict(jsonrpc='2.0',method='notifications/initialized'),rpc(2,'tools/list'),rpc(3,'tools/call',name='browse',arguments=dict(op='text',html=html,mode='static',selector='h1')),rpc(4,'tools/call',name='browse',arguments=dict(op='links')),rpc(5,'tools/call',name='browse',arguments=dict(op='text',url='https://example.org/',selector='h1'))],'mcp')
+assert version == 'crimson ' + m[0]['result']['serverInfo']['version']
 assert len(m)==5 and m[1]['result']['tools'][0]['name']=='browse'
 assert json.loads(m[2]['result']['content'][0]['text'])['result']=='New arrivals'
 assert json.loads(m[3]['result']['content'][0]['text'])['result'][0]['text']=='Café'

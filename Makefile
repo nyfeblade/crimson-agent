@@ -28,6 +28,7 @@ integration:
 	.build/https-check
 	python3 tests/install.py
 	python3 tests/smoke.py "$(CB)"
+	python3 tests/readiness.py "$(CB)"
 	python3 tests/verify.py
 	python3 tests/documents.py "$(CB)"
 	python3 tests/branches.py "$(CB)"

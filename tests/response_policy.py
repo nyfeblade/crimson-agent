@@ -19,6 +19,11 @@ document.querySelector("p").textContent = [
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.visits.append((self.path, self.headers.get_all('User-Agent')))
+        if self.path == '/moved':
+            self.send_response(301)
+            self.send_header('Location', '/unexpected')
+            self.end_headers()
+            return
         self.send_response({'/deny': 403, '/busy': 503, '/slow': 429}.get(self.path, 200))
         if self.path != '/ok':
             self.send_header('Retry-After', '1' if self.path == '/slow' else '120')
@@ -39,11 +44,12 @@ def check(binary):
         thread.start()
         try:
             with session(binary, origin) as send:
+                assert send('/moved')['error'] == 'redirect_blocked'
                 denial = send('/deny')
                 assert denial['error'] == 'http_403' and 'retryAfterSeconds' not in denial
                 default = send('/ok')['result']
                 agent = site.visits[-1][1]
-                assert agent == ['Crimson-Agent/0.4.5']
+                assert agent == ['Crimson-Agent/0.4.6-dev']
                 assert default == agent[0] + '|true|visible|false|1280|720|1280|720|1280', default
                 resized = send('/ok', width=731, height=419)['result']
                 assert resized.endswith('|731|419|731|419|731'), resized
@@ -68,7 +74,7 @@ def check(binary):
                     reply = json.loads(result['content'][0]['text'])
                     assert reply['error'] == 'http_503' and 0 < reply['retryAfterSeconds'] <= 120
             paths = [path for path, headers in site.visits]
-            assert paths == ['/deny', '/ok', '/ok', '/busy', '/slow', '/ok', '/busy'], paths
+            assert paths == ['/moved', '/deny', '/ok', '/ok', '/busy', '/slow', '/ok', '/busy'], paths
             assert all(headers == agent for path, headers in site.visits)
         finally:
             site.shutdown()

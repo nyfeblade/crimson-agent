@@ -1,0 +1,107 @@
+namespace crimson.agent
+
+priv fn cdp_insert(mut b: Browser, text: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return .Err("No page") }
+    let fonts = crimson.font.FontSet.empty()
+    let edit = cdp_edit(mut page, text, fonts)
+    let work = settle(mut b, mut page, "", fonts, true)
+    b.tab = .Live { page: move page }
+    if work is .Err(err) { return .Err(err.clone()) }
+    edit
+}
+
+priv fn cdp_edit(mut page: crimson.engine.Page, text: str, fonts: crimson.font.FontSet) -> Result<str, str> {
+    let node = page.doc.focused_node
+    if !covers(page.doc, node, page.doc.root) || page.doc.is_disabled(node) { return .Err("No editable focus") }
+    let kind = crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "text")
+    if kind == "password" || page.doc.has_attribute(node, "readonly") { return .Err("Edit disabled") }
+    let .Some(path) = element_expr(page.doc, node) else { return .Err("Detached input") }
+    let mode = page.eval_in_session("((e)=>{const a=e.selectionStart,b=e.selectionEnd;const all=a===0&&b===e.value.length;return all?'all':a==null||a===b&&b===e.value.length?'end':'partial'})($path)", fonts)
+    if mode.value != "end" && mode.value != "all" { return .Err("Partial selection unsupported") }
+    if kind == "number" {
+        if !page.fill_number(node, text, fonts) { return .Err("Number edit refused") }
+    } else {
+        if !page.can_insert_text() { return .Err("Not editable") }
+        let original = page.doc.input_value(node)
+        if mode.value == "all" { page.doc.set_input_value(node, "") }
+        if !page.insert_text(text, fonts) {
+            page.doc.set_input_value(node, original)
+            return .Err("Edit refused")
+        }
+    }
+    let _ = page.eval_in_session("((e)=>{e.selectionStart=e.value.length;e.selectionEnd=e.value.length})($path)", fonts)
+    .Ok("{}")
+}
+
+priv fn cdp_geometry(mut b: Browser, cmd: str, id: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let ref = cdp_ref(id)
+    let rect = "(()=>{const el=$ref;if(!el||!el.isConnected)throw Error('Node is detached from document');const r=el.getBoundingClientRect();if(!(r.width>0&&r.height>0))throw Error('Node does not have a layout object');return {quads:[[r.left,r.top,r.right,r.top,r.right,r.bottom,r.left,r.bottom]],center:r.top+r.height/2}})()"
+    let result = script_json(mut b, rect)
+    if cmd == "DOM.getContentQuads" { b.protocol.pointer_target = id.clone(); return result }
+    let .Ok(data) = result else { return result }
+    let center = wire_raw(std.json.Cursor.new(data), "center", "")
+    let .Ok(y) = (try { std.num.parse_f64(center)? }) else { return .Err("Invalid geometry") }
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return .Err("No page") }
+    if y < 0.0 || y.to_f32() >= page.viewport_h {
+        page.scroll_by_with_fonts(y.to_f32() - page.viewport_h * 0.5, crimson.font.FontSet.empty())
+    }
+    b.tab = .Live { page: move page }
+    .Ok("{}")
+}
+
+// Only primary clicks. Use the engine hit-test on press and release. An
+// obscured or detached locator must never activate the new topmost node.
+priv fn cdp_mouse(mut b: Browser, p: std.json.Cursor, mut out: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    let kind = wire_str(p, "type")
+    let x = (std.num.parse_f64(wire_raw(p,"x","")) ?? -1.0).to_f32()
+    let y = (std.num.parse_f64(wire_raw(p,"y","")) ?? -1.0).to_f32()
+    if !(x >= 0.0 && y >= 0.0 && x < b.protocol.width.to_f32() && y < b.protocol.height.to_f32()) { return .Err("Outside viewport") }
+    if kind == "mouseMoved" { return .Ok("{}") }
+    if (kind != "mousePressed" && kind != "mouseReleased") || wire_str(p, "button") != "left" ||
+        wire_num(p,"clickCount") > 1u64 || wire_num(p,"modifiers") != 0u64 {
+        return .Err("Only primary single clicks supported")
+    }
+    let .Live { page } = b.tab else { return .Err("No page") }
+    let .Some(hit) = page.layout.viewport_hit(x,y,crimson.core.Point.new(page.scroll_x,page.scroll_y)) else { return .Err("No hit") }
+    let node = hit.node
+    if !page.doc.is_valid(node) { return .Err("No element") }
+    if !(page.doc.nodes[node.index()].kind is .Element) { node = page.doc.nodes[node.index()].parent }
+    let cursor = node
+    while page.doc.is_valid(cursor) {
+        if page.doc.is_disabled(cursor) || page.doc.has_attribute(cursor,"inert") ||
+            (page.doc.get_attr(cursor,"aria-disabled") ?? "") == "true" { return .Err("Disabled") }
+        cursor = page.doc.nodes[cursor.index()].parent
+    }
+    if crimson.extract.control_hidden(page.doc,node) { return .Err("Hidden") }
+    let .Some(path) = element_expr(page.doc,node) else { return .Err("Detached") }
+    let ref = cdp_ref(b.protocol.pointer_target)
+    if b.protocol.pointer_target.is_empty() { return .Err("Locator required") }
+    if kind == "mousePressed" {
+        b.protocol.pointer_down = node
+        return .Ok("{}")
+    }
+    let down = b.protocol.pointer_down
+    b.protocol.pointer_down = crimson.core.NodeId.none()
+    b.protocol.pointer_target = ""
+    if node != down { return .Err("Moved between press and release") }
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return .Err("No page") }
+    let fonts = crimson.font.FontSet.empty()
+    let same = page.eval_in_session("((target,hit)=>target&&target.isConnected&&(target===hit||target.contains(hit)))($ref,$path)",fonts)
+    if same.value != "true" {
+        b.tab = .Live { page: move page }
+        return .Err("Click intercepted")
+    }
+    let result = page.interact_click(x,y,fonts)
+    let work = settle(mut b, mut page, "", fonts, true)
+    b.tab = .Live { page: move page }
+    if work is .Err(err) { return .Err(err.clone()) }
+    match result {
+        .Navigate { url } => return cdp_navigate(mut b, url, mut out)
+        .SubmitForm { url: _, method: _, content_type: _, body: _ } => return .Err("Form submission disabled")
+        _ => {}
+    }
+    .Ok("{}")
+}

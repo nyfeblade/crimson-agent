@@ -61,7 +61,7 @@ static CURLcode inspect_post(CURL *h, CURLoption key, ...) {
     if (key==CURLOPT_SSL_VERIFYHOST) { assert(va_arg(args,long)==2); saw_host++; }
     if (key==CURLOPT_SSL_VERIFYPEER) { assert(va_arg(args,long)==1); saw_peer++; }
     if (key==CURLOPT_HTTP_VERSION) { assert(va_arg(args,long)==CURL_HTTP_VERSION_2TLS); saw_h2++; }
-    if (key==CURLOPT_USERAGENT) { assert(!strcmp(va_arg(args,const char *),"Crimson-Agent/0.4.5")); saw_agent++; }
+    if (key==CURLOPT_USERAGENT) { assert(!strcmp(va_arg(args,const char *),"Crimson-Agent/0.4.6-dev")); saw_agent++; }
     if (key==CURLOPT_POSTFIELDSIZE) { assert(va_arg(args,long)==3); saw_length++; }
     if (key==CURLOPT_POSTFIELDS) { assert(!memcmp(va_arg(args,const char *),"a\0b",3)); saw_data++; }
     va_end(args);
@@ -73,7 +73,8 @@ static CURLcode mock_info(CURL *h, CURLINFO kind, ...) {
     va_list args;
     va_start(args,kind);
     long *value = va_arg(args,long *);
-    if (kind == CURLINFO_OS_ERRNO) *value=reason;
+    if (kind == CURLINFO_RESPONSE_CODE) *value=302;
+    else if (kind == CURLINFO_OS_ERRNO) *value=reason;
     else { assert(kind==CURLINFO_REQUEST_SIZE); *value=bytes; }
     va_end(args);
     return no_info ? CURLE_UNKNOWN_OPTION : CURLE_OK;
@@ -148,6 +149,9 @@ int main(void) {
     reset(); first=CURLE_OPERATION_TIMEDOUT;
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-3);
     assert(calls==1 && saw_minimum==2 && saw_host==2 && saw_peer==2 && saw_h2==1 && saw_agent==2);
+    reset(); first=CURLE_OK;
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-7);
+    assert(calls==1 && !a && !b);
     simulated_ns = INT64_C(10000000000);
     for (int i = 0; i < 16; i++) assert(reserve_request_slot(1) == 0);
     assert(sleep_calls == 0 && reserve_request_slot(0) == -6);

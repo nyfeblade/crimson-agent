@@ -1497,8 +1497,7 @@ priv fn vm_step_extended(
             return .Raised
         }
         .GetIndex => {
-            let idx_v = vm.stack.pop() ?? .Undefined
-            let obj = vm.stack.pop() ?? .Undefined
+            let (obj, idx_v) = pop_pair(mut vm)
             if obj is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() &&
                 vm.heap.objects[id.index()].is_array && vm.heap.objects[id.index()].obj_kind == OBJ_PLAIN &&
                 idx_v is .Num { v } && v >= 0.0 && v < vm.heap.objects[id.index()].elements.len().to_f64() &&
@@ -1521,8 +1520,7 @@ priv fn vm_step_extended(
         }
         .SetIndex => {
             let val = vm.stack.pop() ?? .Undefined
-            let idx_v = vm.stack.pop() ?? .Undefined
-            let obj = vm.stack.pop() ?? .Undefined
+            let (obj, idx_v) = pop_pair(mut vm)
             if obj is .Obj { id } {
                 if idx_v is .Str { id: name } && depth <= 64u64 &&
                     write_cached_slot(mut vm, chunk_id, pc - 1u64, id, name, val) {

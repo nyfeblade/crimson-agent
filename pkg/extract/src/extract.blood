@@ -26,8 +26,55 @@ priv fn resolve_href(base_url: str, href: str) -> str {
     href.clone()
 }
 
-priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64) {
-    if !doc.is_valid(id) || depth > 128u64 { return }
+// Project each reachable node once. A hidden ancestor prunes its subtree,
+// except visibility, which a descendant can explicitly override. Markdown
+// includes offscreen content without forcing layout for content-visibility:auto.
+priv fn mark_content(doc: crimson.dom.Document, rules: VisibleText, id: crimson.core.NodeId, parent: TextStyle, mut keep: Vec<bool>, depth: u64) {
+    if !doc.is_valid(id) || depth > 256u64 { return }
+    let i = id.index()
+    if doc.nodes[i].kind is .Text {
+        keep[i] = !parent.invisible
+        return
+    }
+    let style = parent
+    if doc.nodes[i].kind is .Element {
+        style = text_style(rules, doc, id, parent)
+        if style.skip || style.locked { return }
+    }
+    keep[i] = !style.invisible
+    let closed = closed_details(doc, id)
+    let child = doc.nodes[i].first_child
+    while doc.is_valid(child) {
+        if !closed || doc.nodes[child.index()].tag == "summary" {
+            mark_content(doc, rules, child, style, mut keep, depth + 1u64)
+            if keep[child.index()] { keep[i] = true }
+            if closed { break }
+        }
+        child = doc.nodes[child.index()].next_sibling
+    }
+}
+
+// Headings, labels, code and cells flatten descendants. Using textContent
+// directly here would reintroduce hidden prices inside those elements.
+priv fn append_md_text(doc: crimson.dom.Document, id: crimson.core.NodeId, keep: Vec<bool>, mut out: std.bytes.Bytes) {
+    if !keep[id.index()] { return }
+    if doc.nodes[id.index()].kind is .Text { out.push_str(doc.nodes[id.index()].text); return }
+    let child = doc.nodes[id.index()].first_child
+    while doc.is_valid(child) {
+        append_md_text(doc, child, keep, mut out)
+        child = doc.nodes[child.index()].next_sibling
+    }
+}
+
+priv fn md_text(doc: crimson.dom.Document, id: crimson.core.NodeId, keep: Vec<bool>) -> str {
+    if keep.is_empty() { return doc.text_content(id) }
+    let out = std.bytes.Bytes.new()
+    append_md_text(doc, id, keep, mut out)
+    out.to_str() ?? ""
+}
+
+priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, keep: Vec<bool>, mut out: std.bytes.Bytes, depth: u64) {
+    if !doc.is_valid(id) || !keep[id.index()] || depth > 256u64 { return }
     let idx = id.index()
     match doc.nodes[idx].kind {
         .Text => {
@@ -38,28 +85,27 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut ou
         }
         .Document => {
             let kids = doc.children(id)
-            for k in kids { write_md_node(doc, k, mut out, depth + 1u64) }
+            for k in kids { write_md_node(doc, k, keep, mut out, depth + 1u64) }
         }
         .Element => {
             let tag = doc.nodes[idx].tag
-            if should_skip_tag(tag) { return }
             if tag == "h1" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("\n# $txt\n\n") }
                 return
             }
             if tag == "h2" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("\n## $txt\n\n") }
                 return
             }
             if tag == "h3" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("\n### $txt\n\n") }
                 return
             }
             if tag == "h4" || tag == "h5" || tag == "h6" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("\n#### $txt\n\n") }
                 return
             }
@@ -73,24 +119,24 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut ou
             }
             if tag == "pre" {
                 let lang = extract_code_lang(doc, id)
-                let txt = doc.text_content(id)
+                let txt = md_text(doc, id, keep)
                 out.push_str("\n```$lang\n$txt\n```\n\n")
                 return
             }
             if tag == "table" {
-                let tmd = format_table_node_md(doc, id)
+                let tmd = format_table_node_md(doc, id, keep)
                 if !tmd.is_empty() {
                     out.push_str("\n$tmd\n\n")
                 }
                 return
             }
             if tag == "code" {
-                let txt = doc.text_content(id)
+                let txt = md_text(doc, id, keep)
                 out.push_str("`$txt`")
                 return
             }
             if tag == "a" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if doc.get_attr(id, "href") is .Some(raw_href) {
                     let href = resolve_href(doc.base_url, raw_href)
                     if !txt.is_empty() {
@@ -104,22 +150,22 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut ou
             if tag == "li" {
                 out.push_str("- ")
                 let kids = doc.children(id)
-                for k in kids { write_md_node(doc, k, mut out, depth + 1u64) }
+                for k in kids { write_md_node(doc, k, keep, mut out, depth + 1u64) }
                 out.push_str("\n")
                 return
             }
             if tag == "blockquote" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("\n> $txt\n\n") }
                 return
             }
             if tag == "strong" || tag == "b" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("**$txt**") }
                 return
             }
             if tag == "em" || tag == "i" {
-                let txt = crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+                let txt = crimson.core.collapse_whitespace(md_text(doc, id, keep)).trim()
                 if !txt.is_empty() { out.push_str("*$txt*") }
                 return
             }
@@ -127,7 +173,7 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut ou
                 || tag == "main" || tag == "header" || tag == "footer" || tag == "ul" || tag == "ol" || tag == "tr"
             if is_block { out.push_str("\n") }
             let kids = doc.children(id)
-            for k in kids { write_md_node(doc, k, mut out, depth + 1u64) }
+            for k in kids { write_md_node(doc, k, keep, mut out, depth + 1u64) }
             if is_block { out.push_str("\n") }
         }
         _ => ()
@@ -135,10 +181,13 @@ priv fn write_md_node(doc: crimson.dom.Document, id: crimson.core.NodeId, mut ou
 }
 
 /// Convert a parsed DOM `Document` directly into clean Markdown with zero layout or rasterization.
-pub fn to_markdown(doc: crimson.dom.Document) -> str {
+pub fn to_markdown(doc: crimson.dom.Document, width: f32 = 1280.0, height: f32 = 720.0, linked_css: str = "") -> str {
+    let rules = VisibleText.new(doc, width, height, linked_css)
+    let keep = Vec.filled<bool>(doc.nodes.len(), false)
+    mark_content(doc, rules, doc.root, TextStyle {}, mut keep, 0u64)
     let out = std.bytes.Bytes.new()
     let start = doc.find_first_tag("body") ?? doc.root
-    write_md_node(doc, start, mut out, 0u64)
+    write_md_node(doc, start, keep, mut out, 0u64)
     let raw = out.to_str() ?? ""
     // Collapse excess blank lines cleanly
     let clean = std.bytes.Bytes.with_capacity(raw.len())
@@ -224,8 +273,8 @@ pub struct TableData {
     pub rows: Vec<Vec<str>>
 }
 
-priv fn collect_table_rows(doc: crimson.dom.Document, id: crimson.core.NodeId, mut rows: Vec<Vec<str>>, depth: u64) {
-    if !doc.is_valid(id) || depth > 32u64 { return }
+priv fn collect_table_rows(doc: crimson.dom.Document, id: crimson.core.NodeId, mut rows: Vec<Vec<str>>, depth: u64, keep: Vec<bool> = []) {
+    if !doc.is_valid(id) || depth > 32u64 || (!keep.is_empty() && !keep[id.index()]) { return }
     let idx = id.index()
     if doc.nodes[idx].kind is .Element && doc.nodes[idx].tag == "tr" {
         let row: Vec<str> = []
@@ -233,8 +282,8 @@ priv fn collect_table_rows(doc: crimson.dom.Document, id: crimson.core.NodeId, m
         for k in kids {
             if doc.is_valid(k) && doc.nodes[k.index()].kind is .Element {
                 let kt = doc.nodes[k.index()].tag
-                if kt == "td" || kt == "th" {
-                    row.push(crimson.core.collapse_whitespace(doc.text_content(k)).trim())
+                if (kt == "td" || kt == "th") && (keep.is_empty() || keep[k.index()]) {
+                    row.push(crimson.core.collapse_whitespace(md_text(doc, k, keep)).trim())
                 }
             }
         }
@@ -249,7 +298,7 @@ priv fn collect_table_rows(doc: crimson.dom.Document, id: crimson.core.NodeId, m
         if doc.is_valid(k) && doc.nodes[k.index()].kind is .Element && doc.nodes[k.index()].tag == "table" {
             continue
         }
-        collect_table_rows(doc, k, mut rows, depth + 1u64)
+        collect_table_rows(doc, k, mut rows, depth + 1u64, keep)
     }
 }
 

@@ -240,14 +240,15 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     SET(HAPPY_EYEBALLS_TIMEOUT_MS, 150L);
     SET(DNS_CACHE_TIMEOUT, 0L);
     SET(ACCEPT_ENCODING, "");
-    SET(USERAGENT, "Crimson-Agent/0.4.5");
+    SET(USERAGENT, "Crimson-Agent/0.4.6-dev");
     SET(WRITEFUNCTION, write_body);
     SET(HEADERFUNCTION, write_header);
 #undef SET
     CURLcode result = post ? easy_perform(h) : perform_get(h, &no_reconnect);
     if (result == CURLE_OK && easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
-        status >= 100 && status <= 599 && (status < 300 || status >= 400)) {
-        rc = (int)status;
+        status >= 100 && status <= 599) {
+        // Never follow a redirect. Keep ambiguous POST outcomes non-retryable.
+        rc = status >= 300 && status < 400 ? (post ? -1 : -7) : (int)status;
     } else if (reply.failure) rc = reply.failure;
     else if (result == CURLE_OPERATION_TIMEDOUT) rc = -3;
     else if (result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_SSL_CONNECT_ERROR) rc = -4;

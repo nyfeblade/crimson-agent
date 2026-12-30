@@ -771,6 +771,10 @@ priv fn vm_dispatch_method_on(
                     let document = vm.doc_oid
                     return dom_dispatch_event_obj(mut vm, document, "document", call_args, depth)
                 }
+                // Document can also carry script-defined methods.
+                if vm.heap.get_own_prop(id, method) is .Some(fn_v) && vm.heap.is_callable(fn_v) {
+                    return vm_invoke_val(mut vm, fn_v, recv, call_args, depth + 1u64)
+                }
                 return .Undefined
             }
             if id == vm.math_oid {

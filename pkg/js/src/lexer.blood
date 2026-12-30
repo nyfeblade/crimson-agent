@@ -113,6 +113,19 @@ priv fn TokenStream.push(mut stream: TokenStream, token: Token) {
     })
 }
 
+// Dense scripts reuse single-byte names and numbers. Consult the token
+// cache before constructing an owned slice from the source.
+priv fn TokenStream.push_span(mut stream: TokenStream, kind: TokKind, src: str, start: u64, end: u64, nl: bool) {
+    if end == start + 1u64 && !stream.ascii.is_empty() {
+        let id = stream.ascii[src.byte(start).to_u64()]
+        if id != 0u32 {
+            stream.items.push(TokenRef { kind, has_newline_before: nl, text_id: id - 1u32 })
+            return
+        }
+    }
+    stream.push(Token { kind, text: src[start..end].clone(), has_newline_before: nl })
+}
+
 priv struct Token {
     kind: TokKind
     text: str
@@ -387,7 +400,7 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
             // Plain string literals can be interned directly from the
             // source. Allocate a decode buffer only for escaped strings.
             if i == n || src.byte(i) == quote {
-                out.push(Token { kind: .Str, text: src[start..i].clone(), has_newline_before: nl })
+                out.push_span(.Str, src, start, i, nl)
             } else {
                 let buf = std.bytes.Bytes.new()
                 buf.push_str(src[start..i])
@@ -443,7 +456,7 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
                 i += 1u64
                 out.push(Token { kind: .BigInt, text, has_newline_before: nl })
             } else {
-                out.push(Token { kind: .Num, text: src[start..i].clone(), has_newline_before: nl })
+                out.push_span(.Num, src, start, i, nl)
             }
             last_rparen_was_ctrl = false
             continue
@@ -465,10 +478,34 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
             while i < n && (crimson.core.is_ascii_alnum(src.byte(i)) || src.byte(i) == 95u8 || src.byte(i) == 36u8) {
                 i += 1u64
             }
-            out.push(Token { kind: .Ident, text: src[start..i].clone(), has_newline_before: nl })
+            out.push_span(.Ident, src, start, i, nl)
             last_rparen_was_ctrl = false
             continue
         }
+
+        // Delimiters cannot start a multi-byte operator.
+        if b == 40u8 {
+            let is_ctrl = if !out.items.is_empty() && out.items[out.items.len() - 1u64].kind is .Ident {
+                let id = out.items[out.items.len() - 1u64].text_id.to_u64()
+                out.pool.strings[id] == "if" || out.pool.strings[id] == "while" ||
+                    out.pool.strings[id] == "for" || out.pool.strings[id] == "with"
+            } else {
+                false
+            }
+            paren_ctrl.push(is_ctrl)
+            out.push(Token { kind: .LParen, text: "(", has_newline_before: nl })
+            last_rparen_was_ctrl = false
+            i += 1u64
+            continue
+        } else if b == 41u8 {
+            last_rparen_was_ctrl = paren_ctrl.pop() ?? false
+            out.push(Token { kind: .RParen, text: ")", has_newline_before: nl })
+            i += 1u64
+            continue
+        } else if b == 91u8 { out.push(Token { kind: .LBracket, text: "[", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
+        else if b == 93u8 { out.push(Token { kind: .RBracket, text: "]", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
+        else if b == 59u8 { out.push(Token { kind: .Semi, text: ";", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
+        else if b == 44u8 { out.push(Token { kind: .Comma, text: ",", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
 
         // Operators & punctuation (longest match first)
         let b2 = if i + 1u64 < n { src.byte(i + 1u64) } else { 0u8 }
@@ -548,25 +585,6 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
             out.push(Token { kind: .CaretEq, text: "^=", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
         }
         // 1-char
-        else if b == 40u8 {
-            let is_ctrl = if !out.items.is_empty() && out.items[out.items.len() - 1u64].kind is .Ident {
-                let kt = out.pool.get_str(out.items[out.items.len() - 1u64].text_id)
-                kt == "if" || kt == "while" || kt == "for" || kt == "with"
-            } else {
-                false
-            }
-            paren_ctrl.push(is_ctrl)
-            out.push(Token { kind: .LParen, text: "(", has_newline_before: nl })
-            last_rparen_was_ctrl = false
-            i += 1u64
-        } else if b == 41u8 {
-            last_rparen_was_ctrl = paren_ctrl.pop() ?? false
-            out.push(Token { kind: .RParen, text: ")", has_newline_before: nl })
-            i += 1u64
-        } else if b == 91u8 { out.push(Token { kind: .LBracket, text: "[", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
-        else if b == 93u8 { out.push(Token { kind: .RBracket, text: "]", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
-        else if b == 59u8 { out.push(Token { kind: .Semi, text: ";", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
-        else if b == 44u8 { out.push(Token { kind: .Comma, text: ",", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 46u8 { out.push(Token { kind: .Dot, text: ".", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 58u8 { out.push(Token { kind: .Colon, text: ":", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }
         else if b == 63u8 { out.push(Token { kind: .Question, text: "?", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false }

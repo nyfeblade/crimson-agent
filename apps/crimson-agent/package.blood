@@ -1,6 +1,6 @@
 Package {
     name: "crimson.agent"
-    version: "0.4.5"
+    version: "0.4.6"
     ffi: Ffi {
         symbols: ["crimson_restrict_offline", "crimson_https_start", "crimson_https_copy", "crimson_serve", "crimson_branch"]
         macos: Link { c_sources: ["https.c", "pool.c", "branch.c"] }

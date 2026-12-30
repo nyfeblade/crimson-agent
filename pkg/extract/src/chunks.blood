@@ -89,9 +89,9 @@ priv fn extract_code_lang(doc: crimson.dom.Document, pre_id: crimson.core.NodeId
 }
 
 /// Format a single `<table>` element as an atomic GFM Markdown table.
-priv fn format_table_node_md(doc: crimson.dom.Document, table_id: crimson.core.NodeId) -> str {
+priv fn format_table_node_md(doc: crimson.dom.Document, table_id: crimson.core.NodeId, keep: Vec<bool> = []) -> str {
     let rows: Vec<Vec<str>> = []
-    collect_table_rows(doc, table_id, mut rows, 0u64)
+    collect_table_rows(doc, table_id, mut rows, 0u64, keep)
     if rows.is_empty() { return "" }
     let out = std.bytes.Bytes.new()
     for ri in 0..rows.len() {

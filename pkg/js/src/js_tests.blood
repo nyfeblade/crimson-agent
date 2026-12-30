@@ -3667,3 +3667,32 @@ test "method dispatch restores operands through nesting, throws and wide argumen
     assert result.error.is_none() && result.value == "4:3/3:4/x:x/33/a:b"
     assert js.vm.method_args.is_empty() && js.vm.stack.is_empty()
 }
+
+test "a weak map can discover a second key through a closure environment" {
+    let h = JsHeap.new()
+    let map = h.alloc_weakmap_object(crimson.core.ObjId.none())
+    let first = h.alloc_object(false)
+    let second = h.alloc_object(false)
+    let payload = h.alloc_object(false)
+    let captured = h.alloc_env(0u32)
+    h.env_define(captured, "key", .Obj { id: second })
+    // The second key is still unmarked on the first ephemeron pass.
+    h.objects[map.index()].map_keys.push(.Obj { id: second })
+    h.objects[map.index()].map_vals.push(.Obj { id: payload })
+    h.objects[map.index()].map_keys.push(.Obj { id: first })
+    h.objects[map.index()].map_vals.push(.Closure { fn_id: 0u32, env_id: captured })
+    assert h.gc_collect([.Obj { id: map }, .Obj { id: first }]) == 0u64
+    assert h.objects[map.index()].map_keys.len() == 2u64
+    assert h.gc_collect([.Obj { id: map }]) == 4u64
+    assert h.objects[map.index()].map_keys.is_empty()
+}
+
+test "single-byte lexemes retain their kind through control parentheses and index operations" {
+    let result = eval(r#"
+        let x = [1, 1];
+        if ((x[1] / 1)) /x/.test("x") && (x[1] = "1");
+        [typeof x[0], typeof x[1], x[1], "x"].join(":")
+    "#)
+    assert result.error.is_none()
+    assert result.value == "number:string:1:x"
+}

@@ -1635,15 +1635,39 @@ pub fn JsHeap.live_env_count(heap: JsHeap) -> u64 {
     heap.envs.len() - heap.env_free_list.len()
 }
 
+// Only the current frontier needs storage. Reuse popped slot indices
+// during tracing and let the runtime scrub the vector once on drop.
+priv struct MarkStack {
+    slots: Vec<u32>
+    used: u64 = 0u64
+}
+
+priv fn MarkStack.push(mut stack: MarkStack, slot: u32) {
+    if stack.used < stack.slots.len() {
+        stack.slots[stack.used] = slot
+    } else {
+        stack.slots.push(slot)
+    }
+    stack.used += 1u64
+}
+
+priv fn MarkStack.pop(mut stack: MarkStack) -> u64 {
+    stack.used -= 1u64
+    stack.slots[stack.used].to_u64()
+}
+
 priv fn mark_obj_id(
     id: crimson.core.ObjId
     obj_n: u64
     mut obj_marked: Vec<bool>
-    mut obj_work: Vec<u64>
+    mut obj_work: MarkStack
 ) {
-    if id.is_some() && id.index() < obj_n && !obj_marked[id.index()] {
-        obj_marked[id.index()] = true
-        obj_work.push(id.index())
+    if id.raw == 0u32 { return }
+    let slot = id.raw - 1u32
+    let i = slot.to_u64()
+    if i < obj_n && !obj_marked[i] {
+        obj_marked[i] = true
+        obj_work.push(slot)
     }
 }
 
@@ -1651,13 +1675,13 @@ priv fn mark_env_id(
     env_id: u32
     env_n: u64
     mut env_marked: Vec<bool>
-    mut env_work: Vec<u64>
+    mut env_work: MarkStack
 ) {
     if env_id > 0u32 {
         let ei = (env_id - 1u32).to_u64()
         if ei < env_n && !env_marked[ei] {
             env_marked[ei] = true
-            env_work.push(ei)
+            env_work.push(env_id - 1u32)
         }
     }
 }
@@ -1667,9 +1691,9 @@ priv fn mark_val_into(
     obj_n: u64
     env_n: u64
     mut obj_marked: Vec<bool>
-    mut obj_work: Vec<u64>
+    mut obj_work: MarkStack
     mut env_marked: Vec<bool>
-    mut env_work: Vec<u64>
+    mut env_work: MarkStack
 ) {
     match val {
         .Obj { id } => mark_obj_id(id, obj_n, mut obj_marked, mut obj_work)
@@ -1687,8 +1711,8 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
     let env_n = heap.envs.len()
     let obj_marked: Vec<bool> = Vec.filled<bool>(obj_n, false)
     let env_marked: Vec<bool> = Vec.filled<bool>(env_n, false)
-    let obj_work: Vec<u64> = []
-    let env_work: Vec<u64> = []
+    let obj_work = MarkStack { slots: [] }
+    let env_work = MarkStack { slots: [] }
     let live_weakmaps: Vec<u64> = []
     let live_weaksets: Vec<u64> = []
 
@@ -1701,9 +1725,9 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
 
     let keep_marking = true
     while keep_marking {
-        while !obj_work.is_empty() || !env_work.is_empty() {
-            while !obj_work.is_empty() {
-                let cur = obj_work.pop() ?? 0u64
+        while obj_work.used > 0u64 || env_work.used > 0u64 {
+            while obj_work.used > 0u64 {
+                let cur = obj_work.pop()
                 mark_obj_id(heap.objects[cur].proto, obj_n, mut obj_marked, mut obj_work)
                 let okind = heap.objects[cur].obj_kind
                 if okind == OBJ_FN {
@@ -1793,8 +1817,8 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                     }
                 }
             }
-            while !env_work.is_empty() {
-                let cur = env_work.pop() ?? 0u64
+            while env_work.used > 0u64 {
+                let cur = env_work.pop()
                 mark_env_id(heap.envs[cur].parent, env_n, mut env_marked, mut env_work)
                 for b in heap.envs[cur].bindings {
                     mark_val_into(b.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
@@ -1812,7 +1836,7 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 }
             }
         }
-        keep_marking = !obj_work.is_empty() || !env_work.is_empty()
+        keep_marking = obj_work.used > 0u64 || env_work.used > 0u64
     }
 
     // Prune dead weak entries from live WeakMaps and WeakSets
@@ -1850,7 +1874,7 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
 
     let freed: u64 = 0u64
     for i in 0..obj_n {
-        if heap.objects[i].alive && !obj_marked[i] {
+        if !obj_marked[i] && heap.objects[i].alive {
             let gid = heap.objects[i].gen_id
             if heap.objects[i].obj_kind == OBJ_GENERATOR && gid > 0u32 {
                 let gi = (gid - 1u32).to_u64()
@@ -1871,7 +1895,7 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
         }
     }
     for i in 0..env_n {
-        if heap.envs[i].alive && !env_marked[i] {
+        if !env_marked[i] && heap.envs[i].alive {
             recycle_env(mut heap, i)
             freed += 1u64
         }

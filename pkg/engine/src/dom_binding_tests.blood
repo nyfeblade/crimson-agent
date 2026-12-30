@@ -119,3 +119,15 @@ test "controlled checkbox click commits once and cancelled activation restores s
         assert page.eval_in_session("String(control.checked)", fonts).value == if checked { "true" } else { "false" }
     }
 }
+
+test "the root element links to its document and document methods retain their receiver" {
+    let page = Page.load_html("about:document", "<!doctype html><p>hello</p>", [], 320.0, 200.0)
+    let result = page.eval_in_session("""
+        document.customLookup = function(selector) { return this.querySelector(selector) };
+        const root = document.documentElement;
+        [root.parentNode === document, root.parentElement === null, document.parentNode == null,
+            document.createElement('html').parentNode === null, document.customLookup('p').textContent].join('|')
+    """, crimson.font.FontSet.empty())
+    assert result.error.is_none()
+    assert result.value == "true|true|true|true|hello"
+}

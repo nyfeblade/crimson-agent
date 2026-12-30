@@ -58,7 +58,7 @@ class Protocol(unittest.TestCase):
                 self.assertEqual(c.call('text',selector='h1',url=host['local']+'/csp'),'Safe')
                 with self.assertRaisesRegex(ValueError,'http_503'):c.call('open',url=host['local']+'/failure')
                 with self.assertRaisesRegex(ValueError,'no_document'):c.call('text',selector='h1')
-                with self.assertRaisesRegex(ValueError,'network_error'):c.call('open',url=host['local']+'/redirect')
+                with self.assertRaisesRegex(ValueError,'redirect_blocked'):c.call('open',url=host['local']+'/redirect')
                 with self.assertRaisesRegex(ValueError,'fetch_'):c.call('open',url=host['local']+'/blocked')
                 with self.assertRaisesRegex(ValueError,'origin_denied'):c.call('open',url=host['shop']+'/')
                 with self.assertRaisesRegex(ValueError,'fetch_'):c.call('open',base=host['local']+'/',html="<script>fetch('/static')</script>")

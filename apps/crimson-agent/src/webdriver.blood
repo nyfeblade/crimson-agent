@@ -169,7 +169,7 @@ priv fn webdriver_reply(mut b: Browser, bytes: [u8]) -> str needs { Https, http.
         if protocol_open(mut b, "about:blank") is .Err(err) { return wd_error(500u64, "session not created", err) }
         b.protocol.connected = true
         b.protocol.context_id = sid.clone()
-        return wd_ok("{\"sessionId\":${quote(sid)},\"capabilities\":{\"browserName\":\"crimson\",\"browserVersion\":\"0.4.5\",\"acceptInsecureCerts\":false,\"setWindowRect\":true,\"pageLoadStrategy\":\"normal\"}}")
+        return wd_ok("{\"sessionId\":${quote(sid)},\"capabilities\":{\"browserName\":\"crimson\",\"browserVersion\":\"0.4.6-dev\",\"acceptInsecureCerts\":false,\"setWindowRect\":true,\"pageLoadStrategy\":\"normal\"}}")
     }
     let base = "/session/$sid"
     if !b.protocol.connected || b.protocol.context_id != sid || !(path == base || path.starts_with("$base/")) {
@@ -254,29 +254,36 @@ priv fn wd_args(b: Browser, body: std.json.Cursor) -> Option<str> {
             if i >= b.protocol.elements.len() { return .None }
             let node = b.protocol.elements[i]
             let .Live { page } = b.tab else { return .None }
-            let current = node
-            let path: Vec<u64> = []
-            while page.doc.is_valid(current) && page.doc.nodes[current.index()].parent != page.doc.root {
-                if path.len() >= 256u64 { return .None }
-                let sibling = page.doc.nodes[current.index()].prev_sibling
-                let pos = 0u64
-                while page.doc.is_valid(sibling) {
-                    if page.doc.nodes[sibling.index()].kind is .Element { pos += 1u64 }
-                    sibling = page.doc.nodes[sibling.index()].prev_sibling
-                }
-                path.push(pos)
-                current = page.doc.nodes[current.index()].parent
-            }
-            if !page.doc.is_valid(current) { return .None }
-            out.push("document.documentElement")
-            let depth = path.len()
-            while depth > 0u64 {
-                depth -= 1u64
-                out.push(".children[${path[depth]}]")
-            }
+            let .Some(path) = element_expr(page.doc, node) else { return .None }
+            out.push(path)
         }
         count += 1u64
     }
     out.push("]")
+    .Some(out)
+}
+
+priv fn element_expr(doc: crimson.dom.Document, node: crimson.core.NodeId) -> Option<str> {
+    let out = ""
+    let current = node
+    let path: Vec<u64> = []
+    while doc.is_valid(current) && doc.nodes[current.index()].parent != doc.root {
+        if path.len() >= 256u64 { return .None }
+        let sibling = doc.nodes[current.index()].prev_sibling
+        let pos = 0u64
+        while doc.is_valid(sibling) {
+            if doc.nodes[sibling.index()].kind is .Element { pos += 1u64 }
+            sibling = doc.nodes[sibling.index()].prev_sibling
+        }
+        path.push(pos)
+        current = doc.nodes[current.index()].parent
+    }
+    if !doc.is_valid(current) { return .None }
+    out.push("document.documentElement")
+    let depth = path.len()
+    while depth > 0u64 {
+        depth -= 1u64
+        out.push(".children[${path[depth]}]")
+    }
     .Some(out)
 }

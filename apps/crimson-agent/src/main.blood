@@ -38,6 +38,7 @@ priv struct Browser {
     document_id: u64 = 0u64
     document_mode: bool = false
     receipt: str = ""
+    pending_timers: u64 = 0u64
     storage: Option<crimson.js.SessionStorageState> = .None
     cookies: crimson.net.CookieJar = crimson.net.CookieJar.with_max(64u64)
     revision: u64 = 0u64
@@ -152,10 +153,11 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     .Ok(())
 }
 
-priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet, after_action: bool = false) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet, drain: bool = false) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
     let count = 0u64
     let budget = 8388608u64
     let immediate = 0u64
+    let deadline = b.now + 320u64
     for _ in 0..80u64 {
         if !page.js_errors.is_empty() {
             if page.js_errors[0u64].starts_with("Module not found:") { return .Err("module_unavailable") }
@@ -183,11 +185,13 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             // Bound zero-delay chains without advancing the clock to future timers.
             immediate += 1u64
             let _ = page.tick_js_timers(b.now, fonts)
-        } else if after_action && immediate < 4u64 && page.js_session.has_near_timer(b.now + 32u64) {
-            // Drain short, scheduled UI work. Never wait indefinitely for
-            // heartbeats, intervals, animations or a page with no quiet state.
+        } else if drain && immediate < 4u64 && b.now < deadline && page.js_session.has_near_timer(deadline) {
+            // An existing selector can still contain initial server data. Advance
+            // virtual time directly to the first occupied frame, never sleep.
+            // Bound both the clock and turns so a heartbeat cannot spin forever.
             immediate += 1u64
             b.now += 16u64
+            while b.now < deadline && !page.js_session.has_near_timer(b.now) { b.now += 16u64 }
             let _ = page.tick_js_timers(b.now, fonts)
         } else if wait.is_empty() || page.doc.query_selector(wait).is_some() { return .Ok(()) }
         else if page.js_session.pending_timer_count() > 0u64 {
@@ -248,17 +252,19 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 }
             }
             let prior = page.doc.revision
-            let status = settle(mut b, mut page, r.wait, fonts, action)
+            let drain = action || r.op == "text" || r.op == "markdown" || r.op == "extract" || r.op == "links" || r.op == "wait"
+            let status = settle(mut b, mut page, r.wait, fonts, drain)
             if !action && r.html.is_none() && r.url.is_empty() && page.doc.revision != prior { b.revision += 1u64 }
+            let timers = page.js_session.pending_timer_count()
+            if !action { b.pending_timers = timers }
             if action {
-                let timers = page.js_session.pending_timer_count()
                 let delta = ""
                 if !r.observe.is_empty() {
                     let after = observation(page.doc, r.observe)
                     delta = ",\"changed\":${watched != after},\"before\":$watched,\"after\":$after"
                 }
                 let settled = status.is_ok() && timers == 0u64 && !page.has_pending_fetches()
-                b.receipt = "{\"action\":\"${r.op}\",\"domChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
+                b.receipt = "{\"action\":\"${r.op}\",\"domRevisionChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
             }
             if status is .Err(err) {
                 if err == "not_ready" { b.tab = .Live { page: move page } }
@@ -278,8 +284,9 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
 }
 
 priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
-    b.projected = r.visible || r.op == "inspect"
+    b.projected = r.visible || r.op == "inspect" || r.op == "markdown"
     b.receipt = ""
+    b.pending_timers = 0u64
     b.retry_seconds = 0u64
     if !validate(r) { return .Err("invalid_request") }
     // A one-entry memo for immutable reads inside the same revision only.
@@ -293,7 +300,7 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     b.last_query = ""
     b.last_value = ""
     let result = execute(mut b, r)
-    if remember && result is .Ok(text) && text.len() <= 65536u64 {
+    if remember && b.pending_timers == 0u64 && result is .Ok(text) && text.len() <= 65536u64 {
         b.last_query = key
         b.last_value = text.clone()
     }
@@ -301,17 +308,20 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     move result
 }
 
-priv fn envelope(result: Result<str, str>, revision: u64, retry: u64, receipt: str = "", document: bool = false, projection: bool = false, incomplete: bool = false) -> str {
-    let extra = if retry > 0u64 { ",\"retryAfterSeconds\":$retry" } else { "" }
-    if !receipt.is_empty() { extra.push(",\"receipt\":$receipt") }
-    if projection {
+priv fn envelope(b: Browser, result: Result<str, str>) -> str {
+    let extra = if b.retry_seconds > 0u64 { ",\"retryAfterSeconds\":${b.retry_seconds}" } else { "" }
+    if !b.receipt.is_empty() { extra.push(",\"receipt\":${b.receipt}") }
+    if b.projected {
         extra.push(",\"verified\":false,\"visibility\":\"css_projection\"")
-        if incomplete { extra.push(",\"warning\":\"stylesheet_unavailable\"") }
+        if b.css_unavailable { extra.push(",\"warning\":\"stylesheet_unavailable\"") }
     }
-    if document { extra.push(",\"mode\":\"document\",\"scripts\":\"disabled\"") }
+    if b.document_mode { extra.push(",\"mode\":\"document\",\"scripts\":\"disabled\"") }
+    if b.pending_timers > 0u64 { extra.push(",\"settled\":false,\"pendingTimers\":${b.pending_timers}") }
+    if result is .Err("row_limit") { extra.push(",\"maxLimit\":4096,\"hint\":\"Increase limit up to 4096 or narrow the selector.\"") }
+    if result is .Ok("\"\"") { extra.push(",\"empty\":true") }
     match result {
-        .Ok(json) => "{\"revision\":${revision},\"result\":$json${extra}}"
-        .Err(msg) => "{\"revision\":${revision},\"error\":${quote(msg)}${extra}}"
+        .Ok(json) => "{\"revision\":${b.revision},\"result\":$json${extra}}"
+        .Err(msg) => "{\"revision\":${b.revision},\"error\":${quote(msg)}${extra}}"
     }
 }
 
@@ -335,6 +345,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
     if b.channel == "--webdriver" { return webdriver_reply(mut b, bytes) }
     if b.mcp { return protocol(mut b, bytes) }
     let decoded = try { std.json.decode_bytes<Request>(bytes)? }
+    if decoded is .Ok(r) && missing_value(r, std.json.Cursor.new(bytes)) { return "{\"error\":\"invalid_request\"}\n" }
     // Decoded request fields are owned, so a large transport buffer can
     // be released before allocating the DOM. Reuse smaller buffers.
     if line.len() >= 131072u64 { line = std.bytes.Bytes.new() }
@@ -364,10 +375,10 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
     if b.channel == "--worker" {
         let isolated = Browser { origin: b.origin.clone() }
         let result = run(mut isolated, req)
-        return "${envelope(result, isolated.revision, isolated.retry_seconds, isolated.receipt, isolated.document_mode, isolated.projected, isolated.css_unavailable)}\n"
+        return "${envelope(isolated, result)}\n"
     }
     let result = run(mut b, req)
-    let data = envelope(result, b.revision, b.retry_seconds, b.receipt, b.document_mode, b.projected, b.css_unavailable)
+    let data = envelope(b, result)
     if b.channel == "--with-source" {
         let source = std.mem.replace(mut b.response_source, .None)
         if source is .Some(html) { return source_line(data, html) }
@@ -416,7 +427,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let op = if args.is_empty() { "" } else { args[0u64].clone() }
         if op == "--help" || op == "help" { write_line(USAGE); return 0u8 }
-        if op == "--version" { write_line("crimson 0.4.5-preview"); return 0u8 }
+        if op == "--version" { write_line("crimson 0.4.6-dev"); return 0u8 }
         if op == "serve" { return pool_command(args) }
         let cli = op == "html" || op == "text" || op == "markdown" || op == "links" || op == "extract" || is_render(op)
         let channel = if op == "--with-source" || op == "mcp" || op == "--worker" || op == "--cdp" || op == "--webdriver" { op.clone() } else { "" }

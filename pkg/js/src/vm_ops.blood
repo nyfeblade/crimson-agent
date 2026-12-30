@@ -229,6 +229,11 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                             if !pk.is_empty() {
                                 return .Obj { id: dom_make_element_handle(mut vm, pk) }
                             }
+                            // The root element has a document parent, never a parent element.
+                            if k.name == "parentNode" && vm.dom_nodes[nidx].tag == "html" &&
+                                vm.dom_nodes[nidx].attached && !vm.dom_nodes[nidx].removed {
+                                return .Obj { id: vm.doc_oid }
+                            }
                         }
                         return .Null
                     }

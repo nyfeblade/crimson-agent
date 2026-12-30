@@ -82,6 +82,11 @@ priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.f
             return .Ok(())
         }
         if !page.can_insert_text() { return .Err("not_editable") }
+        if r.value.is_empty() {
+            if !page.clear_text(fonts) { return .Err("edit_refused") }
+            if !page.doc.input_value(node).is_empty() { return .Err("value_mismatch") }
+            return .Ok(())
+        }
         let original = page.doc.input_value(node)
         page.doc.set_input_value(node, "")
         if !page.insert_text(r.value, fonts) {

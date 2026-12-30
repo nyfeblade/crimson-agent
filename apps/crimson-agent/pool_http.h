@@ -142,7 +142,7 @@ static int handle(int fd) {
             return 0;
         }
         if (!strcmp(path,"/json/version") || !strcmp(path,"/json/version/")) {
-            snprintf(out,sizeof out,"{\"Browser\":\"Crimson/0.4.5\",\"User-Agent\":\"Crimson-Agent/0.4.5\",\"Protocol-Version\":\"1.3\","
+            snprintf(out,sizeof out,"{\"Browser\":\"Crimson/0.4.6-dev\",\"User-Agent\":\"Crimson-Agent/0.4.6-dev\",\"Protocol-Version\":\"1.3\","
                 "\"webSocketDebuggerUrl\":\"ws://127.0.0.1:%d/devtools/browser/crimson\"}",pool.port);
             http_reply(fd,200,out);
             return 0;

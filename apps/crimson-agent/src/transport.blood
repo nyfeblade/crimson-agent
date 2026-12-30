@@ -98,12 +98,13 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
         body: if post { std.bytes.of_str(payload) } else { [] }
         headers: move headers
         max_redirects: 0u32
-        manual_redirect: post
+        manual_redirect: true
         block_private: !origin.starts_with("http://127.0.0.1:")
         timeout_ms: 4000u64
     }
     let response = crimson.net.fetch_with_options(url, opts, mut jar)
     if response.error.is_some() { return .Err("network_error") }
+    if !post && response.status >= 300u16 && response.status < 400u16 { return .Err("redirect_blocked") }
     if response.body.len() > 8388608u64 { return .Err("response_limit") }
     .Ok(move response)
 }
@@ -127,6 +128,7 @@ priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, 
     if status == -3i32 { return .Err("network_timeout") }
     if status == -4i32 { return .Err("tls_error") }
     if status == -6i32 { return .Err("rate_limited") }
+    if status == -7i32 { return .Err("redirect_blocked") }
     if status == -5i32 { return .Err("dns_error") }
     if status < 100i32 || status > 599i32 { return .Err("network_error") }
     if n > 8388608u64 || m > 65536u64 { return .Err("response_limit") }

@@ -93,6 +93,14 @@ pub fn Page.can_insert_text(page: Page) -> bool {
     (editable_control(page.doc, page.doc.focused_node) && visible_focus(page)) || editable_child(page).is_some()
 }
 
+/// An explicit replacement with empty text still needs one input event.
+pub fn Page.clear_text(mut page: Page, fonts: crimson.font.FontSet) -> bool {
+    let node = page.doc.focused_node
+    if !editable_control(page.doc, node) || !visible_focus(page) { return false }
+    if !page.doc.input_value(node).is_empty() { commit_text_edit(mut page, node, "", fonts) }
+    true
+}
+
 /// Append UTF-8 text to an editable focused control. Normalize CRLF and CR in a textarea,
 /// strip line breaks in a single-line field, and send a single input event for the whole edit.
 pub fn Page.insert_text(mut page: Page, text: str, fonts: crimson.font.FontSet) -> bool {
@@ -141,7 +149,11 @@ pub fn Page.fill_number(mut page: Page, node: crimson.core.NodeId, text: str, fo
         page.doc.is_disabled(node) || crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") != "number" {
         return false
     }
-    if text.is_empty() || text.len() > MAX_EDIT_BYTES || text.starts_with("+") || text.ends_with(".") { return false }
+    if text.is_empty() {
+        if !page.doc.input_value(node).is_empty() { commit_text_edit(mut page, node, "", fonts) }
+        return true
+    }
+    if text.len() > MAX_EDIT_BYTES || text.starts_with("+") || text.ends_with(".") { return false }
     for i in 0..text.len() {
         let c = text.byte(i)
         if c >= 48u8 && c <= 57u8 { continue }

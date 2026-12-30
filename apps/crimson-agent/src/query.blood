@@ -2,6 +2,7 @@
 namespace crimson.agent
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Column {
     name: str
     selector: str = ""
@@ -10,6 +11,7 @@ priv struct Column {
 }
 
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Request {
     op: str
     width: u64 = 1280u64
@@ -38,6 +40,12 @@ priv fn quote(value: str) -> str {
     buf.to_str() ?? "null"
 }
 
+// The default value of an absent string must never turn a missing argument
+// into an instruction to clear a field. Only recheck the wire for empty edits.
+priv fn missing_value(r: Request, input: std.json.Cursor) -> bool {
+    r.op == "fill" && r.value.is_empty() && (try { input.field("value")?.as_str()? }).is_err()
+}
+
 priv fn validate(r: Request) -> bool {
     if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
     if r.width < 1u64 || r.height < 1u64 || r.width > 4096u64 || r.height > 4096u64 || r.width * r.height > 4000000u64 { return false }
@@ -59,7 +67,7 @@ priv fn validate(r: Request) -> bool {
     }
     if is_action(r.op) {
         return !r.target.is_empty() && r.target.len() <= 512u64 && r.revision > 0u64 && r.html.is_none() &&
-            r.url.is_empty() && r.fields.is_empty() && (r.op == "press" && (r.value == "Enter" || r.value == "Escape") || r.op == "select" || r.op == "fill" && !r.value.is_empty() || r.op == "click" && r.value.is_empty())
+            r.url.is_empty() && r.fields.is_empty() && (r.op == "press" && (r.value == "Enter" || r.value == "Escape") || r.op == "select" || r.op == "fill" || r.op == "click" && r.value.is_empty())
     }
     if !r.target.is_empty() || !r.value.is_empty() { return false }
     if r.op == "wait" { return !r.wait.is_empty() && r.fields.is_empty() }
@@ -175,7 +183,7 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", 
         json.push_str("]")
         return .Ok(json.to_str() ?? "[]")
     }
-    if req.op == "markdown" { return .Ok(quote(crimson.extract.to_markdown(doc))) }
+    if req.op == "markdown" { return .Ok(quote(crimson.extract.to_markdown(doc, req.width.to_f32(), req.height.to_f32(), linked_css))) }
     if req.op == "snapshot" { return .Err("live_required") }
     if req.selector.is_empty() { return .Err("selector_required") }
     let matches = doc.query_selector_all(req.selector)

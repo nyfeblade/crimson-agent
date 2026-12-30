@@ -95,8 +95,8 @@ def host_tests(exe):
             assert req(port,path="/health")[1]["workers"]==4
             version = req(port, path="/json/version")[1]
             assert version["webSocketDebuggerUrl"].endswith("/devtools/browser/crimson")
-            assert version["User-Agent"] == "Crimson-Agent/0.4.5"
-            assert version["Browser"] == "Crimson/0.4.5"
+            assert version["User-Agent"] == "Crimson-Agent/0.4.6-dev"
+            assert version["Browser"] == "Crimson/0.4.6-dev"
             check(port,"first")
             denied=dict(slow,url="https://example.invalid/")
             assert req(port,denied)[1]["error"]=="origin_denied"

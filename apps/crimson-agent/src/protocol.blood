@@ -5,6 +5,9 @@ namespace crimson.agent
 priv struct ProtocolState {
     connected: bool = false
     attached: bool = false
+    pointer_target: str = ""
+    pointer_down: crimson.core.NodeId = crimson.core.NodeId.none()
+    automation_ready: bool = false
     runtime: bool = false
     lifecycle: bool = false
     discovery: bool = false
@@ -62,6 +65,9 @@ priv fn protocol_open(mut b: Browser, url: str) -> Result<str, str> needs { Http
         req.html = .Some(html)
         req.base = url.clone()
     } else { req.url = url.clone() }
+    b.protocol.pointer_target = ""
+    b.protocol.pointer_down = crimson.core.NodeId.none()
+    b.protocol.automation_ready = false
     b.protocol.generation += 1u64
     b.protocol.elements.clear()
     b.protocol.pdf = ""
@@ -83,7 +89,7 @@ priv fn script_json(mut b: Browser, expr: str) -> Result<str, str> needs { Https
         b.tab = .Live { page: move page }
         return .Err(message.clone())
     }
-    let work = settle(mut b, mut page, "", fonts)
+    let work = settle(mut b, mut page, "", fonts, output.value == "null")
     b.tab = .Live { page: move page }
     if work is .Err(msg) { return .Err(msg.clone()) }
     let value = output.value

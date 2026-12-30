@@ -43,11 +43,23 @@ priv fn cdp_script(mut b: Browser, cmd: str, p: std.json.Cursor) -> Result<str, 
     let by_value = wire_raw(p, "returnByValue", "false") == "true"
     b.protocol.object_seq += 1u64
     let obj = "o${b.protocol.object_seq}"
-    let retain = if by_value { "" } else { "if(v!==null&&(typeof v==='object'||typeof v==='function')){${cdp_ref(obj)}=v;return {type:typeof v,objectId:'$obj'}}" }
-    let js = "(function(v){if(v!=null&&typeof v.then==='function')throw Error('Async result unsupported');$retain return {type:typeof v,value:v}})(\n$expr\n)"
+    let retain = if by_value { "" } else { "if(v!==null&&(typeof v==='object'||typeof v==='function')){${cdp_ref(obj)}=v;return {type:typeof v,subtype:v instanceof Node?'node':undefined,objectId:'$obj'}}" }
+    let await_promise = wire_raw(p, "awaitPromise", "false") == "true"
+    let pending = cdp_ref("pending$obj")
+    let run = "function(v){$retain return {type:typeof v,value:v}}"
+    let start = if b.protocol.automation_ready { "" } else { cdp_dom() }
+    let js = "(function(){ $start const result=$run; const v=(\n$expr\n); if(v!=null&&typeof v.then==='function'){if(!$await_promise)throw Error('Promise handle unsupported');v.then(x=>{$pending=result(x)},e=>{$pending={error:String(e)}});return null}return result(v)})()"
     match script_json(mut b, js) {
         .Err(err) => .Err(err.clone())
-        .Ok(value) => .Ok("{\"result\":$value}")
+        .Ok(value) => {
+            b.protocol.automation_ready = true
+            if value != "null" { return .Ok("{\"result\":$value}") }
+            let .Ok(resolved) = script_json(mut b, "(()=>{const v=$pending;delete $pending;return v})()") else { return .Err("Cannot resolve promise") }
+            if resolved == "null" { return .Err("Promise still pending") }
+            let err = wire_str(std.json.Cursor.new(resolved), "error")
+            if !err.is_empty() { return .Err(err.clone()) }
+            .Ok("{\"result\":$resolved}")
+        }
     }
 }
 
@@ -69,7 +81,84 @@ priv fn cdp_callable(code: str) -> str {
         let input = std.json.Cursor.new(code[start..i + 1u64])
         let .Ok(source) = (try { input.as_str()? }) else { break }
         let read = "function(s){if(s!==${quote(source)})throw Error('Unsupported dynamic eval');return (\n$source\n)}"
-        return "(function(u,...handles){const adapter=Object.create(u);adapter.global=Object.create(globalThis);adapter.global.eval=$read;return ($code)(adapter,...handles)})"
+        let nested = cdp_nested(code[i + 1u64..code.len()], source)
+        return "(function(u,...handles){$nested const adapter=Object.create(u);adapter.global=Object.create(globalThis);adapter.global.eval=$read;return ($code)(adapter,...handles)})"
     }
     code.clone()
+}
+
+// Install the CDP-only DOM surface once per document. Native DOM accessors
+// are readable in Crimson, but the prototype membership check needs a descriptor.
+priv fn cdp_dom() -> str {
+    r##"
+    if(!globalThis.performance){const origin=Date.now();globalThis.performance={now:()=>Date.now()-origin}}
+    if (!('nodeName' in Node.prototype))
+        Object.defineProperty(Node.prototype,'nodeName',{get:function(){return this.tagName}});
+    if(!Element.prototype.checkVisibility) Element.prototype.checkVisibility=function(){
+        if(!this.isConnected)return false;
+        for(let el=this;el;el=el.parentElement){
+            const css=getComputedStyle(el);
+            if(css.display==='none'||css.contentVisibility==='hidden')return false;
+        }
+        return getComputedStyle(this).display!=='contents'
+    };
+    if (!document.elementsFromPoint) {
+        document.elementsFromPoint=function(x,y){
+            if(x<0||y<0||x>=innerWidth||y>=innerHeight)return [];
+            const hits=[];
+            const stack=[document.documentElement];
+            while(stack.length){
+                const el=stack.pop(),children=el.children;
+                for(let i=children.length-1;i>=0;i--)stack.push(children[i]);
+                const r=el.getBoundingClientRect();
+                if(x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom){
+                    const s=getComputedStyle(el);
+                    if(s.display!=='none'&&s.visibility!=='hidden'&&s.pointerEvents!=='none')hits.push(el);
+                }
+            }
+            return hits.reverse()
+        };
+        document.elementFromPoint=(x,y)=>document.elementsFromPoint(x,y)[0]||null;
+    }
+    if(!HTMLInputElement.prototype.select)HTMLInputElement.prototype.select=function(){
+        this.selectionStart=0;this.selectionEnd=this.value.length;
+    };
+    "##
+}
+
+// The locator bridge embeds callbacks in serialized arguments. Accept only
+// literals supplied in this CDP call. Never install eval on the global object.
+priv fn cdp_nested(tail: str, source: str) -> str {
+    if !source.contains(".eval(") || !tail.starts_with(", [") || !tail.ends_with(", handles)") { return "" }
+    let values = std.json.Cursor.new(tail[2u64..tail.len()-10u64])
+    let .Ok(.Some(_)) = (try { values.next_elem()? }) else { return "" }
+    let .Ok(.Some(params)) = (try { values.next_elem()? }) else { return "" }
+    let outer = cdp_function(params, "functionText")
+    if outer.is_empty() { return "" }
+    let nested = cdp_function(params, "callbackText")
+    "const original=handles[0];const view=Object.create(original);view.eval=function(s){$outer $nested throw Error('Unsupported dynamic eval')};handles[0]=view;"
+}
+
+priv fn cdp_function(params: std.json.Cursor, name: str) -> str {
+    let cur = params
+    let .Ok(.Some(_)) = (try { cur.next_elem()? }) else { return "" }
+    for _ in 0..32u64 {
+        let .Ok(.Some(key)) = (try { cur.next_elem()? }) else { break }
+        let .Ok(.Some(value)) = (try { cur.next_elem()? }) else { break }
+        let .Ok(k) = (try { key.as_str()? }) else { break }
+        if name == "callbackText" && k == "arg" {
+            let nested = value
+            let .Ok(.Some(_)) = (try { nested.next_elem()? }) else { break }
+            let .Ok(.Some(t)) = (try { nested.next_elem()? }) else { break }
+            if !((try { t.as_str()? }) is .Ok("callbackText")) { break }
+            let .Ok(.Some(v)) = (try { nested.next_elem()? }) else { break }
+            let .Ok(source) = (try { v.as_str()? }) else { break }
+            return "if(s===${quote(source)})return (\n$source\n);"
+        }
+        if k == name {
+            let .Ok(source) = (try { value.as_str()? }) else { break }
+            return "if(s==='('+${quote(source)}+')')return (\n$source\n);"
+        }
+    }
+    ""
 }
