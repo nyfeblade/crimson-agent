@@ -29,6 +29,7 @@ priv struct LoopBinding {
     env: u32
     slot: u64
     stack_local: bool = false
+    global_property: bool = false
     active: bool = true
     pending: bool = false
 }
@@ -66,11 +67,26 @@ priv fn loop_binding(mut plan: NumberLoop, heap: JsHeap, env: u32, name: u32) ->
         if ei >= heap.envs.len() { break }
         for slot in 0..heap.envs[ei].bindings.len() {
             if heap.envs[ei].bindings[slot].name == name {
-                if heap.envs[ei].bindings[slot].pending_initialization { return .None }
-                if heap.envs[ei].bindings[slot].val is .Num { v } {
+                let binding = heap.envs[ei].bindings[slot]
+                if binding.pending_initialization { return .None }
+                let value = binding.val
+                let target = slot
+                let global_property = binding.global_slot != 0u16
+                if global_property {
+                    // The plan cannot invoke JS. Guard the descriptor once
+                    // and commit to the same slot after the last iteration.
+                    let .Obj { id } = value else { return .None }
+                    let .Some(p) = global_slot(heap, id, name, binding.global_slot) else { return .None }
+                    let i = id.index()
+                    if heap.objects[i].frozen || !heap.objects[i].props[p].writable ||
+                        heap.objects[i].props[p].is_accessor() { return .None }
+                    value = heap.objects[i].props[p].val
+                    target = p
+                }
+                if value is .Num { v } {
                     let reg = plan.values.len()
                     plan.values.push(v)
-                    plan.bindings.push(LoopBinding { name, reg, scope: 0u64, env: current, slot })
+                    plan.bindings.push(LoopBinding { name, reg, scope: 0u64, env: current, slot: target, global_property })
                     return .Some(reg)
                 }
                 return .None
@@ -258,6 +274,8 @@ priv fn run_number_loop(mut vm: Vm, cid: u64, start: u64, env: u32) -> u64 {
     for binding in plan.bindings {
         if binding.stack_local {
             vm.stack[binding.slot] = .Num { v: plan.values[binding.reg] }
+        } else if binding.global_property {
+            vm.heap.objects[vm.global_oid.index()].props[binding.slot].val = .Num { v: plan.values[binding.reg] }
         } else if binding.env != 0u32 {
             let ei = (binding.env - 1u32).to_u64()
             vm.heap.envs[ei].bindings[binding.slot].val = .Num { v: plan.values[binding.reg] }

@@ -398,6 +398,9 @@ priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject
 pub struct EnvBinding {
     pub name: u32
     priv pending_initialization: bool
+    // A nonzero hint identifies a global property. In that case val
+    // points to the owner object instead of storing the property value.
+    priv global_slot: u16 = 0u16
     pub val: JsVal
 }
 
@@ -856,12 +859,12 @@ priv fn binding_index(frame: EnvObj, name: u32) -> u64 {
     lo
 }
 
-priv fn bind_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal, pending: bool, preserve: bool = false) {
+priv fn bind_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal, pending: bool, preserve: bool = false, global_slot: u16 = 0u16) {
     if env_id == 0u32 || env_id.to_u64() > heap.envs.len() { return }
     let idx = (env_id - 1u32).to_u64()
     let i = binding_index(heap.envs[idx], name)
     heap.envs[idx].names |= 1u64 << (name.to_u64() & 63u64)
-    let binding = EnvBinding { name, val, pending_initialization: pending }
+    let binding = EnvBinding { name, val, pending_initialization: pending, global_slot }
     if i == heap.envs[idx].bindings.len() {
         heap.envs[idx].bindings.push(binding)
     } else if heap.envs[idx].bindings[i].name == name {
@@ -905,12 +908,20 @@ pub fn JsHeap.env_get(heap: JsHeap, env_id: u32, name: str) -> Option<JsVal> {
     let .Some(id) = heap.str_intern.get_view_str(name) else { return .None }
     let .Some((idx, i)) = resolve_slot(heap, env_id, id.to_owned()) else { return .None }
     if heap.envs[idx].bindings[i].pending_initialization { return .None }
-    .Some(heap.envs[idx].bindings[i].val)
+    let binding = heap.envs[idx].bindings[i]
+    if binding.global_slot != 0u16 && binding.val is .Obj { id: owner } {
+        let .Some(slot) = global_slot(heap, owner, binding.name, binding.global_slot) else { return .None }
+        return .Some(heap.objects[owner.index()].props[slot].val)
+    }
+    .Some(binding.val)
 }
 
 priv fn assign_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal) -> bool {
     let .Some((idx, i)) = resolve_slot(heap, env_id, name) else { return false }
     if heap.envs[idx].bindings[i].pending_initialization { return false }
+    if heap.envs[idx].bindings[i].global_slot != 0u16 && heap.envs[idx].bindings[i].val is .Obj { id } {
+        return heap.set_prop_key(id, PropKey.from_val(heap, .Str { id: name }), val)
+    }
     heap.envs[idx].bindings[i].val = val
     true
 }

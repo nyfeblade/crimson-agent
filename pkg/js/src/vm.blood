@@ -67,9 +67,9 @@ priv struct Vm {
     heap: JsHeap
     chunks: Vec<FnChunk>
     global_env_id: u32
-    // Interned names declared by classic scripts. True marks a lexical
-    // binding, false a redeclarable var or function. Host globals are separate.
-    script_names: Map<u64, bool> = Map.new<u64, bool>()
+    // Global variable and function restrictions come from property descriptors.
+    // Only lexical declarations need independent tracking.
+    script_lexical: Set<u64> = Set.new<u64>()
     block_string_compilation: bool = false
     extension: ExtensionState = ExtensionState {}
     global_oid: crimson.core.ObjId = crimson.core.ObjId.none()
@@ -357,6 +357,7 @@ priv fn vm_exec_chunk_entry(
     depth: u64
     stack_base: u64 = 0u64
     eval_lexical: u32 = 0u32
+    classic: bool = false
 ) -> JsVal needs { ScriptLayout } {
     if vm_exceeded_depth(mut vm, depth) || chunk_id >= vm.chunks.len() { return .Undefined }
     if vm.chunks[chunk_id].stack_frame {
@@ -439,15 +440,25 @@ priv fn vm_exec_chunk_entry(
         bind_id(mut vm.heap, lexical, name_id, .Undefined, true)
     }
     // Declaration instantiation precedes execution and preserves function identity.
-    for i in vm.chunks[chunk_id].param_count..vm.chunks[chunk_id].local_ids.len() {
-        let name = vm.chunks[chunk_id].local_ids[i]
-        bind_id(mut vm.heap, fn_env, name, .Undefined, false, true)
-    }
-    for i in 0..vm.chunks[chunk_id].declarations.len() {
-        let fid = vm.chunks[chunk_id].declarations[i]
-        let f = vm_make_closure(mut vm, fid, lexical)
-        let name = vm.chunks[fid.to_u64()].name.clone()
-        vm.heap.env_define(fn_env, name, .Obj { id: f })
+    if classic || (eval_lexical != 0u32 && fn_env == vm.global_env_id) {
+        for name in vm.chunks[chunk_id].local_ids { install_global(mut vm, name, .None, !classic) }
+        for fid in vm.chunks[chunk_id].declarations {
+            let f = vm_make_closure(mut vm, fid, lexical)
+            if vm.heap.intern_str(vm.chunks[fid.to_u64()].name) is .Str { id } {
+                install_global(mut vm, id, .Some(.Obj { id: f }), !classic)
+            }
+        }
+    } else {
+        for i in vm.chunks[chunk_id].param_count..vm.chunks[chunk_id].local_ids.len() {
+            let name = vm.chunks[chunk_id].local_ids[i]
+            bind_id(mut vm.heap, fn_env, name, .Undefined, false, true)
+        }
+        for i in 0..vm.chunks[chunk_id].declarations.len() {
+            let fid = vm.chunks[chunk_id].declarations[i]
+            let f = vm_make_closure(mut vm, fid, lexical)
+            let name = vm.chunks[fid.to_u64()].name.clone()
+            vm.heap.env_define(fn_env, name, .Obj { id: f })
+        }
     }
     if vm.chunks[chunk_id].is_generator {
         let gen_oid = vm.heap.alloc_generator_object(chunk_id, fn_env, vm.generator_proto_oid)
@@ -766,10 +777,12 @@ priv fn vm_exec_chunk_loop_inner(
                 if keep { vm.stack.push(value) }
             }
             .LoadVar { name_id } => {
-                let lookup = cached_binding(mut vm, chunk_id, op_pc, cur_env, name_id)
-                if lookup.is_none() {
-                    let name = vm.heap.get_str(name_id)
-                    vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
+                let lookup = cached_binding(mut vm, chunk_id, op_pc, cur_env, name_id, depth)
+                if lookup.is_none() || vm.has_exception {
+                    if !vm.has_exception {
+                        let name = vm.heap.get_str(name_id)
+                        vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
+                    }
                     let err = vm.exception_val
                     vm.has_exception = false
                     if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
@@ -790,10 +803,8 @@ priv fn vm_exec_chunk_loop_inner(
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
                 let val = vm.stack.pop() ?? .Undefined
-                let stored = store_binding(mut vm, chunk_id, op_pc, cur_env, name_id, val)
-                if !stored && env_pending(vm.heap, cur_env, name_id) {
-                    let name = vm.heap.get_str(name_id)
-                    vm_throw_error(mut vm, "ReferenceError", "Cannot access '$name' before initialization")
+                store_binding(mut vm, cur_env, name_id, val, depth, vm.chunks[chunk_id].strict, chunk_id, op_pc)
+                if vm.has_exception {
                     let err = vm.exception_val
                     vm.has_exception = false
                     if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
@@ -803,16 +814,17 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                     return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
-                if !stored { bind_id(mut vm.heap, vm.global_env_id, name_id, val, false) }
                 if vm.chunks[chunk_id].code[op_pc] is .StoreVar { .. } { vm.stack.push(val) }
             }
             .LoadGetProp { var_id, prop_id } | .LoadLocalProp { offset: var_id, prop_id } => {
                 let lookup: Option<JsVal> = if vm.chunks[chunk_id].code[op_pc] is .LoadLocalProp { .. } {
                     .Some(vm.stack[bp - var_id.to_u64()])
-                } else { lookup_binding(vm, cur_env, var_id) }
-                if lookup.is_none() {
-                    let var_name = vm.heap.get_str(var_id)
-                    vm_throw_error(mut vm, "ReferenceError", "$var_name is not defined")
+                } else { lookup_binding(mut vm, cur_env, var_id, depth) }
+                if lookup.is_none() || vm.has_exception {
+                    if !vm.has_exception {
+                        let var_name = vm.heap.get_str(var_id)
+                        vm_throw_error(mut vm, "ReferenceError", "$var_name is not defined")
+                    }
                     let err = vm.exception_val
                     vm.has_exception = false
                     if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
@@ -918,7 +930,9 @@ priv fn vm_exec_chunk_loop_inner(
                         continue
                     }
                     let k = PropKey.from_val(vm.heap, .Str { id: name_id })
-                    let _ = vm_set_property(mut vm, id, k, val, obj, depth)
+                    if !vm_set_property(mut vm, id, k, val, obj, depth) && vm.chunks[chunk_id].strict && !vm.has_exception {
+                        vm_throw_error(mut vm, "TypeError", "Cannot assign to property")
+                    }
                 } else if obj is .Null || obj is .Undefined {
                     vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
                 }
@@ -1072,47 +1086,39 @@ pub fn eval_unoptimized(source: str) -> EvalResult {
 
 // A classic script may export a library by assigning to window. Lexical
 // bindings, including a local undefined value, still shadow those exports.
-priv fn lookup_binding(vm: Vm, env: u32, name: u32) -> Option<JsVal> {
+priv fn lookup_binding(mut vm: Vm, env: u32, name: u32, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
     if resolve_slot(vm.heap, env, name) is .Some((idx, i)) {
         if vm.heap.envs[idx].bindings[i].pending_initialization { return .None }
+        if vm.heap.envs[idx].bindings[i].global_slot != 0u16 { return read_global(mut vm, name, vm.heap.envs[idx].bindings[i].global_slot, depth) }
         return .Some(vm.heap.envs[idx].bindings[i].val)
     }
-    vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name))
+    read_global(mut vm, name, 0u16, depth)
 }
 
 // The cache stores a slot suggestion. Always search inner frames first,
 // and check the full ID to tolerate shifted slots and recycled frames.
 @inline(always)
-priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> Option<JsVal> {
+priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
     let hint = vm.chunks[cid].ic_slots[pc].to_u64()
     if env != 0u32 && env.to_u64() <= vm.heap.envs.len() {
         let i = (env - 1u32).to_u64()
         if hint < vm.heap.envs[i].bindings.len() && vm.heap.envs[i].bindings[hint].name == name {
             if vm.heap.envs[i].bindings[hint].pending_initialization { return .None }
+            if vm.heap.envs[i].bindings[hint].global_slot != 0u16 { return read_global(mut vm, name, vm.heap.envs[i].bindings[hint].global_slot, depth) }
             return .Some(vm.heap.envs[i].bindings[hint].val)
         }
     }
-    resolve_binding(mut vm, cid, pc, env, name, hint)
+    resolve_binding(mut vm, cid, pc, env, name, hint, depth)
 }
 
-priv fn resolve_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, hint: u64) -> Option<JsVal> {
+priv fn resolve_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, hint: u64, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
     if resolve_slot(vm.heap, env, name, hint) is .Some((idx, slot)) {
         if vm.heap.envs[idx].bindings[slot].pending_initialization { return .None }
         if slot != hint { vm.chunks[cid].ic_slots[pc] = slot.to_u32() }
+        if vm.heap.envs[idx].bindings[slot].global_slot != 0u16 { return read_global(mut vm, name, vm.heap.envs[idx].bindings[slot].global_slot, depth) }
         return .Some(vm.heap.envs[idx].bindings[slot].val)
     }
-    vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name))
-}
-
-// Stores have their own instruction hint. Update only a verified local
-// binding, and repeat lexical resolution if the slot changed or is absent.
-priv fn store_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, value: JsVal) -> bool {
-    let hint = vm.chunks[cid].ic_slots[pc].to_u64()
-    let .Some((i, slot)) = resolve_slot(vm.heap, env, name, hint) else { return false }
-    if vm.heap.envs[i].bindings[slot].pending_initialization { return false }
-    if slot != hint { vm.chunks[cid].ic_slots[pc] = slot.to_u32() }
-    vm.heap.envs[i].bindings[slot].val = value
-    true
+    read_global(mut vm, name, 0u16, depth)
 }
 
 // An ordinary object with no inherited enumerable keys already has
@@ -1228,7 +1234,10 @@ priv fn vm_step_extended(
         }
         .DefineVarHoist { name_id } => {
             let val = vm.stack.pop() ?? .Undefined
-            bind_id(mut vm.heap, fn_env, name_id, val, false)
+            if fn_env == vm.global_env_id {
+                store_binding(mut vm, fn_env, name_id, val, depth, vm.chunks[chunk_id].strict)
+                if vm.has_exception { return .Raised }
+            } else { bind_id(mut vm.heap, fn_env, name_id, val, false) }
         }
         .PushObjectScope => {
             let value = vm.stack.pop() ?? .Undefined
@@ -1337,7 +1346,8 @@ priv fn vm_step_extended(
             vm.stack.push(vm.heap.intern_str(vm.heap.typeof_of(a)))
         }
         .TypeOfVar { name_id } => {
-            let value = lookup_binding(vm, cur_env, name_id)
+            let value = lookup_binding(mut vm, cur_env, name_id, depth)
+            if vm.has_exception { return .Raised }
             if value.is_none() && env_pending(vm.heap, cur_env, name_id) {
                 let name = vm.heap.get_str(name_id)
                 vm_throw_error(mut vm, "ReferenceError", "Cannot access '$name' before initialization")
@@ -1446,6 +1456,9 @@ priv fn vm_step_extended(
                 .Obj { id } => vm_delete_property(mut vm, id, k, depth)
                 _ => true
             }
+            if !res && vm.chunks[chunk_id].strict && !vm.has_exception {
+                vm_throw_error(mut vm, "TypeError", "Cannot delete property")
+            }
             if vm.has_exception {
                 return .Raised
             }
@@ -1462,6 +1475,9 @@ priv fn vm_step_extended(
             let res = match obj {
                 .Obj { id } => vm_delete_property(mut vm, id, k, depth)
                 _ => true
+            }
+            if !res && vm.chunks[chunk_id].strict && !vm.has_exception {
+                vm_throw_error(mut vm, "TypeError", "Cannot delete property")
             }
             if vm.has_exception {
                 return .Raised
@@ -1692,7 +1708,9 @@ priv fn vm_step_extended(
                     return .Next
                 }
                 let k = PropKey.from_val(vm.heap, idx_v)
-                let _ = vm_set_property(mut vm, id, k, val, obj, depth)
+                if !vm_set_property(mut vm, id, k, val, obj, depth) && vm.chunks[chunk_id].strict && !vm.has_exception {
+                    vm_throw_error(mut vm, "TypeError", "Cannot assign to property")
+                }
                 if vm.has_exception {
                     return .Raised
                 }

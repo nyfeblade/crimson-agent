@@ -422,11 +422,12 @@ priv fn rollback_literals(mut heap: JsHeap, strings: u64, bigints: u64) {
 // Global declaration instantiation precedes every statement, including
 // side effects before a conflicting declaration. Undo only new names if
 // registration fails. Bindings survive an exception during execution.
-priv fn register_script_names(mut c: Compiler, root: u64, mut names: Map<u64, bool>) -> Option<str> {
-    let lexical_count = c.chunks[root].lexical_entry.len()
+priv fn register_script_names(mut c: Compiler, root: u64, mut names: Set<u64>, owner: crimson.core.ObjId, classic: bool) -> Option<str> {
+    // Sloppy eval publishes var declarations only. Its lexical names
+    // always belong to the temporary scope.
+    let lexical_count = if classic { c.chunks[root].lexical_entry.len() } else { 0u64 }
     let var_end = lexical_count + c.chunks[root].var_names.len()
     let end = var_end + c.chunks[root].declarations.len()
-    let added: Vec<u64> = []
     for i in 0..end {
         let lexical = i < lexical_count
         let id = if lexical {
@@ -438,18 +439,22 @@ priv fn register_script_names(mut c: Compiler, root: u64, mut names: Map<u64, bo
             comp_intern_name(mut c, c.chunks[fid].name)
         }
         let key = id.to_u64()
-        if (try { names.get(key)? }) is .Ok(previous) {
-            if !lexical && !previous { continue }
-            for fresh in added { let _ = names.remove(fresh) }
-            return .Some("SyntaxError: Identifier '${c.heap.strings[key]}' has already been declared")
+        let err = if names.contains(key) {
+            Option.Some("SyntaxError: Identifier '${c.heap.strings[key]}' has already been declared")
+        } else {
+            global_declaration_error(c.heap, owner, id, lexical, i >= var_end)
         }
-        names.insert(key, lexical)
-        added.push(key)
+        if err.is_some() {
+            let added = if lexical { i } else { lexical_count }
+            for j in 0..added { let _ = names.remove(c.chunks[root].lexical_entry[j].to_u64()) }
+            return err
+        }
+        if lexical { let _ = names.insert(key) }
     }
     .None
 }
 
-priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false) -> Result<u64, str> {
+priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false, global_eval: bool = false) -> Result<u64, str> {
     install_style_globals(mut vm)
     let (tokens, lexemes, hints) = tokenize_program(source)
     let root_chunk = FnChunk { name: "<main>", params: [], code: [], consts: [], is_script: true }
@@ -478,8 +483,8 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
         error: .None
     }
     compile_program(mut c)
-    if classic && c.error.is_none() {
-        c.error = register_script_names(mut c, first, mut vm.script_names)
+    if c.error.is_none() && (classic || (global_eval && !c.chunks[first].strict)) {
+        c.error = register_script_names(mut c, first, mut vm.script_lexical, vm.global_oid, classic)
     }
     vm.heap = std.mem.replace(mut c.heap, JsHeap.new())
     vm.chunks = std.mem.take(mut c.chunks)
@@ -671,7 +676,7 @@ priv fn eval_turn(mut sess: JsSession, src: str, classic: bool = true) -> EvalRe
         }
     }
 
-    let result_val = vm_exec_chunk_entry(mut sess.vm, script_chunk_id, 0u32, .Undefined, [], 0u64)
+    let result_val = vm_exec_chunk_entry(mut sess.vm, script_chunk_id, 0u32, .Undefined, [], 0u64, 0u64, 0u32, classic)
     let queued = sess.vm.microtask_head < sess.vm.microtasks.len()
     if !sess.vm.has_exception {
         vm_drain_microtasks(mut sess.vm)

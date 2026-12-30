@@ -1,0 +1,115 @@
+/// Classic global variables are data properties of the realm global object.
+/// Their environment entries keep a slot hint and the owner, never a second
+/// copy of the value. Verify the key when a deletion may have shifted slots.
+namespace crimson.js
+
+priv fn global_slot(heap: JsHeap, owner: crimson.core.ObjId, name: u32, hint: u16) -> Option<u64> {
+    let oi = owner.index()
+    if hint != 0u16 {
+        let i = hint.to_u64() - 1u64
+        if i < heap.objects[oi].props.len() && !heap.objects[oi].props[i].is_symbol
+            && heap.objects[oi].props[i].key_id == name { return .Some(i) }
+    }
+    atom_slot(heap, oi, name)
+}
+
+priv fn global_declaration_error(
+    heap: JsHeap, owner: crimson.core.ObjId, name: u32, lexical: bool, function: bool
+) -> Option<str> {
+    let oi = owner.index()
+    let key = name.to_u64()
+    if atom_slot(heap, oi, name) is .Some(slot) {
+        if !heap.objects[oi].props[slot].configurable {
+            if lexical {
+                return .Some("SyntaxError: Identifier '${heap.strings[key]}' has already been declared")
+            }
+            if function && (!heap.objects[oi].props[slot].writable ||
+                !heap.objects[oi].props[slot].enumerable || heap.objects[oi].props[slot].is_accessor()) {
+                return .Some("TypeError: Cannot redeclare global function '${heap.strings[key]}'")
+            }
+        }
+    } else if !lexical && !heap.objects[oi].extensible {
+        return .Some("TypeError: Cannot declare global '${heap.strings[key]}'")
+    }
+    .None
+}
+
+priv fn install_global(mut vm: Vm, name: u32, function: Option<JsVal>, deletable: bool) {
+    let owner = vm.global_oid
+    let oi = owner.index()
+    let key = name.to_u64()
+    let slot = atom_slot(vm.heap, oi, name) ?? vm.heap.objects[oi].props.len()
+    if slot == vm.heap.objects[oi].props.len() {
+        let initial = function ?? vm.heap.env_get(vm.global_env_id, vm.heap.strings[key]) ?? JsVal.Undefined
+        heap_record_prop_add(mut vm.heap, oi, vm.heap.strings[key])
+        vm.heap.objects[oi].props.push(PropEntry {
+            key_id: name, val: initial, configurable: deletable
+        })
+    } else if function is .Some(value) {
+        if vm.heap.objects[oi].props[slot].configurable {
+            prop_clear_accessor(mut vm.heap.objects[oi], slot)
+            vm.heap.objects[oi].props[slot].enumerable = true
+            vm.heap.objects[oi].props[slot].writable = true
+            vm.heap.objects[oi].props[slot].configurable = deletable
+        }
+        vm.heap.objects[oi].props[slot].val = value
+    }
+    let hint = if slot < 65535u64 { (slot + 1u64).to_u16() } else { 65535u16 }
+    bind_id(mut vm.heap, vm.global_env_id, name, .Obj { id: owner }, false, false, hint)
+}
+
+priv fn read_global(mut vm: Vm, name: u32, hint: u16, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
+    let id = vm.global_oid
+    let .Some(slot) = global_slot(vm.heap, id, name, hint) else {
+        let key = PropKey.from_val(vm.heap, .Str { id: name })
+        let parent = vm.heap.objects[id.index()].proto
+        if parent.is_none() || !vm_has_property(mut vm, parent, key, depth) { return .None }
+        return .Some(vm_get_property(mut vm, .Obj { id: parent }, key, .Obj { id }, depth))
+    }
+    if !vm.heap.objects[id.index()].props[slot].is_accessor() {
+        return .Some(vm.heap.objects[id.index()].props[slot].val)
+    }
+    let receiver = JsVal.Obj { id }
+    let key = PropKey.from_val(vm.heap, .Str { id: name })
+    .Some(vm_get_property(mut vm, receiver, key, receiver, depth))
+}
+
+priv fn store_binding(
+    mut vm: Vm, env: u32, name: u32, value: JsVal, depth: u64, strict: bool, cid: u64 = 0u64, pc: u64 = 0xFFFFFFFFu64
+) needs { ScriptLayout } {
+    let hint = 0u16
+    let cached = if pc == 0xFFFFFFFFu64 { pc } else { vm.chunks[cid].ic_slots[pc].to_u64() }
+    if resolve_slot(vm.heap, env, name, cached) is .Some((idx, i)) {
+        if i != cached && pc != 0xFFFFFFFFu64 { vm.chunks[cid].ic_slots[pc] = i.to_u32() }
+        if vm.heap.envs[idx].bindings[i].pending_initialization {
+            vm_throw_error(mut vm, "ReferenceError", "Cannot access '${vm.heap.strings[name.to_u64()]}' before initialization")
+            return
+        }
+        hint = vm.heap.envs[idx].bindings[i].global_slot
+        if hint == 0u16 {
+            vm.heap.envs[idx].bindings[i].val = value
+            return
+        }
+    }
+    let id = vm.global_oid
+    let oi = id.index()
+    if global_slot(vm.heap, id, name, hint) is .Some(slot) {
+        if !vm.heap.objects[oi].props[slot].is_accessor() && vm.heap.objects[oi].props[slot].writable &&
+            !vm.heap.objects[oi].frozen {
+            vm.heap.objects[oi].props[slot].val = value
+            return
+        }
+    } else if strict {
+        let key = PropKey.from_val(vm.heap, .Str { id: name })
+        let parent = vm.heap.objects[oi].proto
+        if parent.is_none() || !vm_has_property(mut vm, parent, key, depth) {
+            if !vm.has_exception { vm_throw_error(mut vm, "ReferenceError", "${vm.heap.strings[name.to_u64()]} is not defined") }
+            return
+        }
+    }
+    let key = PropKey.from_val(vm.heap, .Str { id: name })
+    let wrote = vm_set_property(mut vm, id, key, value, .Obj { id }, depth)
+    if strict && !wrote && !vm.has_exception {
+        vm_throw_error(mut vm, "TypeError", "Cannot assign to global property")
+    }
+}

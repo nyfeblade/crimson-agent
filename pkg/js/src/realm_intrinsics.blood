@@ -80,6 +80,21 @@ priv fn install_language_intrinsics(mut vm: Vm) {
     vm.heap.set_prop_non_enum(vm.global_oid, "Array", .Obj { id: vm.array_oid })
     vm.heap.set_prop_non_enum(vm.global_oid, "Object", .Obj { id: vm.object_oid })
     vm.heap.set_prop_non_enum(vm.global_oid, "Function", .Obj { id: function_ctor })
+    let restricted: Vec<str> = ["undefined", "Infinity", "NaN"]
+    for key in restricted {
+        let i = vm.global_oid.index()
+        let val = vm.heap.env_get(vm.global_env_id, key) ?? JsVal.Undefined
+        heap_record_prop_add(mut vm.heap, i, key)
+        vm.heap.objects[i].props.push(PropEntry {
+            key_id: intern_key(mut vm.heap, key), val, enumerable: false, writable: false, configurable: false
+        })
+    }
+    // Link existing language globals to the properties that expose them.
+    let oi = vm.global_oid.index()
+    for i in 0..vm.heap.objects[oi].props.len() {
+        let name = vm.heap.objects[oi].props[i].key_id
+        bind_id(mut vm.heap, vm.global_env_id, name, global, false, false, (i + 1u64).to_u16())
+    }
     vm.heap.set_prop_non_enum(fproto, "apply", .NativeFn { id: NAT_FN_APPLY })
     vm.heap.set_prop_non_enum(vm.doc_oid, "createElement", .NativeFn { id: NAT_DOC_ELEMENT })
     vm.heap.set_prop_non_enum(vm.doc_oid, "oninput", .Null)
@@ -239,7 +254,10 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
             if vm.has_exception { return .Undefined }
             source.push("\n})")
         } else { source = vm.heap.val_to_string(first) }
-        let cid = match compile_and_append_script(mut vm, source) {
+        let n = vm.active_envs.len()
+        let caller = if n >= 2u64 { vm.active_envs[n - 2u64] } else { vm.global_env_id }
+        let global_eval = nid == NAT_EVAL && caller == vm.global_env_id
+        let cid = match compile_and_append_script(mut vm, source, false, global_eval) {
             .Ok(c) => c
             .Err(message) => {
                 vm_throw_error(mut vm, "SyntaxError", message)
@@ -250,12 +268,9 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
             // Each active frame roots its variable environment followed by its
             // current lexical environment. Eval always gets a fresh lexical
             // scope, while sloppy var and function declarations target the caller.
-            let n = vm.active_envs.len()
             let outer = if n >= 2u64 { vm.active_envs[n - 1u64] } else { vm.global_env_id }
             let lexical = vm.heap.alloc_env(outer)
-            let variable = if vm.chunks[cid].strict { lexical }
-                else if n >= 2u64 { vm.active_envs[n - 2u64] }
-                else { vm.global_env_id }
+            let variable = if vm.chunks[cid].strict { lexical } else { caller }
             return vm_exec_chunk_entry(mut vm, cid, variable, .Undefined, [], depth + 1u64, 0u64, lexical)
         }
         return vm_exec_chunk_entry(mut vm, cid, vm.global_env_id, .Undefined, [], depth + 1u64)

@@ -1,0 +1,74 @@
+namespace crimson.js
+
+test "global variable and function names address live properties in either direction" {
+    let s = JsSession.new()
+    let a = s.eval(r#"
+        var x = 7; let hidden = 9;
+        function bump() { return ++x; }
+        let d = Object.getOwnPropertyDescriptor(globalThis, "x");
+        [x, window.x, globalThis.bump === bump, typeof globalThis.hidden,
+         d.value, d.configurable, d.enumerable, d.writable, delete globalThis.x].join("|")
+    "#)
+    assert a.error.is_none()
+    assert a.value == "7|7|true|undefined|7|false|true|true|false"
+    assert s.eval("window.x = 4; bump(); [x, globalThis.x, hidden].join('/')").value == "5/5/9"
+    assert s.eval("var x; function show(x){ return x+window.x; } show(8)").value == "13"
+    assert s.eval("Object.defineProperty(window, 'x', {value:31,writable:false}); x=9; x").value == "31"
+    assert s.eval("'use strict'; x=10;").error.is_some()
+    assert s.eval("'use strict'; delete window.x;").error.is_some()
+    assert s.eval("window.x").value == "31"
+}
+
+test "global properties respect existing descriptors, shadowing and shifted slots" {
+    let s = JsSession.new_unoptimized()
+    assert s.eval(r#"
+        window.before=1;
+        let seen=0;
+        Object.defineProperty(globalThis,"x",{get(){ return seen+1; },set(v){seen=v}});
+        Object.defineProperty(globalThis,"y",{get(){ throw 42; }});
+    "#).error.is_none()
+    let b = s.eval(r#"
+        var x=7,y,z=3;
+        delete globalThis.before;
+        z++; window.z+=2;
+        let caught=0; try { y.p } catch (e) { caught=e; }
+        [x,globalThis.x,seen,caught,z,globalThis.z].join("|")
+    "#)
+    assert b.error.is_none()
+    assert b.value == "8|8|7|42|6|6"
+    assert s.eval("function x(){}").error.is_some()
+    assert s.eval("let y=4;").error.is_some()
+    assert s.eval("let result; {let x=3; result=x + globalThis.x;} result").value == "11"
+}
+
+test "global numeric loop commits into visible properties and respects nonwritable descriptors" {
+    let s = JsSession.new()
+    let r = s.eval("var total=0; for(var i=0;i<200;i++)total+=i; [window.total,globalThis.i].join('/')")
+    assert r.error.is_none()
+    assert r.value == "19900/200"
+    assert s.vm.fast_loop_iterations > 100u64
+    assert s.eval("Object.defineProperty(window,'total',{writable:false}); for(i=0;i<80;i++)total++; total").value == "19900"
+}
+
+test "global lexical conflicts depend on descriptor and declaration order" {
+    let s = JsSession.new()
+    assert s.eval("eval('var a=3'); globalThis.b=4").error.is_none()
+    assert s.eval("var b;").error.is_none()
+    let r = s.eval("let a=7,b=8; [a,b,window.a,window.b].join('/')")
+    assert r.error.is_none()
+    assert r.value == "7/8/3/4"
+    assert s.eval("var a;").error.is_some()
+    assert s.eval("var first=1; function middle(){} var last=2;").error.is_none()
+    assert s.eval("Object.keys(window).filter(k=>k==='first'||k==='middle'||k==='last').join('/')").value == "first/middle/last"
+    assert s.eval("let fresh=1; let last=4").error.is_some()
+    assert s.eval("let fresh=3; fresh").value == "3"
+}
+
+test "global read follows prototypes while value properties remain restricted" {
+    let s = JsSession.new()
+    assert s.eval("var undefined=42; typeof window.undefined").value == "undefined"
+    assert s.eval("let Infinity=7;").error.is_some()
+    assert s.eval("'use strict';let o={};o.__proto__=7; o.__proto__===Object.prototype").value == "true"
+    assert s.eval("Object.setPrototypeOf(window,{get extra(){return this===window?5:0}}); extra").value == "5"
+    assert s.eval("window.Array=2; Array").value == "2"
+}

@@ -48,19 +48,15 @@ priv fn object_instruction(
         if id.is_some() {
             let key = PropKey.from_val(vm.heap, .Str { id: name })
             let _ = vm_set_property(mut vm, id, key, value, receiver, depth + 1u64)
-        } else if !assign_id(mut vm.heap, env, name, value) {
-            if env_pending(vm.heap, env, name) {
-                vm_throw_error(mut vm, "ReferenceError", "Cannot access binding before initialization")
-            } else {
-                bind_id(mut vm.heap, vm.global_env_id, name, value, false)
-            }
+        } else {
+            store_binding(mut vm, env, name, value, depth, false)
         }
         return
     }
     let value = if id.is_some() {
         let key = PropKey.from_val(vm.heap, .Str { id: name })
         vm_get_property(mut vm, receiver, key, receiver, depth + 1u64)
-    } else if lookup_binding(vm, env, name) is .Some(v) { v }
+    } else if lookup_binding(mut vm, env, name, depth) is .Some(v) { v }
     else if op is .WithType { .. } && !env_pending(vm.heap, env, name) { JsVal.Undefined }
     else {
         let label = vm.heap.get_str(name)

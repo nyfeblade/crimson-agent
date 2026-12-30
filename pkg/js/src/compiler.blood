@@ -150,6 +150,7 @@ pub struct FnChunk {
     pub strict: bool = false
     pub arity: Option<u64> = .None
     pub declarations: Vec<u32> = []
+    // Include script function names in source order for global key enumeration.
     pub var_names: Vec<str> = []
     // Runtime chunks use session string IDs for parameters and hoisted names.
     priv local_ids: Vec<u32> = []
@@ -2026,6 +2027,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
                 single_param: .None
             })
             if c.scope_depth == 0u64 {
+                if c.chunks[c.cur_chunk].is_script { c.chunks[c.cur_chunk].var_names.push(fname.clone()) }
                 c.chunks[c.cur_chunk].declarations.push(fn_id)
             } else {
                 let _ = comp_emit(mut c, .MakeClosure { fn_id })
@@ -2221,6 +2223,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
                 single_param: .None
             })
             if c.scope_depth == 0u64 {
+                if c.chunks[c.cur_chunk].is_script { c.chunks[c.cur_chunk].var_names.push(fname.clone()) }
                 c.chunks[c.cur_chunk].declarations.push(fn_id)
             } else {
                 let _ = comp_emit(mut c, .MakeClosure { fn_id })
