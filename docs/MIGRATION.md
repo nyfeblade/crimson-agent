@@ -1,6 +1,6 @@
 # Moving static reads from Blood Browser
 
-With Python 3.9+ and Crimson on your PATH, replace `blood-browser` with `python3 scripts/from-blood-browser.py` for the commands below. Alternatively, set `CRIMSON` to an executable path. The helper is optional and uses only the Python standard library.
+Run the helper from the [source checkout](../README.md#work-on-the-engine). The native installer and npx package do not include it. With Python 3.9+ and Crimson on your PATH, replace `blood-browser` with `python3 scripts/from-blood-browser.py` for the commands below. Alternatively, set `CRIMSON` to an executable path. The helper is optional and uses only the Python standard library.
 
 Start with `--check`. It validates the command shape and prints the requested origin without launching a browser, looking up the host or fetching a page. It cannot test CSS support or predict a page’s answer.
 
@@ -8,6 +8,14 @@ Start with `--check`. It validates the command shape and prints the requested or
 python3 scripts/from-blood-browser.py --check text --no-js --selector h1 example.org
 python3 scripts/from-blood-browser.py text --no-js --selector h1 --html '<h1>News</h1>'
 ```
+
+To test a source build without changing the installed preview, select the binary for one invocation. This example should print `News` using only inline HTML.
+
+```sh
+CRIMSON=./bin/crimson python3 scripts/from-blood-browser.py text --no-js --selector h1 --html '<h1>News</h1>'
+```
+
+If you built the [measured candidate](../README.md#try-the-measured-candidate), use `CRIMSON=./bin/crimson-profiled`.
 
 ## Extraction
 

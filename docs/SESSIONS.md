@@ -29,7 +29,7 @@ GETs to one origin are serialized across clients in the same Python interpreter.
 ```python
 from scripts.crimson_sessions import Client
 
-with Client("./crimson", allow_live_fork=True) as client:
+with Client("./bin/crimson", allow_live_fork=True) as client:
     root = client.document("""
         <button id="add">Add</button><p>0</p>
         <script>
@@ -63,7 +63,7 @@ Each native wait times out after two seconds. A failed handoff discards the chil
 
 There are at most 64 open pages per client plus its optional reader. Each page serializes calls. Parallelize across different copies. The journal accepts 1,024 calls, 64 KiB per request and 1 MiB total excluding the opening document. The opening request is limited to 8 MiB. Transport timeouts invalidate that stream.
 
-Run `python3 tests/branches.py ./crimson` for the synthetic cookie, isolation, throttle, replay and live branch checks.
+Run `python3 tests/branches.py ./bin/crimson` for the synthetic cookie, isolation, throttle, replay and live branch checks.
 
 ## Branch a trusted, signed-in application
 
