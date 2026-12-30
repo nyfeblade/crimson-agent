@@ -1,5 +1,31 @@
 # Crimson Agent benchmark results
 
+## December 30, 2026 · Combined Enter experiment
+
+[Source 2494153](https://github.com/nyfeblade/crimson-agent/commit/2494153b22d62eec94a0bbff297d5c94b925a657)
+
+One MCP call combines fill, the actual Enter event and an ordered result read. All three arms use ordinary release builds with symbols, independent of the profile build below. A separate loopback experiment rotated all six orders four times. Each arm completed 24 rounds of 20 workers × 8 edits. The clock excludes intermediate memory sampling. Compare these rows with one another only.
+
+| 20 React browsers | Prior source, 3 calls | New source, 3 calls | New source, 1 call |
+| --- | ---: | ---: | ---: |
+| Verified edits | 3840 | 3840 | 3840 |
+| Calls per edit | 3 | 3 | 1 |
+| Median edit ms | 10.194 | 10.372 | 8.292 |
+| p95 ms | 27.423 | 26.469 | 23.333 |
+| Max ms | 101.989 | 104.255 | 91.212 |
+| Median CPU ms | 4.009 | 4.118 | 3.967 |
+| Mean CPU ms | 4.048 | 4.162 | 4.003 |
+| CPU p95 ms | 4.575 | 4.647 | 4.510 |
+| One core % | 30.958 | 31.192 | 32.917 |
+| Batch median ms | 103.980 | 105.747 | 96.367 |
+| Batch p95 ms | 176.551 | 186.226 | 153.648 |
+| Lifetime median MiB | 17.790 | 17.672 | 17.672 |
+| Lifetime p95 MiB | 18.922 | 18.703 | 18.672 |
+| Highest MiB | 19.625 | 19.578 | 19.594 |
+| Below 20 MiB out of 480 | 480 | 480 | 480 |
+
+The single call saved 2 of 3 client calls and 20.1% of median elapsed time on the same build. CPU utilization rose despite lower CPU time per edit. The old three-call path did not consistently improve. The experiment passed 1,597 scrubbed tests, integration, 7 release-gate unit tests and 95 matching JSON replies in 23 keyboard cases. This newer build has not completed a fresh public 1,000-task run.
+
 ## December 30, 2026 · Profile-guided build and CSS link labels
 
 **Crimson 972/1,000 · Blood Browser 922/1,000 · Release blocked.** [Task ledger](profiled-results.csv) · [Candidate ead1bff](https://github.com/nyfeblade/crimson-agent/commit/ead1bfffbaa9048bf63bb1ebfeb4c8358f83496c) · [Control 32d5a21](https://github.com/nyfeblade/crimson-agent/commit/32d5a21f8737182cc10cd744817b9a698c37d876) · [Release rules](RELEASE-GATE.md)
