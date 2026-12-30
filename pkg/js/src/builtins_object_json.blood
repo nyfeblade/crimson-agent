@@ -629,25 +629,57 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
         }
     }
 
-    let k = PropKey.from_val(vm.heap, args[1u64])
-    let has_enum = vm_has_property(mut vm, desc_oid, PropKey.from_str("enumerable"), depth + 1u64)
-    let enum_v = if has_enum { vm.heap.is_truthy(vm_get_property(mut vm, desc_val, PropKey.from_str("enumerable"), desc_val, depth + 1u64)) } else { false }
-    let has_conf = vm_has_property(mut vm, desc_oid, PropKey.from_str("configurable"), depth + 1u64)
-    let conf_v = if has_conf { vm.heap.is_truthy(vm_get_property(mut vm, desc_val, PropKey.from_str("configurable"), desc_val, depth + 1u64)) } else { false }
-    let has_val = vm_has_property(mut vm, desc_oid, PropKey.from_str("value"), depth + 1u64)
-    let val_v: JsVal = if has_val { vm_get_property(mut vm, desc_val, PropKey.from_str("value"), desc_val, depth + 1u64) } else { .Undefined }
-    let has_writ = vm_has_property(mut vm, desc_oid, PropKey.from_str("writable"), depth + 1u64)
-    let writ_v = if has_writ { vm.heap.is_truthy(vm_get_property(mut vm, desc_val, PropKey.from_str("writable"), desc_val, depth + 1u64)) } else { false }
-    let has_get = vm_has_property(mut vm, desc_oid, PropKey.from_str("get"), depth + 1u64)
-    let get_v: JsVal = if has_get { vm_get_property(mut vm, desc_val, PropKey.from_str("get"), desc_val, depth + 1u64) } else { .Undefined }
-    let has_set = vm_has_property(mut vm, desc_oid, PropKey.from_str("set"), depth + 1u64)
-    let set_v: JsVal = if has_set { vm_get_property(mut vm, desc_val, PropKey.from_str("set"), desc_val, depth + 1u64) } else { .Undefined }
-    if vm.has_exception { return .Undefined }
+    // Reading the descriptor can call user code. Keep intermediate
+    // values live across later getters and unwind on all abrupt exits.
+    let saved = vm.temp_roots.len()
+    vm.temp_roots.push(args[0u64])
+    vm.temp_roots.push(desc_val)
+    let key = PropKey.from_val(vm.heap, args[1u64])
+    let result = define_property_from_object(mut vm, target_oid, key, desc_oid, depth)
+    vm_truncate_temp_roots(mut vm, saved)
+    result
+}
 
-    if has_get && !(get_v is .Undefined) && !vm.heap.is_callable(get_v) {
-        vm_throw_error(mut vm, "TypeError", "Getter must be a function")
-        return .Undefined
+priv fn descriptor_field(mut vm: Vm, id: crimson.core.ObjId, name: str, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
+    let key = PropKey.from_str(name)
+    if !vm_has_property(mut vm, id, key, depth) || vm.has_exception { return .None }
+    let obj = JsVal.Obj { id }
+    .Some(vm_get_property(mut vm, obj, key, obj, depth))
+}
+
+priv fn define_property_from_object(mut vm: Vm, target_oid: crimson.core.ObjId, k: PropKey, desc_oid: crimson.core.ObjId, depth: u64) -> JsVal needs { ScriptLayout } {
+    let enum_field = descriptor_field(mut vm, desc_oid, "enumerable", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_enum = enum_field.is_some()
+    let enum_v = vm.heap.is_truthy(enum_field ?? .Undefined)
+    let conf_field = descriptor_field(mut vm, desc_oid, "configurable", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_conf = conf_field.is_some()
+    let conf_v = vm.heap.is_truthy(conf_field ?? .Undefined)
+    let val_field = descriptor_field(mut vm, desc_oid, "value", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_val = val_field.is_some()
+    let val_v = val_field ?? .Undefined
+    if has_val { vm.temp_roots.push(val_v) }
+    let writ_field = descriptor_field(mut vm, desc_oid, "writable", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_writ = writ_field.is_some()
+    let writ_v = vm.heap.is_truthy(writ_field ?? .Undefined)
+    let get_field = descriptor_field(mut vm, desc_oid, "get", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_get = get_field.is_some()
+    let get_v = get_field ?? .Undefined
+    if has_get && !(get_v is .Undefined) {
+        if !vm.heap.is_callable(get_v) {
+            vm_throw_error(mut vm, "TypeError", "Getter must be a function")
+            return .Undefined
+        }
+        vm.temp_roots.push(get_v)
     }
+    let set_field = descriptor_field(mut vm, desc_oid, "set", depth + 1u64)
+    if vm.has_exception { return .Undefined }
+    let has_set = set_field.is_some()
+    let set_v = set_field ?? .Undefined
     if has_set && !(set_v is .Undefined) && !vm.heap.is_callable(set_v) {
         vm_throw_error(mut vm, "TypeError", "Setter must be a function")
         return .Undefined
@@ -739,7 +771,7 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
             if has_val { vm.heap.objects[ti].props[pi].val = val_v }
             if has_writ { vm.heap.objects[ti].props[pi].writable = writ_v }
         }
-        return args[0u64]
+        return JsVal.Obj { id: target_oid }
     }
 
     if !vm.heap.objects[ti].extensible || vm.heap.objects[ti].sealed || vm.heap.objects[ti].frozen {
@@ -763,7 +795,7 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
         sym_id: k.sym_id
     })
     if is_acc_desc { prop_set_accessor(mut vm.heap.objects[ti], slot, get_v, set_v) }
-    args[0u64]
+    JsVal.Obj { id: target_oid }
 }
 
 priv fn call_object_define_properties(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {

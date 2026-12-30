@@ -3832,3 +3832,38 @@ test "cached tests do not own inputs or share captures and lastIndex" {
     assert r.value == "1600|7|cat|false|false|true"
     assert eval_unoptimized(code).value == r.value
 }
+
+test "descriptor fields survive collection triggered by later getters" {
+    let code = r#"
+        function collect(){for(var i=0;i<3000;i++){var x={a:i}}}
+        var d={get value(){return {a:4}},get writable(){collect();return true}};
+        var a={get get(){return function(){return 8}},get set(){collect();return undefined}};
+        var o={};
+        Object.defineProperty(o,'x',d);
+        Object.defineProperty(o,'y',a);
+        [o.x.a,o.y].join('|')
+    "#
+    let s = JsSession.new()
+    let r = s.eval(code)
+    assert r.gc_runs > 0u64 && r.error.is_none() && r.value == "4|8"
+    assert s.vm.temp_roots.is_empty()
+    assert r.value == eval_unoptimized(code).value
+}
+
+test "descriptor exceptions and invalid getters stop before the next field" {
+    let code = r#"
+        var log=[],o={};
+        var first={get enumerable(){log.push(1);throw 'stop'},get configurable(){log.push(2);return true}};
+        var second={get get(){log.push(3);return 88},get set(){log.push(4);return undefined}};
+        var third=new Proxy({},{has(t,k){log.push(k);throw 'has'},get(t,k){log.push('get')}});
+        try{Object.defineProperty(o,'x',first)}catch(e){log.push(e)}
+        try{Object.defineProperty(o,'y',second)}catch(e){log.push(e.name)}
+        try{Object.defineProperty(o,'z',third)}catch(e){log.push(e)}
+        log.join(',')
+    "#
+    let s = JsSession.new()
+    let r = s.eval(code)
+    assert r.error.is_none() && r.value == "1,stop,3,TypeError,enumerable,has"
+    assert s.vm.temp_roots.is_empty()
+    assert r.value == eval_unoptimized(code).value
+}
