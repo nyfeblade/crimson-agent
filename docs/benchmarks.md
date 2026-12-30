@@ -1,5 +1,45 @@
 # Crimson Agent benchmark results
 
+## December 30, 2026 · Offline follow-up
+
+[Source f102261](https://github.com/nyfeblade/crimson-agent/commit/f102261654e0aa031f6a9eb9992bdd310db95797) follows the 614f949 measurements below. The build used ordinary release flags with symbols. Its tests used runtime memory scrubbing. This follow-up has no new live score, Hydrogen result or release decision.
+
+| Check | 614f949 | f102261 |
+| --- | ---: | ---: |
+| Scrubbed tests | 1,603/1,603 | 1,616/1,616 |
+| Document body text vs Chromium | 19/23 | 23/23 |
+| CSS-projected link labels | 4,259/4,259 | 4,259/4,259 |
+| Nonempty Markdown documents | 21/23 | 22/23 |
+| JavaScript scope probes vs Node | 6/16 | 11/16 |
+| Append and rollback | 46/46 | 46/46 |
+| Property semantics | 140/140 | 140/140 |
+
+On a separate offline replay, the follow-up matched the control's answer digests and lengths on all 600 saved questions and 400 local workflows. All 12 control names and visibility checks passed in both static and scripted modes. The same 95 keyboard responses matched across 23 scenarios.
+
+Text projection now separates dropdown options and fieldset labels and includes fallback body content with scripting disabled. These pages informed the changes. One empty body matched, and 21/23 pages lacked external stylesheets. All body replies remained marked unverified. Nonempty Markdown measures output presence only.
+
+The JavaScript changes keep eval lexical declarations local, make nullish property errors catchable and implement live Map and Set iterators. Four conflicting global declarations and one missing global object property still differ from Node. Other forms of eval, including inherited strictness and indirect calls, need more testing.
+
+### Follow-up performance check
+
+All three columns use ordinary release builds with symbols on the same local React fixture. Each arm ran 24 rounds of 20 browsers × 8 edits. All six execution orders occurred four times. No intermediate memory polling ran during the edits. Compare the three-call columns for the source change and the last two columns for the MCP change. The official release measurements further down use a different build and sampling schedule.
+
+| 20 React browsers | 614f949, 3 calls | f102261, 3 calls | f102261, 1 call |
+| --- | ---: | ---: | ---: |
+| Verified edits | 3840 | 3840 | 3840 |
+| Median edit, ms | 7.269 | 7.418 | 6.421 |
+| p95 edit, ms | 12.583 | 13.701 | 11.873 |
+| Maximum edit, ms | 40.207 | 45.490 | 43.522 |
+| Mean CPU per edit, ms | 3.457 | 3.486 | 3.358 |
+| CPU per browser, % of a core | 41.737 | 42.613 | 42.719 |
+| Median lifetime peak, MiB | 16.438 | 16.453 | 16.422 |
+| Highest peak, MiB | 17.875 | 18.407 | 18.313 |
+| Below 20 MiB out of 480 | 480 | 480 | 480 |
+
+Three-call p95 increased from 12.58 to 13.70 ms. The combined call on the follow-up reduced it to 11.87 ms. This is still above the 10 ms goal. The follow-up had lower median edit time than 614f949 in 12/24 three-call pairs. In a separate 72-pair single-browser test, median load CPU was 20.994 vs 21.047 ms. Median CPU per edit was 2.295 vs 2.311 ms, using each process’s eight-edit average. These measurements cover a single fixture.
+
+We excluded a prototype property lookup cache. In its own 72-pair comparison against f102261, median edit CPU moved from 2.430 to 2.412 ms, load time from 22.766 to 23.093 ms and peak footprint from 15.868 to 16.102 MiB.
+
 ## December 30, 2026 · Compact JavaScript properties and combined Enter
 
 **Crimson 974/1,000 · Blood Browser 921/1,000 · Release blocked.** [Task ledger](compact-results.csv) · [Candidate 614f949](https://github.com/nyfeblade/crimson-agent/commit/614f9495e8f5f93b413585cc33f18fd5afa5b39f) · [Control 32d5a21](https://github.com/nyfeblade/crimson-agent/commit/32d5a21f8737182cc10cd744817b9a698c37d876) · [Release rules](RELEASE-GATE.md)
