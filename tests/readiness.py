@@ -194,6 +194,42 @@ _, _, rpc_check = send(*rpc[:2], *[
     for i, q in enumerate((open_flip, check), 2)], mcp=True)
 assert json.loads(rpc_check['result']['content'][0]['text']).get('error') == 'not_ready', rpc_check
 
+# A completed timer can still leave a missing linked sheet. A CSS read
+# must compare the active sheets with those available before the callback.
+late_css = """<main>$99</main><script>
+setTimeout(()=>{document.head.innerHTML='<link rel="stylesheet" href="sale.css">'},5)
+</script>"""
+opts = ['text', '-', '--live', '--require-settled', '--selector', 'main']
+blocked = invoke([*opts, '--visible'], late_css)
+assert blocked.returncode == 2 and not blocked.stdout and 'stylesheet_unavailable' in blocked.stderr, blocked
+normal = invoke(opts, late_css)
+assert normal.returncode == 0 and normal.stdout.strip() == '$99' and not normal.stderr, normal
+ignored = invoke([*opts, '--visible'], late_css.replace('<link ', '<link disabled '))
+assert ignored.returncode == 0 and ignored.stdout.strip() == '$99' and not ignored.stderr, ignored
+warning = invoke(['markdown', '-', '--live'], late_css)
+assert warning.returncode == 0 and '$99' in warning.stdout and 'stylesheet_unavailable' in warning.stderr, warning
+project = dict(op='text', selector='main', visible=True)
+late = dict(project, mode='live', html=late_css)
+_, call = send(*rpc[:2], dict(jsonrpc='2.0', id=2, method='tools/call',
+                              params=dict(name='browse', arguments=late)), mcp=True)
+reply = json.loads(call['result']['content'][0]['text'])
+assert reply['result'] == '$99' and reply.get('warning') == 'stylesheet_unavailable', reply
+
+# Reusing the projected document after a click must also catch new sheets.
+# Restoring the original set clears the warning, even on a repeated read.
+toggle = """<button>Toggle</button><main>$99</main><script>
+let added=false
+document.querySelector('button').onclick=()=>{
+  added=!added
+  document.head.innerHTML=added?'<link rel="stylesheet" href="sale.css">':''
+}
+</script>"""
+click = dict(op='click', target='button', revision=1)
+initial, _, changed, cached, _, restored = send(dict(project, mode='live', html=toggle),
+    click, project, project, dict(click, revision=2), project)
+assert 'warning' not in initial and 'warning' not in restored and restored['result'] == '$99', (initial, restored)
+assert changed.get('warning') == cached.get('warning') == 'stylesheet_unavailable', (changed, cached)
+
 # A check must not re-read a getter with side effects, or rely on page JSON
 # serialization to compare the result.
 getter = """<p>unread</p><script>let n=0;

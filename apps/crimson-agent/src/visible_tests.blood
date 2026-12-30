@@ -24,6 +24,18 @@ test "visible links respect linked CSS while preserving anchor identity" {
     assert projected.contains("#x")
 }
 
+test "projected reads compare active stylesheet URLs in order without fetching again" {
+    let b = Browser { loaded_styles: ["https://example.org/a.css", "https://example.org/b.css"] }
+    let doc = crimson.html.parse("<link rel=stylesheet href='b.css'><link rel=stylesheet href='a.css'>")
+    doc.base_url = "https://example.org/"
+    check_linked_styles(mut b, doc)
+    assert b.css_unavailable
+    let original = crimson.html.parse("<link rel=stylesheet href='a.css'><link rel=stylesheet href='b.css'>")
+    original.base_url = "https://example.org/"
+    check_linked_styles(mut b, original)
+    assert !b.css_unavailable && b.styles_revision == original.revision
+}
+
 test "closed disclosures hide rows without removing fields or returning null" {
     let doc = crimson.html.parse("<details><summary>Show</summary><p>secret</p></details><details open><summary>Open</summary><p>public</p></details>")
     let req = Request { op: "extract", selector: "details", flat: true, visible: true, fields: [Column { name: "text", selector: "p" }] }

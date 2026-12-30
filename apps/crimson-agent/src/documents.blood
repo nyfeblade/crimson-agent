@@ -87,6 +87,7 @@ priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request) -> Result<st
 // script, navigation or form grant. Unavailable resources remain observable.
 priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https, http.Client, std.sys.Clock } {
     b.styles_checked = true
+    b.styles_revision = doc.revision
     let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
     let count = 0u64
     for href in sheets {
@@ -99,7 +100,21 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https
         let mime = crimson.core.ascii_lower(res.content_type)
         if res.status != 200u16 || res.body.len() + b.linked_css.len() > 2097152u64 ||
             (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
+        b.loaded_styles.push(href.clone())
         b.linked_css.push(res.body_text())
         b.linked_css.push("\n")
     }
+}
+
+// A timer or action can change the active sheets after the first projection.
+// Compare with the URLs actually loaded, without granting another fetch.
+priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document) {
+    b.styles_revision = doc.revision
+    let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
+    b.css_unavailable = true
+    if sheets.len() != b.loaded_styles.len() { return }
+    for i in 0..sheets.len() {
+        if sheets[i] != b.loaded_styles[i] { return }
+    }
+    b.css_unavailable = false
 }

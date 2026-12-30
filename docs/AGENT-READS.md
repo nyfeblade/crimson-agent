@@ -100,7 +100,7 @@ For a trusted site that serves its own styles, grant the same exact HTTPS origin
 ./bin/crimson --origin https://shop.example.org --style-origin https://shop.example.org
 ```
 
-Open the URL in live mode and request `inspect` before acting. That inspection or an earlier CSS-aware read loads eligible sheets. Subsequent hit tests use the loaded styles. Sheet requests send no session cookies, and their responses cannot set session cookies. Stop on `stylesheet_unavailable` if the action depends on visibility. A later script can change the linked sheets without triggering another download.
+Open the URL in live mode and request `inspect` before acting. That inspection or an earlier CSS-aware read loads eligible sheets. Subsequent hit tests use the loaded styles. Sheet requests send no session cookies, and their responses cannot set session cookies. Stop on `stylesheet_unavailable` if the action depends on visibility. A script can change the active stylesheet links during a timer or an action. On the next CSS-aware result, including a read that ran the timer, Crimson checks the active URLs against the sheets it loaded. A mismatch triggers `stylesheet_unavailable` without another download. This check covers linked stylesheets only. A settled page can still have missing CSS.
 
 The live engine keeps separate localStorage and sessionStorage within one approved origin and process. A reset clears both. Inline HTML cannot acquire that origin’s storage by specifying a base URL. Module URLs resolve relative to their script or document base. An unresolved import returns an error. No other browser runs on failure.
 

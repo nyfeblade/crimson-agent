@@ -35,6 +35,8 @@ priv struct Browser {
     linked_css: str = ""
     css_unavailable: bool = false
     styles_checked: bool = false
+    styles_revision: u64 = 0u64
+    loaded_styles: Vec<str> = []
     styles_applied: bool = false
     projected: bool = false
     document_id: u64 = 0u64
@@ -83,6 +85,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         _ => {}
     }
     b.linked_css = ""
+    b.loaded_styles.clear()
     b.styles_checked = false
     b.styles_applied = false
     b.css_unavailable = false
@@ -252,6 +255,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         b.storage = .None
         b.document_mode = false
         b.linked_css = ""
+        b.loaded_styles.clear()
         b.css_unavailable = false
         b.live_origin = ""
         b.tab = .Empty
@@ -349,6 +353,9 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             if status is .Err(err) {
                 if err == "not_ready" { b.tab = .Live { page: move page } }
                 return .Err(err.clone())
+            }
+            if b.projected && b.styles_revision != page.doc.revision {
+                check_linked_styles(mut b, page.doc)
             }
             let result = if r.op == "inspect" {
                 controls(b, page.doc, r)
