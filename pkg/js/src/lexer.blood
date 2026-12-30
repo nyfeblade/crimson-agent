@@ -81,6 +81,7 @@ priv enum TokKind {
 priv struct TokenRef {
     kind: TokKind
     has_newline_before: bool
+    pattern_candidate: bool = false
     text_id: u32
 }
 
@@ -294,7 +295,7 @@ priv fn comment_line_separator(src: str, i: u64) -> bool {
 @derive(Copy)
 priv struct TokenHints {
     capacity: u64 = 1u64
-    last_pattern: u64 = 0u64
+    last_arrow: u64 = 0u64
     last_spread: u64 = 0u64
     last_hole: u64 = 0u64
 }
@@ -314,6 +315,11 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
     }
     let tmpl_braces: Vec<u64> = []
     let paren_ctrl: Vec<bool> = []
+    // A group can begin a destructuring assignment only when its closing
+    // token is followed by '='. Track nesting once, even for malformed
+    // groups, using the same delimiter rules as comp_find_matching_close.
+    let groups: Vec<u64> = []
+    let last_closed = 0u64
     let last_rparen_was_ctrl = false
     let n = src.len()
     let i: u64 = 0u64
@@ -414,6 +420,7 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
                 let top = tmpl_braces.len() - 1u64
                 tmpl_braces[top] += 1u64
             }
+            groups.push(out.items.len())
             out.push(Token { kind: .LBrace, text: "{", has_newline_before: nl })
             last_rparen_was_ctrl = false
             i += 1u64
@@ -431,6 +438,7 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
                     tmpl_braces[top] -= 1u64
                 }
             }
+            last_closed = groups.pop() ?? out.items.len()
             out.push(Token { kind: .RBrace, text: "}", has_newline_before: nl })
             last_rparen_was_ctrl = false
             i += 1u64
@@ -539,17 +547,30 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
                 false
             }
             paren_ctrl.push(is_ctrl)
+            groups.push(out.items.len())
             out.push(Token { kind: .LParen, text: "(", has_newline_before: nl })
             last_rparen_was_ctrl = false
             i += 1u64
             continue
         } else if b == 41u8 {
             last_rparen_was_ctrl = paren_ctrl.pop() ?? false
+            last_closed = groups.pop() ?? out.items.len()
             out.push(Token { kind: .RParen, text: ")", has_newline_before: nl })
             i += 1u64
             continue
-        } else if b == 91u8 { out.push(Token { kind: .LBracket, text: "[", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
-        else if b == 93u8 { out.push(Token { kind: .RBracket, text: "]", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
+        } else if b == 91u8 {
+            groups.push(out.items.len())
+            out.push(Token { kind: .LBracket, text: "[", has_newline_before: nl })
+            i += 1u64
+            last_rparen_was_ctrl = false
+            continue
+        } else if b == 93u8 {
+            last_closed = groups.pop() ?? out.items.len()
+            out.push(Token { kind: .RBracket, text: "]", has_newline_before: nl })
+            i += 1u64
+            last_rparen_was_ctrl = false
+            continue
+        }
         else if b == 59u8 { out.push(Token { kind: .Semi, text: ";", has_newline_before: nl }); i += 1u64; last_rparen_was_ctrl = false; continue }
         else if b == 44u8 {
             if !out.items.is_empty() {
@@ -599,6 +620,7 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
             out.push(Token { kind: .QuestionDot, text: "?.", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
         } else if b == 61u8 && b2 == 62u8 {
             if hints.capacity < 4096u64 { hints.capacity += 1u64 }
+            hints.last_arrow = out.items.len()
             out.push(Token { kind: .Arrow, text: "=>", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
         } else if b == 61u8 && b2 == 61u8 {
             out.push(Token { kind: .EqEq, text: "==", has_newline_before: nl }); i += 2u64; last_rparen_was_ctrl = false
@@ -653,7 +675,10 @@ priv fn tokenize_program(src: str) -> (Vec<TokenRef>, Vec<str>, TokenHints) {
         else if b == 61u8 {
             if !out.items.is_empty() {
                 let prev = out.items[out.items.len() - 1u64].kind
-                if prev is .RBrace || prev is .RBracket || prev is .RParen { hints.last_pattern = out.items.len() }
+                if (prev is .RBrace || prev is .RBracket || prev is .RParen) && last_closed < out.items.len() {
+                    let first = out.items[last_closed].kind
+                    if first is .LBracket || first is .LBrace { out.items[last_closed].pattern_candidate = true }
+                }
             }
             out.push(Token { kind: .Eq, text: "=", has_newline_before: nl })
             i += 1u64

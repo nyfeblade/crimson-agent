@@ -1986,9 +1986,9 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
                         comp_skip(mut c)
                     }
                 } else {
-                    let vname = comp_advance(mut c).text
-                    let nid = comp_intern_name(mut c, vname)
-                    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(vname.clone()) }
+                    let nid = comp_token_name(mut c, c.pos)
+                    comp_skip(mut c)
+                    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(c.heap.strings[nid.to_u64()].clone()) }
                     if comp_peek_kind(c) is .Eq {
                         comp_skip(mut c)
                         comp_parse_assignment(mut c)

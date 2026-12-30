@@ -40,6 +40,7 @@ priv fn comp_is_arrow_at(c: Compiler, at: u64) -> bool {
 }
 
 priv fn comp_is_arrow_fn(c: Compiler) -> bool {
+    if c.pos >= c.hints.last_arrow { return false }
     if comp_is_arrow_at(c, c.pos) { return true }
     if comp_peek_kind(c) is .Ident && comp_text_is(c, "async") && !comp_peek_nl_at(c, 1u64) {
         return comp_is_arrow_at(c, c.pos + 1u64)
@@ -100,7 +101,7 @@ priv fn comp_parse_assignment(mut c: Compiler) {
     }
 
     // Destructuring assignment: `[a, b] = rhs` or `({x, y} = rhs)`
-    if c.pos < c.hints.last_pattern && (comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace) {
+    if c.pos < c.tokens.len() && c.tokens[c.pos].pattern_candidate {
         if comp_find_matching_close(c, c.pos) is .Some(close_pos) {
             if close_pos + 1u64 < c.tokens.len() && c.tokens[close_pos + 1u64].kind is .Eq {
                 let pat_start = c.pos
@@ -163,7 +164,7 @@ priv fn comp_parse_assignment(mut c: Compiler) {
 }
 
 priv fn comp_parse_ternary(mut c: Compiler) {
-    comp_parse_nullish(mut c)
+    comp_parse_binary(mut c, 1u8)
     if comp_peek_kind(c) is .Question {
         comp_skip(mut c)
         let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
@@ -176,163 +177,74 @@ priv fn comp_parse_ternary(mut c: Compiler) {
     }
 }
 
-priv fn comp_parse_nullish(mut c: Compiler) {
-    comp_parse_or(mut c)
-    while comp_peek_kind(c) is .QuestionQuestion {
-        comp_skip(mut c)
-        let _ = comp_emit(mut c, .Dup)
-        let jnn = comp_emit(mut c, .JumpIfNotNullish { target: 0u32 })
-        let _ = comp_emit(mut c, .Pop)
-        comp_parse_or(mut c)
-        comp_patch_jump(mut c, jnn, comp_cur_pc(c))
-    }
-}
-
-priv fn comp_parse_or(mut c: Compiler) {
-    comp_parse_and(mut c)
-    while comp_peek_kind(c) is .OrOr {
-        comp_skip(mut c)
-        let _ = comp_emit(mut c, .Dup)
-        let jt = comp_emit(mut c, .JumpIfTrue { target: 0u32 })
-        let _ = comp_emit(mut c, .Pop)
-        comp_parse_and(mut c)
-        comp_patch_jump(mut c, jt, comp_cur_pc(c))
-    }
-}
-
-priv fn comp_parse_and(mut c: Compiler) {
-    comp_parse_bit_or(mut c)
-    while comp_peek_kind(c) is .AndAnd {
-        comp_skip(mut c)
-        let _ = comp_emit(mut c, .Dup)
-        let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
-        let _ = comp_emit(mut c, .Pop)
-        comp_parse_bit_or(mut c)
-        comp_patch_jump(mut c, jf, comp_cur_pc(c))
-    }
-}
-
-priv fn comp_parse_bit_or(mut c: Compiler) {
-    comp_parse_bit_xor(mut c)
-    while comp_peek_kind(c) is .Pipe {
-        comp_skip(mut c)
-        comp_parse_bit_xor(mut c)
-        let _ = comp_emit(mut c, .BitOr)
-    }
-}
-
-priv fn comp_parse_bit_xor(mut c: Compiler) {
-    comp_parse_bit_and(mut c)
-    while comp_peek_kind(c) is .Caret {
-        comp_skip(mut c)
-        comp_parse_bit_and(mut c)
-        let _ = comp_emit(mut c, .BitXor)
-    }
-}
-
-priv fn comp_parse_bit_and(mut c: Compiler) {
-    comp_parse_equality(mut c)
-    while comp_peek_kind(c) is .Amp {
-        comp_skip(mut c)
-        comp_parse_equality(mut c)
-        let _ = comp_emit(mut c, .BitAnd)
-    }
-}
-
-priv fn comp_parse_equality(mut c: Compiler) {
-    comp_parse_comparison(mut c)
-    while comp_peek_kind(c) is .EqEq || comp_peek_kind(c) is .EqEqEq || comp_peek_kind(c) is .NotEq || comp_peek_kind(c) is .NotEqEq {
-        let k = comp_next_kind(mut c)
-        comp_parse_comparison(mut c)
-        match k {
-            .EqEq => { let _ = comp_emit(mut c, .Eq) }
-            .EqEqEq => { let _ = comp_emit(mut c, .StrictEq) }
-            .NotEq => { let _ = comp_emit(mut c, .Neq) }
-            _ => { let _ = comp_emit(mut c, .StrictNeq) }
-        }
-    }
-}
-
-priv fn comp_parse_comparison(mut c: Compiler) {
-    // ES2022 private brand check: `#field in obj`
-    if comp_peek_kind(c) is .PrivateIdent && comp_peek_kind_at(c, 1u64) is .Ident && comp_peek_text_at(c, 1u64) == "in" {
+// Recurse only when an operator has a right operand to parse.
+// Equal precedence groups to the left except for exponentiation,
+// which binds to the right.
+priv fn comp_parse_binary(mut c: Compiler, minimum: u8) {
+    // A private brand check consumes the relational expression, with
+    // a shift expression on the right side of `in`.
+    let brand = minimum <= 8u8 && comp_peek_kind(c) is .PrivateIdent
+        && comp_peek_kind_at(c, 1u64) is .Ident && comp_peek_text_at(c, 1u64) == "in"
+    if brand {
         let pname = comp_advance(mut c).text
-        comp_skip(mut c) // `in`
+        comp_skip(mut c)
         let pid = comp_intern_name(mut c, pname)
-        comp_parse_shift(mut c)
+        comp_parse_binary(mut c, 9u8)
         if comp_resolve_private_brand(c, pname) is .Some(brand_id) {
             let _ = comp_emit(mut c, .HasPrivate { brand_id, name_id: pid })
         } else {
             let _ = comp_emit(mut c, .Pop)
             let _ = comp_emit(mut c, .ThrowPrivateError { name_id: pid })
         }
-        return
+    } else {
+        comp_parse_unary(mut c)
     }
-    comp_parse_shift(mut c)
     while true {
-        let k = comp_peek_kind(c)
-        if k is .Lt || k is .Lte || k is .Gt || k is .Gte {
-            comp_skip(mut c)
-            comp_parse_shift(mut c)
-            match k {
-                .Lt => { let _ = comp_emit(mut c, .Lt) }
-                .Lte => { let _ = comp_emit(mut c, .Lte) }
-                .Gt => { let _ = comp_emit(mut c, .Gt) }
-                _ => { let _ = comp_emit(mut c, .Gte) }
+        let (precedence, op) = match comp_peek_kind(c) {
+            .QuestionQuestion => (1u8, Op.JumpIfNotNullish { target: 0u32 })
+            .OrOr => (2u8, Op.JumpIfTrue { target: 0u32 })
+            .AndAnd => (3u8, Op.JumpIfFalse { target: 0u32 })
+            .Pipe => (4u8, Op.BitOr)
+            .Caret => (5u8, Op.BitXor)
+            .Amp => (6u8, Op.BitAnd)
+            .EqEq => (7u8, Op.Eq)
+            .NotEq => (7u8, Op.Neq)
+            .EqEqEq => (7u8, Op.StrictEq)
+            .NotEqEq => (7u8, Op.StrictNeq)
+            .Lt => (8u8, Op.Lt)
+            .Lte => (8u8, Op.Lte)
+            .Gt => (8u8, Op.Gt)
+            .Gte => (8u8, Op.Gte)
+            .Ident => {
+                if comp_text_is(c, "instanceof") { (8u8, Op.InstanceOf) }
+                else if comp_text_is(c, "in") { (8u8, Op.InOp) }
+                else { return }
             }
-        } else if k is .Ident && comp_text_is(c, "instanceof") {
-            comp_skip(mut c)
-            comp_parse_shift(mut c)
-            let _ = comp_emit(mut c, .InstanceOf)
-        } else if k is .Ident && comp_text_is(c, "in") {
-            comp_skip(mut c)
-            comp_parse_shift(mut c)
-            let _ = comp_emit(mut c, .InOp)
-        } else {
-            break
+            .Shl => (9u8, Op.Shl)
+            .Shr => (9u8, Op.Shr)
+            .UShr => (9u8, Op.UShr)
+            .Plus => (10u8, Op.Add)
+            .Minus => (10u8, Op.Sub)
+            .Star => (11u8, Op.Mul)
+            .Slash => (11u8, Op.Div)
+            .Percent => (11u8, Op.Mod)
+            .StarStar => (12u8, Op.Pow)
+            _ => return
         }
-    }
-}
-
-priv fn comp_parse_shift(mut c: Compiler) {
-    comp_parse_additive(mut c)
-    while comp_peek_kind(c) is .Shl || comp_peek_kind(c) is .Shr || comp_peek_kind(c) is .UShr {
-        let k = comp_next_kind(mut c)
-        comp_parse_additive(mut c)
-        match k {
-            .Shl => { let _ = comp_emit(mut c, .Shl) }
-            .Shr => { let _ = comp_emit(mut c, .Shr) }
-            _ => { let _ = comp_emit(mut c, .UShr) }
-        }
-    }
-}
-
-priv fn comp_parse_additive(mut c: Compiler) {
-    comp_parse_multiplicative(mut c)
-    while comp_peek_kind(c) is .Plus || comp_peek_kind(c) is .Minus {
-        let k = comp_next_kind(mut c)
-        comp_parse_multiplicative(mut c)
-        if k is .Plus { let _ = comp_emit(mut c, .Add) } else { let _ = comp_emit(mut c, .Sub) }
-    }
-}
-
-priv fn comp_parse_multiplicative(mut c: Compiler) {
-    comp_parse_exponentiation(mut c)
-    while comp_peek_kind(c) is .Star || comp_peek_kind(c) is .Slash || comp_peek_kind(c) is .Percent {
-        let k = comp_next_kind(mut c)
-        comp_parse_exponentiation(mut c)
-        if k is .Star { let _ = comp_emit(mut c, .Mul) }
-        else if k is .Slash { let _ = comp_emit(mut c, .Div) }
-        else { let _ = comp_emit(mut c, .Mod) }
-    }
-}
-
-priv fn comp_parse_exponentiation(mut c: Compiler) {
-    comp_parse_unary(mut c)
-    if comp_peek_kind(c) is .StarStar {
+        if precedence < minimum || (brand && precedence >= 8u8) { return }
         comp_skip(mut c)
-        comp_parse_exponentiation(mut c)
-        let _ = comp_emit(mut c, .Pow)
+        if precedence <= 3u8 {
+            // Preserve the left value if the right side is skipped.
+            let _ = comp_emit(mut c, .Dup)
+            let jump = comp_emit(mut c, op)
+            let _ = comp_emit(mut c, .Pop)
+            comp_parse_binary(mut c, precedence + 1u8)
+            comp_patch_jump(mut c, jump, comp_cur_pc(c))
+        } else {
+            let rhs = if op is .Pow { precedence } else { precedence + 1u8 }
+            comp_parse_binary(mut c, rhs)
+            let _ = comp_emit(mut c, op)
+        }
     }
 }
 
@@ -1292,9 +1204,8 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
                     continue
                 }
-                let ktok = comp_advance(mut c)
-                let k = ktok.text
-                let pid = comp_intern_name(mut c, k)
+                let pid = comp_token_name(mut c, c.pos)
+                comp_skip(mut c)
                 let _ = comp_emit(mut c, .Dup)
                 if comp_peek_kind(c) is .Colon {
                     comp_skip(mut c)
@@ -1303,7 +1214,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     let _ = comp_emit(mut c, .Pop)
                 } else if comp_peek_kind(c) is .LParen {
                     let fn_id = comp_compile_function_body(mut c, FnCompileSpec {
-                        name: k
+                        name: c.heap.strings[pid.to_u64()].clone()
                         is_arrow: false
                         is_named_expr: false
                         is_async: is_async_m

@@ -83,3 +83,40 @@ test "comments respect all ECMAScript line terminators and ignore other punctuat
     let (same_line, _) = tokenize("a /* — */ b")
     assert !same_line[1u64].has_newline_before
 }
+
+test "binary precedence preserves associativity, private checks and short circuit side effects" {
+    let code = r#"
+        let n = 0;
+        function step(v) { n = n * 10 + v; return v; }
+        class Box { #x = 4; test(o) { return #x in o && o.#x > 1; } }
+        let box = new Box();
+        [16 / 2 / 4, 2 ** 3 ** 2, 1 + 3 * 2 << 1, 1 | 3 ^ 6 & 2,
+          2 < 3 === true, 1 + 1 in [1,2,3], box instanceof Box,
+          box.test(box), box.test({}), step(1) || step(2) && step(3),
+          null ?? step(4), false && step(5), n].join("|")
+    "#
+    let actual = eval(code)
+    let plain = eval_unoptimized(code)
+    assert actual.error.is_none()
+    assert plain.error.is_none()
+    assert actual.value == "2|512|14|1|true|true|true|true|false|1|4|false|14"
+    assert actual.value == plain.value
+}
+
+test "nested destructuring and ordinary literals share delimiters without sharing bindings" {
+    let code = r#"
+        let a, b, c;
+        let arr = [1, {nested: [2, 3]}];
+        [a, {nested: [b, c]}] /* after group */ = arr;
+        ({nested: [c]} = arr[1]);
+        let f = ({x}, y = a) => x * y;
+        let o = {a, b, c, f() { return f({x: 7}); }};
+        [a, b, c, o.a, o.f(), o.f.name].join("|")
+    "#
+    let actual = eval(code)
+    let plain = eval_unoptimized(code)
+    assert actual.error.is_none()
+    assert plain.error.is_none()
+    assert actual.value == "1|2|2|1|7|f"
+    assert actual.value == plain.value
+}
