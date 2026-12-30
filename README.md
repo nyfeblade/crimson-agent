@@ -23,9 +23,9 @@ Extract a field, collect links or read a paragraph without sending an entire pag
 | `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
 | `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
 
-The [measured candidate at `098e3f6`](https://github.com/nyfeblade/crimson-agent/tree/098e3f67a4bdf2c106dc3a30e6b3cec9be3e2754) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
+The [measured candidate at `b45d682`](https://github.com/nyfeblade/crimson-agent/tree/b45d6823e1fe6c50348a9651ebb8c03452efe878) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
 
-If an agent must withhold answers while a page still has timers, [try the follow-up CLI example](https://github.com/nyfeblade/crimson-agent/blob/3ee0b2467b9ce9b4599fb9a57cc73b7888e9e436/README.md#reject-a-provisional-result). That development branch adds `--require-settled`. The current installer and main branch predate this flag.
+On that candidate, use [`--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/b45d6823e1fe6c50348a9651ebb8c03452efe878/README.md#reject-a-provisional-result) to withhold provisional answers while timers are pending. Use [`--visible`](https://github.com/nyfeblade/crimson-agent/blob/b45d6823e1fe6c50348a9651ebb8c03452efe878/docs/AGENT-READS.md#choose-what-counts-as-an-answer) for displayed text and check for stylesheet warnings. The installer and main branch predate `--require-settled`.
 
 **For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
 
@@ -149,7 +149,15 @@ printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text -
 
 ## How it performed
 
-**These figures describe the public 0.4.5 preview.** See [current source results and release gates](docs/benchmarks.md) for the newest candidate.
+### Development build `b45d682`
+
+The best fit is extracting named fields from known documents. In a [1,000-task comparison](docs/benchmarks.md), Crimson matched **972** answers and Blood Browser 0.1.12 matched **921**. Each task accepted either DOM content or visible text. Against visible text alone, the same responses scored **818** and **919**. Crimson was faster on 915 of 921 shared successes. The suite includes 600 live questions on 378 URLs, 300 local app workflows and 100 synthetic sessions.
+
+If you need displayed text, ask for it explicitly. In a separate offline replay, `--visible` and its JSONL equivalent matched 1,000/1,000 visible answers, up from 844 with default reads. External stylesheets were disabled, so 715 answers still carried a CSS warning.
+
+For interactive apps, verify the result of every action. On 12 saved Hydrogen pages, the first menu opened every time. Crimson finished 0 of 12 six-action sequences. This build has not passed the release gate. [Inspect each result](docs/fair-results.csv).
+
+### Public 0.4.5 preview
 
 On an Apple M1 Pro, Crimson passed **975 of 1,000 tasks**. Blood Browser 0.1.12 passed 925. Both passed all 300 local app and 100 synthetic session tasks. Crimson missed 25 live questions against the frozen answers. Chromium matched 24 of those answers on identical HTML. The last query used a table ID that had changed.
 
@@ -211,7 +219,7 @@ The candidate and main share a version label. To try the exact source from the [
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach 098e3f67a4bdf2c106dc3a30e6b3cec9be3e2754
+git switch --detach b45d6823e1fe6c50348a9651ebb8c03452efe878
 make profiled
 ./bin/crimson-profiled --version
 printf '%s' '<main><s hidden>$98</s><b>$24</b></main>' | ./bin/crimson-profiled text - --visible --selector main
