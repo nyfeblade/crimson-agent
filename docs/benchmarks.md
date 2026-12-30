@@ -1,10 +1,148 @@
 # Crimson Agent benchmark results
 
+## Module loading, memory and launch readiness · 30 December 2026
+
+**Crimson Agent 975/1,000 · Blood Browser 0.1.12 923/1,000.** This measures source commit [149494f](https://github.com/nyfeblade/crimson-agent/commit/149494fa84953a2b72347f0e4301a22b67352d1b) on Apple Silicon. The release gate blocked packaging. The downloadable preview is older.
+
+At 20 concurrent React sessions, median per-browser CPU was **29.94%** of one core for edits and **32.87%** for loads. The targets were 18% and 20%. Edit latency at p95 rose from 14.34 to 14.92 ms, above the 10 ms target. Warm extraction improved from 196.5 to 212.0 correct reads per second, while sampled RSS increased by 1.02 MiB.
+
+[Current ledger](candidate-results.csv) · [Page API](AGENT-READS.md) · [Branching](SESSIONS.md) · [Release rules](RELEASE-GATE.md)
+
+### What someone can install
+
+A clean-cache run of the README’s `npx` command returned `Ready` on macOS arm64. The downloaded binary matched its published SHA-256. In a second test both the preview and this source build executed inline JavaScript to change the text. The follow-up `check` operation returned `invalid_request` on 0.4.5-preview and `true` on the source build. This test covered the public macOS quick start only.
+
+### What works today
+
+- On Hydrogen, **40/40** native JavaScript reads initialized the router on the right route. **40/40** also matched all selected Chromium values. Full React interactivity remains unverified.
+- On the same 600 saved pages in long-lived processes, median DOM time went from **2.74 to 2.51 ms**. The visible text path returned 599 correct answers and one explicit no-match. Its highest physical footprint was **17.27 MiB** with the macOS allocator preference and **66.09 MiB** without it.
+- All 400 local app and simulated authenticated workflows passed. Real account login, payments and arbitrary websites remain outside the evidence. The public tasks are static reads, and this test set informed development. The experiment measures regression risk on known inputs.
+
+### Where the engines lost points
+
+The previous source build scored 976 to Blood Browser’s 924. Of 24 prior Crimson misses, 2 recovered and 22 remained. There were 3 new misses. This run keeps all 25 Crimson misses across 20 URLs and 8 hosts in the score. In 24 cases the returned DOM value matched Chromium on the very same response but differed from the saved expectation. The last query matched no row in either engine. A separate diagnostic verified an alternative selector using a table caption and column check. With that query change on fresh saved responses, Crimson matched 600/600 and Blood Browser 560/600. This earned no extra points.
+
+### Head-to-head results
+
+| Workload | Crimson | Blood Browser | Both succeeded | Crimson median / p95 ms | Blood Browser median / p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Public HTTPS | 575/600 | 524/600 | 524 | 135.68 / 298.95 | 420.99 / 717.13 |
+| Local apps | 300/300 | 299/300 | 299 | 28.54 / 128.01 | 87.32 / 186.71 |
+| Synthetic sessions | 100/100 | 100/100 | 100 | 3.22 / 4.71 | 10.07 / 69.58 |
+| Saved HTML, unscored | 600/600 | 560/600 | 560 | 7.94 / 20.42 | 10.94 / 29.31 |
+
+Crimson was faster on all 923 tasks both engines completed. Crimson alone completed 52 tasks. Both missed 25. The 600 public questions reuse 378 URLs across 61 hosts. The local cases reuse 13 example apps and 20 synthetic identities. The test set informed development. No private profiles or real accounts were used.
+
+Public timing includes a cold process, network and extraction. Crimson also returned its decoded HTML for the independent audit. Local tasks time the workflow after MCP initialization. The frozen scorer accepts exact DOM or normalized visible answers. Explicit visible mode and the Hydrogen trial do not change the score.
+
+Independent network checks succeeded on 378/378 URLs. Median transfer time was 116.73 ms, p95 419.95 ms. Replaying fresh HTML inline took a median 8.74 ms for Crimson and 10.49 ms for Blood Browser. These are separate requests and clocks.
+
+### Visible text and long-lived processes
+
+The default JSONL text API reads DOM text, including hidden content. On each of two sets of 600 exact responses, 527 DOM answers already matched Chromium’s whitespace-normalized `innerText`. The opt-in `visible: true` path fixed the other 72 answers, and both engines found no row on one GOV.UK selector. That leaves **0 disagreements among 599 returned answers per set**. Chromium ran offline with scripts and subresources disabled. This does not estimate the rate of silently wrong answers on unfamiliar live applications.
+
+#### Three rounds of 600 offline documents each
+
+| Allocator | Query | Visible matches / 599 | Median / p95 ms | Median footprint MiB | Highest lifetime MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | Prior DOM | 527 | 2.74 / 16.78 | 79.81 | 87.27 |
+| Native | Current DOM | 527 | 2.51 / 14.67 | 59.64 | 63.20 |
+| Native | Current visible | 599 | 2.71 / 16.48 | 61.20 | 66.09 |
+| Compact | Prior DOM | 527 | 3.00 / 17.94 | 4.25 | 21.31 |
+| Compact | Current DOM | 527 | 2.77 / 16.15 | 1.27 | 17.05 |
+| Compact | Current visible | 599 | 2.95 / 17.99 | 1.47 | 17.27 |
+
+One persistent worker per mode per round received full HTML on stdin. The order rotated for each task. Timing includes the pipe transfer and reply, excludes client serialization and overlaps the earlier benchmark. The two allocator profiles ran in separate blocks. Compact uses `MallocSpaceEfficient=1`, the default for the source Python client and Node launcher on macOS when unset. The two launchers can run different executables. The table uses the binary hashes below. Direct native launches inherit their environment. The preference is neither a hard limit nor a measurement of live JavaScript memory.
+
+A second check used the Python client’s own transport with no manual allocator override. **One worker handled 1,800 consecutive requests**, taking the same 600 queries through three captures without restarting. It matched 1,797 visible answers, explicitly reported three missing selectors and peaked at 17.23 MiB. Median request time was 3.23 ms. This is offline static content. Real script-heavy pages can use substantially more memory.
+
+
+
+### Hydrogen · ten fresh processes per page per mode
+
+| Page | JS checks | JS ms | Document ms | Chromium ms | JS MiB | Document MiB | Chromium MiB | Anchors | Unique URLs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Home](https://hydrogen.shop/) | 10/10 | 1905 | 166 | 488 | 47.93 | 17.84 | 323.26 | 34 | 28 |
+| [Products](https://hydrogen.shop/products) | 10/10 | 1847 | 161 | 378 | 47.45 | 17.79 | 313.10 | 30 | 26 |
+| [Snowboard](https://hydrogen.shop/products/v2-snowboard) | 10/10 | 1770 | 191 | 422 | 49.11 | 18.31 | 324.87 | 41 | 35 |
+| [Privacy policy](https://hydrogen.shop/policies/privacy-policy) | 10/10 | 2050 | 167 | 413 | 47.86 | 18.02 | 306.47 | 28 | 22 |
+
+Crimson ran native JavaScript with explicit Shopify CDN module and stylesheet grants. It checked that the Remix router was initialized on the requested path and compared title, first heading, body, main content and all resolved link destinations including duplicates. Applicable checks included both prices and the full privacy policy. The product showed **$500** with **$649.95** crossed out. All ten live privacy policy comparisons matched. The homepage had **27** distinct destinations after removing fragments. Script-free document mode matched body, main text and links in all 40 pairs. Chromium used Playwright with JavaScript enabled. Times include startup, network and queries. The JS block ran separately. RSS after the read differs from peak physical footprint. Chromium process-tree sums can count shared memory twice.
+
+Across all four pages, median cold time was **1,848 ms** with Crimson JavaScript, **170 ms** with scripts disabled and **426 ms** with Playwright. Median RSS after the read was 48.2, 18.0 and 314.0 MiB respectively. The trials measured time to the specified read, without a common full-hydration milestone.
+
+An earlier module loader completed 18/40 attempts and rejected 22 at its own request ceiling. GET requests now wait for a slot within the same 16-per-second limit. Longer timer processing on retained pages still exposed React DOM mismatches. An initialized router cannot establish that controls have working event handlers. The earlier 158 cm, $600 cart check used a separately authorized HTML form. This run made no cart changes. Crimson did not delegate any page to another browser.
+
+### What session copies can do
+
+Over five trials on a small synthetic signed-in page, the median time to create 50 live copies was **23.78 ms**. With eight client threads the median for 50 reads and 99 independent clicks was **11.08 ms**. The parent and all children together measured 56.55 MiB of summed physical footprint after branching and 86.20 MiB after editing. These samples can count shared memory more than once. They describe a tiny counter fixture. Each trial made two GETs in total including bootstrap and replay.
+
+Each child uses an offline copy of the local state. It cannot perform server writes. Branching requires explicit trust and has no OS sandbox. The redacted trace omits inputs and the private replay depends on the open session.
+
+### CPU per browser with 20 concurrent React sessions
+
+| Measurement | Prior candidate | Current candidate | Change |
+| --- | ---: | ---: | ---: |
+| Edit · % of one core | 29.718 | 29.944 | +0.225 |
+| Load · % of one core | 31.692 | 32.875 | +1.183 |
+| Edit · CPU ms | 4.044 | 4.078 | +0.034 |
+| Load · CPU ms | 30.302 | 28.031 | -2.271 |
+| Mean edit · CPU ms | 4.057 | 4.077 | +0.021 |
+| Mean load · CPU ms | 30.487 | 28.103 | -2.384 |
+
+Each build ran 18 rounds and 2,880 checked edits. Utilization is process CPU time divided by batch elapsed time and 20 processes. The first two changes are percentage points. The targets are 18% editing and 20% loading.
+
+### Latency and physical memory
+
+| Measurement | Prior candidate | Current candidate | Change |
+| --- | ---: | ---: | ---: |
+| Median edit · ms | 8.228 | 7.996 | -0.232 |
+| p95 edit · ms | 14.337 | 14.917 | +0.580 |
+| Loaded · MiB | 15.067 | 14.838 | -0.230 |
+| Median lifetime peak · MiB | 17.766 | 17.594 | -0.172 |
+| p95 lifetime peak · MiB | 18.829 | 18.610 | -0.219 |
+| Maximum lifetime peak · MiB | 19.797 | 19.610 | -0.188 |
+
+The extended series checked 3,840 edits per build over 24 alternating pairs. 480/480 candidate processes stayed strictly below 20 MiB of lifetime physical footprint. Each edit includes fill, Enter and read-back. The target is under 10 ms at p95.
+
+### Warm extraction · 729 tasks, three rounds
+
+| Measurement | Prior candidate | Current candidate | Change |
+| --- | ---: | ---: | ---: |
+| Correct reads/s | 196.451 | 212.006 | +15.555 |
+| Median · ms | 3.454 | 3.252 | -0.202 |
+| p95 · ms | 15.240 | 13.744 | -1.495 |
+| Sampled RSS · MiB | 19.391 | 20.406 | +1.016 |
+
+All 2,187 warm trials per executable agreed on the answer digest. On 72 additional jQuery trials per engine, Crimson had a median of 37.51 ms and Blood Browser 89.76 ms. Crimson won 72/72 individual pairs and 12/12 task medians.
+
+### Release checks
+
+The local packaging command rejected this binary. No performance thresholds were relaxed. All 1,575 Blood tests passed with runtime scrubbing enabled. Lint reported zero findings.
+
+- `edit_cpu_pct 29.9439 must be <= 18`
+- `load_cpu_pct 32.8748 must be <= 20`
+- `edit_cpu_ms 4.07811 must be <= 1.8`
+- `mean_edit_cpu_ms 4.07747 must be <= 1.8`
+- `edit_p95_ms 14.917 must be < 10`
+- `warm_rss_mib regressed from 19.3906 to 20.4062`
+- `edit_cpu_ms regressed from 4.04388 to 4.07811`
+- `mean_edit_cpu_ms regressed from 4.05651 to 4.07747`
+- `edit_p95_ms regressed from 14.337 to 14.917`
+
+The locally tested macOS arm64 executable contains **7,232,241 bytes**. The previous candidate contained 7,199,201 bytes. This source build uses commit `149494f`, Blood 0.0.25, optimization level 3 and full LTO. The executable reports the preview version. Identify it by its hash.
+
+Current SHA-256 `5bfe4d6b464a383404e24b18d63f92c10c2afd3a39f4692c47f1506d16f01df4`
+
+Baseline SHA-256 `a4aff9a775cd992bd0b6838137d5a672189b61ed990dd93ae89a883cc9cd6862`
+
+---
+
 ## Agent actions and visible text · 30 December 2026 · unreleased
 
 **Crimson scored 976/1,000 and Blood Browser 0.1.12 scored 924/1,000.** The explicit CSS text mode fixed all 72 known discrepancies. Crimson completed the Hydrogen cart flow using the storefront’s own HTML form. Its live JavaScript mode still failed on a module import. **The release gate blocked packaging.**
 
-[Current ledger](candidate-results.csv) · [Page API](AGENT-READS.md) · [Branching](SESSIONS.md) · [Release rules](RELEASE-GATE.md)
+[Current ledger](proof-results.csv) · [Page API](AGENT-READS.md) · [Branching](SESSIONS.md) · [Release rules](RELEASE-GATE.md)
 
 ### What the text check proves
 
