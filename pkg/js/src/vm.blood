@@ -862,16 +862,18 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                     let k = PropKey.from_val(vm.heap, .Str { id: name_id })
                     let _ = vm_set_property(mut vm, id, k, val, obj, depth)
-                    if vm.has_exception {
-                        let err = vm.exception_val
-                        vm.has_exception = false
-                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                            cur_env = vm.active_envs[cur_env_slot]
-                            pc = target
-                            continue
-                        }
-                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
+                } else if obj is .Null || obj is .Undefined {
+                    vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
+                }
+                if vm.has_exception {
+                    let err = vm.exception_val
+                    vm.has_exception = false
+                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
+                        cur_env = vm.active_envs[cur_env_slot]
+                        pc = target
+                        continue
                     }
+                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
                 vm.stack.push(val)
             }
@@ -1331,6 +1333,10 @@ priv fn vm_step_extended(
         }
         .DeleteProp { name_id } => {
             let obj = vm.stack.pop() ?? .Undefined
+            if obj is .Null || obj is .Undefined {
+                vm_throw_error(mut vm, "TypeError", "Cannot delete property on null or undefined")
+                return .Raised
+            }
             let k = PropKey.from_val(vm.heap, .Str { id: name_id })
             let res = match obj {
                 .Obj { id } => vm_delete_property(mut vm, id, k, depth)
@@ -1344,6 +1350,10 @@ priv fn vm_step_extended(
         .DeleteIndex => {
             let key_v = vm.stack.pop() ?? .Undefined
             let obj = vm.stack.pop() ?? .Undefined
+            if obj is .Null || obj is .Undefined {
+                vm_throw_error(mut vm, "TypeError", "Cannot delete property on null or undefined")
+                return .Raised
+            }
             let k = PropKey.from_val(vm.heap, key_v)
             let res = match obj {
                 .Obj { id } => vm_delete_property(mut vm, id, k, depth)
@@ -1567,6 +1577,10 @@ priv fn vm_step_extended(
         .SetIndex => {
             let val = vm.stack.pop() ?? .Undefined
             let (obj, idx_v) = pop_pair(mut vm)
+            if obj is .Null || obj is .Undefined {
+                vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
+                return .Raised
+            }
             if obj is .Obj { id } {
                 if idx_v is .Str { id: name } && depth <= 64u64 &&
                     write_cached_slot(mut vm, chunk_id, pc - 1u64, id, name, val) {

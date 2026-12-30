@@ -1048,8 +1048,8 @@ test "es2023 Map full API, SameValueZero keys, object keys, chaining, forEach, a
     const delOk = m.delete("a");
     const delMiss = m.delete("nope");
 
-    const keys = m.keys().filter(k => typeof k === "string").join(",");
-    const vals = m.values().join(",");
+    const keys = [...m.keys()].filter(k => typeof k === "string").join(",");
+    const vals = [...m.values()].join(",");
 
     const fe = [];
     m.forEach((v, k) => {
@@ -1077,7 +1077,7 @@ test "es2023 Set full API, deduplication, SameValueZero, chaining, forEach, and 
     const checks = `${s instanceof Set},${s.size},${s.has(2)},${s.has(NaN)},${s.has(99)}`;
     const del1 = s.delete(2);
     const del2 = s.delete(2);
-    const vals = s.values().join(",");
+    const vals = [...s.values()].join(",");
     const fe = [];
     s.forEach(v => fe.push(v));
     const spread = [...s].join("-");

@@ -62,49 +62,16 @@ priv fn call_map_method(
             }
             vm.heap.objects[idx].map_keys = move nk
             vm.heap.objects[idx].map_vals = move nv
+            collection_removed(mut vm.heap, oid, rem)
             return .Bool { v: true }
         }
         return .Bool { v: false }
     }
     if method == "clear" {
+        collection_removed(mut vm.heap, oid, 0u64, true)
         vm.heap.objects[idx].map_keys.clear()
         vm.heap.objects[idx].map_vals.clear()
         return .Undefined
-    }
-    if method == "keys" {
-        let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-        let n = vm.heap.objects[idx].map_keys.len()
-        for i in 0..n {
-            let kv = vm.heap.objects[idx].map_keys[i]
-            vm.heap.objects[arr.index()].elements.push(kv)
-        }
-        return .Obj { id: arr }
-    }
-    if method == "values" {
-        let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-        let n = vm.heap.objects[idx].map_vals.len()
-        for i in 0..n {
-            let vv = vm.heap.objects[idx].map_vals[i]
-            vm.heap.objects[arr.index()].elements.push(vv)
-        }
-        return .Obj { id: arr }
-    }
-    if method == "entries" {
-        let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-        let saved = vm.temp_roots.len()
-        vm.temp_roots.push(.Obj { id: oid })
-        vm.temp_roots.push(.Obj { id: arr })
-        let n = vm.heap.objects[idx].map_keys.len()
-        for i in 0..n {
-            let pair = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-            let kv = vm.heap.objects[idx].map_keys[i]
-            let vv = vm.heap.objects[idx].map_vals[i]
-            vm.heap.objects[pair.index()].elements.push(kv)
-            vm.heap.objects[pair.index()].elements.push(vv)
-            vm.heap.objects[arr.index()].elements.push(.Obj { id: pair })
-        }
-        vm_truncate_temp_roots(mut vm, saved)
-        return .Obj { id: arr }
     }
     if method == "forEach" {
         if args.is_empty() { return .Undefined }
@@ -159,6 +126,7 @@ priv fn set_remove_val(mut heap: JsHeap, oid: crimson.core.ObjId, v: JsVal) -> b
             if i != rem { nk.push(heap.objects[idx].map_keys[i]) }
         }
         heap.objects[idx].map_keys = move nk
+        collection_removed(mut heap, oid, rem)
         return true
     }
     false
@@ -322,29 +290,9 @@ priv fn call_set_method(
         return .Bool { v: set_remove_val(mut vm.heap, oid, v) }
     }
     if method == "clear" {
+        collection_removed(mut vm.heap, oid, 0u64, true)
         vm.heap.objects[idx].map_keys.clear()
         return .Undefined
-    }
-    if method == "values" || method == "keys" {
-        let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-        let n = vm.heap.objects[idx].map_keys.len()
-        for i in 0..n {
-            let v = vm.heap.objects[idx].map_keys[i]
-            vm.heap.objects[arr.index()].elements.push(v)
-        }
-        return .Obj { id: arr }
-    }
-    if method == "entries" {
-        let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-        let n = vm.heap.objects[idx].map_keys.len()
-        for i in 0..n {
-            let pair = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-            let v = vm.heap.objects[idx].map_keys[i]
-            vm.heap.objects[pair.index()].elements.push(v)
-            vm.heap.objects[pair.index()].elements.push(v)
-            vm.heap.objects[arr.index()].elements.push(.Obj { id: pair })
-        }
-        return .Obj { id: arr }
     }
     if method == "forEach" {
         if args.is_empty() { return .Undefined }

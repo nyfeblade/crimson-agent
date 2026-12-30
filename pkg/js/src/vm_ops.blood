@@ -430,6 +430,10 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
             }
             vm_get_property(mut vm, .Obj { id: vm.func_proto_oid }, k, receiver, depth + 1u64)
         }
+        .Null | .Undefined => {
+            vm_throw_error(mut vm, "TypeError", "Cannot read property of null or undefined")
+            .Undefined
+        }
         _ => .Undefined
     }
 }

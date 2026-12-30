@@ -392,6 +392,9 @@ pub struct JsHeap {
     pub env_free_list: Vec<u32>
     pub generators: Vec<GeneratorState>
     pub gen_free_list: Vec<u32>
+    // Weak slots, never trace these as roots. A heap without live collection
+    // iterators needs no per-object cursor storage.
+    priv collection_cursors: Vec<(crimson.core.ObjId, crimson.core.ObjId)> = []
     pub allocs_since_gc: u64
     // Bound the number of allocations between collections even for large live sets.
     pub gc_threshold: u64
@@ -652,6 +655,9 @@ pub fn JsHeap.alloc_iterator_object(
     heap.objects[idx].payload = .Iterator { target }
     heap.objects[idx].iter_index = 0u64
     heap.objects[idx].iter_done = false
+    if is_collection_iterator(iter_kind) && target is .Obj { id } {
+        heap.collection_cursors.push((id, oid))
+    }
     oid
 }
 
@@ -1928,6 +1934,17 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
             freed += 1u64
         }
     }
+    // Drop weak references before any swept slot can be reused.
+    let kept = 0u64
+    for i in 0..heap.collection_cursors.len() {
+        let (target, iterator) = heap.collection_cursors[i]
+        let slot = iterator.index()
+        if heap.objects[slot].alive && heap.objects[slot].obj_kind == OBJ_ITERATOR && !heap.objects[slot].iter_done {
+            if kept != i { heap.collection_cursors[kept] = (target, iterator) }
+            kept += 1u64
+        }
+    }
+    heap.collection_cursors.truncate(kept)
     heap.gc_runs += 1u64
     heap.gc_reclaimed += freed
     heap.allocs_since_gc = 0u64

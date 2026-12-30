@@ -1179,11 +1179,10 @@ priv fn call_native_fn(
         vm_throw_error(mut vm, "TypeError", "Date method called on incompatible receiver")
         return .Undefined
     }
-    if id == NAT_MAP_HAS || id == NAT_MAP_KEYS {
+    if id == NAT_MAP_HAS {
         if this_val is .Obj { id: moid } && moid.is_some() && moid.index() < vm.heap.objects.len()
             && vm.heap.objects[moid.index()].obj_kind == OBJ_MAP {
-            let mname = if id == NAT_MAP_HAS { "has" } else { "keys" }
-            return call_map_method(mut vm, moid, mname, args, depth)
+            return call_map_method(mut vm, moid, "has", args, depth)
         }
         vm_throw_error(mut vm, "TypeError", "Map method called on incompatible receiver")
         return .Undefined
@@ -1462,11 +1461,21 @@ priv fn call_native_fn(
     if id == NAT_ARRAY_ITER {
         return .Obj { id: vm.heap.alloc_iterator_object(ITER_ARRAY, this_val, vm.iterator_proto_oid) }
     }
-    if id == NAT_MAP_ITER {
-        return .Obj { id: vm.heap.alloc_iterator_object(ITER_MAP, this_val, vm.iterator_proto_oid) }
-    }
-    if id == NAT_SET_ITER {
-        return .Obj { id: vm.heap.alloc_iterator_object(ITER_SET, this_val, vm.iterator_proto_oid) }
+    if id == NAT_MAP_ITER || id == NAT_MAP_KEYS || id == NAT_MAP_VALUES ||
+        id == NAT_SET_ITER || id == NAT_SET_ENTRIES {
+        let set = id == NAT_SET_ITER || id == NAT_SET_ENTRIES
+        let expected = if set { OBJ_SET } else { OBJ_MAP }
+        if this_val is .Obj { id: target } && target.is_some() && target.index() < vm.heap.objects.len()
+            && vm.heap.objects[target.index()].obj_kind == expected {
+            let kind = if id == NAT_MAP_KEYS { ITER_MAP_KEYS }
+                else if id == NAT_MAP_VALUES { ITER_MAP_VALUES }
+                else if id == NAT_MAP_ITER { ITER_MAP }
+                else if id == NAT_SET_ENTRIES { ITER_SET_ENTRIES }
+                else { ITER_SET }
+            return .Obj { id: vm.heap.alloc_iterator_object(kind, this_val, vm.iterator_proto_oid) }
+        }
+        vm_throw_error(mut vm, "TypeError", "Collection iterator called on incompatible receiver")
+        return .Undefined
     }
     if id == NAT_TA_ITER {
         return .Obj { id: vm.heap.alloc_iterator_object(ITER_TYPED_ARRAY, this_val, vm.iterator_proto_oid) }

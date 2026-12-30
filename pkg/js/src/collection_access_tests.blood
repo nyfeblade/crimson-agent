@@ -1,0 +1,125 @@
+namespace crimson.js
+
+test "Set values and keys return lazy, self-iterable iterators sharing one method" {
+    let src = """
+        const s = new Set(['first']);
+        const values = s.values(), keys = s.keys();
+        const first = values.next();
+        s.add('last');
+        const rest = [...values];
+        const done = values.next();
+        let caught = '';
+        try { Set.prototype.values.call({}); } catch (e) { caught = e.name; }
+        [s.values === s.keys, s.values === s[Symbol.iterator],
+          values[Symbol.iterator]() === values, Array.isArray(values),
+          first.value, first.done, rest.join(','), [...keys].join(','),
+          done.done, typeof done.value, caught].join('|')
+    """
+    let r = eval(src)
+    assert r.error.is_none()
+    assert r.value == "true|true|true|false|first|false|last|first,last|true|undefined|TypeError"
+}
+
+test "nullish property reads, writes, calls and deletes raise catchable TypeError" {
+    let script = """
+        function read(x) { return x.a; }
+        function run(x) {
+            let n=0, k='a';
+            try{ read(x); }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x[k]; }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x.a=1; }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x[k]=1; }catch(e){ if(e.name==='TypeError')n++; }
+            try{ delete x.a; }catch(e){ if(e.name==='TypeError')n++; }
+            try{ delete x[k]; }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x.a(); }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x[k](); }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x(); }catch(e){ if(e.name==='TypeError')n++; }
+            try{ x.a?.(); }catch(e){ if(e.name==='TypeError')n++; }
+            return n;
+        }
+        [read({a:1}), run(null), run(undefined), read({a:7})].join('|')
+    """
+    let fast = eval(script)
+    let slow = eval_unoptimized(script)
+    assert fast.error.is_none() && slow.error.is_none()
+    assert fast.value == "1|10|10|7"
+    assert fast.value == slow.value
+}
+
+test "optional chain guards skip nullish reads, keys and call arguments" {
+    let script = """
+        const x=null, y=undefined;
+        let count=0, caught='';
+        const absent=x?.a.b;
+        const other=y?.[count++];
+        const call=x?.a(count++);
+        const direct=y?.(count++);
+        const missing=({}).a?.(count++);
+        try { (x?.a).b; } catch (e) { caught=e.name; }
+        [absent,other,call,direct,missing,count,caught].join('|')
+    """
+    let fast = eval(script)
+    let slow = eval_unoptimized(script)
+    assert fast.error.is_none() && slow.error.is_none()
+    assert fast.value == "|||||0|TypeError"
+    assert fast.value == slow.value
+}
+
+test "Map iterators expose updates and preserve independent positions through deletion" {
+    let src = """
+        const m = new Map([['a',1],['b',2],['c',3]]);
+        const keys=m.keys(), values=m.values(), pairs=m.entries(), fresh=m[Symbol.iterator]();
+        const trace=[m.entries === m[Symbol.iterator], Array.isArray(values),
+                     keys.next().value, values.next().value, pairs.next().value.join(':')];
+        m.set('b',20); m.delete('a'); m.delete('c'); m.set('a',4);
+        trace.push([...keys].join(','), [...values].join(','), [...pairs].join(';'), [...fresh].join(';'));
+        m.set('d',5);
+        trace.push(keys.next().done, values.next().done, pairs.next().done);
+        try { Map.prototype.values.call(new Set()); } catch(e) { trace.push(e.name); }
+        trace.join('|')
+    """
+    let s = JsSession.new()
+    s.vm.heap.gc_threshold = 3u64
+    let out = s.eval(src)
+    assert out.error.is_none()
+    assert out.value == "true|false|a|1|a:1|b,a|20,4|b,20;a,4|b,20;a,4|true|true|true|TypeError"
+    assert out.value == eval_unoptimized(src).value
+}
+
+test "Set iteration sees reinsertion and clearing without disturbing other collections" {
+    let src = """
+        const left=new Set([1,2,3]), right=new Set([4,5]);
+        const values=left.values(), pairs=left.entries(), next=right.keys();
+        const trace=[values.next().value, pairs.next().value.join(':'), next.next().value];
+        left.delete(1); left.delete(3); left.add(1);
+        trace.push([...values].join(','), pairs.next().value.join(':'));
+        left.clear(); left.add(9);
+        trace.push([...pairs].join(','), [...next].join(','), values.next().done);
+        const map=new Map([[1,2],[3,4]]), keys=map.keys();
+        keys.next(); map.clear(); map.set(5,6);
+        trace.push(keys.next().value);
+        trace.join('|')
+    """
+    let out = eval(src)
+    assert out.error.is_none()
+    assert out.value == "1|1:1|4|2,1|2:2|9,9|5|true|5"
+    assert out.value == eval_unoptimized(src).value
+}
+
+test "collection cursor slots are weak and swept before slot reuse" {
+    let h = JsHeap.new()
+    let proto = crimson.core.ObjId.none()
+    let source = h.alloc_set_object(proto)
+    let iter = h.alloc_iterator_object(ITER_SET, .Obj { id: source }, proto)
+    assert h.collection_cursors.len() == 1u64
+    assert h.gc_collect([.Obj { id: iter }]) == 0u64
+    assert h.collection_cursors.len() == 1u64
+    assert h.gc_collect([.Obj { id: source }]) == 1u64
+    assert h.collection_cursors.is_empty()
+    let later = h.alloc_iterator_object(ITER_SET, .Obj { id: source }, proto)
+    h.objects[later.index()].iter_index = 2u64
+    collection_removed(mut h, source, 0u64)
+    assert h.objects[later.index()].iter_index == 1u64
+    assert h.gc_collect([]) == 2u64
+    assert h.collection_cursors.is_empty()
+}

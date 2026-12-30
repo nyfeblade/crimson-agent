@@ -50,7 +50,13 @@ priv fn vm_new() -> Vm {
     heap.set_prop_non_enum(object_proto_oid, "toString", .NativeFn { id: NAT_OBJ_TO_STRING })
     heap.set_sym_prop_non_enum(array_proto_oid, SYM_ITERATOR, .NativeFn { id: NAT_ARRAY_ITER })
     heap.set_sym_prop_non_enum(map_proto_oid, SYM_ITERATOR, .NativeFn { id: NAT_MAP_ITER })
+    heap.set_prop_non_enum(map_proto_oid, "entries", .NativeFn { id: NAT_MAP_ITER })
+    heap.set_prop_non_enum(map_proto_oid, "values", .NativeFn { id: NAT_MAP_VALUES })
+    heap.set_prop_non_enum(set_proto_oid, "entries", .NativeFn { id: NAT_SET_ENTRIES })
+    // All three entry points share the same lazy iterator and method identity.
     heap.set_sym_prop_non_enum(set_proto_oid, SYM_ITERATOR, .NativeFn { id: NAT_SET_ITER })
+    heap.set_prop_non_enum(set_proto_oid, "values", .NativeFn { id: NAT_SET_ITER })
+    heap.set_prop_non_enum(set_proto_oid, "keys", .NativeFn { id: NAT_SET_ITER })
     heap.set_sym_prop_non_enum(url_search_params_proto_oid, SYM_ITERATOR, .NativeFn { id: NAT_URL_SEARCH_PARAMS_ITER })
     heap.set_sym_prop_non_enum(iterator_proto_oid, SYM_ITERATOR, .NativeFn { id: NAT_ITER_SELF })
     heap.set_prop_non_enum(iterator_proto_oid, "next", .NativeFn { id: NAT_ITER_NEXT })

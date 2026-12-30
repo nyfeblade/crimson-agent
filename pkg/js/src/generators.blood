@@ -4,8 +4,13 @@ namespace crimson.js
 
 priv const ITER_ARRAY_KEYS: u8 = 6u8
 priv const ITER_ARRAY_ENTRIES: u8 = 7u8
+priv const ITER_MAP_KEYS: u8 = 8u8
+priv const ITER_MAP_VALUES: u8 = 9u8
+priv const ITER_SET_ENTRIES: u8 = 10u8
 priv const NAT_ARRAY_KEYS: u32 = 5450u32
 priv const NAT_ARRAY_ENTRIES: u32 = 5451u32
+priv const NAT_MAP_VALUES: u32 = 5453u32
+priv const NAT_SET_ENTRIES: u32 = 5454u32
 
 priv const RESUME_NEXT: u8 = 0u8
 priv const RESUME_RETURN: u8 = 1u8
@@ -16,6 +21,25 @@ priv fn make_iter_result(mut vm: Vm, value: JsVal, done: bool) -> JsVal {
     vm.heap.set_prop(oid, "value", value)
     vm.heap.set_prop(oid, "done", .Bool { v: done })
     .Obj { id: oid }
+}
+
+priv fn is_collection_iterator(kind: u8) -> bool {
+    kind == ITER_SET || kind == ITER_MAP || kind == ITER_SET_ENTRIES ||
+        kind == ITER_MAP_KEYS || kind == ITER_MAP_VALUES
+}
+
+// Packed storage shifts later slots left on delete. A cursor already past
+// that slot must shift too. Clear leaves unexhausted iterators at the start,
+// so subsequent additions remain visible without reviving completed ones.
+priv fn collection_removed(mut heap: JsHeap, source: crimson.core.ObjId, slot: u64, clear: bool = false) {
+    for pair in heap.collection_cursors {
+        let (target, iterator) = pair
+        if target != source { continue }
+        let i = iterator.index()
+        if !heap.objects[i].iter_done && slot < heap.objects[i].iter_index {
+            heap.objects[i].iter_index = if clear { 0u64 } else { heap.objects[i].iter_index - 1u64 }
+        }
+    }
 }
 
 priv fn step_builtin_iterator(mut vm: Vm, oid: crimson.core.ObjId) -> (JsVal, bool) needs { ScriptLayout } {
@@ -64,32 +88,23 @@ priv fn step_builtin_iterator(mut vm: Vm, oid: crimson.core.ObjId) -> (JsVal, bo
         vm.heap.objects[oi].iter_done = true
         return (.Undefined, true)
     }
-    if kind == ITER_SET {
+    if is_collection_iterator(kind) {
         if target is .Obj { id: tid } && tid.is_some() && tid.index() < vm.heap.objects.len() {
             let ti = tid.index()
             if idx < vm.heap.objects[ti].map_keys.len() {
-                let v = vm.heap.objects[ti].map_keys[idx]
                 vm.heap.objects[oi].iter_index = idx + 1u64
-                return (v, false)
-            }
-        }
-        vm.heap.objects[oi].iter_done = true
-        return (.Undefined, true)
-    }
-    if kind == ITER_MAP {
-        if target is .Obj { id: tid } && tid.is_some() && tid.index() < vm.heap.objects.len() {
-            let ti = tid.index()
-            if idx < vm.heap.objects[ti].map_keys.len() {
-                let kv = vm.heap.objects[ti].map_keys[idx]
-                let vv = vm.heap.objects[ti].map_vals[idx]
+                let key = vm.heap.objects[ti].map_keys[idx]
+                if kind == ITER_SET || kind == ITER_MAP_KEYS { return (key, false) }
+                let value = if kind == ITER_SET_ENTRIES { key } else { vm.heap.objects[ti].map_vals[idx] }
+                if kind == ITER_MAP_VALUES { return (value, false) }
                 let pair = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
-                vm.heap.objects[pair.index()].elements.push(kv)
-                vm.heap.objects[pair.index()].elements.push(vv)
-                vm.heap.objects[oi].iter_index = idx + 1u64
+                vm.heap.objects[pair.index()].elements.push(key)
+                vm.heap.objects[pair.index()].elements.push(value)
                 return (.Obj { id: pair }, false)
             }
         }
         vm.heap.objects[oi].iter_done = true
+        vm.heap.objects[oi].payload = .Empty
         return (.Undefined, true)
     }
     if kind == ITER_TYPED_ARRAY {
