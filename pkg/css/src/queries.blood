@@ -108,6 +108,12 @@ pub fn desugar_nested_selectors(parent_sels: Vec<str>, child_sels: Vec<str>) -> 
     out
 }
 
+/// CSS declaration names that can supply empty, unset inline style values.
+/// Custom and vendor-prefixed names must not imply a JS property exists.
+pub fn is_standard_style_property(name: str) -> bool {
+    !name.starts_with("-") && is_known_css_property(name)
+}
+
 priv fn is_known_css_property(p: str) -> bool {
     if p.starts_with("--") { return true }
     p == "display" || p == "position" || p == "box-sizing" || p == "overflow" || p == "overflow-x" || p == "overflow-y"

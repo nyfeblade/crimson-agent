@@ -96,11 +96,18 @@ priv fn clone_subtree_into(src_doc: crimson.dom.Document, src_id: crimson.core.N
     }
 }
 
-priv fn append_declaration(
+priv fn apply_inline_property(
     mut doc: crimson.dom.Document, temps: Map<str, crimson.core.NodeId>, target: str, property: str, value: str
 ) {
     let .Some(nid) = resolve_dom_target_with_temps(doc, temps, target) else { return }
     let cur = doc.get_attr(nid, "style") ?? ""
+    // An empty CSSOM assignment removes the declaration. Appending an
+    // invalid empty declaration leaves the old cascade winner in effect.
+    if value.is_empty() {
+        let next = crimson.css.without_inline_property(cur, property)
+        if cur != next { doc.set_attr(nid, "style", next) }
+        return
+    }
     let next = if cur.trim().is_empty() { "$property: $value;" } else { "${cur.trim()}; $property: $value;" }
     doc.set_attr(nid, "style", next)
 }
@@ -156,7 +163,7 @@ priv fn apply_dom_edit(
             }
         }
         .SetStyleById { element_id, property, value } => {
-            append_declaration(mut doc, temps, element_id, property, value)
+            apply_inline_property(mut doc, temps, element_id, property, value)
         }
         .AppendTextElement { parent_id, tag, id, text } => {
             if resolve_dom_target_with_temps(doc, temps, parent_id) is .Some(pid) {
@@ -213,7 +220,7 @@ priv fn apply_dom_edit(
             if resolve_dom_target_with_temps(doc, temps, target_id) is .Some(nid) { doc.focus_element(nid) }
         }
         .SetStyleProp { target_id, prop, value } => {
-            append_declaration(mut doc, temps, target_id, prop, value)
+            apply_inline_property(mut doc, temps, target_id, prop, value)
         }
     }
     crimson.core.NodeId.none()

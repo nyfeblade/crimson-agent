@@ -2997,3 +2997,11 @@ test "style storage resets detached slots and preserves IDs across regrowth" {
     assert again.get(first).display is .Flex
     assert again.get(first).padding_top == 8.0
 }
+
+test "clearing inline styles preserves semicolons in values and custom property case" {
+    let css = "DISPLAY:none; --Case:'two;parts'; --case:red; display:block!important"
+    let kept = without_inline_property(css, "display")
+    assert kept == "--Case:'two;parts'; --case:red;"
+    assert without_inline_property(kept, "--case") == "--Case:'two;parts';"
+    assert without_inline_property(css, "missing") == css
+}

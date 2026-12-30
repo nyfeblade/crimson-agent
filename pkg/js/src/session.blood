@@ -197,6 +197,10 @@ priv fn vm_dom_remove_attr(mut vm: Vm, element_id: str, name: str) {
 
 priv fn vm_dom_set_style(mut vm: Vm, element_id: str, css_prop: str, val: str) {
     if element_id.is_empty() { return }
+    if val.is_empty() {
+        let _ = vm_dom_remove_style(mut vm, element_id, css_prop)
+        return
+    }
     let pairs: Vec<(str, str)> = []
     let updated = false
     if vm.dom_styles.get_view_str(element_id) is .Some(existing) {

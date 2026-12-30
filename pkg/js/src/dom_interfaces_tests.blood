@@ -182,3 +182,43 @@ test "DOM reseeding preserves live handles and reflects changed attributes" {
     sess.seed_dom_tree([DomNodeSnapshot { id: "item", tag: "div", attrs: [("title", "new"), ("data-a", "1")] }])
     assert sess.eval("item === document.getElementById('item') && item.getAttribute('title') + item.getAttribute('data-a')").value == "new1"
 }
+
+test "unset supported inline styles are empty without exposing unknown CSS names" {
+    let result = eval("""
+        const s = document.getElementById('panel').style;
+        const unset = s.display === '' && s.backgroundColor === '' &&
+            s['background-color'] === '' && s.cssFloat === '' && s.opacity === '';
+        const unknown = s.Display === undefined && s.madeUpName === undefined &&
+            s['--theme'] === undefined && s['-webkit-fake'] === undefined &&
+            s['borderTop-color'] === undefined && s.getPropertyValue('made-up') === '';
+        s.cssFloat = 'left';
+        s.setProperty('background-color', 'red');
+        const set = s.float === 'left' && s.getPropertyValue('float') === 'left' &&
+            s.backgroundColor === 'red' && s['background-color'] === 'red';
+        s.display = 'none';
+        const removed = s.removeProperty('display') === 'none' && s.display === '';
+        s.setProperty('--brandColor', 'green');
+        s.WebkitTransform = 'none';
+        const preserved = s.getPropertyValue('--brandColor') === 'green' &&
+            s.getPropertyValue('--brandcolor') === '' && s.webkitTransform === 'none';
+        [unset, unknown, set, removed, preserved].join(',')
+    """)
+    assert result.error.is_none()
+    assert result.value == "true,true,true,true,true"
+}
+
+test "a stylesheet-hidden element can be revealed by checking its unset inline display" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    sess.seed_dom_tree([DomNodeSnapshot { id: "panel", tag: "section" }])
+    sess.init_style_surface(["section { display: none }"], 800.0, 600.0)
+    let result = sess.eval("""
+        const el = document.getElementById('panel');
+        if (el.style.display === '' && getComputedStyle(el).display === 'none') {
+            el.style.display = 'block';
+        }
+        el.style.display + '|' + getComputedStyle(el).display
+    """)
+    assert result.error.is_none()
+    assert result.value == "block|block"
+}

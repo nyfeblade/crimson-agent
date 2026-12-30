@@ -15,6 +15,18 @@ priv fn vm_get_dom_proxy(mut vm: Vm, elem_oid: crimson.core.ObjId, cache_key: st
     .Obj { id: proxy }
 }
 
+// CSSStyleDeclaration accepts both backgroundColor and ["background-color"].
+// Preserve case in literal names. Display must not resolve to display.
+priv fn inline_style_name(name: str) -> str {
+    if name == "cssFloat" { return "float" }
+    let prop = camel_to_kebab(name)
+    if prop != name && (name.contains("-") || crimson.core.is_ascii_upper(name.byte(0u64)))
+        && crimson.css.is_standard_style_property(prop) {
+        return name.clone()
+    }
+    prop
+}
+
 priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal, depth: u64) -> JsVal needs { ScriptLayout } {
     if depth > VM_MAX_CALL_DEPTH { return .Undefined }
     match obj_val {
@@ -91,9 +103,12 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     }
                 }
                 if dkind == 3u8 && !dom_id.is_empty() {
-                    let css_p = camel_to_kebab(k.name)
+                    let css_p = inline_style_name(k.name)
                     if vm_dom_get_style(vm, dom_id, css_p) is .Some(sv) {
                         return vm.heap.intern_str(sv)
+                    }
+                    if crimson.css.is_standard_style_property(css_p) {
+                        return vm.heap.intern_str("")
                     }
                 }
                 if dkind == 4u8 && !dom_id.is_empty() {
@@ -955,7 +970,7 @@ priv fn vm_set_obj_prop_dom_hook(mut vm: Vm, id: crimson.core.ObjId, key: str, v
         return
     }
     if dkind == 3u8 {
-        let css_prop = camel_to_kebab(key)
+        let css_prop = inline_style_name(key)
         let val_s = vm.heap.val_to_string(val)
         vm.heap.set_prop(id, key, val)
         let dom_id = dom_effective_id(vm, id)

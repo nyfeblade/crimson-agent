@@ -195,3 +195,21 @@ test "an observer registered at the console gets an initial delivery and a loop 
     assert page.js_errors.len() == 1u64
     assert page.js_errors[0u64].contains("ResizeObserver loop")
 }
+
+test "restoring the empty inline display reveals a control after repeated hiding" {
+    let page = Page.load_html("about:restore", """
+        <section id="panel" style="width:120px"><button>Ready</button></section>
+        <script>
+        const panel = document.getElementById('panel');
+        const previous = panel.style.display;
+        panel.style.display = 'none';
+        panel.style.display = previous;
+        panel.style.display = 'none';
+        panel.style.removeProperty('display');
+        </script>
+    """, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(node) = page.doc.find_by_id("panel") else { assert false; return }
+    let .Some(rect) = page.layout.get_bounding_client_rect(node) else { assert false; return }
+    assert rect.w == 120.0 && rect.h > 0.0
+}

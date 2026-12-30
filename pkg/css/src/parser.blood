@@ -167,6 +167,29 @@ priv fn split_top_level_ws(s: str) -> Vec<str> {
     out
 }
 
+/// Remove all occurrences, including earlier overrides that would otherwise
+/// become visible again. Preserve unrelated values and custom property case.
+pub fn without_inline_property(block: str, property: str) -> str {
+    let key = declaration_name(property)
+    let kept: Vec<str> = []
+    let removed = false
+    for part in split_top_level(block, 59u8) {
+        if part.trim().is_empty() { continue }
+        let colon = try { part.find(":")? }
+        if colon is .Ok(i) {
+            if declaration_name(part[0..i].trim()) == key {
+                removed = true
+                continue
+            }
+        }
+        kept.push(part.trim())
+    }
+    if !removed { return block.clone() }
+    if kept.is_empty() { return "" }
+    let result = std.text.join(kept, "; ")
+    "$result;"
+}
+
 pub fn parse_declarations(block: str) -> Vec<Declaration> {
     let out: Vec<Declaration> = []
     let parts = split_top_level(block, 59u8)
