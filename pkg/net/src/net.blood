@@ -92,6 +92,7 @@ pub struct FetchResponse {
     pub coop_header: str = ""
     pub coep_header: str = ""
     pub corp_header: str = ""
+    pub allow_origin: str = ""
 }
 
 pub fn FetchResponse.body_text(resp: FetchResponse) -> str {
@@ -117,6 +118,7 @@ pub fn FetchResponse.clone_resp(resp: FetchResponse) -> FetchResponse {
         coop_header: resp.coop_header.clone()
         coep_header: resp.coep_header.clone()
         corp_header: resp.corp_header.clone()
+        allow_origin: resp.allow_origin.clone()
     }
 }
 

@@ -101,8 +101,7 @@ priv fn TokenStream.push(mut stream: TokenStream, token: Token) {
         id = index + 1u32
         if short {
             if stream.ascii.is_empty() {
-                stream.ascii = Vec.with_capacity<u32>(256u64)
-                for _ in 0..256u64 { stream.ascii.push(0u32) }
+                stream.ascii = Vec.filled<u32>(256u64, 0u32)
             }
             stream.ascii[byte] = id
         }
@@ -383,18 +382,26 @@ priv fn tokenize(src: str) -> (Vec<TokenRef>, Vec<str>) {
         // Single or double quoted string literal
         if b == 34u8 || b == 39u8 {
             let quote = b
-            i += 1u64
-            let buf = std.bytes.Bytes.new()
-            while i < n && src.byte(i) != quote {
-                if src.byte(i) == 92u8 && i + 1u64 < n {
-                    i = lex_escape(src, i + 1u64, mut buf)
-                } else {
-                    buf.push_byte(src.byte(i))
-                    i += 1u64
+            let start = i + 1u64
+            i = std.bytes.find_byte2(src, start, n, quote, 92u8)
+            // Plain string literals can be interned directly from the
+            // source. Allocate a decode buffer only for escaped strings.
+            if i == n || src.byte(i) == quote {
+                out.push(Token { kind: .Str, text: src[start..i].clone(), has_newline_before: nl })
+            } else {
+                let buf = std.bytes.Bytes.new()
+                buf.push_str(src[start..i])
+                while i < n && src.byte(i) != quote {
+                    if src.byte(i) == 92u8 && i + 1u64 < n {
+                        i = lex_escape(src, i + 1u64, mut buf)
+                    } else {
+                        buf.push_byte(src.byte(i))
+                        i += 1u64
+                    }
                 }
+                out.push(Token { kind: .Str, text: buf.to_str() ?? "", has_newline_before: nl })
             }
             if i < n { i += 1u64 }
-            out.push(Token { kind: .Str, text: buf.to_str() ?? "", has_newline_before: nl })
             last_rparen_was_ctrl = false
             continue
         }

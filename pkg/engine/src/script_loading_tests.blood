@@ -121,3 +121,62 @@ test "missing module sources fail explicitly using the correct import base" {
     assert page.js_errors[0u64].contains("Module not found: 'https://example.test/store/cart.js'")
     assert page.js_errors[1u64].contains("Module not found: 'https://example.test/assets/menu.js'")
 }
+
+test "inline module discovers base-relative imports and evaluates a shared dependency once" {
+    let src = PreparedDocument.parse("https://example.org/shop/", """
+        <html><head><base href="/assets/"><script type="module">
+        import {value} from "./shared.js";
+        window.count += value;
+        import("./after.js").then(mod => document.title = String(mod.final));
+        window.count += 2;
+        </script></head><body></body></html>
+        """)
+    let .Ok(deps) = src.module_dependencies([]) else { assert false; return }
+    assert deps.len() == 2u64
+    assert deps[0u64] == "https://example.org/assets/shared.js"
+    assert deps[1u64] == "https://example.org/assets/after.js"
+    src.modules.push(crimson.js.ModuleSource {
+        specifier: deps[0u64].clone(), source: "window.count = 1; export const value = 7;"
+    })
+    src.modules.push(crimson.js.ModuleSource {
+        specifier: deps[1u64].clone(), source: "import './shared.js'; export const final = window.count;"
+    })
+    let page = Page.from_document(move src, [], [], crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "10"
+}
+
+test "external module discovery resolves against the script URL and respects script type and policy" {
+    let src = PreparedDocument.parse("https://example.org/shop/", """
+        <script src="classic.js"></script>
+        <script type="module" src="/assets/boot.js"></script>
+        <script type="module">import "./blocked.js";</script>
+        <template><script type="module">import "./inert.js";</script></template>
+        """)
+    src.set_content_security_policy("script-src 'self'")
+    assert !src.module_script(0u64) && src.module_script(1u64) && !src.module_script(2u64)
+    let scripts: Vec<str> = ["window.label = 'v';", "import {v} from './v.js'; document.title = window.label + v;"]
+    let .Ok(deps) = src.module_dependencies(scripts) else { assert false; return }
+    assert deps.len() == 1u64 && deps[0u64] == "https://example.org/assets/v.js"
+    src.modules.push(crimson.js.ModuleSource { specifier: deps[0u64].clone(), source: "export const v = 42;" })
+    let page = Page.from_document(move src, [], scripts, crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "v42"
+}
+
+test "the document root supports firstChild and nextSibling traversal" {
+    let page = Page.load_html("https://example.org/", """
+        <html><head><script>document.title = String(document.firstChild === document.documentElement &&
+          document.nextSibling === null);</script></head><body></body></html>
+        """, [], 320.0, 200.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "true"
+}
+
+test "mixed classic and module elements cannot share a module-only grant" {
+    let src = PreparedDocument.parse("https://example.org/", """
+        <script type="module" src="https://cdn.example.org/app.js"></script>
+        <script src="https://cdn.example.org/app.js"></script>
+        """)
+    assert src.scripts.len() == 1u64 && !src.module_script(0u64)
+}

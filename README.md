@@ -16,6 +16,8 @@ Ask for the price of a product and get a single field back. Keep a page open, fi
 
 > **Pre-alpha** · Blood and its TLS implementation are unaudited. Use trusted test pages, disposable sessions and isolated environments. Avoid real credentials. Read the [security notice](SECURITY.md) before granting network access.
 
+The installation commands below fetch **0.4.5-preview**. [Newer agent tools](#agent-tools-in-the-source-build) currently require a [source build](#work-on-the-engine).
+
 ## Quick start
 
 No compiler, Chromium installation or background service required. Try an offline read with Node 18+ and npx on Apple Silicon or Linux.
@@ -161,6 +163,8 @@ These source changes follow the 0.4.5 preview. The tagged downloads and benchmar
 [Inspect a page and confirm an action](docs/AGENT-READS.md) with CSS-aware text, stable control references and optional before-and-after observations. The document mode follows server links without scripts. A form submission requires a separate exact, one-use permission. Check server state after a submission.
 
 [Branch a trusted page and replay a trial](docs/SESSIONS.md) with the Python client. Children can explore private copies of the local page. The parent retains network authority. Branches cannot change the account on the server.
+
+[Check an application’s JavaScript state](docs/AGENT-READS.md#check-a-live-application) after loading a page with modules. Require a specific route or readiness flag before acting. A ready flag alone cannot prove that the controls work.
 
 These additions are unreleased. See the [latest measurements](docs/benchmarks.md) for the text comparison, storefront checks and performance limits.
 

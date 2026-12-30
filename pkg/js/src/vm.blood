@@ -263,6 +263,18 @@ priv fn pop_args(mut vm: Vm, argc: u32) -> Vec<JsVal> {
     move args
 }
 
+// Read both operands before releasing their contiguous stack slots.
+// One truncation scrubs the same range as two independent pops.
+@inline(always)
+priv fn pop_pair(mut vm: Vm) -> (JsVal, JsVal) {
+    let n = vm.stack.len()
+    if n < 2u64 { return (.Undefined, vm.stack.pop() ?? .Undefined) }
+    let a = vm.stack[n - 2u64]
+    let b = vm.stack[n - 1u64]
+    vm.stack.truncate(n - 2u64)
+    (a, b)
+}
+
 priv fn vm_truncate_stack(mut vm: Vm, len: u64) {
     if vm.stack.len() > len { vm.stack.truncate(len) }
 }
@@ -597,9 +609,7 @@ priv fn vm_exec_chunk_loop_inner(
     // A downloaded bundle can define thousands of functions that never run.
     // Allocate instruction hints once on first entry, including generators.
     if vm.chunks[chunk_id].ic_slots.is_empty() && code_len != 0u64 {
-        let slots = Vec.with_capacity<u32>(code_len)
-        for _ in 0..code_len { slots.push(IC_NO_SLOT) }
-        vm.chunks[chunk_id].ic_slots = move slots
+        vm.chunks[chunk_id].ic_slots = Vec.filled<u32>(code_len, IC_NO_SLOT)
     }
     let edges: Vec<BackEdge> = []
     let optimize_loops = vm.enable_optimizer && vm.enable_numeric_loops
@@ -742,8 +752,7 @@ priv fn vm_exec_chunk_loop_inner(
                 }
             }
             .StrictEq | .StrictNeq => {
-                let b = vm.stack.pop() ?? .Undefined
-                let a = vm.stack.pop() ?? .Undefined
+                let (a, b) = pop_pair(mut vm)
                 let equal = JsHeap.strict_eq(a, b) == (op is .StrictEq)
                 // Keep both bytecodes addressable. Only fold the branch when
                 // we would otherwise dispatch it with a fresh Boolean.
@@ -779,10 +788,13 @@ priv fn vm_exec_chunk_loop_inner(
                 if vm.heap.is_truthy(cond) { pc = target.to_u64() }
             }
             .GetProp { name_id } => {
-                let obj = vm.stack.pop() ?? .Undefined
-                if vm_try_ic_get_prop(mut vm, chunk_id, op_pc, obj, name_id) is .Some(fast_v) {
-                    vm.stack.push(fast_v)
+                // Plain reads can replace their receiver in place. Keep
+                // the original stack discipline for observable getters.
+                let n = vm.stack.len()
+                if n > bp && vm_try_ic_get_prop(mut vm, chunk_id, op_pc, vm.stack[n - 1u64], name_id) is .Some(fast_v) {
+                    vm.stack[n - 1u64] = fast_v
                 } else {
+                    let obj = vm.stack.pop() ?? .Undefined
                     let k = PropKey.from_val(vm.heap, .Str { id: name_id })
                     let res = vm_get_property(mut vm, obj, k, obj, depth)
                     if vm.has_exception {
@@ -799,8 +811,7 @@ priv fn vm_exec_chunk_loop_inner(
                 }
             }
             .SetProp { name_id } => {
-                let val = vm.stack.pop() ?? .Undefined
-                let obj = vm.stack.pop() ?? .Undefined
+                let (obj, val) = pop_pair(mut vm)
                 if obj is .Obj { id } {
                     if depth <= 64u64 && write_cached_slot(mut vm, chunk_id, op_pc, id, name_id, val) {
                         if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop {
@@ -1035,15 +1046,13 @@ priv fn vm_step_extended(
             vm.stack.push(b)
         }
         .Swap => {
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             vm.stack.push(b)
             vm.stack.push(a)
         }
         .Rot3 => {
             let c = vm.stack.pop() ?? .Undefined
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             vm.stack.push(c)
             vm.stack.push(a)
             vm.stack.push(b)
@@ -1051,8 +1060,7 @@ priv fn vm_step_extended(
         .Rot4 => {
             let d = vm.stack.pop() ?? .Undefined
             let c = vm.stack.pop() ?? .Undefined
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             vm.stack.push(d)
             vm.stack.push(a)
             vm.stack.push(b)
@@ -1109,8 +1117,7 @@ priv fn vm_step_extended(
             }
         }
         .Add | .Sub | .Mul | .Div | .Mod | .Pow | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => {
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             let res = vm_eval_bin_op(mut vm, op, a, b, depth)
             if vm.has_exception {
                 return .Raised
@@ -1205,8 +1212,7 @@ priv fn vm_step_extended(
             }
         }
         .Eq => {
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             let eq = vm_loose_eq(mut vm, a, b, depth)
             if vm.has_exception {
                 return .Raised
@@ -1214,8 +1220,7 @@ priv fn vm_step_extended(
             vm.stack.push(.Bool { v: eq })
         }
         .Neq => {
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             let eq = vm_loose_eq(mut vm, a, b, depth)
             if vm.has_exception {
                 return .Raised
@@ -1223,8 +1228,7 @@ priv fn vm_step_extended(
             vm.stack.push(.Bool { v: !eq })
         }
         .Lt | .Lte | .Gt | .Gte => {
-            let b = vm.stack.pop() ?? .Undefined
-            let a = vm.stack.pop() ?? .Undefined
+            let (a, b) = pop_pair(mut vm)
             let cmp = vm_compare_rel(mut vm, a, b, depth)
             if vm.has_exception {
                 return .Raised

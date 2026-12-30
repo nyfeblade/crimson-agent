@@ -52,6 +52,7 @@ pub struct ModuleRecord {
     pub imports: Vec<ModuleImport>
     pub exports: Vec<ModuleExport>
     pub dependencies: Vec<str>
+    deferred: Vec<str> = []
     pub transformed_body: str
     hoisted_vars: Vec<str>
     hoisted_fns: Vec<str>
@@ -896,6 +897,7 @@ pub fn parse_module(mod_src: ModuleSource) -> Result<ModuleRecord, str> {
     let imports: Vec<ModuleImport> = []
     let exports: Vec<ModuleExport> = []
     let dependencies: Vec<str> = []
+    let deferred: Vec<str> = []
     let hoisted_vars: Vec<str> = []
     let hoisted_fns: Vec<str> = []
     let body_stmts: Vec<str> = []
@@ -904,6 +906,20 @@ pub fn parse_module(mod_src: ModuleSource) -> Result<ModuleRecord, str> {
     while pos < n && !(toks[pos].kind is .Eof) {
         if toks[pos].kind is .Semi {
             pos += 1u64
+            continue
+        }
+
+        // A top-level import("...") expression starts a later turn. Preserve the
+        // exact call position and keep its dependency out of the static DFS.
+        if toks[pos].kind is .Ident && toks[pos].text == "import" && pos + 3u64 < n &&
+            toks[pos + 1u64].kind is .LParen && toks[pos + 2u64].kind is .Str && toks[pos + 3u64].kind is .RParen {
+            let stop = mod_scan_stmt_end(toks.view_of(), pos)
+            if stop < pos + 4u64 { return .Err("Malformed dynamic import") }
+            let i = deferred.len()
+            deferred.push(resolve_module_specifier(specifier, toks[pos + 2u64].text))
+            let tail = copy_byte_range(source, toks[pos + 3u64].end, toks[stop - 1u64].end)
+            body_stmts.push("__crimson_dynamic_${i}()${tail}")
+            pos = stop
             continue
         }
 
@@ -1261,6 +1277,7 @@ pub fn parse_module(mod_src: ModuleSource) -> Result<ModuleRecord, str> {
         imports: move imports
         exports: move exports
         dependencies: move dependencies
+        deferred: move deferred
         transformed_body: transformed
         hoisted_vars: move hoisted_vars
         hoisted_fns: move hoisted_fns
@@ -1718,6 +1735,7 @@ priv fn link_module_graph_bundle(
     while qi < parsed.len() {
         let deps_copy: Vec<str> = []
         for d in parsed[qi].dependencies { deps_copy.push(d.clone()) }
+        for d in parsed[qi].deferred { deps_copy.push(d.clone()) }
         let cur_spec = parsed[qi].specifier.clone()
         for dep in deps_copy {
             if spec_to_id.get_view_str(dep).is_none() {
@@ -1796,6 +1814,11 @@ priv fn link_module_graph_bundle(
     js.push_str("const __crimson_mods = [];\n")
     js.push_str("for (let __mi = 0; __mi < ${mod_count}; __mi++) { __crimson_mods.push({}); }\n")
 
+    let dynamic = for rec in parsed {
+        if !rec.deferred.is_empty() { break true }
+    } else { false }
+    if dynamic { js.push_str("const __crimson_tasks = [];\n") }
+
     for mid in 0..mod_count {
         // Build live-reference rewrite map for named/default imports of module `mid`
         let import_exprs: Map<str, str> = Map.new<str, str>()
@@ -1819,6 +1842,15 @@ priv fn link_module_graph_bundle(
         }
 
         js.push_str("const __crimson_eval_${mid} = (function(__exports, __mods) {\n")
+
+        for index in 0..parsed[mid].deferred.len() {
+            let spec = parsed[mid].deferred[index]
+            let .Some(dv) = spec_to_id.get_view_str(spec) else { return .Err("Module not found: '${spec}'") }
+            let did = dv.to_owned()
+            // Avoid swallowing an uncaught evaluation failure in an unobserved
+            // rejected Promise. The VM propagates microtask exceptions.
+            js.push_str("function __crimson_dynamic_${index}(){return new Promise(function(resolve){queueMicrotask(function(){__crimson_tasks[${did}]();resolve(__mods[${did}]);});});}\n")
+        }
 
         // Hoisted top-level variable bindings
         for hv in parsed[mid].hoisted_vars {
@@ -1905,8 +1937,18 @@ priv fn link_module_graph_bundle(
         js.push_str("})(__crimson_mods[${mid}], __crimson_mods);\n")
     }
 
-    for mid in order_ids {
-        js.push_str("__crimson_eval_${mid}();\n")
+    if dynamic {
+        js.push_str("const __crimson_seen = [];\n")
+        for mid in 0..mod_count {
+            js.push_str("__crimson_tasks.push(function(){if(__crimson_seen[${mid}])return;__crimson_seen[${mid}]=true;")
+            for dep in parsed[mid].dependencies {
+                if spec_to_id.get_view_str(dep) is .Some(dv) { js.push_str("__crimson_tasks[${dv.to_owned()}]();") }
+            }
+            js.push_str("__crimson_eval_${mid}();});\n")
+        }
+        js.push_str("__crimson_tasks[0]();\n")
+    } else {
+        for mid in order_ids { js.push_str("__crimson_eval_${mid}();\n") }
     }
     match mode {
         .ExposeEntryGlobal => js.push_str("return __crimson_mods[0];\n})();\n")
@@ -2015,6 +2057,20 @@ priv fn eval_module_graph_turn(
                 ic_hits: 0u64
                 ic_misses: 0u64
             }
+        }
+    }
+}
+
+/// Return only imports the host can resolve without running code. A host
+/// must validate each returned URL before requesting or registering it.
+pub fn module_dependencies(specifier: str, source: str) -> Result<Vec<str>, str> {
+    let parsed = parse_module(ModuleSource { specifier: specifier.clone(), source: source.clone() })
+    match move parsed {
+        .Err(reason) => .Err(reason)
+        .Ok(rec) => {
+            let deps = move rec.dependencies
+            for dep in rec.deferred { push_unique_str(mut deps, dep) }
+            .Ok(move deps)
         }
     }
 }

@@ -10,8 +10,10 @@ pub struct PreparedDocument {
     priv url: str
     pub stylesheets: Vec<str>
     pub scripts: Vec<str>
+    pub modules: Vec<crimson.js.ModuleSource> = []
     // Only move storage from the same browsing session and network origin.
     pub storage: Option<crimson.js.SessionStorageState> = .None
+    priv has_modules: bool = false
     priv host_tasks: bool = false
     priv response_csp: str = ""
 }
@@ -28,8 +30,9 @@ pub fn PreparedDocument.from_dom(url: str, move doc: crimson.dom.Document) -> Pr
     } else { "" }
     doc.base_url = if base.is_empty() { url.clone() } else { base }
     let stylesheets = document_stylesheets(doc, doc.base_url)
-    let scripts = document_script_urls(doc)
-    PreparedDocument { doc: move doc, url: url.clone(), stylesheets, scripts }
+    let has_modules = false
+    let scripts = collect_scripts(doc, mut has_modules)
+    PreparedDocument { doc: move doc, url: url.clone(), stylesheets, scripts, has_modules }
 }
 
 priv fn executable_script(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
@@ -63,9 +66,17 @@ priv fn resource_slot(urls: Vec<str>, url: str) -> Option<u64> {
 }
 
 priv fn document_script_urls(doc: crimson.dom.Document) -> Vec<str> {
+    let has_modules = false
+    collect_scripts(doc, mut has_modules)
+}
+
+priv fn collect_scripts(doc: crimson.dom.Document, mut has_modules: bool) -> Vec<str> {
     let urls: Vec<str> = []
     for node in doc.find_all_tag("script") {
-        if urls.len() >= MAX_EXTERNAL_SCRIPTS { break }
+        if !has_modules && crimson.core.ascii_lower((doc.get_attr(node, "type") ?? "").trim()) == "module" {
+            has_modules = true
+        }
+        if urls.len() >= MAX_EXTERNAL_SCRIPTS { continue }
         let .Some(src) = doc.get_attr(node, "src") else { continue }
         if !executable_script(doc, node) { continue }
         let url = resolve_href_against(doc.base_url, src)
@@ -295,4 +306,55 @@ pub fn Page.complete_script(
     if page.doc.get_attr(task.node, "id") is .Some(id) && !id.is_empty() && page.doc.find_by_id(id) != .Some(task.node) { return }
     let event = page_turn(mut page, fonts, .ScriptResult { key, success })
     apply_script_turn(mut page, move event, fonts)
+}
+
+/// A single src URL can be used for both classic and module tags. Apply
+/// module response validation to any shared slot if either tag requires it.
+pub fn PreparedDocument.module_script(source: PreparedDocument, index: u64) -> bool {
+    if !source.has_modules || index >= source.scripts.len() { return false }
+    // An origin grant for modules may never supply a classic script, even
+    // when both elements point to the same URL and share a response slot.
+    let found = false
+    for node in source.doc.find_all_tag("script") {
+        let .Some(raw) = source.doc.get_attr(node, "src") else { continue }
+        if !executable_script(source.doc, node) || resolve_href_against(source.doc.base_url, raw) != source.scripts[index] { continue }
+        if crimson.core.ascii_lower((source.doc.get_attr(node, "type") ?? "").trim()) != "module" { return false }
+        found = true
+    }
+    found
+}
+
+/// Collect module edge URLs for the embedder. Discovery cannot issue I/O.
+pub fn PreparedDocument.module_dependencies(source: PreparedDocument, scripts: Vec<str>) -> Result<Vec<str>, str> {
+    let requests: Vec<str> = []
+    if !source.has_modules { return .Ok(move requests) }
+    let slot = FrameSlot {
+        id: FrameId.root(), parent: FrameId {}, owner: crimson.core.NodeId.none()
+        depth: 0u64, url: source.url.clone()
+    }
+    install_script_policy(mut slot, source.response_csp)
+    if !slot.restrict_origin && frame_http_url(source.url) is .Some(parsed) { slot.origin = parsed.origin() }
+    for step in script_schedule(source.doc, source.scripts) {
+        if !step.is_module { continue }
+        let spec = source.doc.base_url.clone()
+        let text = if step.slot is .Some(index) {
+            if index >= scripts.len() { return .Err("Module not found: entry") }
+            spec = source.scripts[index].clone()
+            if !external_script_allowed(slot, spec, source.doc.get_attr(step.node, "nonce") ?? "") { continue }
+            scripts[index].clone()
+        } else {
+            let code = source.doc.text_content(step.node)
+            if !inline_node_allowed(slot, source.doc, step.node, code) { continue }
+            code
+        }
+        match crimson.js.module_dependencies(spec, text) {
+            .Err(reason) => return .Err(reason)
+            .Ok(deps) => {
+                for dep in deps {
+                    if resource_slot(requests, dep).is_none() { requests.push(dep.clone()) }
+                }
+            }
+        }
+    }
+    .Ok(move requests)
 }

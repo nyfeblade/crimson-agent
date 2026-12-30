@@ -19,6 +19,17 @@ priv fn comp_is_arrow_at(c: Compiler, at: u64) -> bool {
         return true
     }
     if c.tokens[at].kind is .LParen {
+        // Most parentheses surround expressions. Reject impossible parameter
+        // prefixes before scanning for the closing token of a nested group.
+        if at + 1u64 >= n { return false }
+        let first = c.tokens[at + 1u64].kind
+        if first is .Ident {
+            if at + 2u64 >= n { return false }
+            let next = c.tokens[at + 2u64].kind
+            if !(next is .Comma || next is .Eq || next is .RParen) { return false }
+        } else if !(first is .LBrace || first is .LBracket || first is .DotDotDot || first is .RParen) {
+            return false
+        }
         if comp_find_matching_close(c, at) is .Some(close_pos) {
             if close_pos + 1u64 < n && c.tokens[close_pos + 1u64].kind is .Arrow && !c.tokens[close_pos + 1u64].has_newline_before {
                 return true

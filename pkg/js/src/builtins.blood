@@ -491,6 +491,10 @@ priv fn call_native_fn(
         return dom_hidden_accessor(mut vm, this_val, args, id == NAT_HIDDEN_SET, depth)
     }
     if id == NAT_FIRST_CHILD || id == NAT_NEXT_SIBLING {
+        if this_val is .Obj { id: root } && root == vm.doc_oid {
+            if id == NAT_NEXT_SIBLING { return .Null }
+            return document_element_by_tag(mut vm, "html")
+        }
         if this_val is .Obj { id: node } && node.is_some() && vm.heap.objects[node.index()].dom_kind == 1u8 {
             let key = dom_effective_id(vm, node)
             return dom_tree_property(mut vm, key, if id == NAT_FIRST_CHILD { "firstChild" } else { "nextSibling" }) ?? .Null

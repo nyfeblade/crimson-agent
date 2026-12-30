@@ -52,6 +52,11 @@ priv fn validate(r: Request) -> bool {
     if r.mode == "document" && (r.html.is_some() || is_render(r.op) || r.op == "snapshot") { return false }
     if r.op == "inspect" { return r.fields.is_empty() && r.target.is_empty() && r.value.is_empty() }
     if r.mode == "head" && (r.op != "extract" && r.op != "text" || r.html.is_none() && r.url.is_empty()) { return false }
+    if r.op == "check" {
+        return !r.target.is_empty() && r.target.len() <= 256u64 && r.value.len() <= 1024u64 &&
+            r.revision > 0u64 && r.html.is_none() && r.url.is_empty() && r.fields.is_empty() &&
+            r.wait.is_empty() && r.selector.is_empty() && (r.mode == "live" || r.mode == "auto")
+    }
     if is_action(r.op) {
         return !r.target.is_empty() && r.target.len() <= 512u64 && r.revision > 0u64 && r.html.is_none() &&
             r.url.is_empty() && r.fields.is_empty() && (r.op == "press" && (r.value == "Enter" || r.value == "Escape") || r.op == "select" || r.op == "fill" && !r.value.is_empty() || r.op == "click" && r.value.is_empty())

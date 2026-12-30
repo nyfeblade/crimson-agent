@@ -7,9 +7,9 @@ priv const USAGE: str = r##"Crimson 0.4.5 preview
   crimson text URL [--visible] [--selector CSS]
   crimson extract URL [--visible] [--selector CSS [--table-caption TEXT] [--fields JSON]]
   crimson screenshot|pdf URL -o FILE [--width N --height N]
-  crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] | --offline-sandbox]
+  crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
-  crimson [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
+  crimson [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
 
   crimson --with-source --origin ORIGIN < requests.jsonl
 
@@ -18,6 +18,7 @@ Use - for UTF-8 HTML on stdin. Add --live for scripts on trusted pages.
 Example fields: [{"name":"label"},{"name":"url","attr":"href","absolute":true}]
 Pre-alpha. Blood and its TLS code have not been security audited.
 --visible applies CSS display, visibility and whitespace rules. It cannot verify a hydrated page.
+--module-origin grants anonymous, CORS-checked ES module loading on one HTTPS origin.
 --style-origin allows anonymous stylesheets on an explicitly approved HTTPS origin.
 --allow-form allows one document form POST with hidden fields to the exact URL.
 --allow-post permits one same-origin script POST per process, up to 256 KiB.

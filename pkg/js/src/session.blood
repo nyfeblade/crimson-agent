@@ -379,75 +379,20 @@ priv fn call_clear_timer_impl(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
 }
 
 // ============================================================================
-// Incremental Script Compilation & Bytecode Remapping into Persistent VM
+// The compiler borrows the persistent intern tables for one synchronous
+// parse. All emitted names, literals and lexical groups use final IDs.
+// A failed parse must not retain attacker-supplied names between turns.
 // ============================================================================
 
-priv fn remap_str_id(id: u32, str_map: [u32]) -> u32 {
-    let idx = id.to_u64()
-    if idx < str_map.len() { str_map[idx] } else { id }
-}
-
-priv fn remap_js_val(v: JsVal, str_map: [u32], bi_map: [u32], chunk_base: u32) -> JsVal {
-    match v {
-        .Str { id } => .Str { id: remap_str_id(id, str_map) }
-        .BigInt { id } => {
-            let idx = id.to_u64()
-            .BigInt { id: if idx < bi_map.len() { bi_map[idx] } else { id } }
-        }
-        .Func { id } => .Func { id: id + chunk_base }
-        _ => v
+priv fn rollback_literals(mut heap: JsHeap, strings: u64, bigints: u64) {
+    for i in strings..heap.strings.len() {
+        let _ = heap.str_intern.remove(heap.strings[i])
     }
-}
-
-priv fn remap_op(op: Op, str_map: [u32], chunk_base: u32) -> Op {
-    match op {
-        .WithLoad { name_id, call } => .WithLoad { name_id: remap_str_id(name_id, str_map), call }
-        .WithType { name_id } => .WithType { name_id: remap_str_id(name_id, str_map) }
-        .WithStore { name_id } => .WithStore { name_id: remap_str_id(name_id, str_map) }
-        .LoadVar { name_id } => .LoadVar { name_id: remap_str_id(name_id, str_map) }
-        .StoreVar { name_id } => .StoreVar { name_id: remap_str_id(name_id, str_map) }
-        .DefineVar { name_id } => .DefineVar { name_id: remap_str_id(name_id, str_map) }
-        .GetProp { name_id } => .GetProp { name_id: remap_str_id(name_id, str_map) }
-        .SetProp { name_id } => .SetProp { name_id: remap_str_id(name_id, str_map) }
-        .CallMethod { name_id, argc } => .CallMethod { name_id: remap_str_id(name_id, str_map), argc }
-        .DefineVarHoist { name_id } => .DefineVarHoist { name_id: remap_str_id(name_id, str_map) }
-        .TypeOfVar { name_id } => .TypeOfVar { name_id: remap_str_id(name_id, str_map) }
-        .MakeClosure { fn_id } => .MakeClosure { fn_id: fn_id + chunk_base }
-        .DeleteProp { name_id } => .DeleteProp { name_id: remap_str_id(name_id, str_map) }
-        .CallMethodSpread { name_id } => .CallMethodSpread { name_id: remap_str_id(name_id, str_map) }
-        .SetPropNonEnum { name_id } => .SetPropNonEnum { name_id: remap_str_id(name_id, str_map) }
-        .NewRegExp { pat_id, flags_id } => .NewRegExp {
-            pat_id: remap_str_id(pat_id, str_map)
-            flags_id: remap_str_id(flags_id, str_map)
-        }
-        .DefineAccessor { name_id, is_setter, enumerable } => .DefineAccessor {
-            name_id: remap_str_id(name_id, str_map)
-            is_setter
-            enumerable
-        }
-        .DefinePrivateField { brand_id, name_id, is_method } => .DefinePrivateField {
-            brand_id
-            name_id: remap_str_id(name_id, str_map)
-            is_method
-        }
-        .DefinePrivateAccessor { brand_id, name_id, is_setter } => .DefinePrivateAccessor {
-            brand_id
-            name_id: remap_str_id(name_id, str_map)
-            is_setter
-        }
-        .GetPrivate { brand_id, name_id } => .GetPrivate { brand_id, name_id: remap_str_id(name_id, str_map) }
-        .SetPrivate { brand_id, name_id } => .SetPrivate { brand_id, name_id: remap_str_id(name_id, str_map) }
-        .HasPrivate { brand_id, name_id } => .HasPrivate { brand_id, name_id: remap_str_id(name_id, str_map) }
-        .CallPrivate { brand_id, name_id, argc } => .CallPrivate { brand_id, name_id: remap_str_id(name_id, str_map), argc }
-        .CallPrivateSpread { brand_id, name_id } => .CallPrivateSpread { brand_id, name_id: remap_str_id(name_id, str_map) }
-        .ThrowPrivateError { name_id } => .ThrowPrivateError { name_id: remap_str_id(name_id, str_map) }
-        .LoadGetProp { var_id, prop_id } => .LoadGetProp {
-            var_id: remap_str_id(var_id, str_map)
-            prop_id: remap_str_id(prop_id, str_map)
-        }
-        .StorePopVar { name_id } => .StorePopVar { name_id: remap_str_id(name_id, str_map) }
-        _ => op
+    heap.strings.truncate(strings)
+    for i in bigints..heap.bigints.len() {
+        let _ = heap.bigint_intern.remove(bigint_to_string(heap.bigints[i], 10u32))
     }
+    heap.bigints.truncate(bigints)
 }
 
 priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
@@ -467,11 +412,13 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     }
     let chunks = Vec.with_capacity<FnChunk>(capacity)
     chunks.push(move root_chunk)
+    let strings = vm.heap.strings.len()
+    let bigints = vm.heap.bigints.len()
     let c = Compiler {
         tokens: move tokens
         lexemes: move lexemes
         pos: 0u64
-        heap: JsHeap.new()
+        heap: std.mem.replace(mut vm.heap, JsHeap.new())
         chunks: move chunks
         cur_chunk: 0u64
         loops: []
@@ -483,7 +430,9 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
         error: .None
     }
     compile_program(mut c)
+    vm.heap = std.mem.replace(mut c.heap, JsHeap.new())
     if c.error is .Some(err_msg) {
+        rollback_literals(mut vm.heap, strings, bigints)
         return .Err(err_msg)
     }
     // The linker needs only the compiled instructions and interned names.
@@ -496,23 +445,6 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     }
     vm.next_brand_id = c.next_brand_id
     vm.tmp_counter = c.tmp_counter
-
-    let str_map = Vec.with_capacity<u32>(c.heap.strings.len())
-    for s in c.heap.strings {
-        let mapped = match vm.heap.intern_str(s) {
-            .Str { id } => id
-            _ => 0u32
-        }
-        str_map.push(mapped)
-    }
-    let bi_map = Vec.with_capacity<u32>(c.heap.bigints.len())
-    for bi in c.heap.bigints {
-        let mapped = match vm.heap.intern_bigint(bi) {
-            .BigInt { id } => id
-            _ => 0u32
-        }
-        bi_map.push(mapped)
-    }
 
     let chunk_base = vm.chunks.len().to_u32()
     let eval_id = match vm.heap.intern_str("eval") { .Str { id } => id, _ => NO_TARGET }
@@ -532,28 +464,23 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
         // Relocate in place. No second bytecode or constant buffer is needed.
         let new_code = std.mem.replace(mut c.chunks[index].code, [])
         let new_consts = std.mem.replace(mut c.chunks[index].consts, [])
+        let lexical_entry = std.mem.replace(mut c.chunks[index].lexical_entry, [])
+        let lexical_groups = std.mem.replace(mut c.chunks[index].lexical_groups, [])
         let ch = c.chunks[index]
         // A synchronous function with no nested closures, declarations or
         // suspension points cannot leave a reference to its invocation frame.
         let recycle = !ch.is_script && !ch.is_generator && !ch.is_async && ch.declarations.is_empty()
         for pc in 0..new_code.len() {
             let op = new_code[pc]
-            if op is .MakeClosure { .. } { recycle = false }
-            let mapped_op = remap_op(op, str_map.view_of(), chunk_base)
+            if op is .MakeClosure { fn_id } {
+                recycle = false
+                new_code[pc] = .MakeClosure { fn_id: fn_id + chunk_base }
+            }
             // Direct eval can observe and capture the lexical frame.
-            if mapped_op is .LoadVar { name_id } && name_id == eval_id { recycle = false }
-            new_code[pc] = mapped_op
+            if op is .LoadVar { name_id } && name_id == eval_id { recycle = false }
         }
         for i in 0..new_consts.len() {
-            new_consts[i] = remap_js_val(new_consts[i], str_map.view_of(), bi_map.view_of(), chunk_base)
-        }
-        let lexical_entry: Vec<u32> = []
-        for id in ch.lexical_entry { lexical_entry.push(remap_str_id(id, str_map.view_of())) }
-        let lexical_groups: Vec<Vec<u32>> = []
-        for group in ch.lexical_groups {
-            let names: Vec<u32> = []
-            for id in group { names.push(remap_str_id(id, str_map.view_of())) }
-            lexical_groups.push(move names)
+            if new_consts[i] is .Func { id } { new_consts[i] = .Func { id: id + chunk_base } }
         }
         let declarations: Vec<u32> = []
         for fid in ch.declarations { declarations.push(fid + chunk_base) }
@@ -570,7 +497,7 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
         }
         let stack_frame = false
         if vm.enable_optimizer && recycle && ch.rest_param.is_none()
-            && ch.lexical_entry.is_empty() && !ch.is_arrow {
+            && lexical_entry.is_empty() && !ch.is_arrow {
             // The last data slot is the arguments binding. Duplicate
             // names (e.g. a parameter named arguments) disable linking.
             if ch.uses_arguments { locals.push(arguments_id) }

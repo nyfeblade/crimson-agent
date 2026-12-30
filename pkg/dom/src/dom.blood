@@ -37,7 +37,6 @@ pub struct Node {
     pub last_child: crimson.core.NodeId
     pub prev_sibling: crimson.core.NodeId
     pub next_sibling: crimson.core.NodeId
-    pub live_value: Option<str> = .None
     pub live_checked: Option<bool> = .None
     pub shadow_root: crimson.core.NodeId = crimson.core.NodeId.none()
     pub shadow_host: crimson.core.NodeId = crimson.core.NodeId.none()
@@ -55,6 +54,9 @@ pub struct Document {
     pub mutation_observers: Vec<MutationObserverEntry> = []
     pub next_observer_id: u64 = 1u64
     pub id_index: Map<str, crimson.core.NodeId>
+    // Node indices are stable for the document's lifetime. Only edited
+    // controls need storage for a value distinct from their attribute.
+    live_values: Map<u64, str> = Map.new<u64, str>()
     pub has_duplicate_ids: bool = false
     pub shadow_root_count: u64 = 0u64
 }
@@ -529,10 +531,6 @@ priv fn clone_node_depth(mut doc: Document, id: crimson.core.NodeId, deep: bool,
     let kind = doc.nodes[src_idx].kind
     let tag = doc.nodes[src_idx].tag.clone()
     let text = doc.nodes[src_idx].text.clone()
-    let live_value: Option<str> = match doc.nodes[src_idx].live_value {
-        .Some(v) => .Some(v.clone())
-        .None => .None
-    }
     let live_checked = doc.nodes[src_idx].live_checked
     let copied_attrs: Vec<Attr> = []
     let ac = doc.nodes[src_idx].attrs.len()
@@ -555,9 +553,11 @@ priv fn clone_node_depth(mut doc: Document, id: crimson.core.NodeId, deep: bool,
         last_child: crimson.core.NodeId.none()
         prev_sibling: crimson.core.NodeId.none()
         next_sibling: crimson.core.NodeId.none()
-        live_value
         live_checked
     })
+    if doc.live_values.lookup(src_idx) is .Some(v) {
+        doc.live_values.insert(new_idx, v.clone())
+    }
     doc.revision += 1u64
     if deep {
         let kids = doc.children(id)
@@ -1362,7 +1362,7 @@ priv fn option_value(doc: Document, opt_id: crimson.core.NodeId) -> str {
 pub fn Document.input_value(doc: Document, id: crimson.core.NodeId) -> str {
     if !doc.is_valid(id) { return "" }
     let idx = id.index()
-    if doc.nodes[idx].live_value is .Some(v) {
+    if doc.live_values.lookup(idx) is .Some(v) {
         return v.clone()
     }
     let tag = doc.nodes[idx].tag
@@ -1389,7 +1389,7 @@ pub fn Document.input_value(doc: Document, id: crimson.core.NodeId) -> str {
 
 pub fn Document.set_input_value(mut doc: Document, id: crimson.core.NodeId, val: str) {
     if !doc.is_valid(id) { return }
-    doc.nodes[id.index()].live_value = .Some(val.clone())
+    doc.live_values.insert(id.index(), val.clone())
     doc.revision += 1u64
 }
 
@@ -1493,7 +1493,7 @@ priv fn collect_form_fields_dfs(doc: Document, id: crimson.core.NodeId, mut pair
                             let itype = crimson.core.ascii_lower(doc.get_attr(id, "type") ?? "text")
                             if itype == "checkbox" || itype == "radio" {
                                 if doc.is_checked(id) {
-                                    let val = if doc.nodes[idx].live_value is .Some(lv) {
+                                    let val = if doc.live_values.lookup(idx) is .Some(lv) {
                                         lv.clone()
                                     } else {
                                         doc.get_attr(id, "value") ?? "on"

@@ -324,6 +324,29 @@ test "live form state: input_value, textarea, select, checkbox, radio groups, an
     assert !doc.is_checked(r1) && doc.is_checked(r2)
 }
 
+test "cloned controls retain independent edits, including an empty value" {
+    let doc = Document.new()
+    let form = doc.create_element("form")
+    let accept = doc.create_element("input")
+    doc.set_attr(accept, "type", "checkbox")
+    doc.set_attr(accept, "name", "agree")
+    doc.set_checked(accept, true)
+    doc.append_child(form, accept)
+    doc.append_child(doc.root, form)
+    assert doc.serialize_form_urlencoded(form) == "agree=on"
+
+    doc.set_input_value(accept, "yes")
+    let copy = doc.clone_node(form, true)
+    let first = doc.children(copy)[0u64]
+    assert doc.input_value(first) == "yes"
+    doc.set_input_value(accept, "")
+    assert doc.serialize_form_urlencoded(form) == "agree="
+    assert doc.serialize_form_urlencoded(copy) == "agree=yes"
+    doc.set_input_value(first, "another")
+    assert doc.input_value(accept) == ""
+    assert doc.serialize_form_urlencoded(copy) == "agree=another"
+}
+
 test "serialize_form_urlencoded encodes controls and skips disabled, unchecked, and unnamed" {
     let doc = Document.new()
     let form = doc.create_element("form")

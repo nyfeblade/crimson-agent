@@ -1,0 +1,118 @@
+/// Load only the bounded dependency graph of allowed module scripts. The
+/// additional origin can supply code, never credentials, navigation or POSTs.
+namespace crimson.agent
+
+priv fn module_cors(origin: str, response: crimson.net.FetchResponse) -> bool {
+    !origin.is_empty() && (response.allow_origin == "*" || response.allow_origin == origin)
+}
+
+priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let .Ok(next) = b.policy.prepare_script(url) else { return .Err("script_denied") }
+    let same = permitted(b.live_origin, next)
+    let response = if same {
+        get(b.live_origin, next, mut b.cookies)
+    } else {
+        if !module { return .Err("script_unavailable") }
+        if b.live_origin.is_empty() || !permitted(b.module_origin, next) { return .Err("module_denied") }
+        let jar = crimson.net.CookieJar.with_max(1u64)
+        let headers: Vec<crimson.net.HeaderPair> = [
+            crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() }
+        ]
+        get_with_headers(b.module_origin, next, mut jar, move headers)
+    }
+    let js = match move response {
+        .Ok(resp) => resp
+        .Err(err) => return .Err(if err == "rate_limited" { err } else if module { "module_unavailable" } else { "script_unavailable" })
+    }
+    if js.status < 200u16 || js.status >= 300u16 || !js.is_javascript() {
+        return .Err(if module { "module_unavailable" } else { "script_unavailable" })
+    }
+    if !same && !module_cors(b.live_origin, js) { return .Err("module_cors") }
+    if js.body.len() > budget { return .Err("script_limit") }
+    budget -= js.body.len()
+    let .Ok(code) = (try { std.text.from_utf8_slice(js.body.view_of())? }) else { return .Err("script_encoding") }
+    .Ok(move code)
+}
+
+priv fn enqueue_modules(mut queue: Vec<str>, urls: Vec<str>) -> bool {
+    for url in urls {
+        let seen = for prior in queue {
+            if prior == url { break true }
+        } else { false }
+        if seen { continue }
+        if queue.len() >= 64u64 || url.len() > 8192u64 { return false }
+        queue.push(url.clone())
+    }
+    true
+}
+
+priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocument) -> Result<Vec<str>, str> needs { Https, http.Client, std.sys.Clock } {
+    let scripts: Vec<str> = []
+    let budget = 8388608u64
+    for i in 0..source.scripts.len() {
+        let url = source.scripts[i]
+        let module = !permitted(b.live_origin, url) && source.module_script(i)
+        match read_script(mut b, url, module, mut budget) {
+            .Ok(text) => scripts.push(move text)
+            .Err(err) => return .Err(err)
+        }
+    }
+    if b.live_origin.is_empty() { return .Ok(move scripts) }
+    let .Ok(requests) = source.module_dependencies(scripts) else { return .Err("module_parse") }
+    let queue: Vec<str> = []
+    if !enqueue_modules(mut queue, requests) { return .Err("script_limit") }
+    let index = 0u64
+    while index < queue.len() {
+        let url = queue[index].clone()
+        index += 1u64
+        let prior = for i in 0..source.scripts.len() {
+            if source.scripts[i] == url && source.module_script(i) {
+                source.modules.push(crimson.js.ModuleSource { specifier: url.clone(), source: scripts[i].clone() })
+                break true
+            }
+        } else { false }
+        if prior { continue }
+        let code = match read_script(mut b, url, true, mut budget) {
+            .Ok(text) => text
+            .Err(err) => return .Err(err)
+        }
+        let .Ok(children) = crimson.js.module_dependencies(url, code) else { return .Err("module_parse") }
+        if !enqueue_modules(mut queue, children) { return .Err("script_limit") }
+        source.modules.push(crimson.js.ModuleSource { specifier: move url, source: move code })
+    }
+    .Ok(move scripts)
+}
+
+test "anonymous module CORS accepts one explicit grant and no credentials" {
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    let origin = "https://app.example"
+    for h in ["*", "https://app.example", "https://other.example", "*, *", "*\r\nAccess-Control-Allow-Origin: *"] {
+        let .Ok(resp) = response_from_headers("https://cdn.example/lib.js", 200u16, "Access-Control-Allow-Origin: $h\r\n", [], mut jar) else { assert false; return }
+        assert module_cors(origin, resp) == (h == "*" || h == origin)
+        assert !module_cors("", resp)
+    }
+}
+
+// Assert application readiness independently of server-rendered markup.
+// Only compare a path. No client-supplied expressions or returned JS values.
+priv fn check_global(mut b: Browser, r: Request) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    if !(b.tab is .Live) { return .Err("live_required") }
+    let path = "window"
+    let keys = r.target.split(".")
+    if keys.is_empty() || keys.len() > 12u64 { return .Err("invalid_path") }
+    for key in keys {
+        if key.is_empty() || key == "__proto__" || key == "constructor" || key == "prototype" { return .Err("invalid_path") }
+        for i in 0..key.len() {
+            let c = key.byte(i)
+            if !(c == 95u8 || c == 36u8 || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) ||
+                (c >= 48u8 && c <= 57u8)) { return .Err("invalid_path") }
+        }
+        path.push("[${quote(key)}]")
+    }
+    let expected = if r.value.is_empty() { "true" } else { quote(r.value) }
+    let expr = "(function(){try{return $path === $expected}catch(e){return false}})()"
+    match script_json(mut b, expr) {
+        .Ok(value) => if value == "true" { .Ok("true") } else { .Err("not_ready") }
+        .Err(_) => .Err("check_failed")
+    }
+}

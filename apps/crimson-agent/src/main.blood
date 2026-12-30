@@ -30,6 +30,7 @@ priv struct Browser {
     post_once: str = ""
     form_once: str = ""
     style_origin: str = ""
+    module_origin: str = ""
     linked_css: str = ""
     css_unavailable: bool = false
     styles_checked: bool = false
@@ -139,15 +140,9 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     if !b.live_origin.is_empty() { source.storage = std.mem.replace(mut b.storage, .None) }
     source.set_content_security_policy(policy)
     b.policy = crimson.net.SecurityContext.for_child(url, policy)
-    let scripts: Vec<str> = []
-    let budget = 8388608u64
-    for script in source.scripts {
-        let .Ok(next) = b.policy.prepare_script(script) else { return .Err("script_denied") }
-        let .Ok(js) = get(b.live_origin, next, mut b.cookies) else { return .Err("script_unavailable") }
-        if js.status < 200u16 || js.status >= 300u16 || !js.is_javascript() { return .Err("script_unavailable") }
-        if js.body.len() > budget { return .Err("script_limit") }
-        budget -= js.body.len()
-        scripts.push(js.body_text())
+    let scripts = match prepare_scripts(mut b, mut source) {
+        .Ok(texts) => texts
+        .Err(reason) => return .Err(reason)
     }
     let sheets = if is_render(r.op) || b.channel == "--cdp" || b.channel == "--webdriver" {
         appearance(mut b, source)
@@ -217,6 +212,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
     }
     let action = is_action(r.op)
     if r.revision > 0u64 && r.revision != b.revision { return .Err("stale_revision") }
+    if r.op == "check" { return check_global(mut b, r) }
     let fonts = crimson.font.FontSet.empty()
     if r.html.is_some() || !r.url.is_empty() {
         if load(mut b, r, fonts) is .Err(e) { return .Err(e) }
@@ -331,11 +327,18 @@ priv fn source_line(data: str, html: str) -> str {
     out.to_str() ?? "{\"error\":\"invalid_utf8\"}\n"
 }
 
-priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    // A complete small request borrows the read buffer directly.
+    if !line.is_empty() { line.push_bytes(tail) }
+    let bytes = if line.is_empty() { tail } else { line.view_of() }
     if b.channel == "--cdp" { return cdp_reply(mut b, bytes) }
     if b.channel == "--webdriver" { return webdriver_reply(mut b, bytes) }
     if b.mcp { return protocol(mut b, bytes) }
-    let .Ok(req) = (try { std.json.decode_bytes<Request>(bytes)? }) else { return "{\"error\":\"invalid_json\"}\n" }
+    let decoded = try { std.json.decode_bytes<Request>(bytes)? }
+    // Decoded request fields are owned, so a large transport buffer can
+    // be released before allocating the DOM. Reuse smaller buffers.
+    if line.len() >= 131072u64 { line = std.bytes.Bytes.new() }
+    let .Ok(req) = decoded else { return "{\"error\":\"invalid_json\"}\n" }
     if req.op == "branch" && b.channel.is_empty() {
         if b.offline_branch || b.tab is .Empty {
             return "{\"error\":\"branch_unavailable\"}\n"
@@ -350,6 +353,7 @@ priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, htt
             b.post_once = ""
             b.form_once = ""
             b.style_origin = ""
+            b.module_origin = ""
             b.cookies.clear()
             return ""
         }
@@ -380,14 +384,12 @@ priv fn serve(mut b: Browser, sandbox: bool) -> u8 needs { Https, std.sys.Fs, ht
         let .Ok(n) = (try { std.sys.Stdio.read_in(mut buffer)? }) else { return 1u8 }
         let data = buffer.view_of()
         let start = 0u64
-        for i in 0..n {
-            if data[i] != 10u8 { continue }
+        while start < n {
+            let i = std.bytes.find_byte(data, start, n, 10u8)
+            if i == n { break }
             if line.len() + i - start > 8388608u64 { return 2u8 }
             let parent = !b.offline_branch
-            let answer = if line.is_empty() { reply(mut b, data[start..i]) } else {
-                line.push_bytes(data[start..i])
-                reply(mut b, line.view_of())
-            }
+            let answer = reply(mut b, mut line, data[start..i])
             line.clear()
             // Discard any commands prefetched from the parent's pipe.
             if parent && b.offline_branch { start = n; break }
@@ -397,7 +399,7 @@ priv fn serve(mut b: Browser, sandbox: bool) -> u8 needs { Https, std.sys.Fs, ht
         if n == 0u64 {
             if !line.is_empty() {
                 let parent = !b.offline_branch
-                let answer = reply(mut b, line.view_of())
+                let answer = reply(mut b, mut line, "")
                 if parent && b.offline_branch { line.clear(); continue }
                 if (try { std.sys.Stdio.write_out(answer)? }).is_err() { return 1u8 }
             }
@@ -423,6 +425,7 @@ pub fn main() -> u8 {
         let post_once = ""
         let form_once = ""
         let style_origin = ""
+        let module_origin = ""
         let interactive = channel.is_empty() || channel == "mcp"
         let sandbox = !cli && interactive && args.len() == skip + 1u64 && args[skip] == "--offline-sandbox"
         if !cli && !sandbox && args.len() > skip {
@@ -436,6 +439,9 @@ pub fn main() -> u8 {
                 if flag == "--style-origin" && style_origin.is_empty() {
                     if !valid_origin(endpoint) || !endpoint.starts_with("https://") { return cli_error("expected a public HTTPS style origin") }
                     style_origin = endpoint.clone()
+                } else if flag == "--module-origin" && module_origin.is_empty() {
+                    if !valid_origin(endpoint) || !endpoint.starts_with("https://") { return cli_error("expected a public HTTPS module origin") }
+                    module_origin = endpoint.clone()
                 } else {
                     if !post_once.is_empty() || !form_once.is_empty() || (flag != "--allow-form" && flag != "--allow-post") { return cli_error(USAGE) }
                     if !permitted(origin, endpoint) || endpoint.contains("#") { return cli_error("expected an exact same-origin POST URL") }
@@ -450,6 +456,7 @@ pub fn main() -> u8 {
             if cli { return once(args, op) }
             let b = Browser {
                 style_origin: move style_origin
+                module_origin: move module_origin
                 form_once: move form_once
                 post_once: move post_once
                 mcp: channel == "mcp"

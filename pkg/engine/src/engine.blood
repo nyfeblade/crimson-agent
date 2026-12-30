@@ -477,7 +477,11 @@ pub fn Page.from_document(
             // An inline module resolves imports against the document base.
             // External modules resolve relative to the script URL.
             let spec = if step.slot is .Some(slot) { source.scripts[slot].clone() } else { doc.base_url.clone() }
-            let srcs: Vec<crimson.js.ModuleSource> = [crimson.js.ModuleSource { specifier: spec.clone(), source: sc }]
+            let srcs: Vec<crimson.js.ModuleSource> = []
+            for dep in source.modules {
+                srcs.push(crimson.js.ModuleSource { specifier: dep.specifier.clone(), source: dep.source.clone() })
+            }
+            srcs.push(crimson.js.ModuleSource { specifier: spec.clone(), source: sc })
             js_session.run_page_turn(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, .Module { sources: srcs, entry: spec })
         } else {
             js_session.run_page_turn(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, .Evaluate { code: sc })

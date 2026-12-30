@@ -16,7 +16,25 @@ Use one text policy per request. Visible text is opt-in. The shell command `crim
 
 Stylesheet downloads require an explicit `--style-origin https://static.example.org` at launch. The resource grant is anonymous, limited to a single HTTPS origin, up to eight requests and 2 MiB of applied text. Linked CSS is applied before document styles. Missing sheets trigger a warning. Nested imports, complex CSS ordering, generated content, fonts and script-driven changes can affect results. CSS projection uses layout on demand for content-visibility auto. The viewport margin used to estimate deferred content is a heuristic.
 
-The live engine keeps separate localStorage and sessionStorage within one approved origin and process. A reset clears both. Inline HTML cannot acquire that origin’s storage by specifying a base URL. Module URLs resolve relative to their script or document base. An unresolved import returns `module_unavailable`. No other browser runs on failure.
+The live engine keeps separate localStorage and sessionStorage within one approved origin and process. A reset clears both. Inline HTML cannot acquire that origin’s storage by specifying a base URL. Module URLs resolve relative to their script or document base. An unresolved import returns an error. No other browser runs on failure.
+
+### Check a live application
+
+The source build loads same-origin JavaScript modules. If a trusted app imports modules from a CDN, the operator can add one public HTTPS origin at launch. Use JSONL or MCP. This example assumes the page creates a global named `app` with a boolean `ready` property.
+
+```sh
+bin/crimson --origin https://app.example.org --module-origin https://static.example.org
+```
+
+```jsonl
+{"op":"text","mode":"live","url":"https://app.example.org/","selector":"h1"}
+{"op":"check","revision":1,"target":"app.ready"}
+{"op":"check","revision":2,"target":"app.route","value":"/"}
+```
+
+Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true`. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
+
+This supports static imports, re-exports and a limited form of top-level literal dynamic imports. The loader follows at most 64 distinct dependency URLs, with an 8 MiB script transfer budget after decoding. Computed imports, full browser scheduling and hydration of large documents remain incomplete. A check observes what the page reports. Verify critical actions by reading independently observable state, such as a new cart view.
 
 ## Inspect and act
 

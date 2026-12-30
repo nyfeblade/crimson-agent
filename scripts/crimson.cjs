@@ -34,7 +34,10 @@ function fail(error) {
 }
 
 try {
-  const child = spawn(resolveBinary(), process.argv.slice(2), { stdio: 'inherit' });
+  const env = process.platform === 'darwin'
+    ? { MallocSpaceEfficient: '1', ...process.env }
+    : process.env;
+  const child = spawn(resolveBinary(), process.argv.slice(2), { stdio: 'inherit', env });
   const forward = ['SIGINT', 'SIGTERM', 'SIGHUP'];
   for (const signal of forward) process.once(signal, () => child.kill(signal));
   child.once('error', fail);

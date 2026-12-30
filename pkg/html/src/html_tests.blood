@@ -1226,3 +1226,10 @@ test "raw text chunks retain UTF-8 and delimiters across escapes, entities and N
     let .Some(pt) = doc.find_first_tag("plaintext") else { assert false; return }
     assert doc.text_content(pt) == "a��b"
 }
+
+test "byte scans retain invalid entity spellings, normalize line endings and replace NULs" {
+    let doc = parse("<p id='p' title='é&amp;A&bogus;\0B\r\nC\r'>π&bogus;&lt;\r\n茶\r</p>")
+    let .Some(p) = doc.find_by_id("p") else { assert false; return }
+    assert doc.get_attr(p, "title") is .Some("é&A&bogus;�B\nC\n")
+    assert doc.text_content(p) == "π&bogus;<\n茶\n"
+}

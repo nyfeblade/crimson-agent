@@ -29,3 +29,9 @@ The optional `--allow-form` permission and the script POST grant are mutually ex
 Live branches are available only to a trusted local caller over a Unix socket. They use OS copy-on-write and run without an OS sandbox. A branch loses network permissions and its HTTP cookies but inherits the parent’s address space, including private page content and JavaScript storage. Never share a branch across users. A compromised native process could access sensitive memory. Guard the socket and keep agent-controlled content separate from operator decisions.
 
 The Python client keeps replay requests in process memory until closed. Its trace omits raw contents and includes keyed digests and operation names. Live action observations may include sensitive text and must be handled like page data. See [session limits](docs/SESSIONS.md).
+
+## Module permissions on main
+
+A source build can load JavaScript modules from a second public HTTPS origin through the explicit `--module-origin` grant. Those requests omit page cookies and require an allowed CORS response. Cross-origin code runs with the page’s privileges. Grant only an origin you trust to execute code. The grant does not authorize navigation, arbitrary fetches or POST requests to that origin.
+
+The `check` command compares properties in the page’s own JavaScript context. A page can provide misleading state, observe reads and run code through a getter. Keep secrets out of the target and expected value. Never use a page’s assertion as authorization for a sensitive action.

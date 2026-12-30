@@ -1454,3 +1454,40 @@ test "esm URLs resolve relative imports without losing authority, port or query"
     let .Ok(result) = reg.evaluate(entry) else { assert false; return }
     assert (result.get_export("result") ?? "") == "42"
 }
+
+test "session linker keeps lexical bindings and discards failed script literals" {
+    let s = JsSession.new()
+    assert s.eval("const seed = 11n; function plus(n) { return n + seed }").error.is_none()
+    let strings = s.vm.heap.strings.len()
+    let bigints = s.vm.heap.bigints.len()
+    assert s.eval("'use strict'; const abandoned = 4567n; with ({}) {}").error.is_some()
+    assert s.vm.heap.strings.len() == strings
+    assert s.vm.heap.bigints.len() == bigints
+    assert s.eval("const abandoned = 4567n; let call; { let inc = n => () => plus(n); call = inc(abandoned); } String(call())").value == "4578"
+}
+
+test "arrow lookahead accepts all binding starts inside grouped expressions" {
+    let s = JsSession.new()
+    assert s.eval("((x = 3) => x)() + ((...args) => args.length)(1, 2) + (([x]) => x)([9]) + (({y}) => y)({y: 1}) + (() => 4)()").value == "19"
+    assert s.eval("(function(x){return x*2})(3) + (8 + 1)").value == "15"
+}
+
+test "module discovery deduplicates static re-exports and deferred entry points" {
+    let .Ok(deps) = module_dependencies("https://example.org/app/main.js", """
+        import "./shared.js";
+        export * from "../app/shared.js";
+        const name = 'import("./not-an-edge.js")';
+        import("./entry.js");
+        import("./shared.js");
+        """) else { assert false; return }
+    assert deps.len() == 2u64
+    assert deps[0u64] == "https://example.org/app/shared.js" && deps[1u64] == "https://example.org/app/entry.js"
+}
+
+test "unavailable deferred module cannot silently masquerade as a successful boot" {
+    let sess = JsSession.new()
+    let result = sess.eval_module_graph([ModuleSource {
+        specifier: "main.js", source: "import('./missing.js');"
+    }], "main.js")
+    assert (result.error ?? "").contains("missing.js")
+}

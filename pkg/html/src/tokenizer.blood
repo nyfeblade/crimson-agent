@@ -99,32 +99,19 @@ priv struct Tokenizer {
 /// WHATWG §13.2.3.5 input stream preprocessing: normalize CR LF and CR to LF in O(N).
 priv fn preprocess_input(raw: str) -> str {
     let n = raw.len()
-    let has_cr = for i in 0..n {
-        if raw.byte(i) == 13u8 {
-            break true
-        }
-    } else {
-        false
-    }
-    if !has_cr {
-        return raw.clone()
-    }
+    let cr = std.bytes.find_byte(raw, 0u64, n, 13u8)
+    if cr == n { return raw.clone() }
+
     let out = std.bytes.Bytes.with_capacity(n)
-    let i: u64 = 0u64
-    while i < n {
-        let b = raw.byte(i)
-        if b == 13u8 {
-            out.push_byte(10u8)
-            if i + 1u64 < n && raw.byte(i + 1u64) == 10u8 {
-                i += 2u64
-            } else {
-                i += 1u64
-            }
-        } else {
-            out.push_byte(b)
-            i += 1u64
-        }
+    let start = 0u64
+    while cr < n {
+        out.push_str(raw[start..cr])
+        out.push_byte(10u8)
+        start = cr + 1u64
+        if start < n && raw.byte(start) == 10u8 { start += 1u64 }
+        cr = std.bytes.find_byte(raw, start, n, 13u8)
     }
+    out.push_str(raw[start..n])
     out.to_str() ?? raw.clone()
 }
 
@@ -533,44 +520,31 @@ priv fn Tokenizer.read_cdata(mut t: Tokenizer) -> str {
 
 priv fn Tokenizer.read_quoted_attr_value(mut t: Tokenizer, quote: u8) -> Option<str> {
     let start = t.pos
+    let chunk = start
+    let out = std.bytes.Bytes.new()
     while t.pos < t.len {
+        t.pos = std.bytes.find_byte3(t.src, t.pos, t.len, quote, 38u8, 0u8)
+        if t.pos == t.len { break }
         let b = t.src.byte(t.pos)
         if b == quote {
-            let value = t.src[start..t.pos].clone()
+            let end = t.pos
             t.pos += 1u64
-            return .Some(value)
-        }
-        if b == 38u8 || b == 0u8 { break }
-        t.pos += 1u64
-    }
-    let out = std.bytes.Bytes.with_capacity(t.pos - start)
-    if t.pos > start { out.push_str(t.src[start..t.pos]) }
-    while t.pos < t.len {
-        let b = t.src.byte(t.pos)
-        if b == quote {
-            t.pos += 1u64
+            if chunk == start { return .Some(t.src[start..end].clone()) }
+            out.push_str(t.src[chunk..end])
             return .Some(out.to_str() ?? "")
         }
-        if b == 38u8 {
-            if decode_entity_at(t.src, t.pos, .Attribute) is .Some(ent) {
-                push_utf8_cp(mut out, ent.cp1)
-                if ent.cp2 != 0u32 {
-                    push_utf8_cp(mut out, ent.cp2)
-                }
-                t.pos += ent.consumed
-                continue
-            }
-            out.push_byte(38u8)
-            t.pos += 1u64
-            continue
-        }
         if b == 0u8 {
-            t.parse_errors += 1u64
-            push_replacement_char(mut out)
+            t.replace_null(mut out, chunk)
+            chunk = t.pos
+        } else if decode_entity_at(t.src, t.pos, .Attribute) is .Some(ent) {
+            out.push_str(t.src[chunk..t.pos])
+            push_utf8_cp(mut out, ent.cp1)
+            if ent.cp2 != 0u32 { push_utf8_cp(mut out, ent.cp2) }
+            t.pos += ent.consumed
+            chunk = t.pos
         } else {
-            out.push_byte(b)
+            t.pos += 1u64
         }
-        t.pos += 1u64
     }
     t.parse_errors += 1u64
     .None
@@ -730,43 +704,22 @@ priv fn Tokenizer.read_data_text(mut t: Tokenizer, start_kind: TextStart) -> Tok
     if start_kind is .LeadingLt {
         t.pos += 1u64
     }
-    // Fast scan when there are no '&' character references in this text run
-    while t.pos < t.len {
-        let ch = t.src.byte(t.pos)
-        if ch == 60u8 || ch == 0u8 || ch == 38u8 {
-            break
-        }
-        t.pos += 1u64
-    }
-    if t.pos >= t.len || t.src.byte(t.pos) != 38u8 {
-        return Token.Text(t.src[start..t.pos].clone())
-    }
+    let chunk = start
     let out = std.bytes.Bytes.new()
-    if t.pos > start {
-        out.push_str(t.src[start..t.pos].clone())
-    }
     while t.pos < t.len {
-        let ch = t.src.byte(t.pos)
-        if ch == 60u8 || ch == 0u8 {
-            break
-        }
-        if ch == 38u8 {
-            if decode_entity_at(t.src, t.pos, .Text) is .Some(ent) {
-                push_utf8_cp(mut out, ent.cp1)
-                if ent.cp2 != 0u32 {
-                    push_utf8_cp(mut out, ent.cp2)
-                }
-                t.pos += ent.consumed
-                continue
-            }
-            out.push_byte(38u8)
+        t.pos = std.bytes.find_byte3(t.src, t.pos, t.len, 60u8, 38u8, 0u8)
+        if t.pos == t.len || t.src.byte(t.pos) != 38u8 { break }
+        if decode_entity_at(t.src, t.pos, .Text) is .Some(ent) {
+            out.push_str(t.src[chunk..t.pos])
+            push_utf8_cp(mut out, ent.cp1)
+            if ent.cp2 != 0u32 { push_utf8_cp(mut out, ent.cp2) }
+            t.pos += ent.consumed
+            chunk = t.pos
+        } else {
             t.pos += 1u64
-            continue
         }
-        out.push_byte(ch)
-        t.pos += 1u64
     }
-    Token.Text(out.to_str() ?? "")
+    t.finish_text(start, chunk, move out)
 }
 
 priv fn Tokenizer.next_data_token(mut t: Tokenizer, cdata: CdataMode) -> Token {
@@ -862,6 +815,12 @@ priv fn Tokenizer.next_raw_or_rcdata_token(mut t: Tokenizer, rkind: RawKind) -> 
     let chunk = start
     let out = std.bytes.Bytes.new()
     while t.pos < t.len {
+        t.pos = if rkind is .Rcdata {
+            std.bytes.find_byte3(t.src, t.pos, t.len, 60u8, 38u8, 0u8)
+        } else {
+            std.bytes.find_byte2(t.src, t.pos, t.len, 60u8, 0u8)
+        }
+        if t.pos == t.len { break }
         let b = t.src.byte(t.pos)
         if b == 60u8 && t.matches_raw_end_tag(t.raw_end_tag) { break }
         if rkind is .Rcdata && b == 38u8 {
@@ -912,6 +871,10 @@ priv fn Tokenizer.next_script_token(mut t: Tokenizer) -> Token {
     let out = std.bytes.Bytes.new()
     let sub = ScriptSub.Normal
     while t.pos < t.len {
+        if sub is .Normal {
+            t.pos = std.bytes.find_byte2(t.src, t.pos, t.len, 60u8, 0u8)
+            if t.pos == t.len { break }
+        }
         let b = t.src.byte(t.pos)
         if b == 0u8 {
             t.replace_null(mut out, chunk)

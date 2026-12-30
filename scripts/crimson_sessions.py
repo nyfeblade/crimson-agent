@@ -53,9 +53,13 @@ class _Wire:
     def start(cls, exe, timeout, *flags):
         host, child = socket.socketpair()
         try:
+            env = None
+            if sys.platform == "darwin":
+                env = os.environ.copy()
+                env.setdefault("MallocSpaceEfficient", "1")
             with child:
                 proc = subprocess.Popen([exe, *flags], stdin=child, stdout=child,
-                                        stderr=subprocess.DEVNULL, close_fds=True)
+                                        stderr=subprocess.DEVNULL, close_fds=True, env=env)
             return cls(host, timeout, proc)
         except BaseException:
             host.close()

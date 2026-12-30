@@ -151,6 +151,8 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
     let cookies: Vec<str> = []
     let hint = ""
     let seen_hint = false
+    let cors = ""
+    let seen_cors = false
     for line in raw.split("\n") {
         if line == "\r" || line.is_empty() { break }
         if line.starts_with(" ") || line.starts_with("\t") { return .Err("invalid_headers") }
@@ -162,6 +164,10 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
             } else if name == "retry-after" && (status == 429u16 || status == 503u16) {
                 hint = if seen_hint { "" } else { line[index + 1u64..line.len()].trim().clone() }
                 seen_hint = true
+            } else if name == "access-control-allow-origin" {
+                // Never choose between conflicting or duplicated ACAO fields.
+                cors = if seen_cors { "" } else { line[index + 1u64..line.len()].trim().clone() }
+                seen_cors = true
             } else if name == "set-cookie" {
                 cookies.push(line[index + 1u64..line.len()].trim().clone())
             } else if name == "content-security-policy" {
@@ -173,7 +179,7 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
     // Commit only after every response header passes validation.
     for cookie in cookies { jar.store_set_cookie(url, cookie) }
     .Ok(crimson.net.FetchResponse {
-        url: url.clone(), status, content_type: move mime, body: move body, csp_header: move policy, retry_after: move hint, error: .None
+        url: url.clone(), status, content_type: move mime, body: move body, csp_header: move policy, allow_origin: move cors, retry_after: move hint, error: .None
     })
 }
 

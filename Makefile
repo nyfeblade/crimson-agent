@@ -31,6 +31,7 @@ integration:
 	python3 tests/verify.py
 	python3 tests/documents.py "$(CB)"
 	python3 tests/branches.py "$(CB)"
+	python3 tests/modules.py "$(CB)"
 	python3 tests/source.py "$(CB)"
 	python3 tests/negotiate.py "$(CB)"
 	python3 tests/response_policy.py "$(CB)"

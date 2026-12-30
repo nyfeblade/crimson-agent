@@ -93,3 +93,7 @@ Each child inherits local DOM, storage and JavaScript state at the checkpoint. I
 `page.call("text", selector="main", visible=True)` requests CSS-projected text. Inspect `page.last_warning` for a skipped stylesheet. When you have independent expected data, `page.read_verified("text", selector="#price", expected="$600")` refuses a warning or any difference. For links and extracted rows pass the full expected JSON value. This only checks what you supplied. Raw page contents cannot prove their own completeness.
 
 The private `last_receipt` can contain page text from the requested observation. The public `trace()` omits it. Verification failures in the Python wrapper are separate from the recorded engine reply. Replay checks the original engine replies and never sends a form again.
+
+## Long-lived workers on macOS
+
+The source Python client and Node launcher set `MallocSpaceEfficient=1` for the child process on macOS when the caller has left it unset. This reduces retained memory on repeated large reads. It is an allocator preference, not a hard memory limit. For direct CLI use, start the executable with `MallocSpaceEfficient=1 bin/crimson --offline-sandbox` to use the same preference on offline reads. A plain native launch inherits the caller’s environment. The setting does not apply to Linux.
