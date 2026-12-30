@@ -244,10 +244,19 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
                 return .Undefined
             }
         }
-        let env = if nid == NAT_EVAL && !vm.active_envs.is_empty() {
-            vm.active_envs[vm.active_envs.len() - 1u64]
-        } else { vm.global_env_id }
-        return vm_exec_chunk_entry(mut vm, cid, env, .Undefined, [], depth + 1u64)
+        if nid == NAT_EVAL {
+            // Each active frame roots its variable environment followed by its
+            // current lexical environment. Eval always gets a fresh lexical
+            // scope, while sloppy var and function declarations target the caller.
+            let n = vm.active_envs.len()
+            let outer = if n >= 2u64 { vm.active_envs[n - 1u64] } else { vm.global_env_id }
+            let lexical = vm.heap.alloc_env(outer)
+            let variable = if vm.chunks[cid].strict { lexical }
+                else if n >= 2u64 { vm.active_envs[n - 2u64] }
+                else { vm.global_env_id }
+            return vm_exec_chunk_entry(mut vm, cid, variable, .Undefined, [], depth + 1u64, 0u64, lexical)
+        }
+        return vm_exec_chunk_entry(mut vm, cid, vm.global_env_id, .Undefined, [], depth + 1u64)
     }
     if nid == NAT_CREATE_REALM { return create_child_realm(mut vm) }
     .Undefined

@@ -337,6 +337,7 @@ priv fn vm_exec_chunk_entry(
     args: Vec<JsVal>
     depth: u64
     stack_base: u64 = 0u64
+    eval_lexical: u32 = 0u32
 ) -> JsVal needs { ScriptLayout } {
     if depth > VM_MAX_CALL_DEPTH || chunk_id >= vm.chunks.len() { return .Undefined }
     if vm.chunks[chunk_id].stack_frame {
@@ -410,8 +411,10 @@ priv fn vm_exec_chunk_entry(
             vm.heap.env_define(fn_env, rname, .Obj { id: r_arr })
         }
     }
+    // A sloppy eval can export a function that still closes over its private let bindings.
+    let lexical = if eval_lexical != 0u32 { eval_lexical } else { fn_env }
     for name_id in vm.chunks[chunk_id].lexical_entry {
-        bind_id(mut vm.heap, fn_env, name_id, .Undefined, true)
+        bind_id(mut vm.heap, lexical, name_id, .Undefined, true)
     }
     // Declaration instantiation precedes execution and preserves function identity.
     for i in vm.chunks[chunk_id].param_count..vm.chunks[chunk_id].local_ids.len() {
@@ -420,7 +423,7 @@ priv fn vm_exec_chunk_entry(
     }
     for i in 0..vm.chunks[chunk_id].declarations.len() {
         let fid = vm.chunks[chunk_id].declarations[i]
-        let f = vm_make_closure(mut vm, fid, fn_env)
+        let f = vm_make_closure(mut vm, fid, lexical)
         let name = vm.chunks[fid.to_u64()].name.clone()
         vm.heap.env_define(fn_env, name, .Obj { id: f })
     }
@@ -434,7 +437,7 @@ priv fn vm_exec_chunk_entry(
         .None
     }
     let epoch = vm.heap.gc_runs
-    let result = vm_exec_chunk_loop(mut vm, chunk_id, 0u64, fn_env, fn_env, async_promise, depth)
+    let result = vm_exec_chunk_loop(mut vm, chunk_id, 0u64, fn_env, lexical, async_promise, depth)
     if vm.chunks[chunk_id].recycle_frame {
         recycle_env(mut vm.heap, (fn_env - 1u32).to_u64())
         if vm.heap.gc_runs == epoch && vm.heap.allocs_since_gc > 0u64 { vm.heap.allocs_since_gc -= 1u64 }

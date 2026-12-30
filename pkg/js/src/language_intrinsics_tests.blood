@@ -76,6 +76,55 @@ test "dynamic Function sees globals and direct eval reads the current scope" {
     assert out.value == "5|8|9"
 }
 
+test "eval lexical declarations shadow without overwriting or escaping" {
+    let source = r#"
+        let x = 3;
+        let value = eval("let x = 8; const y = 5; x + y");
+        function f() { eval("let inner = 4"); return typeof inner; }
+        [value, x, typeof y, f()].join("|")
+    "#
+    let a = eval(source)
+    let b = eval_unoptimized(source)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "13|3|undefined|undefined"
+    assert a.value == b.value
+}
+
+test "sloppy eval exports vars and closures while retaining private bindings" {
+    let source = r#"
+        function f() {
+            {
+                let block = 7;
+                eval("let local = 3; var visible = block + 1; function read(){ return visible + local; }");
+            }
+            return [visible, read(), typeof local];
+        }
+        [f().join("|"), typeof visible, typeof read].join("|")
+    "#
+    let a = eval(source)
+    let b = eval_unoptimized(source)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "8|11|undefined|undefined|undefined"
+    assert a.value == b.value
+}
+
+test "strict eval keeps vars private and exceptions preserve outer side effects" {
+    let source = r#"
+        let counter = 1;
+        eval("'use strict'; var inner = 5; function bump(){ counter += inner; } bump();");
+        try { eval("const tmp = 2; counter += tmp; throw 9;"); } catch (e) { counter += e; }
+        [counter, typeof inner, typeof bump, typeof tmp].join("|")
+    "#
+    let a = eval(source)
+    let b = eval_unoptimized(source)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "17|undefined|undefined|undefined"
+    assert a.value == b.value
+}
+
 test "species constructors receive the original map length and zero for filter" {
     let out = eval(r#"
         const counts = [];
