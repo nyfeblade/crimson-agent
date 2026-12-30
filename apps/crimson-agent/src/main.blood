@@ -31,6 +31,7 @@ priv struct Browser {
     form_once: str = ""
     style_origin: str = ""
     module_origin: str = ""
+    public_modules: ModuleCache = ModuleCache {}
     linked_css: str = ""
     css_unavailable: bool = false
     styles_checked: bool = false
@@ -211,6 +212,7 @@ priv fn fill_target_type(doc: crimson.dom.Document, node: crimson.core.NodeId) -
 priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
     if r.op == "reset" {
         b.cookies.clear()
+        b.public_modules = ModuleCache {}
         b.storage = .None
         b.document_mode = false
         b.linked_css = ""
@@ -401,6 +403,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
             b.form_once = ""
             b.style_origin = ""
             b.module_origin = ""
+            b.public_modules = ModuleCache {}
             b.cookies.clear()
             return ""
         }

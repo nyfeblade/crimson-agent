@@ -91,7 +91,8 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
             serialized.push(h.value)
             serialized.push("\n")
         }
-        return platform_request(url, mut jar, serialized, post, payload, resource)
+        let capture: Option<str> = .None
+        return platform_request(url, mut jar, serialized, post, payload, resource, mut capture)
     }
     let opts = crimson.net.RequestOptions {
         method: if post { "POST" } else { "GET" }
@@ -120,7 +121,7 @@ priv extern service Https {
 
 // Read precisely the bytes received, with no 8 MiB allocation for a short page.
 // Both calls execute synchronously without yielding the thread.
-priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str, resource: bool) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
+priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, post: bool, payload: str, resource: bool, mut capture: Option<str>) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
     let n = 0u64
     let m = 0u64
     let cookie = if jar.len() == 0u64 { "" } else { jar.cookie_header_for(url) }
@@ -145,7 +146,9 @@ priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, 
     if copied != 1i32 { return .Err("network_error") }
     let .Ok(raw) = (try { std.text.from_utf8_slice(head.view_of())? }) else { return .Err("invalid_headers") }
     jar.advance_time(cookie_time_ms())
-    response_from_headers(url, status.to_u16(), raw, move body, mut jar)
+    let result = response_from_headers(url, status.to_u16(), raw, move body, mut jar)
+    if capture.is_some() { capture = .Some(move raw) }
+    move result
 }
 
 priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8>, mut jar: crimson.net.CookieJar) -> Result<crimson.net.FetchResponse, str> {

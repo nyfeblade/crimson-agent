@@ -9,16 +9,27 @@ priv fn module_cors(origin: str, response: crimson.net.FetchResponse) -> bool {
 priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
     let .Ok(next) = b.policy.prepare_script(url) else { return .Err("script_denied") }
     let same = permitted(b.live_origin, next)
+    let headers: Option<str> = .None
+    let start = 0u64
     let response = if same {
         get(b.live_origin, next, mut b.cookies)
     } else {
         if !module { return .Err("script_unavailable") }
         if b.live_origin.is_empty() || !permitted(b.module_origin, next) { return .Err("module_denied") }
+        // The explicit CDN grant is HTTPS-only. Check the current document's
+        // policy and both origin grants on every lookup, including cache hits.
+        if !next.starts_with("https://") { return .Err("module_denied") }
+        if !next.contains("?") && !next.contains("#") {
+            start = std.sys.Clock.now()
+            if module_hit(b.public_modules, next, start) is .Some(code) {
+                if code.len() > budget { return .Err("script_limit") }
+                budget -= code.len()
+                return .Ok(move code)
+            }
+            headers = .Some("")
+        }
         let jar = crimson.net.CookieJar.with_max(1u64)
-        let headers: Vec<crimson.net.HeaderPair> = [
-            crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() }
-        ]
-        get_with_headers(b.module_origin, next, mut jar, move headers)
+        platform_request(next, mut jar, "Origin: ${b.live_origin}\n", false, "", true, mut headers)
     }
     let js = match move response {
         .Ok(resp) => resp
@@ -31,6 +42,9 @@ priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> 
     if js.body.len() > budget { return .Err("script_limit") }
     budget -= js.body.len()
     let .Ok(code) = (try { std.text.from_utf8_slice(js.body.view_of())? }) else { return .Err("script_encoding") }
+    if js.status == 200u16 && js.allow_origin == "*" && headers is .Some(raw) && public_module(raw, cookie_time_ms()) {
+        remember_module(mut b.public_modules, next, code, start)
+    }
     .Ok(move code)
 }
 

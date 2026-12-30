@@ -1,0 +1,112 @@
+/// A session has one fixed page origin and one explicit, anonymous CDN grant.
+/// Only retain public module source. No compiled code, bindings or credentials.
+namespace crimson.agent
+
+priv struct ModuleEntry {
+    url: str
+    code: str
+}
+
+priv struct ModuleCache {
+    until: u64 = 0u64
+    bytes: u64 = 0u64
+    entries: Vec<ModuleEntry> = []
+}
+
+priv fn module_hit(cache: ModuleCache, url: str, now: u64) -> Option<str> {
+    if now >= cache.until { return .None }
+    for entry in cache.entries {
+        if entry.url == url { return .Some(entry.code.clone()) }
+    }
+    .None
+}
+
+priv fn remember_module(mut cache: ModuleCache, url: str, code: str, start: u64) {
+    if start >= cache.until {
+        cache = ModuleCache { until: start + 60_000_000_000u64 }
+    }
+    let bytes = url.len() + code.len()
+    if cache.entries.len() >= 64u64 || cache.bytes + bytes > 1_048_576u64 { return }
+    cache.entries.push(ModuleEntry { url: url.clone(), code: code.clone() })
+    cache.bytes += bytes
+}
+
+priv fn module_seconds(value: str) -> Option<u64> {
+    if value.is_empty() || value.len() > 10u64 { return .None }
+    for i in 0..value.len() {
+        if value.byte(i) < 48u8 || value.byte(i) > 57u8 { return .None }
+    }
+    .Some(std.num.parse_u64(value) ?? 0u64)
+}
+
+// Require explicit permission and a full minute left. Reject any unknown
+// cache directive or variation. Charge the transfer to the minute as well.
+priv fn public_module(raw: str, now_ms: i64) -> bool {
+    let shared = false
+    let max_age: Option<u64> = .None
+    let age: Option<u64> = .None
+    let date: Option<i64> = .None
+    for line in raw.split("\n") {
+        if line == "\r" || line.is_empty() { break }
+        let .Ok(i) = (try { line.find(":")? }) else { continue }
+        let key = crimson.core.ascii_lower(line[0..i].trim())
+        let value = line[i + 1u64..line.len()].trim()
+        if key == "cache-control" {
+            for item in value.split(",") {
+                let word = crimson.core.ascii_lower(item.trim())
+                if word == "public" { shared = true }
+                else if word.starts_with("max-age=") && max_age.is_none() {
+                    max_age = module_seconds(word[8u64..word.len()])
+                    if max_age.is_none() { return false }
+                } else { return false }
+            }
+        } else if key == "date" {
+            if date.is_some() { return false }
+            let .Some(d) = http.parse_date(value) else { return false }
+            date = .Some(d.ns / 1_000_000i64)
+        } else if key == "age" {
+            if age.is_some() { return false }
+            age = module_seconds(value)
+            if age.is_none() { return false }
+        } else if key == "vary" {
+            for item in value.split(",") {
+                let word = crimson.core.ascii_lower(item.trim())
+                if word != "accept-encoding" && word != "origin" { return false }
+            }
+        } else if key == "set-cookie" || key == "pragma" || key == "clear-site-data" ||
+            key == "content-range" || key == "trailer" { return false }
+    }
+    let .Some(sent) = date else { return false }
+    let .Some(ttl) = max_age else { return false }
+    if !shared || sent < 0i64 || sent > now_ms || ttl <= (age ?? 0u64) + 60u64 { return false }
+    (now_ms - sent).to_u64() + 60_000u64 < ttl * 1000u64
+}
+
+test "public module reuse needs a fresh explicit lifetime and stable request dimensions" {
+    let now = 1445412480000i64
+    let raw = "Date: Wed, 21 Oct 2015 07:28:00 GMT\r\nCache-Control: public, max-age=120\r\n"
+    assert public_module(raw, now)
+    assert public_module("${raw}Age: 59\r\nVary: Origin, Accept-Encoding\r\n", now)
+    assert !public_module(raw, now + 60000i64)
+    assert !public_module(raw, now - 1i64)
+    assert !public_module("Cache-Control: public, max-age=365000\r\n", now)
+    for extra in ["Age: 60", "Age: -2", "Vary: *", "Vary: Cookie", "Set-Cookie: x=2",
+        "Cache-Control: private", "Cache-Control: no-store", "Cache-Control: no-cache",
+        "Cache-Control: max-age=9", "Date: Wed, 21 Oct 2015 07:28:00 GMT", "Content-Range: bytes 0-7/9"] {
+        assert !public_module("$raw$extra", now)
+    }
+}
+
+test "module cache limits residence from request start and bounds retained source" {
+    let cache = ModuleCache {}
+    remember_module(mut cache, "a", "one", 1u64)
+    remember_module(mut cache, "b", "two", 60_000u64)
+    assert (module_hit(cache, "a", 60_000_000_000u64) ?? "") == "one"
+    assert module_hit(cache, "b", 60_000_000_001u64).is_none()
+    assert module_hit(cache, "A", 42u64).is_none()
+    cache.bytes = 1048575u64
+    remember_module(mut cache, "c", "three", 90_000u64)
+    assert cache.entries.len() == 2u64
+    remember_module(mut cache, "d", "four", 60_000_000_001u64)
+    assert cache.entries.len() == 1u64 && cache.bytes == 5u64
+}
