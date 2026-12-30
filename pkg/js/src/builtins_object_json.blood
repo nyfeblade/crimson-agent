@@ -571,12 +571,51 @@ priv fn call_object_from_entries(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> Js
     .Obj { id: out }
 }
 
+priv fn plain_record(vm: Vm, id: crimson.core.ObjId) -> bool {
+    let i = id.index()
+    heap_is_fast_shape_obj(vm.heap, i) && vm.heap.objects[i].owner_oid.is_none() &&
+        id != vm.doc_oid && id != vm.location_oid && id != vm.history_oid && id != vm.crypto_oid
+}
+
+// Copy an ordinary record to an empty target. Check the entire source
+// before writing, so a getter or inherited setter can still change later keys.
+priv fn assign_record(mut vm: Vm, dst: crimson.core.ObjId, src: crimson.core.ObjId) -> bool {
+    let d = dst.index()
+    let s = src.index()
+    let n = vm.heap.objects[s].props.len()
+    // Larger tables maintain a separate bucket index from the 49th key.
+    if n == 0u64 || n > 48u64 || !vm.heap.objects[d].props.is_empty() ||
+        !vm.heap.objects[d].extensible || vm.heap.objects[d].sealed || vm.heap.objects[d].frozen ||
+        !plain_record(vm, dst) || !plain_record(vm, src) ||
+        vm.heap.objects[d].shape_id != ShapeId.root() ||
+        n != vm.heap.objects[s].indexed_keys.to_u64() ||
+        n != vm.heap.shapes.property_count(vm.heap.objects[s].shape_id).to_u64() { return false }
+    let parent = vm.heap.objects[d].proto
+    if parent.is_some() && (parent.index() >= vm.heap.objects.len() ||
+        !plain_record(vm, parent) || vm.heap.objects[parent.index()].proto.is_some()) { return false }
+    for prop in vm.heap.objects[s].props {
+        if prop.is_symbol || prop.is_accessor() || !prop.enumerable ||
+            vm.heap.strings[prop.key_id.to_u64()] == "__proto__" ||
+            (parent.is_some() && atom_slot(vm.heap, parent.index(), prop.key_id).is_some()) { return false }
+    }
+    vm.heap.objects[d].props.reserve(n)
+    for i in 0..n {
+        let p = vm.heap.objects[s].props[i]
+        vm.heap.objects[d].props.push(PropEntry { key_id: p.key_id, val: p.val })
+    }
+    vm.heap.objects[d].shape_id = vm.heap.objects[s].shape_id
+    vm.heap.objects[d].indexed_keys = n.to_u32()
+    vm.heap.objects[d].property_bits = vm.heap.objects[s].property_bits
+    true
+}
+
 priv fn call_object_assign(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
     if args.is_empty() { return .Undefined }
     let dst = args[0u64]
     if dst is .Obj { id: doid } && doid.is_some() && doid.index() < vm.heap.objects.len() {
         for si in 1..args.len() {
             if args[si] is .Obj { id: soid } && soid.is_some() && soid.index() < vm.heap.objects.len() {
+                if depth < VM_MAX_CALL_DEPTH && !vm.has_exception && assign_record(mut vm, doid, soid) { continue }
                 let keys = vm_own_keys(mut vm, soid, depth + 1u64)
                 if vm.has_exception { return dst }
                 for k in keys {
@@ -641,6 +680,20 @@ priv fn call_object_define_property(mut vm: Vm, args: Vec<JsVal>, depth: u64) ->
 }
 
 priv fn descriptor_field(mut vm: Vm, id: crimson.core.ObjId, name: str, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
+    // Plain data properties have no hooks between HasProperty and Get.
+    // Look up each field afresh, since a preceding getter can mutate it.
+    if vm_exceeded_depth(mut vm, depth) || vm.has_exception { return .None }
+    let cur = id
+    for _ in 0..4 {
+        if cur.is_none() { return .None }
+        let i = cur.index()
+        if i >= vm.heap.objects.len() || !plain_record(vm, cur) { break }
+        if named_slot(vm.heap, i, name) is .Some(slot) {
+            if vm.heap.objects[i].props[slot].is_accessor() { break }
+            return .Some(vm.heap.objects[i].props[slot].val)
+        }
+        cur = vm.heap.objects[i].proto
+    }
     let key = PropKey.from_str(name)
     if !vm_has_property(mut vm, id, key, depth) || vm.has_exception { return .None }
     let obj = JsVal.Obj { id }

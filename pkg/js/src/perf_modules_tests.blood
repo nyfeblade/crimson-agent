@@ -1673,3 +1673,58 @@ test "cached writes follow changing slots, accessors, frozen objects and a repla
     assert result.value == "1|2|3|4|9|2|16|false|7|5"
     assert eval_unoptimized(source).value == result.value
 }
+
+test "assign creates writable properties on a fresh record and preserves its index as it grows" {
+    let src = """
+        const source = {};
+        for (let i = 0; i < 48; ++i) source['p' + i] = i;
+        Object.freeze(source);
+        const dst = Object.assign({}, source);
+        dst.p2 = 88;
+        dst.p48 = 11;
+        const values = [source.p2, dst.p2, dst.p47, dst.p48, Object.keys(dst).length];
+        delete dst.p47;
+        values.push(Object.hasOwn(dst,'p47'), dst.p48);
+        values.join('|')
+    """
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "2|88|47|11|49|false|11"
+    assert eval_unoptimized(src).value == result.value
+}
+
+test "assign preserves inherited setters, getters and symbol order" {
+    let src = """
+        const sym = Symbol('s'), events = [];
+        const first = {x: 2, y: 3};
+        const dst = Object.create({set x(v) { events.push(v); first.y += v; }});
+        Object.assign(dst, first);
+        const second = {[sym]: 5, get z() { events.push(dst.y); this[sym]++; return 4; }};
+        Object.defineProperty(second, 'hidden', {value: 9});
+        Object.assign(dst, second);
+        [events.join(','), dst.y, dst.z, dst[sym], Object.keys(dst).join(',')].join('|')
+    """
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "2,5|5|4|6|y,z"
+    assert eval_unoptimized(src).value == result.value
+}
+
+test "descriptor reads respect earlier changes, inherited receivers and proxy traps" {
+    let src = """
+        const events = [], o = {};
+        const d = Object.create({get value(){return this.n + 1}});
+        Object.defineProperty(d, 'enumerable', {get(){this.n = 8; return true;}});
+        Object.defineProperty(o, 'x', d);
+        const p = new Proxy({value: 7}, {
+            has(t,k){events.push('h'+k); return k in t;},
+            get(t,k){events.push('g'+k); return t[k];}
+        });
+        Object.defineProperty(o, 'y', p);
+        [o.x, o.y, Object.keys(o).join(','), events.join(',')].join('|')
+    """
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "9|7|x|henumerable,hconfigurable,hvalue,gvalue,hwritable,hget,hset"
+    assert eval_unoptimized(src).value == result.value
+}
