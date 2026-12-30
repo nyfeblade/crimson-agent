@@ -3777,3 +3777,18 @@ test "collector traces only live getter and setter pairs after a descriptor beco
     h.set_sym_prop_non_enum(obj, 42u32, .Null)
     assert h.gc_collect([.Obj { id: obj }]) == 1u64
 }
+
+test "string positions count UTF-16 units on both sides of a surrogate pair" {
+    let code = r#"
+        let s = "A🚀é🚀";
+        [s.length, s.indexOf("é"), s.indexOf("🚀", 2), s.indexOf("", 2), s.indexOf("", 99),
+         s.lastIndexOf("🚀", 2), s.lastIndexOf("🚀", NaN), s.includes("é", 3),
+         s.startsWith("é", 2), s.startsWith("é", 3), s.endsWith("🚀", 3),
+         s.endsWith("🚀", 2), s.charCodeAt(1), s.charCodeAt(2), s.codePointAt(1),
+         s.codePointAt(2), s.charCodeAt(3), s.charCodeAt(NaN), s.codePointAt(6) === undefined].join("|")
+    "#
+    let result = eval(code)
+    assert result.error.is_none()
+    assert result.value == "6|3|4|2|6|1|4|true|false|true|true|false|55357|56960|128640|56960|233|65|true"
+    assert result.value == eval_unoptimized(code).value
+}

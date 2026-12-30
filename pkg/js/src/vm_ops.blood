@@ -398,8 +398,8 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
         .Str { id } => {
             if !k.is_sym {
                 if k.name == "length" {
-                    let chars = str_to_chars(vm.heap.get_str(id))
-                    return .Num { v: chars.len().to_f64() }
+                    if id.to_u64() >= vm.heap.strings.len() { return .Num { v: 0.0 } }
+                    return .Num { v: string_units(vm.heap.strings[id.to_u64()]).to_f64() }
                 }
                 let kf = parse_js_num_str(k.name)
                 if !std.f64.is_nan(kf) && kf >= 0.0 && std.f64.trunc(kf) == kf {
