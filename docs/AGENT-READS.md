@@ -27,10 +27,12 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 For a trusted page, the CLI can run scripts and wait for a selector on `html`, `links`, `markdown`, `text` and `extract` reads.
 
 ```sh
-crimson text - --live --wait '#price.ready' --selector '#price' --visible < offer.html
+./bin/crimson text - --live --require-settled --wait '#price.ready' --selector '#price' --visible < offer.html
 ```
 
-`--wait` requires explicit `--live`. If the selector never appears, the CLI reports `not_ready` and exits with status 2. The CLI can exit with status 0 and provisional data when the selector matches while timers remain. Check stderr for warnings, or use JSONL or MCP for machine-readable status.
+`--wait` requires explicit `--live`. If the selector never appears, the CLI reports `not_ready` and exits with status 2. By default, the CLI can exit with status 0 and provisional data when the selector matches while timers remain. Check stderr for warnings, or use JSONL or MCP for machine-readable status.
+
+For a one-shot `--live` read, add `--require-settled` to reject results when timers or animation frame callbacks remain pending. Crimson reports `not_ready` on stderr, exits with status 2 and writes no answer to stdout. This works with or without `--wait` and adds no extra waiting. A recurring timer can keep a page provisional even after the target appears. A successful read still needs an application-specific check. JSONL and MCP keep their existing readiness signals.
 
 The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
 

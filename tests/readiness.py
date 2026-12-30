@@ -316,6 +316,11 @@ for op in ('text', 'markdown', 'html', 'links', 'extract'):
     res = invoke([op, '-', '--live', '--wait', '.ready', *opts], delayed)
     before_script = res.stdout.split('<script>')[0]
     assert res.returncode == 0 and '$24' in before_script and '$99' not in before_script and not res.stderr, (op, res)
+    strict = invoke([op, '-', '--require-settled', '--live', '--wait', '.ready', *opts], delayed)
+    assert strict.returncode == 0 and strict.stdout == res.stdout and not strict.stderr, (op, strict)
+    # An existing selector alone cannot rule out a later price change.
+    early = invoke([op, '-', '--live', '--wait', '#p', '--require-settled', *opts], delayed)
+    assert early.returncode == 2 and 'not_ready' in early.stderr and not early.stdout, (op, early)
     absent = invoke([op, '-', '--live', '--wait', '.missing', *opts], delayed)
     assert absent.returncode == 2 and 'not_ready' in absent.stderr and not absent.stdout, (op, absent)
     denied = invoke([op, '-', '--wait', '.ready', *opts], delayed)
@@ -324,4 +329,15 @@ for opts in [['--live','--wait'], ['--live','--wait',' '], ['--live','--wait','x
              ['--live','--wait','.ready','--wait','#p'], ['--live','--static','--wait','.ready']]:
     rejected = invoke(['text', '-', *opts], delayed)
     assert rejected.returncode == 2 and not rejected.stdout, (opts, rejected)
+# Even a matching price can be provisional on a page with a repeating timer.
+opts = ['text', '-', '--live', '--selector', 'main', '--wait', '.ready']
+normal = invoke(opts, heartbeat)
+assert normal.returncode == 0 and normal.stdout.strip() == '$24' and 'pending timers' in normal.stderr, normal
+blocked = invoke([*opts, '--require-settled'], heartbeat)
+assert blocked.returncode == 2 and 'not_ready' in blocked.stderr and not blocked.stdout, blocked
+blocked = invoke(['text', '-', '--live', '--require-settled', '--selector', '#p'], delayed)
+assert blocked.returncode == 2 and 'not_ready' in blocked.stderr and not blocked.stdout, blocked
+for opts in (['text', '-'], ['screenshot', '-', '--live'], ['pdf', '-']):
+    rejected = invoke([*opts, '--require-settled'], delayed)
+    assert rejected.returncode == 2 and '--require-settled' in rejected.stderr and not rejected.stdout, rejected
 print('readiness, Markdown, strict fields, receipts and explicit clearing passed')
