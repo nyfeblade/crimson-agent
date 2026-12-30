@@ -227,3 +227,21 @@ test "projected sheets follow inline positions without exposing downloads in CSS
     let .Some(before) = page.layout.get_bounding_client_rect(node) else { assert false; return }
     assert before.w == 24.0
 }
+
+test "inert styles keep their document slot but never displace the live cascade" {
+    let html = """
+    <template><style>div{width:80px}</style></template>
+    <noscript><style>div{width:90px}</style></noscript>
+    <link rel="notstylesheet" href="/not-css">
+    <link rel="stylesheet" type="text/plain" href="/text">
+    <link rel="notalternate   StyleSheet" href="/style.css">
+    <style>div{width:24px}</style><div id=box>Text</div>
+    """
+    let page = Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    let urls = page.stylesheet_urls()
+    assert urls.len() == 1u64 && urls[0u64] == "https://example.org/style.css"
+    page.set_projected_css("", crimson.font.FontSet.empty(), [crimson.dom.LinkedStyle { before: 2u64, source: "div{width:72px}" }])
+    let .Some(node) = page.doc.find_by_id("box") else { assert false; return }
+    let .Some(rect) = page.layout.get_bounding_client_rect(node) else { assert false; return }
+    assert rect.w == 24.0
+}

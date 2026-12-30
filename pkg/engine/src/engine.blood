@@ -620,8 +620,12 @@ priv fn stylesheet_url(doc: crimson.dom.Document, base: str, id: crimson.core.No
     if !active_document_node(doc, id) || doc.has_attribute(id, "disabled") { return "" }
     let media = crimson.core.ascii_lower((doc.get_attr(id, "media") ?? "").trim())
     if media == "print" || width > 0.0 && !media.is_empty() && !crimson.css.eval_media_query(media, width, height) { return "" }
+    if doc.get_attr(id, "type") is .Some(t) && !t.trim().is_empty() && crimson.core.ascii_lower(t.trim()) != "text/css" { return "" }
     let rel = crimson.core.ascii_lower(doc.get_attr(id, "rel") ?? "")
-    if !rel.contains("stylesheet") || rel.contains("alternate") { return "" }
+    if rel != "stylesheet" {
+        let tokens = crimson.core.collapse_whitespace(rel)
+        if !" $tokens ".contains(" stylesheet ") || " $tokens ".contains(" alternate ") { return "" }
+    }
     resolve_href_against(base, doc.get_attr(id, "href") ?? "")
 }
 
@@ -972,7 +976,22 @@ pub fn Page.enable_agent_style_storage(mut page: Page) {
 
 /// Refresh hit testing without dispatching observer callbacks inside a read.
 pub fn Page.set_projected_css(mut page: Page, css: str, fonts: crimson.font.FontSet, linked: Vec<crimson.dom.LinkedStyle> = []) {
-    page.js_session.set_projected_css(css, linked)
+    // The live bridge omits template and noscript descendants when seeding
+    // the DOM. Convert document ordinals to the same set of style owners.
+    let projected: Vec<crimson.dom.LinkedStyle> = []
+    if !linked.is_empty() {
+        let inline = page.doc.find_all_tag("style")
+        let seen = 0u64
+        let before = 0u64
+        for link in linked {
+            while seen < link.before && seen < inline.len() {
+                if active_document_node(page.doc, inline[seen]) { before += 1u64 }
+                seen += 1u64
+            }
+            projected.push(crimson.dom.LinkedStyle { before, source: link.source.clone() })
+        }
+    }
+    page.js_session.set_projected_css(css, projected)
     relayout_tree(mut page, fonts)
 }
 

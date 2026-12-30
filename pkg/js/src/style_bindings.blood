@@ -206,14 +206,6 @@ pub fn JsSession.set_projected_css(mut sess: JsSession, css: str, linked: Vec<cr
 priv fn inline_sheet_active(vm: Vm, owner: str) -> bool {
     if vm_dom_get_attr(vm, owner, "type") is .Some(t) && !t.trim().is_empty() && crimson.core.ascii_lower(t.trim()) != "text/css" { return false }
     if vm_dom_get_attr(vm, owner, "media") is .Some(m) && !crimson.css.eval_media_query(m, vm.style_surface.width, vm.style_surface.height) { return false }
-    let key = owner.clone()
-    for _ in 0..vm.dom_nodes.len() {
-        let .Some(i) = dom_find_node_idx(vm, key) else { break }
-        let tag = vm.dom_nodes[i].tag
-        if tag == "template" || tag == "noscript" { return false }
-        key = vm.dom_nodes[i].parent_key.clone()
-        if key.is_empty() { break }
-    }
     true
 }
 
