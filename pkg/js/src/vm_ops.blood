@@ -909,15 +909,15 @@ priv fn vm_get_private(mut vm: Vm, recv: JsVal, brand_id: u32, key: str, depth: 
             if id.is_some() && id.index() < vm.heap.objects.len() {
                 if vm.heap.find_priv_idx(id, brand_id, key) is .Some(pi) {
                     let oi = id.index()
-                    if vm.heap.objects[oi].priv_fields[pi].is_accessor {
-                        let g = vm.heap.objects[oi].priv_fields[pi].getter
+                    if vm.heap.objects[oi].extra[0u64].priv_fields[pi].is_accessor {
+                        let g = vm.heap.objects[oi].extra[0u64].priv_fields[pi].getter
                         if vm.heap.is_callable(g) {
                             return vm_invoke_val(mut vm, g, recv, [], depth + 1u64)
                         }
                         vm_throw_error(mut vm, "TypeError", "Private property '$key' was defined without a getter")
                         return .Undefined
                     }
-                    return vm.heap.objects[oi].priv_fields[pi].val
+                    return vm.heap.objects[oi].extra[0u64].priv_fields[pi].val
                 }
             }
             vm_throw_error(mut vm, "TypeError", "Cannot read private member $key from an object whose class did not declare it")
@@ -936,12 +936,12 @@ priv fn vm_set_private(mut vm: Vm, recv: JsVal, brand_id: u32, key: str, val: Js
             if id.is_some() && id.index() < vm.heap.objects.len() {
                 if vm.heap.find_priv_idx(id, brand_id, key) is .Some(pi) {
                     let oi = id.index()
-                    if vm.heap.objects[oi].priv_fields[pi].is_method {
+                    if vm.heap.objects[oi].extra[0u64].priv_fields[pi].is_method {
                         vm_throw_error(mut vm, "TypeError", "Private method '$key' is not writable")
                         return
                     }
-                    if vm.heap.objects[oi].priv_fields[pi].is_accessor {
-                        let s = vm.heap.objects[oi].priv_fields[pi].setter
+                    if vm.heap.objects[oi].extra[0u64].priv_fields[pi].is_accessor {
+                        let s = vm.heap.objects[oi].extra[0u64].priv_fields[pi].setter
                         if vm.heap.is_callable(s) {
                             let _ = vm_invoke_val(mut vm, s, recv, [val], depth + 1u64)
                             return
@@ -949,7 +949,7 @@ priv fn vm_set_private(mut vm: Vm, recv: JsVal, brand_id: u32, key: str, val: Js
                         vm_throw_error(mut vm, "TypeError", "Private property '$key' was defined without a setter")
                         return
                     }
-                    vm.heap.objects[oi].priv_fields[pi].val = val
+                    vm.heap.objects[oi].extra[0u64].priv_fields[pi].val = val
                     return
                 }
             }

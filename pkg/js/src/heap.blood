@@ -240,6 +240,7 @@ priv enum ObjectPayload {
     Bound { target: JsVal, receiver: JsVal, args: Vec<JsVal> }
     RegExp { pattern: str, flags: str }
     Iterator { target: JsVal }
+    Pending { reactions: Vec<PromiseReaction> }
     Settled { value: JsVal }
     Boxed { value: JsVal }
     Resizable { maximum: u64 }
@@ -268,7 +269,6 @@ pub struct JsObject {
     pub env_id: u32 = 0u32
     pub owner_oid: crimson.core.ObjId = crimson.core.ObjId.none()
     pub url_parent: crimson.core.ObjId = crimson.core.ObjId.none()
-    pub priv_fields: Vec<PrivateEntry> = []
     pub map_keys: Vec<JsVal> = []
     pub map_vals: Vec<JsVal> = []
     pub extensible: bool = true
@@ -286,9 +286,7 @@ pub struct JsObject {
     pub aux_id: u32 = 0u32
     pub dom_id: str
     pub dom_tag: str = ""
-    pub priv_brands: Vec<u32> = []
     priv payload: ObjectPayload = .Empty
-    pub promise_reactions: Vec<PromiseReaction> = []
     pub proxy_target: crimson.core.ObjId = crimson.core.ObjId.none()
     pub proxy_handler: crimson.core.ObjId = crimson.core.ObjId.none()
     pub buf_oid: crimson.core.ObjId = crimson.core.ObjId.none()
@@ -299,7 +297,7 @@ pub struct JsObject {
     pub num_data: f64 = 0.0
 }
 
-// Keep the four uncommon tables out of ordinary object slots. An object can
+// Keep uncommon tables out of ordinary object slots. An object can
 // need more than one of these tables, e.g. an accessor on a sparse array.
 priv struct ObjectExtra {
     accessors: Vec<Accessor> = []
@@ -307,6 +305,8 @@ priv struct ObjectExtra {
     // A missing bit means a present element, including explicit undefined.
     array_holes: Vec<bool> = []
     xhr: Vec<XhrData> = []
+    priv_brands: Vec<u32> = []
+    priv_fields: Vec<PrivateEntry> = []
 }
 
 priv fn ensure_extra(mut obj: JsObject) {
@@ -329,6 +329,15 @@ priv fn buffer_maximum(obj: JsObject) -> Option<u64> {
 priv fn set_buffer_maximum(mut obj: JsObject, limit: Option<u64>) {
     if limit is .Some(maximum) { obj.payload = .Resizable { maximum } }
     else { obj.payload = .Empty }
+}
+
+// Until the first handler is attached the queue is empty. Transfer
+// ownership on settlement so the handlers are scheduled once, in order.
+priv fn take_reactions(mut obj: JsObject) -> Vec<PromiseReaction> {
+    match move std.mem.replace(mut obj.payload, .Empty) {
+        .Pending { reactions } => move reactions
+        _ => []
+    }
 }
 
 pub fn JsObject.promise_result(obj: JsObject) -> JsVal {
@@ -358,14 +367,11 @@ priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject
         extensible: true
         sealed: false
         frozen: false
-        priv_brands: []
-        priv_fields: []
         fn_id: 0u32
         env_id: 0u32
         map_keys: []
         map_vals: []
         promise_state: PROMISE_PENDING
-        promise_reactions: []
         gen_id: 0u32
         proxy_target: crimson.core.ObjId.none()
         proxy_handler: crimson.core.ObjId.none()
@@ -1336,7 +1342,8 @@ pub fn JsHeap.delete_own_prop(mut heap: JsHeap, oid: crimson.core.ObjId, key: st
 
 pub fn JsHeap.has_priv_brand(heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32) -> bool {
     if oid.is_none() || oid.index() >= heap.objects.len() { return false }
-    for b in heap.objects[oid.index()].priv_brands {
+    if heap.objects[oid.index()].extra.is_empty() { return false }
+    for b in heap.objects[oid.index()].extra[0u64].priv_brands {
         if b == brand_id { return true }
     }
     false
@@ -1345,16 +1352,18 @@ pub fn JsHeap.has_priv_brand(heap: JsHeap, oid: crimson.core.ObjId, brand_id: u3
 pub fn JsHeap.add_priv_brand(mut heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32) {
     if oid.is_none() || oid.index() >= heap.objects.len() { return }
     if !heap.has_priv_brand(oid, brand_id) {
-        heap.objects[oid.index()].priv_brands.push(brand_id)
+        ensure_extra(mut heap.objects[oid.index()])
+        heap.objects[oid.index()].extra[0u64].priv_brands.push(brand_id)
     }
 }
 
 pub fn JsHeap.find_priv_idx(heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32, key: str) -> Option<u64> {
     if oid.is_none() || oid.index() >= heap.objects.len() { return .None }
     let idx = oid.index()
-    let pn = heap.objects[idx].priv_fields.len()
+    if heap.objects[idx].extra.is_empty() { return .None }
+    let pn = heap.objects[idx].extra[0u64].priv_fields.len()
     for i in 0..pn {
-        if heap.objects[idx].priv_fields[i].brand_id == brand_id && heap.objects[idx].priv_fields[i].key == key {
+        if heap.objects[idx].extra[0u64].priv_fields[i].brand_id == brand_id && heap.objects[idx].extra[0u64].priv_fields[i].key == key {
             return .Some(i)
         }
     }
@@ -1373,11 +1382,11 @@ pub fn JsHeap.define_priv_field(
     heap.add_priv_brand(oid, brand_id)
     let idx = oid.index()
     if heap.find_priv_idx(oid, brand_id, key) is .Some(pi) {
-        heap.objects[idx].priv_fields[pi].val = val
-        heap.objects[idx].priv_fields[pi].is_method = is_method
+        heap.objects[idx].extra[0u64].priv_fields[pi].val = val
+        heap.objects[idx].extra[0u64].priv_fields[pi].is_method = is_method
         return
     }
-    heap.objects[idx].priv_fields.push(PrivateEntry {
+    heap.objects[idx].extra[0u64].priv_fields.push(PrivateEntry {
         brand_id
         key: key.clone()
         val
@@ -1397,15 +1406,15 @@ pub fn JsHeap.define_priv_accessor(
     heap.add_priv_brand(oid, brand_id)
     let idx = oid.index()
     if heap.find_priv_idx(oid, brand_id, key) is .Some(pi) {
-        heap.objects[idx].priv_fields[pi].is_accessor = true
+        heap.objects[idx].extra[0u64].priv_fields[pi].is_accessor = true
         if is_setter {
-            heap.objects[idx].priv_fields[pi].setter = fn_val
+            heap.objects[idx].extra[0u64].priv_fields[pi].setter = fn_val
         } else {
-            heap.objects[idx].priv_fields[pi].getter = fn_val
+            heap.objects[idx].extra[0u64].priv_fields[pi].getter = fn_val
         }
         return
     }
-    heap.objects[idx].priv_fields.push(PrivateEntry {
+    heap.objects[idx].extra[0u64].priv_fields.push(PrivateEntry {
         brand_id
         key: key.clone()
         val: .Undefined
@@ -1817,12 +1826,12 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                         mark_val_into(pair.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                         mark_val_into(pair.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     }
-                }
-                for pf in heap.objects[cur].priv_fields {
-                    mark_val_into(pf.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    if pf.is_accessor {
-                        mark_val_into(pf.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                        mark_val_into(pf.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    for pf in ext.priv_fields {
+                        mark_val_into(pf.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        if pf.is_accessor {
+                            mark_val_into(pf.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                            mark_val_into(pf.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        }
                     }
                 }
                 for el in heap.objects[cur].elements {
@@ -1847,12 +1856,14 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 }
                 if okind == OBJ_PROMISE {
                     mark_val_into(heap.objects[cur].promise_result(), obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    for pr in heap.objects[cur].promise_reactions {
-                        mark_val_into(pr.on_fulfilled, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                        mark_val_into(pr.on_rejected, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                        mark_obj_id(pr.child_promise, obj_n, mut obj_marked, mut obj_work)
-                        mark_val_into(pr.finally_fn, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                        mark_obj_id(pr.all_state_obj, obj_n, mut obj_marked, mut obj_work)
+                    if heap.objects[cur].payload is .Pending { reactions } {
+                        for pr in reactions {
+                            mark_val_into(pr.on_fulfilled, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                            mark_val_into(pr.on_rejected, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                            mark_obj_id(pr.child_promise, obj_n, mut obj_marked, mut obj_work)
+                            mark_val_into(pr.finally_fn, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                            mark_obj_id(pr.all_state_obj, obj_n, mut obj_marked, mut obj_work)
+                        }
                     }
                 }
                 if okind == OBJ_PROXY {

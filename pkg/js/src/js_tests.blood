@@ -3707,9 +3707,9 @@ test "collector keeps wrapper owners, private slots and captured closure values"
     heap.env_define(captured, "style", .Obj { id: wrapper })
     let fn_obj = heap.alloc_fn_object(0u32, captured, crimson.core.ObjId.none())
     let payload = heap.alloc_object(false)
-    heap.objects[fn_obj.index()].priv_fields.push(PrivateEntry {
-        brand_id: 1u32, key: "payload", val: .Obj { id: payload }
-    })
+    assert !heap.has_priv_brand(fn_obj, 1u32)
+    heap.define_priv_field(fn_obj, 1u32, "payload", .Obj { id: payload }, false)
+    assert heap.has_priv_brand(fn_obj, 1u32)
     assert heap.gc_collect([.Obj { id: fn_obj }]) == 0u64
     assert heap.live_object_count() == 4u64
     assert heap.live_env_count() == 1u64
@@ -3929,4 +3929,29 @@ test "interrupted capture leaves later once listeners registered" {
     assert sess.eval("trace").value == ""
     assert sess.dispatch_event("b", "click").error.is_none()
     assert sess.eval("trace").value == "ab"
+}
+
+test "pending reaction queues and primitive wrappers survive collection before settlement" {
+    let sess = JsSession.new()
+    let setup = sess.eval(r#"
+        const ok = Promise.withResolvers();
+        const bad = Promise.withResolvers();
+        const boxed = Object(9);
+        const seen = [];
+        ok.promise.then(n => seen.push("first" + (n + boxed.valueOf())));
+        ok.promise.then(n => seen.push("second" + n));
+        bad.promise.catch(s => seen.push("error" + s));
+        bad.promise.catch(s => seen.push("again" + s));
+        for (let i = 0; i < 1500; i++) { const trash = { n: i, values: [i] }; }
+    "#)
+    assert setup.error.is_none()
+    assert setup.gc_runs > 0u64
+    let flush = sess.eval(r#"
+        ok.resolve(3);
+        bad.reject("!");
+        ok.promise.then(n => seen.push("late" + n));
+        bad.reject("duplicate");
+    "#)
+    assert flush.error.is_none()
+    assert sess.eval("seen.join('|')").value == "first12|second3|error!|again!|late3"
 }

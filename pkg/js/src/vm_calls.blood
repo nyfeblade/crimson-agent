@@ -218,7 +218,9 @@ priv fn vm_attach_promise_reaction(mut vm: Vm, p_oid: crimson.core.ObjId, reacti
     if vm.heap.objects[pi].obj_kind != OBJ_PROMISE { return }
     let st = vm.heap.objects[pi].promise_state
     if st == PROMISE_PENDING {
-        vm.heap.objects[pi].promise_reactions.push(reaction)
+        let reactions = take_reactions(mut vm.heap.objects[pi])
+        reactions.push(reaction)
+        vm.heap.objects[pi].payload = .Pending { reactions: move reactions }
     } else if st == PROMISE_FULFILLED {
         let v = vm.heap.objects[pi].promise_result()
         vm.microtasks.push(.PromiseReactionTask { reaction, is_reject: false, value: v })
@@ -248,10 +250,9 @@ priv fn vm_resolve_promise(mut vm: Vm, p_oid: crimson.core.ObjId, val: JsVal) {
             return
         }
     }
+    let reactions = take_reactions(mut vm.heap.objects[pi])
     vm.heap.objects[pi].promise_state = PROMISE_FULFILLED
     vm.heap.objects[pi].payload = .Settled { value: val }
-    let reactions = vm.heap.objects[pi].promise_reactions.clone()
-    vm.heap.objects[pi].promise_reactions.clear()
     for r in reactions {
         vm.microtasks.push(.PromiseReactionTask { reaction: r, is_reject: false, value: val })
     }
@@ -262,10 +263,9 @@ priv fn vm_reject_promise(mut vm: Vm, p_oid: crimson.core.ObjId, reason: JsVal) 
     let pi = p_oid.index()
     if vm.heap.objects[pi].obj_kind != OBJ_PROMISE { return }
     if vm.heap.objects[pi].promise_state != PROMISE_PENDING { return }
+    let reactions = take_reactions(mut vm.heap.objects[pi])
     vm.heap.objects[pi].promise_state = PROMISE_REJECTED
     vm.heap.objects[pi].payload = .Settled { value: reason }
-    let reactions = vm.heap.objects[pi].promise_reactions.clone()
-    vm.heap.objects[pi].promise_reactions.clear()
     for r in reactions {
         vm.microtasks.push(.PromiseReactionTask { reaction: r, is_reject: true, value: reason })
     }
