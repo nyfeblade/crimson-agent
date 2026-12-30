@@ -204,6 +204,18 @@ Use `./bin/crimson` for source examples. `make build` leaves the installed previ
 
 For an experimental local build on macOS arm64, `make profiled` uses LLVM instrumentation and generated offline pages to train and check `bin/crimson-profiled`. Set `LLVM_PROFDATA` if you need to select the compiler's matching tool. The command removes training data on exit and leaves `bin/crimson` alone. Untouched functions may be unprofiled. A stale profile stops the build.
 
+### Reject a provisional result
+
+This development branch adds [`--require-settled`](docs/AGENT-READS.md#check-a-result-before-using-it) for live CLI reads. Build this checkout with `make build`. The public preview and the measured commit below predate the flag.
+
+```sh
+offer='<main>Loading</main><script>setTimeout(()=>{const p=document.querySelector("main");p.textContent="$24";p.className="ready"},450)</script>'
+printf '%s' "$offer" | ./bin/crimson text - --live --selector main --require-settled
+printf '%s' "$offer" | ./bin/crimson text - --live --selector main --require-settled --wait main.ready
+```
+
+The first command exits with status 2 and writes no answer. The second waits for the application’s signal and prints `$24`. Run the commands separately in shells that exit on errors. A recurring timer can keep this check from passing. Verify the application state you care about before acting.
+
 ### Try the measured candidate
 
 The candidate and main share a version label. To try the exact source from the [latest comparison](docs/benchmarks.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.

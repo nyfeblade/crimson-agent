@@ -1,6 +1,6 @@
 # Reading pages and confirming actions
 
-Run these examples from the repository root after [building main](../README.md#work-on-the-engine). The 0.4.5 preview can ignore `"visible":true` and other newer options. Each line is a request to the JSONL executable. The same fields are available on the MCP browse tool.
+Run these examples from the repository root after [building this branch](../README.md#work-on-the-engine). The 0.4.5 preview can ignore `"visible":true` and other newer options. Each line is a request to the JSONL executable. The same fields are available on the MCP browse tool.
 
 ## Check a result before using it
 
@@ -111,6 +111,14 @@ bin/crimson --origin https://app.example.org --module-origin https://static.exam
 Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true` and may still have `settled: false` when background work is pending. A page that continually schedules zero-delay callbacks can remain provisional even when its readiness property matches. A getter that queues immediate work or a microtask can return `not_ready`. Crimson reads the getter once per check. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
 
 This supports static imports, re-exports and a limited form of top-level literal dynamic imports. The loader follows at most 64 distinct dependency URLs, with an 8 MiB script transfer budget after decoding. Computed imports, full browser scheduling and hydration of large documents remain incomplete. A check observes what the page reports. Verify critical actions by reading independently observable state, such as a new cart view.
+
+## Read a same-origin response
+
+A script can check `response.headers.get("Content-Type")` before choosing a decoder. The agent exposes this field for same-origin Fetch and XHR responses, including HTTP errors. Check `response.ok` as well. A missing type stays absent. Ambiguous duplicate types fail the request. The host keeps the cookie headers private.
+
+The default `response.body.getReader()` reads a buffered response in chunks of up to 16 KiB. A reader holds the lock until released. Reading or canceling the body consumes it for other methods. Clone before reading if two consumers need the same body. A response without a body has `body === null`.
+
+The host finishes the transfer first and passes decoded text to the runtime. Use this path for text and JSON. It cannot preserve arbitrary binary HTTP payloads or deliver a live event stream. Bring-your-own-buffer readers and a general `ReadableStream` constructor are unsupported.
 
 ## Inspect and act
 
