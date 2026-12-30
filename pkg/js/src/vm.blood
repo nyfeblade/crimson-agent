@@ -208,15 +208,44 @@ priv fn f64_to_i32(x: f64) -> i32 {
     f64_to_u32(x).to_i32()
 }
 
-// Resolve own-key checks without allocating a temporary argument vector.
-// An override, an accessor or a non-string key takes the full path.
-priv fn probe_own_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
+// Negative prefix tests need no decoded character array or capture stack.
+// Inspect the compiled program, not the source: alternatives and optional
+// prefixes may bypass an apparent leading literal.
+priv fn test_cached_string(prog: ReProg, input: str) -> bool {
+    if re_start_only(prog) && prog.ops.len() > 2u64 && prog.ops[2u64] is .Lit { cp } {
+        if input.is_empty() { return false }
+        let first = input.byte(0u64).to_u32()
+        if first < 128u32 {
+            if prog.ignore_case {
+                if re_lower_cp(first) != re_lower_cp(cp) { return false }
+            } else if first != cp { return false }
+        }
+    }
+    re_test(prog, input)
+}
+
+// Boolean methods with a string argument can read directly from the traced
+// stack. Misses leave all operands intact for full method dispatch.
+priv fn probe_boolean_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
     let n = vm.stack.len()
     let .Obj { id } = vm.stack[n - 2u64] else { return .None }
     let .Str { id: key } = vm.stack[n - 1u64] else { return .None }
     let i = id.index()
     if name.to_u64() >= vm.heap.strings.len() || key.to_u64() >= vm.heap.strings.len() ||
-        id.is_none() || i >= vm.heap.objects.len() || !heap_is_fast_shape_obj(vm.heap, i) { return .None }
+        id.is_none() || i >= vm.heap.objects.len() { return .None }
+    if vm.heap.objects[i].obj_kind == OBJ_REGEXP && vm.enable_optimizer && count == 1u64 &&
+        vm.heap.strings[name.to_u64()] == "test" && vm.heap.objects[i].proto == vm.regexp_proto_oid &&
+        !vm.regexp_proto_oid.is_none() && vm.regexp_proto_oid.index() < vm.heap.objects.len() &&
+        named_slot(vm.heap, i, "test").is_none() && named_slot(vm.heap, vm.regexp_proto_oid.index(), "test").is_none() {
+        let .RegExp { pattern, flags } = vm.heap.objects[i].payload else { return .None }
+        for j in 0..vm.tests.len() {
+            if !vm.tests[j].program.global && vm.tests[j].pattern == pattern && vm.tests[j].flags == flags {
+                return .Some(test_cached_string(vm.tests[j].program, vm.heap.strings[key.to_u64()]))
+            }
+        }
+        return .None
+    }
+    if !heap_is_fast_shape_obj(vm.heap, i) { return .None }
     if count == 2u64 {
         let .NativeFn { id: nat } = vm.stack[n - 3u64] else { return .None }
         if nat != NAT_OBJ_HAS_OWN || vm.heap.strings[name.to_u64()] != "call" { return .None }
@@ -647,8 +676,19 @@ priv fn vm_exec_chunk_loop_inner(
                     match next {
                         .JumpIfFalse { target } | .JumpIfTrue { target } => {
                             let positive = next is .JumpIfTrue { .. }
-                            pc = if positive == vm.heap.is_truthy(top) { target.to_u64() } else { pc + 1u64 }
                             vm.steps += 1u64
+                            if positive == vm.heap.is_truthy(top) {
+                                pc = target.to_u64()
+                            } else {
+                                pc += 1u64
+                                // Short-circuit expressions discard the left operand
+                                // only on fallthrough to the right operand.
+                                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop {
+                                    let _ = vm.stack.pop() ?? .Undefined
+                                    pc += 1u64
+                                    vm.steps += 1u64
+                                }
+                            }
                             continue
                         }
                         _ => {}
@@ -706,8 +746,7 @@ priv fn vm_exec_chunk_loop_inner(
                 if keep { vm.stack.push(value) }
             }
             .LoadVar { name_id } => {
-                let lookup = cached_binding(mut vm, chunk_id, op_pc, cur_env, name_id)
-                if lookup.is_none() {
+                if !push_binding(mut vm, chunk_id, op_pc, cur_env, name_id) {
                     let name = vm.heap.get_str(name_id)
                     vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
                     let err = vm.exception_val
@@ -719,13 +758,31 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                     return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
-                let v = lookup ?? .Undefined
-                vm.stack.push(v)
-                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .LoadLocal { offset } {
-                    let arg = vm.stack[bp - offset.to_u64()]
-                    vm.stack.push(arg)
-                    pc += 1u64
-                    vm.steps += 1u64
+                // Consume adjacent arguments only while their slots still match.
+                // A missing or shadowed name resumes at its original bytecode.
+                if pc < code_len && vm.steps < 2000000u64 {
+                    match vm.chunks[chunk_id].code[pc] {
+                        .LoadLocal { offset } => {
+                            let arg = vm.stack[bp - offset.to_u64()]
+                            vm.stack.push(arg)
+                            pc += 1u64
+                            vm.steps += 1u64
+                        }
+                        .LocalPair { first, second } => if vm.steps <= 1999998u64 {
+                            let a = vm.stack[bp - first.to_u64()]
+                            let b = vm.stack[bp - second.to_u64()]
+                            vm.stack.push(a)
+                            vm.stack.push(b)
+                            pc += 2u64
+                            vm.steps += 2u64
+                        }
+                        .LoadVar { name_id: next } => if vm.enable_optimizer &&
+                            push_direct(mut vm, chunk_id, pc, cur_env, next) {
+                            pc += 1u64
+                            vm.steps += 1u64
+                        }
+                        _ => ()
+                    }
                 }
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
@@ -888,11 +945,11 @@ priv fn vm_exec_chunk_loop_inner(
                 vm_maybe_gc(mut vm)
             }
             .CallMethod { name_id, argc } => {
-                // Keep argument slots alive through lookup. Both forms
-                // require the unmodified native method and a string key.
+                // Keep argument slots alive through lookup. Only discard
+                // them when the guarded method has returned a Boolean.
                 if depth < 64u64 && (argc == 1u32 || argc == 2u32) &&
                     vm.stack.len() > bp + argc.to_u64() &&
-                    probe_own_call(vm, name_id, argc.to_u64()) is .Some(found) {
+                    probe_boolean_call(vm, name_id, argc.to_u64()) is .Some(found) {
                     vm_truncate_stack(mut vm, vm.stack.len() - argc.to_u64() - 1u64)
                     vm.stack.push(.Bool { v: found })
                     vm_maybe_gc(mut vm)
@@ -1010,23 +1067,37 @@ priv fn lookup_binding(vm: Vm, env: u32, name: u32) -> Option<JsVal> {
     vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name))
 }
 
-// The cache stores a slot suggestion. Always search inner frames first,
-// and check the full ID to tolerate shifted slots and recycled frames.
-priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> Option<JsVal> {
+// A slot hint is valid only in the immediate frame with an exact ID
+// match. Keep the value on the operand stack without an Option copy.
+@inline(always)
+priv fn push_direct(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> bool {
+    if env == 0u32 || env.to_u64() > vm.heap.envs.len() { return false }
+    let i = (env - 1u32).to_u64()
     let hint = vm.chunks[cid].ic_slots[pc].to_u64()
-    if env != 0u32 && env.to_u64() <= vm.heap.envs.len() {
-        let i = (env - 1u32).to_u64()
-        if hint < vm.heap.envs[i].bindings.len() && vm.heap.envs[i].bindings[hint].name == name {
-            if vm.heap.envs[i].bindings[hint].pending_initialization { return .None }
-            return .Some(vm.heap.envs[i].bindings[hint].val)
-        }
-    }
+    if hint >= vm.heap.envs[i].bindings.len() || vm.heap.envs[i].bindings[hint].name != name ||
+        vm.heap.envs[i].bindings[hint].pending_initialization { return false }
+    let value = vm.heap.envs[i].bindings[hint].val
+    vm.stack.push(value)
+    true
+}
+
+@inline(always)
+priv fn push_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> bool {
+    (vm.enable_optimizer && push_direct(mut vm, cid, pc, env, name)) || push_resolved(mut vm, cid, pc, env, name)
+}
+
+priv fn push_resolved(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> bool {
+    let hint = vm.chunks[cid].ic_slots[pc].to_u64()
     if resolve_slot(vm.heap, env, name, hint) is .Some((idx, slot)) {
-        if vm.heap.envs[idx].bindings[slot].pending_initialization { return .None }
+        if vm.heap.envs[idx].bindings[slot].pending_initialization { return false }
         if slot != hint { vm.chunks[cid].ic_slots[pc] = slot.to_u32() }
-        return .Some(vm.heap.envs[idx].bindings[slot].val)
+        let value = vm.heap.envs[idx].bindings[slot].val
+        vm.stack.push(value)
+        return true
     }
-    vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name))
+    let .Some(value) = vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name)) else { return false }
+    vm.stack.push(value)
+    true
 }
 
 // An ordinary object with no inherited enumerable keys already has

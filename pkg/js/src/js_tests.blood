@@ -3733,3 +3733,46 @@ test "nested stack returns preserve arguments and honor pending finally completi
     assert session.vm.active_envs.is_empty()
     assert session.vm.stack.is_empty()
 }
+
+test "cached test keeps alternatives, flags, coercion and global match state" {
+    let source = r#"
+        function twice(r, s) { r.test('warm'); return r.test(s); }
+        var g=/^x/g;
+        [twice(/^x/,'y'),twice(/^x/i,'X'),twice(/^x/,''),twice(/^x|y/,'ay'),
+         twice(/^x?y/,'y'),twice(/^x/m,'a\nx'),twice(/^é/,'é'),twice(/^4/,42),
+         g.test('x'),g.lastIndex,g.test('x'),g.lastIndex].join(',')
+    "#
+    let r = eval(source)
+    assert r.error.is_none()
+    assert r.value == "false,true,false,true,true,true,true,true,true,1,false,0"
+    assert r.value == eval_unoptimized(source).value
+}
+
+test "adjacent binding loads preserve slot changes, TDZ and missing names" {
+    let source = """
+        function sum(a,b){return a+b;}
+        function call(a,b){return sum(a,b);}
+        function read(a,b) { function captured(){ return b; } return a+b; }
+        function check(a) {
+            try { let s=a+missing; return s; } catch(e) { return e.name; }
+        }
+        var b=30, c=0;
+        try { let s=b+c; let c=2; } catch(e){ c++; }
+        [read(2,5),read(8,9),call(3,4),check(2),c].join(',')
+    """
+    let r = eval(source)
+    assert r.error.is_none() && r.value == "7,17,7,ReferenceError,1"
+    assert r.value == eval_unoptimized(source).value
+}
+
+test "short circuit branches discard only the fallthrough operand" {
+    let src = """
+        var n=0;
+        function next(){return ++n;}
+        function combine(a,b){return (a && next()) || b;}
+        [combine(0,'zero'),combine(3,'bad'),false||next(),true||next(),n].join(',')
+    """
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "zero,1,2,true,2"
+    assert r.value == eval_unoptimized(src).value
+}
