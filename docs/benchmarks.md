@@ -237,6 +237,14 @@ The missing manifest returned HTTP 404. In a separate diagnostic, returning an e
 
 **Repeated interactions.** Each of the 12 replays attempted to open and close Community, Resources and Templates in order. We checked the expanded attribute and panel state after every action, stopping each sequence at its first failure. Crimson confirmed 24/72 planned transitions across 36 attempts and completed 0/12 sequences. Chromium confirmed 72/72 across 72 attempts and completed 12/12. Crimson reported pending timers on 24 confirmed transitions. The snapshots lack the stylesheet and route manifest. These are logical state checks, separate from the headline score. Crimson stopped on 12 `not_ready`.
 
+#### Unscored follow-up on JavaScript errors
+
+The [call-depth check at `604db6c`](https://github.com/nyfeblade/crimson-agent/commit/604db6c8ceb2a8dbddb48b01a3188961f71058ef) exposes a failure the first menu test missed. An over-depth call previously returned without running the requested operation. JavaScript can now catch a `RangeError`. The uncaught error on the first click in all 12 replays produced `script_error`. Count the earlier menu opens as observed UI changes only. No six-action sequence finished. The branch retains the original depth limit.
+
+The follow-up passed 1,683 scrubbed tests and matched all 1,000 stored control results offline. It has no new live score. In 128 paired local React sessions, both unprofiled builds verified all 1,024 edits. Median CPU time per edit was 2.186 ms for b45d682 and 2.191 ms for the follow-up. Load p95 rose from 27.72 to 29.13 ms. Maximum physical footprint was 17.11 and 16.47 MiB, respectively. This single-browser comparison does not establish performance with 20 concurrent browsers.
+
+Three discarded experiments used the same 12 replays. Aligning the clock with frame timestamps alone led to nine script-limit errors. Adding a smaller per-instruction time cost confirmed 30 of 72 planned transitions. Raising the call-depth limit from 96 to 128 with the error check enabled confirmed 24 of 72. None completed a sequence. The scored binary remains b45d682.
+
 ### Offline documentation links
 
 A separate offline control checked 4,259 links in 23 saved documents. Projected link reads reported warnings on 21 pages and 0 pages lacked at least one usable link result. Projected labels matched 4,259 individual labels and all labels on 23 pages. Default labels matched 4,226 labels and all labels on 18 pages. CSS projection corrected 33 labels and lost 0 previously matching labels. This set was used for development. These counts pair anchor destinations after URL parsing and removal of empty trailing fragments. Before normalization, 4,192 of 4,259 absolute URL strings matched when preserving duplicate destinations and ignoring order. Whole-body comparisons matched 23/23, with 1 mutually empty. The number of body replies marked unverified was 23/23.
