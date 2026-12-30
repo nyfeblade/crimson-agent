@@ -359,6 +359,19 @@ The seven timeouts affected seven different hosts. The completion times for the 
 
 An unscored Codex MCP smoke test timed out on the first HTTPS request to example.com. A separate retry returned the title and correctly refused an ungranted origin. This happened before the storefront and scored runs. No scored answers were replaced.
 
+### Follow-up checks on [3ee0b24](https://github.com/nyfeblade/crimson-agent/tree/3ee0b2467b9ce9b4599fb9a57cc73b7888e9e436)
+
+This [source build](https://github.com/nyfeblade/crimson-agent/blob/3ee0b2467b9ce9b4599fb9a57cc73b7888e9e436/README.md#reject-a-provisional-result) adds `--require-settled` for live CLI reads. A pending timer now gives callers who opt in an exit code of 2 and no answer on stdout. The engine also checks interrupted frames, stops subsequent input events and queued requests after script exhaustion, and supports buffered Fetch readers and same-origin media types. Already executed actions cannot be rolled back.
+
+Blood 0.0.25 with runtime scrubbing passed 1,668 tests. The integration suite passed. The 600 saved reads and 400 local workflows preserved all 1,000 answer digests, sizes and outcomes. The saved Hydrogen disclosure test still failed 12 times, with nine request limits and three script limits. Chromium opened the panel on all 12 saved pages. The live 1,000-task score and 40 storefront reads above belong to 098e3f6. The follow-up has no new live score or package approval.
+
+For a separate cost check we alternated 80 pairs of fresh single-process sessions with the same local React app. Both executables used release builds with symbols, without profile training. Each returned 640 correct edits. Each value below is a median across sessions. Edit CPU averages the eight edits per session. These results cannot establish equivalence at 20 concurrent browsers.
+
+| Commit | Load elapsed ms | Load CPU ms | CPU ms per edit | Lifetime peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 098e3f6 | 22.951 | 21.462 | 2.714 | 15.930 |
+| 3ee0b24 | 22.931 | 21.444 | 2.704 | 15.649 |
+
 ### Release decision
 
 The package gate blocked the candidate on these checks.
