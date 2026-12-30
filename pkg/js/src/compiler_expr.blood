@@ -30,7 +30,7 @@ priv fn comp_is_arrow_at(c: Compiler, at: u64) -> bool {
 
 priv fn comp_is_arrow_fn(c: Compiler) -> bool {
     if comp_is_arrow_at(c, c.pos) { return true }
-    if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "async" && !comp_peek_nl_at(c, 1u64) {
+    if comp_peek_kind(c) is .Ident && comp_text_is(c, "async") && !comp_peek_nl_at(c, 1u64) {
         return comp_is_arrow_at(c, c.pos + 1u64)
     }
     false
@@ -38,7 +38,7 @@ priv fn comp_is_arrow_fn(c: Compiler) -> bool {
 
 priv fn comp_parse_assignment(mut c: Compiler) {
     // ES2025 `yield` / `yield*` inside generator functions
-    if c.chunks[c.cur_chunk].is_generator && comp_peek_kind(c) is .Ident && comp_peek_text(c) == "yield" {
+    if c.chunks[c.cur_chunk].is_generator && comp_peek_kind(c) is .Ident && comp_text_is(c, "yield") {
         comp_skip(mut c)
         if comp_peek_kind(c) is .Star && !comp_peek_nl(c) {
             comp_skip(mut c)
@@ -59,7 +59,7 @@ priv fn comp_parse_assignment(mut c: Compiler) {
 
     if comp_is_arrow_fn(c) {
         let is_async = false
-        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "async" && !(comp_peek_kind_at(c, 1u64) is .Arrow) {
+        if comp_peek_kind(c) is .Ident && comp_text_is(c, "async") && !(comp_peek_kind_at(c, 1u64) is .Arrow) {
             is_async = true
             comp_skip(mut c)
         }
@@ -125,7 +125,7 @@ priv fn comp_parse_assignment(mut c: Compiler) {
         if is_logical_assign(next_k) {
             let name = c.lexemes[c.tokens[c.pos + group].text_id.to_u64()].clone()
             c.pos += after
-            let op_k = comp_advance(mut c).kind
+            let op_k = comp_next_kind(mut c)
             let nid = comp_intern_name(mut c, name)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             let _ = comp_emit(mut c, .Dup)
@@ -231,7 +231,7 @@ priv fn comp_parse_bit_and(mut c: Compiler) {
 priv fn comp_parse_equality(mut c: Compiler) {
     comp_parse_comparison(mut c)
     while comp_peek_kind(c) is .EqEq || comp_peek_kind(c) is .EqEqEq || comp_peek_kind(c) is .NotEq || comp_peek_kind(c) is .NotEqEq {
-        let k = comp_advance(mut c).kind
+        let k = comp_next_kind(mut c)
         comp_parse_comparison(mut c)
         match k {
             .EqEq => { let _ = comp_emit(mut c, .Eq) }
@@ -269,11 +269,11 @@ priv fn comp_parse_comparison(mut c: Compiler) {
                 .Gt => { let _ = comp_emit(mut c, .Gt) }
                 _ => { let _ = comp_emit(mut c, .Gte) }
             }
-        } else if k is .Ident && comp_peek_text(c) == "instanceof" {
+        } else if k is .Ident && comp_text_is(c, "instanceof") {
             comp_skip(mut c)
             comp_parse_shift(mut c)
             let _ = comp_emit(mut c, .InstanceOf)
-        } else if k is .Ident && comp_peek_text(c) == "in" {
+        } else if k is .Ident && comp_text_is(c, "in") {
             comp_skip(mut c)
             comp_parse_shift(mut c)
             let _ = comp_emit(mut c, .InOp)
@@ -286,7 +286,7 @@ priv fn comp_parse_comparison(mut c: Compiler) {
 priv fn comp_parse_shift(mut c: Compiler) {
     comp_parse_additive(mut c)
     while comp_peek_kind(c) is .Shl || comp_peek_kind(c) is .Shr || comp_peek_kind(c) is .UShr {
-        let k = comp_advance(mut c).kind
+        let k = comp_next_kind(mut c)
         comp_parse_additive(mut c)
         match k {
             .Shl => { let _ = comp_emit(mut c, .Shl) }
@@ -299,7 +299,7 @@ priv fn comp_parse_shift(mut c: Compiler) {
 priv fn comp_parse_additive(mut c: Compiler) {
     comp_parse_multiplicative(mut c)
     while comp_peek_kind(c) is .Plus || comp_peek_kind(c) is .Minus {
-        let k = comp_advance(mut c).kind
+        let k = comp_next_kind(mut c)
         comp_parse_multiplicative(mut c)
         if k is .Plus { let _ = comp_emit(mut c, .Add) } else { let _ = comp_emit(mut c, .Sub) }
     }
@@ -308,7 +308,7 @@ priv fn comp_parse_additive(mut c: Compiler) {
 priv fn comp_parse_multiplicative(mut c: Compiler) {
     comp_parse_exponentiation(mut c)
     while comp_peek_kind(c) is .Star || comp_peek_kind(c) is .Slash || comp_peek_kind(c) is .Percent {
-        let k = comp_advance(mut c).kind
+        let k = comp_next_kind(mut c)
         comp_parse_exponentiation(mut c)
         if k is .Star { let _ = comp_emit(mut c, .Mul) }
         else if k is .Slash { let _ = comp_emit(mut c, .Div) }
@@ -422,8 +422,8 @@ priv fn comp_parse_prefix_update(mut c: Compiler, is_inc: bool) {
                     return
                 }
             } else {
-                let prop = comp_advance(mut c).text
-                let pid = comp_intern_name(mut c, prop)
+                let pid = comp_token_name(mut c, c.pos)
+                comp_skip(mut c)
                 let nk = comp_peek_kind(c)
                 if nk is .Dot || nk is .LBracket || nk is .LParen {
                     if nk is .LParen {
@@ -482,8 +482,8 @@ priv fn comp_parse_delete_expr(mut c: Compiler) {
     while true {
         if comp_peek_kind(c) is .Dot {
             comp_skip(mut c)
-            let prop = comp_advance(mut c).text
-            let pid = comp_intern_name(mut c, prop)
+            let pid = comp_token_name(mut c, c.pos)
+            comp_skip(mut c)
             let nk = comp_peek_kind(c)
             if nk is .Dot || nk is .LBracket || nk is .LParen || nk is .QuestionDot {
                 if nk is .LParen {
@@ -605,7 +605,7 @@ priv fn comp_parse_postfix(mut c: Compiler) {
         let nk = comp_peek_kind_at(c, 1u64)
         if (nk is .PlusPlus || nk is .MinusMinus) && !comp_peek_nl_at(c, 1u64) {
             let name = comp_advance(mut c).text
-            let op_tok = comp_advance(mut c).kind
+            let op_tok = comp_next_kind(mut c)
             let nid = comp_intern_name(mut c, name)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             let _ = comp_emit(mut c, .ToNumeric)
@@ -673,8 +673,8 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                     let _ = comp_emit(mut c, .ThrowPrivateError { name_id: pid })
                 }
             } else {
-                let prop = comp_advance(mut c).text
-                let pid = comp_intern_name(mut c, prop)
+                let pid = comp_token_name(mut c, c.pos)
+                comp_skip(mut c)
                 if comp_peek_kind(c) is .LParen {
                     if comp_parse_call_args(mut c) is .Some(argc) {
                         let _ = comp_emit(mut c, .CallMethod { name_id: pid, argc })
@@ -724,7 +724,7 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                         let _ = comp_emit(mut c, .SetPrivate { brand_id, name_id: pid })
                         break
                     } else if is_logical_assign(nk) {
-                        let op_k = comp_advance(mut c).kind
+                        let op_k = comp_next_kind(mut c)
                         let _ = comp_emit(mut c, .Dup)
                         let _ = comp_emit(mut c, .GetPrivate { brand_id, name_id: pid })
                         let _ = comp_emit(mut c, .Dup)
@@ -776,8 +776,8 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                 }
                 continue
             }
-            let prop = comp_advance(mut c).text
-            let pid = comp_intern_name(mut c, prop)
+            let pid = comp_token_name(mut c, c.pos)
+            comp_skip(mut c)
             let nk = comp_peek_kind(c)
             if nk is .LParen {
                 if comp_parse_call_args(mut c) is .Some(argc) {
@@ -810,7 +810,7 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                 let _ = comp_emit(mut c, .SetProp { name_id: pid })
                 break
             } else if is_logical_assign(nk) {
-                let op_k = comp_advance(mut c).kind
+                let op_k = comp_next_kind(mut c)
                 let _ = comp_emit(mut c, .Dup)
                 let _ = comp_emit(mut c, .GetProp { name_id: pid })
                 let _ = comp_emit(mut c, .Dup)
@@ -869,7 +869,7 @@ priv fn comp_parse_postfix(mut c: Compiler) {
                 let _ = comp_emit(mut c, .SetIndex)
                 break
             } else if is_logical_assign(nk) {
-                let op_k = comp_advance(mut c).kind
+                let op_k = comp_next_kind(mut c)
                 let _ = comp_emit(mut c, .Dup2)
                 let _ = comp_emit(mut c, .GetIndex)
                 let _ = comp_emit(mut c, .Dup)
@@ -1017,8 +1017,8 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 while comp_peek_kind(c) is .Dot || comp_peek_kind(c) is .LBracket {
                     if comp_peek_kind(c) is .Dot {
                         comp_skip(mut c)
-                        let prop = comp_advance(mut c).text
-                        let pid = comp_intern_name(mut c, prop)
+                        let pid = comp_token_name(mut c, c.pos)
+                        comp_skip(mut c)
                         let _ = comp_emit(mut c, .GetProp { name_id: pid })
                     } else {
                         comp_skip(mut c)
@@ -1059,8 +1059,8 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     }
                 } else if comp_peek_kind(c) is .Dot {
                     comp_skip(mut c)
-                    let prop = comp_advance(mut c).text
-                    let pid = comp_intern_name(mut c, prop)
+                    let pid = comp_token_name(mut c, c.pos)
+                    comp_skip(mut c)
                     let _ = comp_emit(mut c, .LoadVar { name_id: target_id })
                     let _ = comp_emit(mut c, .GetProp { name_id: pid })
                     if comp_peek_kind(c) is .LParen {
@@ -1088,7 +1088,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 } else {
                     let _ = comp_emit(mut c, .LoadVar { name_id: target_id })
                 }
-            } else if tok.text == "async" && comp_peek_kind(c) is .Ident && comp_peek_text(c) == "function" && !comp_peek_nl(c) {
+            } else if tok.text == "async" && comp_peek_kind(c) is .Ident && comp_text_is(c, "function") && !comp_peek_nl(c) {
                 comp_skip(mut c) // `function`
                 let fname = ""
                 let is_named = false
@@ -1128,7 +1128,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 })
                 let _ = comp_emit(mut c, .MakeClosure { fn_id })
             } else {
-                let nid = comp_intern_name(mut c, tok.text)
+                let nid = comp_token_name(mut c, start_pos)
                 let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             }
         }
@@ -1206,7 +1206,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     continue
                 }
                 // Getter / Setter accessor in object literal: `{ get prop() { ... }, set prop(v) { ... } }`
-                if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "get" || comp_peek_text(c) == "set") {
+                if comp_peek_kind(c) is .Ident && (comp_text_is(c, "get") || comp_text_is(c, "set")) {
                     let nk = comp_peek_kind_at(c, 1u64)
                     if !(nk is .Colon) && !(nk is .Comma) && !(nk is .RBrace) && !(nk is .LParen) {
                         let is_setter = comp_advance(mut c).text == "set"
@@ -1247,7 +1247,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 }
                 let is_async_m = false
                 let is_gen_m = false
-                if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "async"
+                if comp_peek_kind(c) is .Ident && comp_text_is(c, "async")
                     && !(comp_peek_kind_at(c, 1u64) is .Colon) && !(comp_peek_kind_at(c, 1u64) is .Comma)
                     && !(comp_peek_kind_at(c, 1u64) is .RBrace) && !(comp_peek_kind_at(c, 1u64) is .LParen) {
                     is_async_m = true

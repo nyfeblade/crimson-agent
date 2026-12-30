@@ -1422,3 +1422,35 @@ test "shape transition fanout preserves the first edge and all siblings" {
     assert table.transition_add(stem, "first") == first
     assert table.shape_count() == count + 1u64
 }
+
+test "compiler preserves repeated token, literal, scope and jump semantics" {
+    let script = """
+        function calculate(o) {
+            let total = 0;
+            for (let j=0; j<9; j++) {
+                if (j%3 === 1) continue;
+                total += o.amount;
+            }
+            return [o.amount,total,999999999999999,1_000,0xff,3e2].join(":");
+        }
+        calculate({amount:7});
+    """
+    let compiled = eval(script)
+    assert compiled.error.is_none()
+    assert compiled.value == "7:42:999999999999999:1000:255:300"
+    assert compiled.value == eval_unoptimized(script).value
+}
+
+test "esm URLs resolve relative imports without losing authority, port or query" {
+    let entry = "https://example.test:8080/app/main.js?asset=/foo/index"
+    let dep = "https://example.test:8080/lib.js?key=//abc"
+    assert normalize_module_path(dep) == dep
+    assert resolve_module_specifier(entry, "../lib.js?key=//abc") == dep
+    assert resolve_module_specifier(entry, "/root.js") == "https://example.test:8080/root.js"
+    assert resolve_module_specifier(entry, "//assets.test/root.js") == "https://assets.test/root.js"
+    let reg = ModuleRegistry.new()
+    reg.register(ModuleSource { specifier: entry.clone(), source: r#"import { item } from "../lib.js?key=//abc"; export const result = item + 2;"# })
+    reg.register(ModuleSource { specifier: dep, source: "export const item = 40;" })
+    let .Ok(result) = reg.evaluate(entry) else { assert false; return }
+    assert (result.get_export("result") ?? "") == "42"
+}

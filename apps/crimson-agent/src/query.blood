@@ -19,6 +19,7 @@ priv struct Request {
     base: str = ""
     mode: str = "auto"
     wait: str = ""
+    observe: str = ""
     tableCaption: str = ""
     selector: str = ""
     fields: Vec<Column> = []
@@ -27,6 +28,7 @@ priv struct Request {
     revision: u64 = 0u64
     limit: u64 = 256u64
     readable: bool = false
+    visible: bool = false
     flat: bool = false
 }
 
@@ -37,14 +39,18 @@ priv fn quote(value: str) -> str {
 }
 
 priv fn validate(r: Request) -> bool {
+    if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
     if r.width < 1u64 || r.height < 1u64 || r.width > 4096u64 || r.height > 4096u64 || r.width * r.height > 4000000u64 { return false }
     if !r.tableCaption.is_empty() && (r.op != "extract" || r.tableCaption.len() > 512u64 || r.tableCaption.trim().is_empty()) { return false }
     if r.flat && (r.op != "extract" || r.fields.len() != 1u64) { return false }
-    if r.readable && r.op != "text" && r.op != "extract" { return false }
+    if r.readable && r.visible { return false }
+    if (r.readable || r.visible) && r.op != "text" && r.op != "extract" { return false }
     if r.html.is_some() && !r.url.is_empty() { return false }
     if !r.base.is_empty() && r.html.is_none() { return false }
-    if r.mode != "static" && r.mode != "live" && r.mode != "head" && r.mode != "auto" { return false }
+    if r.mode != "static" && r.mode != "live" && r.mode != "head" && r.mode != "auto" && r.mode != "document" { return false }
     if r.limit == 0u64 || r.limit > 4096u64 || r.selector.len() > 512u64 || r.wait.len() > 512u64 { return false }
+    if r.mode == "document" && (r.html.is_some() || is_render(r.op) || r.op == "snapshot") { return false }
+    if r.op == "inspect" { return r.fields.is_empty() && r.target.is_empty() && r.value.is_empty() }
     if r.mode == "head" && (r.op != "extract" && r.op != "text" || r.html.is_none() && r.url.is_empty()) { return false }
     if is_action(r.op) {
         return !r.target.is_empty() && r.target.len() <= 512u64 && r.revision > 0u64 && r.html.is_none() &&
@@ -70,7 +76,7 @@ priv fn validate(r: Request) -> bool {
     true
 }
 
-priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Column, query: crimson.dom.SelectorQuery, readable: bool) -> Option<str> {
+priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Column, query: crimson.dom.SelectorQuery, readable: bool, visible: Option<crimson.extract.VisibleText>, mut viewport: crimson.extract.TextViewport) -> Option<str> {
     let node = row
     if !field.selector.is_empty() {
         let .Some(child) = query.first(doc, row) else { return .None }
@@ -78,6 +84,7 @@ priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Co
     }
     if doc.nodes[node.index()].tag == "input" && crimson.core.ascii_lower(doc.get_attr(node, "type") ?? "") == "password" { return .None }
     if field.attr.is_empty() {
+        if visible is .Some(rules) { return .Some(rules.text_in(doc, node, mut viewport)) }
         return .Some(query_text(doc, node, readable))
     }
     let .Some(value) = doc.get_attr(node, field.attr) else { return .None }
@@ -107,12 +114,14 @@ priv fn table_rows(doc: crimson.dom.Document, req: Request) -> Result<Vec<crimso
     .Ok(move rows)
 }
 
-priv fn extract_rows(doc: crimson.dom.Document, req: Request) -> Result<str, str> {
+priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}) -> Result<str, str> {
     let rows = if req.tableCaption.is_empty() { doc.query_selector_all(req.selector) } else {
         match table_rows(doc, req) { .Ok(items) => items, .Err(e) => return .Err(e) }
     }
     if rows.is_empty() { return .Err("no_match") }
     if rows.len() > req.limit { return .Err("row_limit") }
+    let visible = visible_context(doc, req, linked_css, scroll)
+    let viewport = crimson.extract.TextViewport.new()
     let columns: Vec<crimson.dom.SelectorQuery> = []
     for field in req.fields { columns.push(crimson.dom.SelectorQuery.compile(field.selector)) }
     let out = std.bytes.Bytes.new()
@@ -126,8 +135,9 @@ priv fn extract_rows(doc: crimson.dom.Document, req: Request) -> Result<str, str
                 std.json.push_str(mut out, req.fields[j].name)
                 out.push_str(":")
             }
-            if row_value(doc, rows[i], req.fields[j], columns[j], req.readable) is .Some(s) { std.json.push_str(mut out, s) }
+            if row_value(doc, rows[i], req.fields[j], columns[j], req.readable, visible, mut viewport) is .Some(s) { std.json.push_str(mut out, s) }
             else { out.push_str("null") }
+            if viewport.unresolved { return .Err("visibility_unresolved") }
             if out.len() > 4194304u64 { return .Err("output_limit") }
         }
         if !req.flat { out.push_str("}") }
@@ -136,10 +146,10 @@ priv fn extract_rows(doc: crimson.dom.Document, req: Request) -> Result<str, str
     .Ok(out.to_str() ?? "[]")
 }
 
-priv fn read_doc(doc: crimson.dom.Document, req: Request) -> Result<str, str> {
+priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}) -> Result<str, str> {
     if !req.wait.is_empty() && doc.query_selector(req.wait).is_none() { return .Err("not_ready") }
     if req.op == "wait" || req.op == "open" || (is_action(req.op) && req.selector.is_empty()) { return .Ok("true") }
-    if req.op == "extract" { return extract_rows(doc, req) }
+    if req.op == "extract" { return extract_rows(doc, req, linked_css, scroll) }
     if req.op == "html" {
         for input in doc.find_all_tag("input") {
             if doc.has_attribute(input, "value") && crimson.core.ascii_lower(doc.get_attr(input, "type") ?? "") == "password" {
@@ -166,5 +176,11 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request) -> Result<str, str> {
     let matches = doc.query_selector_all(req.selector)
     if matches.is_empty() { return .Err("no_match") }
     if matches.len() != 1u64 { return .Err("ambiguous") }
+    if visible_context(doc, req, linked_css, scroll) is .Some(rules) {
+        let viewport = crimson.extract.TextViewport.new()
+        let text = rules.text_in(doc, matches[0u64], mut viewport)
+        if viewport.unresolved { return .Err("visibility_unresolved") }
+        return .Ok(quote(text))
+    }
     .Ok(quote(query_text(doc, matches[0u64], req.readable)))
 }

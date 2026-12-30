@@ -214,6 +214,7 @@ priv struct ClassPrivateScope {
 priv struct Compiler {
     tokens: Vec<TokenRef>
     lexemes: Vec<str>
+    name_ids: Vec<u32> = []
     pos: u64
     heap: JsHeap
     chunks: Vec<FnChunk>
@@ -286,7 +287,7 @@ priv fn comp_cur_pc(c: Compiler) -> u32 {
 
 priv fn comp_emit(mut c: Compiler, op: Op) -> u32 {
     let idx = c.chunks[c.cur_chunk].code.len().to_u32()
-    if op is .LoadVar { name_id } && c.heap.get_str(name_id) == "arguments" {
+    if op is .LoadVar { name_id } && c.heap.strings[name_id.to_u64()] == "arguments" {
         c.chunks[c.cur_chunk].uses_arguments = true
     }
     let next = if c.object_depth == 0u64 { op } else {
@@ -320,6 +321,32 @@ priv fn comp_add_const(mut c: Compiler, v: JsVal) -> u32 {
     let idx = c.chunks[c.cur_chunk].consts.len().to_u32()
     c.chunks[c.cur_chunk].consts.push(v)
     idx
+}
+
+// Repeated identifiers and property names share a lexeme ID. Remember
+// only those used by emitted code, keeping unused token text local.
+priv fn comp_token_name(mut c: Compiler, pos: u64) -> u32 {
+    if pos >= c.tokens.len() { return comp_intern_name(mut c, "") }
+    if c.name_ids.is_empty() { c.name_ids = Vec.filled<u32>(c.lexemes.len(), NO_TARGET) }
+    let key = c.tokens[pos].text_id.to_u64()
+    if c.name_ids[key] == NO_TARGET {
+        let id = match c.heap.intern_str(c.lexemes[key]) {
+            .Str { id } => id
+            _ => 0u32
+        }
+        c.name_ids[key] = id
+    }
+    c.name_ids[key]
+}
+
+priv fn comp_next_kind(mut c: Compiler) -> TokKind {
+    let kind = comp_peek_kind(c)
+    comp_skip(mut c)
+    kind
+}
+
+priv fn comp_text_is(c: Compiler, expected: str) -> bool {
+    c.pos < c.tokens.len() && c.lexemes[c.tokens[c.pos].text_id.to_u64()] == expected
 }
 
 priv fn comp_intern_name(mut c: Compiler, name: str) -> u32 {
@@ -394,6 +421,17 @@ priv fn emit_logical_short_jump(mut c: Compiler, k: TokKind) -> u32 {
 }
 
 priv fn parse_num_literal(raw: str) -> f64 {
+    // Integers of up to 15 decimal digits are exact in binary64. Keep
+    // separators, prefixes, decimals and exponents on the general path.
+    if raw.len() <= 15u64 {
+        let value = 0u64
+        let digits = for i in 0..raw.len() {
+            let byte = raw.byte(i)
+            if !crimson.core.is_ascii_digit(byte) { break false }
+            value = value * 10u64 + (byte - 48u8).to_u64()
+        } else { true }
+        if digits { return value.to_f64() }
+    }
     let buf = std.bytes.Bytes.with_capacity(raw.len())
     for i in 0..raw.len() {
         let b = raw.byte(i)
@@ -987,7 +1025,7 @@ priv fn comp_compile_class(mut c: Compiler, is_expr: bool) {
     let super_ctor_id = comp_intern_name(mut c, "__super_ctor")
     let super_proto_id = comp_intern_name(mut c, "__super_proto")
 
-    if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "extends" {
+    if comp_peek_kind(c) is .Ident && comp_text_is(c, "extends") {
         comp_skip(mut c)
         has_super = true
         comp_parse_postfix(mut c)
@@ -1027,14 +1065,14 @@ priv fn comp_compile_class(mut c: Compiler, is_expr: bool) {
         let is_getter = false
         let is_setter = false
 
-        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "static" {
+        if comp_peek_kind(c) is .Ident && comp_text_is(c, "static") {
             let nk = comp_peek_kind_at(c, 1u64)
             if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
                 is_static = true
                 comp_skip(mut c)
             }
         }
-        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "async" && !comp_peek_nl_at(c, 1u64) {
+        if comp_peek_kind(c) is .Ident && comp_text_is(c, "async") && !comp_peek_nl_at(c, 1u64) {
             let nk = comp_peek_kind_at(c, 1u64)
             if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
                 is_async = true
@@ -1045,7 +1083,7 @@ priv fn comp_compile_class(mut c: Compiler, is_expr: bool) {
             is_gen = true
             comp_skip(mut c)
         }
-        if !is_async && !is_gen && comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "get" || comp_peek_text(c) == "set") {
+        if !is_async && !is_gen && comp_peek_kind(c) is .Ident && (comp_text_is(c, "get") || comp_text_is(c, "set")) {
             let nk = comp_peek_kind_at(c, 1u64)
             if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
                 if comp_advance(mut c).text == "get" { is_getter = true } else { is_setter = true }
@@ -1589,7 +1627,7 @@ priv fn comp_parse_for_stmt(mut c: Compiler, label: str) {
 
     if comp_peek_kind(c) is .Semi {
         comp_skip(mut c)
-    } else if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "let" || comp_peek_text(c) == "const" || comp_peek_text(c) == "var") {
+    } else if comp_peek_kind(c) is .Ident && (comp_text_is(c, "let") || comp_text_is(c, "const") || comp_text_is(c, "var")) {
         let kw = comp_advance(mut c).text
         let is_var = kw == "var"
         while true {
@@ -1745,7 +1783,7 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
     let prev_fallthrough: Option<u32> = .None
 
     while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
-        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "case" {
+        if comp_peek_kind(c) is .Ident && comp_text_is(c, "case") {
             comp_skip(mut c)
             let test_pc = comp_cur_pc(c)
             if prev_test_fail is .Some(j) { comp_patch_jump(mut c, j, test_pc) }
@@ -1762,16 +1800,16 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
             }
 
             while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
-                if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+                if comp_peek_kind(c) is .Ident && (comp_text_is(c, "case") || comp_text_is(c, "default")) {
                     break
                 }
                 let p = comp_parse_stmt(mut c)
                 if p { let _ = comp_emit(mut c, .Pop) }
             }
-            if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+            if comp_peek_kind(c) is .Ident && (comp_text_is(c, "case") || comp_text_is(c, "default")) {
                 prev_fallthrough = .Some(comp_emit(mut c, .Jump { target: 0u32 }))
             }
-        } else if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "default" {
+        } else if comp_peek_kind(c) is .Ident && comp_text_is(c, "default") {
             comp_skip(mut c)
             if comp_peek_kind(c) is .Colon { comp_skip(mut c) }
             let def_pc = comp_cur_pc(c)
@@ -1784,13 +1822,13 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
                 prev_fallthrough = .None
             }
             while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
-                if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+                if comp_peek_kind(c) is .Ident && (comp_text_is(c, "case") || comp_text_is(c, "default")) {
                     break
                 }
                 let p = comp_parse_stmt(mut c)
                 if p { let _ = comp_emit(mut c, .Pop) }
             }
-            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "case" {
+            if comp_peek_kind(c) is .Ident && comp_text_is(c, "case") {
                 prev_fallthrough = .Some(comp_emit(mut c, .Jump { target: 0u32 }))
             }
         } else {
@@ -1825,7 +1863,7 @@ priv fn comp_parse_try_stmt(mut c: Compiler) {
 
     comp_parse_block_scoped(mut c)
 
-    let has_catch = comp_peek_kind(c) is .Ident && comp_peek_text(c) == "catch"
+    let has_catch = comp_peek_kind(c) is .Ident && comp_text_is(c, "catch")
     let catch_pc = NO_TARGET
     let jmp_after_try = 0u32
 
@@ -1856,7 +1894,7 @@ priv fn comp_parse_try_stmt(mut c: Compiler) {
         c.scope_depth -= 1u64
     }
 
-    let has_finally = comp_peek_kind(c) is .Ident && comp_peek_text(c) == "finally"
+    let has_finally = comp_peek_kind(c) is .Ident && comp_text_is(c, "finally")
     if has_finally {
         comp_skip(mut c) // `finally`
         let enter_finally_pc = comp_cur_pc(c)
@@ -2023,7 +2061,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
             let p1 = comp_parse_stmt(mut c)
             if p1 { let _ = comp_emit(mut c, .Pop) }
-            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "else" {
+            if comp_peek_kind(c) is .Ident && comp_text_is(c, "else") {
                 comp_skip(mut c)
                 let jmp_end = comp_emit(mut c, .Jump { target: 0u32 })
                 comp_patch_jump(mut c, jf, comp_cur_pc(c))
@@ -2083,7 +2121,7 @@ priv fn comp_parse_stmt(mut c: Compiler) -> bool {
             let pb = comp_parse_stmt(mut c)
             if pb { let _ = comp_emit(mut c, .Pop) }
             let cond_pc = comp_cur_pc(c)
-            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "while" { comp_skip(mut c) }
+            if comp_peek_kind(c) is .Ident && comp_text_is(c, "while") { comp_skip(mut c) }
             if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
             comp_parse_expr(mut c)
             if comp_peek_kind(c) is .RParen { comp_skip(mut c) }

@@ -2,9 +2,9 @@ Package {
     name: "crimson.agent"
     version: "0.4.5"
     ffi: Ffi {
-        symbols: ["crimson_restrict_offline", "crimson_https_start", "crimson_https_copy", "crimson_serve"]
-        macos: Link { c_sources: ["https.c", "pool.c"] }
-        linux: Link { c_sources: ["https.c", "pool.c"] }
+        symbols: ["crimson_restrict_offline", "crimson_https_start", "crimson_https_copy", "crimson_serve", "crimson_branch"]
+        macos: Link { c_sources: ["https.c", "pool.c", "branch.c"] }
+        linux: Link { c_sources: ["https.c", "pool.c", "branch.c"] }
     }
     src: "src"
     entry: "crimson.agent.main"

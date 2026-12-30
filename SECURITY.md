@@ -19,3 +19,13 @@ The standard input launcher can grant one script POST to one exact URL on the al
 ## Captured responses
 
 The JSONL flag `--with-source` adds decoded HTML to a static URL reply, including when the selector misses. Pages can include personal information or secrets. Keep captures out of source control, logs and agent prompts unless you have reviewed them. MCP and HTTP workers do not enable this diagnostic.
+
+## Unreleased source controls
+
+The JSONL and MCP launchers accept one optional HTTPS stylesheet origin, separately from the page origin. Stylesheet requests omit cookies. The HTTPS host limits each process to 16 requests per rolling second. This is a local ceiling. Processes and pool workers have independent budgets. The Python session client also paces top-level reads across clients sharing one interpreter and origin.
+
+The optional `--allow-form` permission and the script POST grant are mutually exclusive. Each permits one request at an exact URL. The permission does not constrain the business meaning or guarantee the contents of a POST. Grant neither for untrusted pages. Even a GET might change server state. No general purchase or deletion detector is provided.
+
+Live branches are available only to a trusted local caller over a Unix socket. They use OS copy-on-write and run without an OS sandbox. A branch loses network permissions and its HTTP cookies but inherits the parent’s address space, including private page content and JavaScript storage. Never share a branch across users. A compromised native process could access sensitive memory. Guard the socket and keep agent-controlled content separate from operator decisions.
+
+The Python client keeps replay requests in process memory until closed. Its trace omits raw contents and includes keyed digests and operation names. Live action observations may include sensitive text and must be handled like page data. See [session limits](docs/SESSIONS.md).

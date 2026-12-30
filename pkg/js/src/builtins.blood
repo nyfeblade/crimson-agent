@@ -466,6 +466,7 @@ priv fn call_native_fn(
     if id >= NAT_FUNCTION && id <= NAT_LANGUAGE_LAST {
         return call_language_intrinsic(mut vm, id, this_val, args, depth)
     }
+    if id >= STORAGE_GET && id <= STORAGE_KEY { return call_storage_method(mut vm, this_val, id, args) }
     if id >= TOKEN_ADD && id <= TOKEN_CONTAINS {
         if this_val is .Obj { id: target } && vm.heap.objects[target.index()].dom_kind == 2u8 {
             let method = match id {

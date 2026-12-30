@@ -1,0 +1,321 @@
+/// Text projection without paint or network. Compute geometry lazily for auto-deferred subtrees.
+namespace crimson.extract
+
+pub fn separates_text(tag: str) -> bool {
+    tag == "p" || tag == "br" || tag == "li" || tag == "div" || tag == "ul" ||
+        tag == "ol" || tag == "hr" || tag == "article" || tag == "section" ||
+        tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" ||
+        tag == "h6" || tag == "tr" || tag == "td" || tag == "th" || tag == "table" ||
+        tag == "pre" || tag == "blockquote" || tag == "figure" || tag == "figcaption" ||
+        tag == "dl" || tag == "dt" || tag == "dd" || tag == "header" || tag == "footer" ||
+        tag == "main" || tag == "aside" || tag == "nav" || tag == "address"
+}
+
+pub struct VisibleText {
+    sheets: Vec<crimson.css.Stylesheet>
+    index: crimson.css.RuleIndex
+    width: f32
+    height: f32
+    linked_css: str
+    scroll: crimson.core.Point
+}
+
+/// Preserve escaped punctuation in a single CSS class selector. The normal
+/// matcher accepts the equivalent class token test without misreading a colon.
+priv fn token_selector(selector: str) -> str {
+    if !selector.starts_with(".") || !selector.contains("\\") { return selector.clone() }
+    let out = std.bytes.Bytes.new()
+    let i = 1u64
+    while i < selector.len() {
+        let b = selector.byte(i)
+        if b == 92u8 && i + 1u64 < selector.len() {
+            i += 1u64
+            b = selector.byte(i)
+            if crimson.core.is_ascii_hex(b) || b == 34u8 || b == 92u8 { return selector.clone() }
+        } else if !(crimson.core.is_ascii_alnum(b) || b == 45u8 || b == 95u8) {
+            return selector.clone()
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    let token = out.to_str() ?? ""
+    "[class~=\"${token}\"]"
+}
+
+/// Keep only the properties this projection can resolve.
+priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
+    let sheet = crimson.css.parse_stylesheet(source)
+    let rules: Vec<crimson.css.Rule> = []
+    for rule in sheet.rules {
+        let declarations: Vec<crimson.css.Declaration> = []
+        for d in rule.declarations {
+            if d.property == "display" || d.property == "visibility" || d.property == "text-transform" || d.property == "content" || d.property == "content-visibility" {
+                declarations.push(crimson.css.Declaration { property: d.property.clone(), value: d.value.clone(), important: d.important })
+            }
+        }
+        if declarations.is_empty() { continue }
+        let selectors: Vec<str> = []
+        for selector in rule.selectors { selectors.push(token_selector(selector)) }
+        rules.push(crimson.css.Rule { selectors: move selectors, declarations: move declarations, media_query: rule.media_query.clone() })
+    }
+    crimson.css.Stylesheet { rules: move rules }
+}
+
+pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}) -> VisibleText {
+    let sheets: Vec<crimson.css.Stylesheet> = []
+    if !linked_css.is_empty() { sheets.push(text_sheet(linked_css)) }
+    for id in doc.find_all_tag("style") {
+        if doc.get_attr(id, "media") is .Some(m) {
+            if !crimson.css.eval_media_query(m, width, height) { continue }
+        }
+        sheets.push(text_sheet(doc.text_content(id)))
+    }
+    let index = crimson.css.RuleIndex.build(sheets, width, height)
+    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), scroll }
+}
+
+@derive(Copy)
+priv struct TextStyle {
+    skip: bool = false
+    block: bool = false
+    items: bool = false
+    trailing_space: bool = false
+    automatic: bool = false
+    locked: bool = false
+    invisible: bool = false
+    transform: crimson.css.TextTransform = .None
+}
+
+@derive(Copy)
+priv struct Rank {
+    spec: crimson.css.Specificity = crimson.css.Specificity {}
+    important: bool = false
+    order: u64 = 0u64
+}
+
+priv fn wins(mut old: Rank, rank: Rank) -> bool {
+    if old.important != rank.important {
+        if old.important { return false }
+    } else if old.spec == rank.spec {
+        if old.order > rank.order { return false }
+    } else if !rank.spec.greater_or_eq(old.spec) { return false }
+    old = rank
+    true
+}
+
+priv struct TextCascade {
+    style: TextStyle
+    display: Rank = Rank {}
+    visibility: Rank = Rank {}
+    transform: Rank = Rank {}
+    after: Rank = Rank {}
+    content: Rank = Rank {}
+}
+
+priv fn apply_text(mut c: TextCascade, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
+    for d in declarations {
+        let rank = Rank { spec, order, important: d.important }
+        if d.property == "display" && wins(mut c.display, rank) {
+            let v = crimson.core.ascii_lower(d.value)
+            c.style.skip = v == "none"
+            c.style.items = v == "flex" || v == "grid" || v == "inline-flex" || v == "inline-grid"
+            c.style.block = v != "contents" && !v.starts_with("inline") && v != "ruby"
+        } else if d.property == "content-visibility" && wins(mut c.content, rank) {
+            let v = crimson.core.ascii_lower(d.value)
+            c.style.automatic = v == "auto"
+            c.style.locked = v == "hidden"
+        } else if d.property == "visibility" && wins(mut c.visibility, rank) {
+            let v = crimson.core.ascii_lower(d.value)
+            c.style.invisible = v == "hidden" || v == "collapse"
+        } else if d.property == "text-transform" && wins(mut c.transform, rank) {
+            let v = crimson.core.ascii_lower(d.value)
+            if v == "lowercase" { c.style.transform = .Lowercase }
+            else if v == "uppercase" { c.style.transform = .Uppercase }
+            else if v == "capitalize" { c.style.transform = .Capitalize }
+            else if v == "none" { c.style.transform = .None }
+        }
+    }
+}
+
+priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle) -> TextStyle {
+    let tag = doc.nodes[id.index()].tag
+    if should_skip_tag(tag) || tag == "iframe" || tag == "title" || tag == "textarea" || tag == "canvas" {
+        return TextStyle { skip: true }
+    }
+    let c = TextCascade { style: TextStyle {
+        skip: doc.has_attribute(id, "hidden"),
+        block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form",
+        invisible: parent.invisible, transform: parent.transform
+    } }
+    if !rules.index.entries.is_empty() {
+        for idx in rules.index.candidates_for(doc, id) {
+            let entry = rules.index.entries[idx]
+            // Generated glyphs are absent from innerText, but whitespace at the
+            // end of ::after still collapses the following DOM whitespace.
+            if entry.pseudo_elem == "after" {
+                if crimson.css.matches_selector(doc, id, entry.base_selector) is .Some(spec) {
+                    for d in rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations {
+                        if d.property != "content" { continue }
+                        let rank = Rank { spec, order: entry.rule_order, important: d.important }
+                        if wins(mut c.after, rank) {
+                            let v = d.value
+                            c.style.trailing_space = v.len() > 2u64 && (v.byte(0u64) == 34u8 || v.byte(0u64) == 39u8) &&
+                                crimson.core.is_ascii_whitespace(v.byte(v.len() - 2u64))
+                        }
+                    }
+                }
+            }
+            if !entry.pseudo_elem.is_empty() { continue }
+            if crimson.css.matches_selector(doc, id, entry.selector) is .Some(spec) {
+                apply_text(mut c, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
+            }
+        }
+    }
+    if doc.get_attr(id, "style") is .Some(attr) {
+        apply_text(mut c, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
+    }
+    if parent.items { c.style.block = true }
+    c.style
+}
+
+priv fn append_text(mut out: std.bytes.Bytes, text: str, style: TextStyle) {
+    if style.invisible { return }
+    if style.transform is .None { out.push_str(text); return }
+    let initial = true
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if style.transform is .Lowercase { out.push_byte(crimson.core.ascii_lower_byte(b)) }
+        else if (initial || style.transform is .Uppercase) && crimson.core.is_ascii_lower(b) { out.push_byte(b - 32u8) }
+        else { out.push_byte(b) }
+        initial = crimson.core.is_ascii_whitespace(b) || (b == 160u8 && i > 0u64 && text.byte(i - 1u64) == 194u8)
+    }
+}
+
+priv fn closed_details(doc: crimson.dom.Document, id: crimson.core.NodeId) -> bool {
+    doc.nodes[id.index()].tag == "details" && !doc.has_attribute(id, "open")
+}
+
+/// Per-read cache. Discard on mutation or scroll. Fields in a row set share
+/// one layout, and no layout is allocated until a selected path needs it.
+pub struct TextViewport {
+    priv geometry: Option<crimson.layout.ViewGeometry> = .None
+    pub unresolved: bool = false
+}
+
+pub fn TextViewport.new() -> TextViewport { TextViewport {} }
+
+priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, style: TextStyle, mut viewport: TextViewport) -> bool {
+    if !style.automatic { return style.locked }
+    let focus = doc.focused_node
+    while doc.is_valid(focus) {
+        if focus == id { return false }
+        focus = doc.nodes[focus.index()].parent
+    }
+    if viewport.geometry.is_none() {
+        let sheets: Vec<crimson.css.Stylesheet> = []
+        if !rules.linked_css.is_empty() { sheets.push(crimson.css.parse_stylesheet(rules.linked_css)) }
+        for node in doc.find_all_tag("style") {
+            if doc.get_attr(node, "media") is .Some(m) {
+                if !crimson.css.eval_media_query(m, rules.width, rules.height) { continue }
+            }
+            sheets.push(crimson.css.parse_stylesheet(doc.text_content(node)))
+        }
+        let styles = crimson.css.compute_styles_vp(doc, sheets, rules.width, rules.height)
+        let tree = crimson.layout.layout_document(doc, styles, rules.width, rules.height)
+        viewport.geometry = .Some(tree.view_geometry(doc, styles, rules.scroll))
+    }
+    if viewport.geometry is .Some(view) {
+        if view.get(id) is .Some(metrics) {
+            // A one-viewport margin around the current viewport keeps nearby
+            // content active. Fixed boxes already use viewport coordinates.
+            let r = metrics.bounds
+            if !metrics.fixed { r = r.offset(-rules.scroll.x, -rules.scroll.y) }
+            return r.y > 2.0 * rules.height || r.bottom() < -rules.height ||
+                r.x > 2.0 * rules.width || r.right() < -rules.width
+        }
+    }
+    viewport.unresolved = true
+    true
+}
+
+priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, mut out: std.bytes.Bytes, depth: u64, trim_start: bool, mut viewport: TextViewport) -> bool {
+    if depth > 256u64 { viewport.unresolved = true; return false }
+    let i = id.index()
+    if doc.nodes[i].kind is .Text {
+        let text = doc.nodes[i].text
+        let start = 0u64
+        if trim_start {
+            while start < text.len() && crimson.core.is_ascii_whitespace(text.byte(start)) { start += 1u64 }
+        }
+        append_text(mut out, text[start..text.len()], parent)
+        return trim_start && start == text.len()
+    }
+    if !(doc.nodes[i].kind is .Element) { return false }
+    let style = text_style(rules, doc, id, parent)
+    if style.skip || deferred(rules, doc, id, style, mut viewport) { return false }
+    if style.block { out.push_byte(32u8) }
+    let closed = closed_details(doc, id)
+    let trim = false
+    let child = doc.nodes[i].first_child
+    while doc.is_valid(child) {
+        if !closed || doc.nodes[child.index()].tag == "summary" {
+            trim = collect_visible(rules, doc, child, style, mut out, depth + 1u64, trim, mut viewport)
+            if closed { break }
+        }
+        child = doc.nodes[child.index()].next_sibling
+    }
+    if style.block { out.push_byte(32u8) }
+    style.trailing_space && !style.block
+}
+
+priv fn ancestor_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, mut viewport: TextViewport) -> Option<TextStyle> {
+    let ancestors: Vec<crimson.core.NodeId> = []
+    let node = doc.nodes[id.index()].parent
+    while doc.is_valid(node) && doc.nodes[node.index()].kind is .Element {
+        ancestors.push(node)
+        node = doc.nodes[node.index()].parent
+    }
+    let parent = TextStyle {}
+    let n = ancestors.len()
+    while n > 0u64 {
+        n -= 1u64
+        let p = ancestors[n]
+        parent = text_style(rules, doc, p, parent)
+        if parent.skip { return .Some(parent) }
+        if deferred(rules, doc, p, parent, mut viewport) { return .None }
+        let child = if n == 0u64 { id } else { ancestors[n - 1u64] }
+        if closed_details(doc, p) && doc.nodes[child.index()].tag != "summary" { return .None }
+    }
+    .Some(parent)
+}
+
+pub fn VisibleText.hidden(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId) -> bool {
+    let viewport = TextViewport {}
+    rules.hidden_in(doc, id, mut viewport)
+}
+
+pub fn VisibleText.hidden_in(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, mut viewport: TextViewport) -> bool {
+    if !doc.is_valid(id) { return true }
+    let .Some(parent) = ancestor_style(rules, doc, id, mut viewport) else { return true }
+    if parent.skip { return true }
+    let style = text_style(rules, doc, id, parent)
+    style.skip || style.invisible || deferred(rules, doc, id, style, mut viewport)
+}
+
+pub fn VisibleText.text(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId) -> str {
+    let viewport = TextViewport {}
+    rules.text_in(doc, id, mut viewport)
+}
+
+pub fn VisibleText.text_in(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, mut viewport: TextViewport) -> str {
+    if !doc.is_valid(id) { return "" }
+    let .Some(parent) = ancestor_style(rules, doc, id, mut viewport) else { return "" }
+    // Directly querying an unrendered element returns textContent in innerText.
+    // Its rendered ancestor still omits that subtree. Use hidden() for controls.
+    if parent.skip || text_style(rules, doc, id, parent).skip {
+        return crimson.core.collapse_whitespace(doc.text_content(id)).trim()
+    }
+    let out = std.bytes.Bytes.new()
+    let _ = collect_visible(rules, doc, id, parent, mut out, 0u64, false, mut viewport)
+    crimson.core.collapse_whitespace(out.to_str() ?? "").trim()
+}

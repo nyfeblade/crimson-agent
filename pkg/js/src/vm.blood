@@ -71,6 +71,7 @@ priv struct Vm {
     biguint64_proto_oid: crimson.core.ObjId = crimson.core.ObjId.none()
     primitive_protos: Vec<crimson.core.ObjId> = []
     stack: Vec<JsVal>
+    method_args: Vec<JsVal> = []
     active_envs: Vec<u32>
     temp_roots: Vec<JsVal>
     try_frames: Vec<TryFrame>
@@ -120,6 +121,7 @@ priv struct Vm {
     url_proto_oid: crimson.core.ObjId
     url_search_params_proto_oid: crimson.core.ObjId
     local_storage_oid: crimson.core.ObjId
+    session_storage_oid: crimson.core.ObjId
     date_proto_oid: crimson.core.ObjId
     intl_oid: crimson.core.ObjId
     intl_numfmt_proto_oid: crimson.core.ObjId
@@ -161,8 +163,7 @@ priv struct Vm {
     next_timer_id: u64
     current_time_ms: u64
     cancelled_in_tick: Vec<u64>
-    local_storage: Map<str, str>
-    local_storage_keys: Vec<str>
+    storage: SessionStorageState
     canvas_states: Vec<CanvasCtxState>
     turn_canvas_batches: Vec<CanvasDrawBatch>
     canvas_batches: Vec<CanvasDrawBatch>
@@ -229,6 +230,29 @@ priv fn probe_own_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
         if nat != NAT_OBJ_HAS_OWN { return .None }
     }
     .Some(named_slot(vm.heap, i, vm.heap.strings[key.to_u64()]).is_some())
+}
+
+// Keep all call operands on the traced stack during both getter lookup
+// and invocation. Nested calls take their own buffer until this one returns.
+priv fn dispatch_stack_method(mut vm: Vm, name_id: u32, argc: u32, depth: u64) -> JsVal needs { ScriptLayout } {
+    let n = vm.stack.len()
+    let count = argc.to_u64()
+    let name = vm.heap.get_str(name_id)
+    if count >= n {
+        let missing = pop_args(mut vm, argc)
+        return vm_call_method_on(mut vm, .Undefined, name, missing, depth)
+    }
+    let start = n - count
+    let receiver = vm.stack[start - 1u64]
+    let args = std.mem.take(mut vm.method_args)
+    for i in start..n { args.push(vm.stack[i]) }
+    let result = vm_dispatch_method_on(mut vm, receiver, name, args, depth)
+    vm_truncate_stack(mut vm, start - 1u64)
+    if count <= 16u64 {
+        args.clear()
+        vm.method_args = move args
+    }
+    result
 }
 
 // Consume one contiguous argument list in source order.
@@ -826,10 +850,7 @@ priv fn vm_exec_chunk_loop_inner(
                     vm_maybe_gc(mut vm)
                     continue
                 }
-                let call_args = pop_args(mut vm, argc)
-                let recv = vm.stack.pop() ?? .Undefined
-                let method = vm.heap.get_str(name_id)
-                let ret = vm_call_method_on(mut vm, recv, method, call_args, depth)
+                let ret = dispatch_stack_method(mut vm, name_id, argc, depth)
                 if vm.has_exception {
                     let err = vm.exception_val
                     vm.has_exception = false

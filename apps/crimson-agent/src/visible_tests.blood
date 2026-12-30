@@ -1,0 +1,62 @@
+/// Visible text shares selectors and field semantics with raw queries.
+namespace crimson.agent
+
+test "visible mode distinguishes inline adjacency, flex items and inherited transforms" {
+    let doc = crimson.html.parse("<style>.items {display:flex} .items a {text-transform: capitalize}</style><main>Co<b>de</b><div class='items'><a>golden&nbsp;gate</a><a>shop</a></div></main>")
+    let visible = Request { op: "text", selector: "main", visible: true }
+    assert validate(visible)
+    assert read_doc(doc, visible) is .Ok("\"Code Golden Gate Shop\"")
+    assert !validate(Request { op: "links", visible: true })
+    assert !validate(Request { op: "text", selector: "main", visible: true, readable: true })
+}
+
+test "closed disclosures hide rows without removing fields or returning null" {
+    let doc = crimson.html.parse("<details><summary>Show</summary><p>secret</p></details><details open><summary>Open</summary><p>public</p></details>")
+    let req = Request { op: "extract", selector: "details", flat: true, visible: true, fields: [Column { name: "text", selector: "p" }] }
+    assert read_doc(doc, req) is .Ok("[\"\",\"public\"]")
+    assert read_doc(doc, Request { op: "text", selector: "body", visible: true }) is .Ok("\"Show Open public\"")
+}
+
+test "visibility, precedence and a directly queried unrendered subtree" {
+    let doc = crimson.html.parse("<style>#banner{visibility:hidden}#banner b{visibility:visible}#draft{display:none!important}</style><main><p id='banner'>x<b>y</b></p><i id='draft' style='display:block'>z</i><svg><title>icon</title></svg></main>")
+    let rules = crimson.extract.VisibleText.new(doc, 1280.0, 720.0)
+    let draft = doc.query_selector("#draft") ?? crimson.core.NodeId.none()
+    assert rules.hidden(doc, draft)
+    assert rules.text(doc, draft) == "z"
+    assert read_doc(doc, Request { op: "text", selector: "main", visible: true }) is .Ok("\"y\"")
+}
+
+test "caller-supplied CSS is viewport scoped and does not change raw DOM reads" {
+    let doc = crimson.html.parse("<main><a class='wide:hide'>A</a><a>B</a></main>")
+    let css = "@media(min-width:800px){.wide\\:hide{display:none}}"
+    let req = Request { op: "text", selector: "main", visible: true }
+    assert read_doc(doc, req, css) is .Ok("\"B\"")
+    req.width = 600u64
+    assert read_doc(doc, req, css) is .Ok("\"AB\"")
+    assert read_doc(doc, Request { op: "text", selector: "main" }, css) is .Ok("\"AB\"")
+}
+
+test "generated trailing whitespace collapses adjacent HTML whitespace" {
+    let doc = crimson.html.parse("<style>li{display:inline}li::after{content:'separator '}</style><ul><li>A</li> <li>B</li></ul>")
+    assert read_doc(doc, Request { op: "text", selector: "ul", visible: true }) is .Ok("\"AB\"")
+}
+
+test "auto-deferred subtrees activate near the viewport or on focus" {
+    let doc = crimson.html.parse("<style>.auto{content-visibility:auto}</style><main><div class='auto'><a>near</a></div><div style='height:2500px'></div><div class='auto'><a id='jump'>later</a></div><div style='content-visibility:hidden'>never</div></main>")
+    let req = Request { op: "text", selector: "main", visible: true }
+    assert read_doc(doc, req) is .Ok("\"near\"")
+    assert read_doc(doc, req, "", crimson.core.Point.new(0.0, 2300.0)) is .Ok("\"later\"")
+    let rows = Request { op: "extract", selector: "a", flat: true, visible: true, fields: [Column { name: "name" }] }
+    assert read_doc(doc, rows) is .Ok("[\"near\",\"\"]")
+    doc.focused_node = doc.query_selector("#jump") ?? crimson.core.NodeId.none()
+    assert read_doc(doc, req) is .Ok("\"near later\"")
+}
+
+test "unavailable geometry fails only the affected visible reads" {
+    let doc = crimson.html.parse("<main>okay</main><div style='display:contents;content-visibility:auto'><a href='/later'>later</a></div>")
+    assert read_doc(doc, Request { op: "text", selector: "main", visible: true }) is .Ok("\"okay\"")
+    assert read_doc(doc, Request { op: "text", selector: "a" }) is .Ok("\"later\"")
+    let fields = Request { op: "extract", selector: "a", flat: true, visible: true, fields: [Column { name: "url", attr: "href" }] }
+    assert read_doc(doc, fields) is .Ok("[\"/later\"]")
+    assert read_doc(doc, Request { op: "text", selector: "a", visible: true }) is .Err("visibility_unresolved")
+}

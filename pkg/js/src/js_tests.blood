@@ -3650,3 +3650,20 @@ test "method lookup keeps temporary callbacks alive across proxy and getter coll
     assert result.error.is_none() && result.value == "7/8"
     assert js.vm.temp_roots.is_empty()
 }
+
+test "method dispatch restores operands through nesting, throws and wide argument lists" {
+    let js = JsSession.new()
+    let result = js.eval("""
+        const o = {
+            pair(a,b) { return a + ':' + b; },
+            nested(a,b) { return this.pair(b,a) + '/' + this.pair(a,b); },
+            fail(x) { throw this.pair(x,x); },
+            wide() { return arguments.length + arguments[16]; }
+        };
+        let caught;
+        try { o.fail('x'); } catch (e) { caught = e; }
+        o.nested(3,4) + '/' + caught + '/' + o.wide(0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16) + '/' + o.pair('a','b')
+    """)
+    assert result.error.is_none() && result.value == "4:3/3:4/x:x/33/a:b"
+    assert js.vm.method_args.is_empty() && js.vm.stack.is_empty()
+}

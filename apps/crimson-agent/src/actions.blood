@@ -18,7 +18,8 @@ priv fn snapshot(page: crimson.engine.Page) -> str {
     quote(snap.to_compact_text())
 }
 
-priv fn action_node(page: crimson.engine.Page, target: str) -> Option<crimson.core.NodeId> {
+priv fn action_node(page: crimson.engine.Page, target: str, epoch: u64 = 0u64) -> Option<crimson.core.NodeId> {
+    if target.starts_with("@n") { return stable_node(page.doc, target, epoch) }
     if target.starts_with("@e") {
         let snap = refs(page)
         let .Some(item) = snap.find_ref(target) else { return .None }
@@ -58,9 +59,9 @@ priv fn is_action(op: str) -> bool {
     op == "fill" || op == "select" || op == "click" || op == "press"
 }
 
-priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> {
-    let .Some(node) = action_node(page, r.target) else { return .Err("target_missing_or_ambiguous") }
-    if page.doc.is_disabled(node) { return .Err("disabled") }
+priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet, epoch: u64 = 0u64) -> Result<(), str> {
+    let .Some(node) = action_node(page, r.target, epoch) else { return .Err("target_missing_or_ambiguous") }
+    if page.doc.is_disabled(node) || (page.doc.get_attr(node, "aria-disabled") ?? "") == "true" || crimson.extract.control_hidden(page.doc, node) { return .Err("disabled") }
     if r.op == "press" {
         if crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) == "password" { return .Err("password_denied") }
         page.doc.set_focused(node)
@@ -106,4 +107,23 @@ priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.f
         .SubmitForm { url: _, method: _, content_type: _, body: _ } => .Err("submission_denied")
         .None => .Err("no_effect")
     }
+}
+
+// A watched region may appear, disappear or become ambiguous. Never guess
+// which duplicate changed and never include a form field's value.
+priv fn observation(doc: crimson.dom.Document, selector: str) -> str {
+    let nodes = doc.query_selector_all(selector)
+    if nodes.is_empty() { return "null" }
+    if nodes.len() > 1u64 { return "{\"matches\":${nodes.len()}}" }
+    let id = nodes[0u64]
+    let tag = doc.nodes[id.index()].tag
+    let hidden = crimson.extract.control_hidden(doc, id)
+    let summary = "{\"hidden\":${hidden}"
+    if !hidden && tag != "input" && tag != "textarea" && tag != "select" {
+        let text = query_text(doc, id, true)
+        if text.len() <= 512u64 { summary.push(",\"text\":${quote(text)}") }
+        else { summary.push(",\"omitted\":true") }
+    }
+    summary.push("}")
+    summary
 }

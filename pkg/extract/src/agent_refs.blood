@@ -91,7 +91,7 @@ priv fn is_dom_hidden_or_non_content(doc: crimson.dom.Document, id: crimson.core
     let idx = id.index()
     if doc.nodes[idx].kind is .Element {
         let tag = doc.nodes[idx].tag
-        if is_non_content_tag(tag) || is_hidden_element(doc, id) {
+        if is_non_content_tag(tag) || is_hidden_element(doc, id) || doc.has_attribute(id, "inert") {
             return true
         }
     }
@@ -166,7 +166,7 @@ priv fn collect_label_own_text(doc: crimson.dom.Document, id: crimson.core.NodeI
         }
         .Element => {
             let tag = doc.nodes[idx].tag
-            if is_non_content_tag(tag) || is_hidden_element(doc, id) { return }
+            if is_non_content_tag(tag) || is_hidden_element(doc, id) || doc.has_attribute(id, "inert") { return }
             if depth > 0u64 && (tag == "input" || tag == "textarea" || tag == "select" || tag == "button") {
                 return
             }
@@ -838,4 +838,36 @@ pub fn diff_agent_snapshots(before: AgentSnapshot, after: AgentSnapshot) -> str 
         out.push_str(lines[i])
     }
     out.to_str() ?? ""
+}
+
+// Node indices in a Document are append-only. Scope them to a navigation so a
+// detached reference cannot select a replacement by position or accessible name.
+pub fn control_hidden(doc: crimson.dom.Document, id: crimson.core.NodeId) -> bool {
+    has_dom_hidden_ancestor(doc, id)
+}
+
+pub fn inspect_controls(doc: crimson.dom.Document, epoch: u64, limit: u64, rules: VisibleText) -> Result<str, str> {
+    let labels = build_label_map(doc)
+    let viewport = TextViewport.new()
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"controls\":[")
+    let n = 0u64
+    for id in doc.query_selector_all("*") {
+        let role = agent_interactive_role(doc, id)
+        if role.is_empty() { continue }
+        if n >= limit { return .Err("row_limit") }
+        let name = agent_accessible_name(doc, id, role, labels)
+        if doc.nodes[id.index()].tag == "input" && role != "button" &&
+            name == (doc.get_attr(id, "value") ?? "") { name = "" }
+        let hidden = control_hidden(doc, id) || rules.hidden_in(doc, id, mut viewport)
+        let disabled = doc.is_disabled(id) || (doc.get_attr(id, "aria-disabled") ?? "") == "true"
+        if n > 0u64 { out.push_str(",") }
+        out.push_str("{\"ref\":\"@n${epoch}-${id.index()}\",\"role\":\"${role}\",\"name\":")
+        std.json.push_str(mut out, name)
+        out.push_str(",\"hidden\":${hidden},\"disabled\":${disabled}}")
+        n += 1u64
+        if out.len() > 4194304u64 { return .Err("output_limit") }
+    }
+    out.push_str("]}")
+    .Ok(out.to_str() ?? "{}")
 }

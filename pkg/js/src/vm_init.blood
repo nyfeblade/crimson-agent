@@ -2,7 +2,7 @@
 namespace crimson.js
 
 /// Initialize a fresh `Vm` with full ES2025 standard library prototypes, constructors,
-/// Web globals (`URL`, `URLSearchParams`, `structuredClone`, `localStorage`, timers), and DOM bridge.
+/// Web globals (`URL`, `URLSearchParams`, `structuredClone`, Web Storage, timers), and DOM bridge.
 priv fn vm_new() -> Vm {
     let heap = JsHeap.new()
     // Built-in methods and prototypes consume these arenas before the
@@ -144,6 +144,9 @@ priv fn vm_new() -> Vm {
     let perf_oid = heap.alloc_object_with_proto(false, object_proto_oid)
     let reflect_oid = heap.alloc_object_with_proto(false, object_proto_oid)
     let local_storage_oid = heap.alloc_object_with_proto(false, object_proto_oid)
+    let session_storage_oid = heap.alloc_object_with_proto(false, object_proto_oid)
+    heap.objects[local_storage_oid.index()].obj_kind = OBJ_WEB_STORAGE
+    heap.objects[session_storage_oid.index()].obj_kind = OBJ_WEB_STORAGE
     let intl_oid = heap.alloc_object_with_proto(false, object_proto_oid)
     let intl_tag = heap.intern_str("Intl")
     heap.set_sym_prop_non_enum(intl_oid, SYM_TO_STRING_TAG, intl_tag)
@@ -363,6 +366,7 @@ priv fn vm_new() -> Vm {
     heap.env_define(global_env_id, "performance", .Obj { id: perf_oid })
     heap.env_define(global_env_id, "Reflect", .Obj { id: reflect_oid })
     heap.env_define(global_env_id, "localStorage", .Obj { id: local_storage_oid })
+    heap.env_define(global_env_id, "sessionStorage", .Obj { id: session_storage_oid })
     heap.env_define(global_env_id, "Object", .Obj { id: object_oid })
     heap.env_define(global_env_id, "Array", .Obj { id: array_oid })
     heap.env_define(global_env_id, "Number", .Obj { id: number_oid })
@@ -475,6 +479,7 @@ priv fn vm_new() -> Vm {
         url_proto_oid
         url_search_params_proto_oid
         local_storage_oid
+        session_storage_oid
         date_proto_oid
         intl_oid
         intl_numfmt_proto_oid
@@ -513,8 +518,7 @@ priv fn vm_new() -> Vm {
         next_timer_id: 1u64
         current_time_ms: 0u64
         cancelled_in_tick: []
-        local_storage: Map.new<str, str>()
-        local_storage_keys: []
+        storage: SessionStorageState {}
         canvas_states: []
         turn_canvas_batches: []
         canvas_batches: []

@@ -10,6 +10,8 @@ pub struct PreparedDocument {
     priv url: str
     pub stylesheets: Vec<str>
     pub scripts: Vec<str>
+    // Only move storage from the same browsing session and network origin.
+    pub storage: Option<crimson.js.SessionStorageState> = .None
     priv host_tasks: bool = false
     priv response_csp: str = ""
 }

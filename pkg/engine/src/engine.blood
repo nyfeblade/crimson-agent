@@ -440,6 +440,7 @@ pub fn Page.from_document(
     // Execute external + inline <script> elements in one persistent JsSession and apply DOM mutations
     let js_session = crimson.js.JsSession.new()
     js_session.set_location(url)
+    if move source.storage is .Some(storage) { js_session.restore_session_storage(move storage) }
     js_session.set_ready_state("loading")
     seed_js_dom_snapshot(doc, title, mut js_session)
     let realms = start_window_runtime(doc, url, title, source.response_csp, mut js_session)
@@ -450,7 +451,6 @@ pub fn Page.from_document(
     let canvas_batches: Vec<crimson.js.CanvasDrawBatch> = []
     let gc_runs: u64 = 0u64
     let gc_reclaimed: u64 = 0u64
-    let mod_idx: u64 = 0u64
     let external_budget: u64 = 16777216u64
     for step in scheduled {
         if !doc.is_valid(step.node) || !executable_script(doc, step.node) { continue }
@@ -474,8 +474,9 @@ pub fn Page.from_document(
         }
         if sc.trim().is_empty() { continue }
         let res = if is_mod {
-            let spec = "/inline-module-$mod_idx.js"
-            mod_idx += 1u64
+            // An inline module resolves imports against the document base.
+            // External modules resolve relative to the script URL.
+            let spec = if step.slot is .Some(slot) { source.scripts[slot].clone() } else { doc.base_url.clone() }
             let srcs: Vec<crimson.js.ModuleSource> = [crimson.js.ModuleSource { specifier: spec.clone(), source: sc }]
             js_session.run_page_turn(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, .Module { sources: srcs, entry: spec })
         } else {
@@ -595,7 +596,7 @@ pub fn Page.stylesheet_urls(page: Page) -> Vec<str> {
 // dozens of small stylesheets. Only active, unique URLs consume slots.
 priv const MAX_EXTERNAL_STYLESHEETS: u64 = 128u64
 
-priv fn document_stylesheets(doc: crimson.dom.Document, base: str) -> Vec<str> {
+pub fn document_stylesheets(doc: crimson.dom.Document, base: str) -> Vec<str> {
     let out: Vec<str> = []
     let links = doc.find_all_tag("link")
     for lid in links {

@@ -98,6 +98,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
         body: if post { std.bytes.of_str(payload) } else { [] }
         headers: move headers
         max_redirects: 0u32
+        manual_redirect: post
         block_private: !origin.starts_with("http://127.0.0.1:")
         timeout_ms: 4000u64
     }
@@ -108,6 +109,7 @@ priv fn request(origin: str, url: str, mut jar: crimson.net.CookieJar, move head
 }
 
 priv extern service Https {
+    fn branch() -> i32 = "crimson_branch"
     fn supervise(port: u32, workers: u32, timeout_ms: u32, origin: [u8]) -> i32 = "crimson_serve"
     fn restrict_offline() -> i32 = "crimson_restrict_offline"
     fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
@@ -124,6 +126,7 @@ priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, 
     if status == -2i32 { return .Err("response_limit") }
     if status == -3i32 { return .Err("network_timeout") }
     if status == -4i32 { return .Err("tls_error") }
+    if status == -6i32 { return .Err("rate_limited") }
     if status == -5i32 { return .Err("dns_error") }
     if status < 100i32 || status > 599i32 { return .Err("network_error") }
     if n > 8388608u64 || m > 65536u64 { return .Err("response_limit") }

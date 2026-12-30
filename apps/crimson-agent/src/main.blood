@@ -11,6 +11,7 @@ priv struct Browser {
     protocol: ProtocolState = ProtocolState {}
     channel: str = ""
     mcp: bool = false
+    offline_branch: bool = false
     started: bool = false
     ready: bool = false
     // Opt-in JSONL only. Pop the decoded parser input with its own reply.
@@ -27,6 +28,16 @@ priv struct Browser {
     live_origin: str = ""
     // Set only at process launch. Navigation and reset never restore this grant.
     post_once: str = ""
+    form_once: str = ""
+    style_origin: str = ""
+    linked_css: str = ""
+    css_unavailable: bool = false
+    styles_checked: bool = false
+    projected: bool = false
+    document_id: u64 = 0u64
+    document_mode: bool = false
+    receipt: str = ""
+    storage: Option<crimson.js.SessionStorageState> = .None
     cookies: crimson.net.CookieJar = crimson.net.CookieJar.with_max(64u64)
     revision: u64 = 0u64
     now: u64 = 0u64
@@ -57,11 +68,22 @@ priv fn exclude_template_contents(mut doc: crimson.dom.Document) {
 }
 
 priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
-    b.tab = .Empty
+    let old = std.mem.replace(mut b.tab, .Empty)
+    match move old {
+        .Live { page } => {
+            if !b.live_origin.is_empty() { b.storage = .Some(page.js_session.take_session_storage()) }
+        }
+        _ => {}
+    }
+    b.linked_css = ""
+    b.styles_checked = false
+    b.css_unavailable = false
+    b.document_mode = r.mode == "document"
     b.live_origin = ""
     b.now = 0u64
     b.protocol.status = 200u16
     b.revision += 1u64
+    b.document_id = b.revision
     let html = ""
     let url = "about:blank"
     let policy = ""
@@ -96,12 +118,15 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         url = resp.url.clone()
         b.protocol.status = resp.status
         html = resp.body_text()
-        if b.channel == "--with-source" && r.mode == "static" { b.response_source = .Some(html.clone()) }
         policy = resp.csp_header.clone()
         b.live_origin = b.origin.clone()
     }
     let doc = if r.mode == "head" { crimson.html.parse_head(html) } else { crimson.html.parse(html) }
-    if r.mode == "head" || r.mode == "static" || (r.mode == "auto" && r.op != "snapshot" && !is_render(r.op) && !requires_live(doc, r.op)) {
+    if !b.style_origin.is_empty() || b.document_mode { b.policy = crimson.net.SecurityContext.for_child(url, policy) }
+    if b.document_mode || r.mode == "head" || r.mode == "static" || (r.mode == "auto" && r.op != "snapshot" && !is_render(r.op) && !requires_live(doc, r.op)) {
+        if b.channel == "--with-source" && r.mode == "static" && r.html.is_none() {
+            b.response_source = .Some(move html)
+        }
         exclude_template_contents(mut doc)
         doc.base_url = if url == "about:blank" { "" } else { url.clone() }
         if crimson.html.extract_base_href(doc) is .Some(href) && crimson.core.Url.parse(url) is .Some(base) {
@@ -111,6 +136,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         return .Ok(())
     }
     let source = crimson.engine.PreparedDocument.from_dom(url, move doc)
+    if !b.live_origin.is_empty() { source.storage = std.mem.replace(mut b.storage, .None) }
     source.set_content_security_policy(policy)
     b.policy = crimson.net.SecurityContext.for_child(url, policy)
     let scripts: Vec<str> = []
@@ -131,12 +157,15 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     .Ok(())
 }
 
-priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet, after_action: bool = false) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
     let count = 0u64
     let budget = 8388608u64
     let immediate = 0u64
     for _ in 0..80u64 {
-        if !page.js_errors.is_empty() { return .Err("script_error") }
+        if !page.js_errors.is_empty() {
+            if page.js_errors[0u64].starts_with("Module not found:") { return .Err("module_unavailable") }
+            return .Err("script_error")
+        }
         if page.has_pending_fetches() {
             let tasks = page.take_pending_fetches()
             for task in tasks {
@@ -159,6 +188,12 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             // Bound zero-delay chains without advancing the clock to future timers.
             immediate += 1u64
             let _ = page.tick_js_timers(b.now, fonts)
+        } else if after_action && immediate < 4u64 && page.js_session.has_near_timer(b.now + 32u64) {
+            // Drain short, scheduled UI work. Never wait indefinitely for
+            // heartbeats, intervals, animations or a page with no quiet state.
+            immediate += 1u64
+            b.now += 16u64
+            let _ = page.tick_js_timers(b.now, fonts)
         } else if wait.is_empty() || page.doc.query_selector(wait).is_some() { return .Ok(()) }
         else if page.js_session.pending_timer_count() > 0u64 {
             b.now += 16u64
@@ -171,6 +206,10 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
 priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
     if r.op == "reset" {
         b.cookies.clear()
+        b.storage = .None
+        b.document_mode = false
+        b.linked_css = ""
+        b.css_unavailable = false
         b.live_origin = ""
         b.tab = .Empty
         b.revision += 1u64
@@ -186,32 +225,56 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
     match move tab {
         .Empty => .Err("no_document")
         .Static { doc } => {
-            let result = if action { .Err("live_required") } else { read_doc(doc, r) }
+            if !b.styles_checked && (b.projected || b.document_mode) { document_styles(mut b, doc) }
+            if action && b.document_mode {
+                let epoch = b.document_id
+                let outcome = document_action(mut b, doc, r, fonts)
+                if b.document_id == epoch { b.tab = .Static { doc: move doc } }
+                return move outcome
+            }
+            let result = if action { .Err("live_required") }
+                else if r.op == "inspect" { controls(b, doc, r) }
+                else { read_doc(doc, r, b.linked_css) }
             b.tab = .Static { doc: move doc }
             result
         }
         .Live { page } => {
+            if !b.styles_checked && b.projected { document_styles(mut b, page.doc) }
+            let before = page.doc.revision
+            let watched = if r.observe.is_empty() { "" } else { observation(page.doc, r.observe) }
             if action {
                 b.now += 1u64
                 page.js_session.advance_clock(b.now)
                 b.revision += 1u64
-                if apply_action(mut page, r, fonts) is .Err(err) {
+                if apply_action(mut page, r, fonts, b.document_id) is .Err(err) {
                     b.tab = .Live { page: move page }
                     return .Err(err)
                 }
             }
             let prior = page.doc.revision
-            let status = settle(mut b, mut page, r.wait, fonts)
+            let status = settle(mut b, mut page, r.wait, fonts, action)
             if !action && r.html.is_none() && r.url.is_empty() && page.doc.revision != prior { b.revision += 1u64 }
+            if action {
+                let timers = page.js_session.pending_timer_count()
+                let delta = ""
+                if !r.observe.is_empty() {
+                    let after = observation(page.doc, r.observe)
+                    delta = ",\"changed\":${watched != after},\"before\":$watched,\"after\":$after"
+                }
+                let settled = status.is_ok() && timers == 0u64 && !page.has_pending_fetches()
+                b.receipt = "{\"action\":\"${r.op}\",\"domChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
+            }
             if status is .Err(err) {
                 if err == "not_ready" { b.tab = .Live { page: move page } }
                 return .Err(err.clone())
             }
-            let result = if r.op == "snapshot" {
+            let result = if r.op == "inspect" {
+                controls(b, page.doc, r)
+            } else if r.op == "snapshot" {
                 .Ok(snapshot(page))
             } else if is_render(r.op) {
                 capture(mut b, mut page, r)
-            } else { read_doc(page.doc, r) }
+            } else { read_doc(page.doc, r, b.linked_css, crimson.core.Point.new(page.scroll_x, page.scroll_y)) }
             b.tab = .Live { page: move page }
             result
         }
@@ -219,6 +282,8 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
 }
 
 priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    b.projected = r.visible || r.op == "inspect"
+    b.receipt = ""
     b.retry_seconds = 0u64
     if !validate(r) { return .Err("invalid_request") }
     // A one-entry memo for immutable reads inside the same revision only.
@@ -240,13 +305,30 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     move result
 }
 
-priv fn envelope(result: Result<str, str>, revision: u64, retry: u64, source: Option<str> = .None) -> str {
-    let extra = if source is .Some(html) { ",\"source\":${quote(html)}" } else { "" }
-    if retry > 0u64 { extra.push(",\"retryAfterSeconds\":$retry") }
+priv fn envelope(result: Result<str, str>, revision: u64, retry: u64, receipt: str = "", document: bool = false, projection: bool = false, incomplete: bool = false) -> str {
+    let extra = if retry > 0u64 { ",\"retryAfterSeconds\":$retry" } else { "" }
+    if !receipt.is_empty() { extra.push(",\"receipt\":$receipt") }
+    if projection {
+        extra.push(",\"verified\":false,\"visibility\":\"css_projection\"")
+        if incomplete { extra.push(",\"warning\":\"stylesheet_unavailable\"") }
+    }
+    if document { extra.push(",\"mode\":\"document\",\"scripts\":\"disabled\"") }
     match result {
         .Ok(json) => "{\"revision\":${revision},\"result\":$json${extra}}"
         .Err(msg) => "{\"revision\":${revision},\"error\":${quote(msg)}${extra}}"
     }
+}
+
+// Encode the captured document directly into the outgoing line. Ordinary
+// responses pay no extra buffer cost and never include the source.
+priv fn source_line(data: str, html: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(data.len() + html.len() + 32u64)
+    out.push_str("{\"source\":")
+    std.json.push_str(mut out, html)
+    out.push_str(",")
+    out.push_str(data[1u64..data.len()])
+    out.push_str("\n")
+    out.to_str() ?? "{\"error\":\"invalid_utf8\"}\n"
 }
 
 priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
@@ -254,19 +336,43 @@ priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, htt
     if b.channel == "--webdriver" { return webdriver_reply(mut b, bytes) }
     if b.mcp { return protocol(mut b, bytes) }
     let .Ok(req) = (try { std.json.decode_bytes<Request>(bytes)? }) else { return "{\"error\":\"invalid_json\"}\n" }
+    if req.op == "branch" && b.channel.is_empty() {
+        if b.offline_branch || b.tab is .Empty {
+            return "{\"error\":\"branch_unavailable\"}\n"
+        }
+        if req.revision == 0u64 || req.revision != b.revision { return "{\"error\":\"stale_revision\"}\n" }
+        let rc = Https.branch()
+        if rc == 0i32 {
+            // A branch may mutate its own document but never the remote account.
+            b.offline_branch = true
+            b.origin = ""
+            b.live_origin = ""
+            b.post_once = ""
+            b.form_once = ""
+            b.style_origin = ""
+            b.cookies.clear()
+            return ""
+        }
+        if rc == 1i32 { return "{\"revision\":${b.revision},\"result\":true}\n" }
+        let why = if rc == -2i32 { "branch_busy" } else if rc == -3i32 { "branch_limit" } else { "branch_unavailable" }
+        return "{\"error\":\"$why\"}\n"
+    }
     if b.channel == "--worker" {
         let isolated = Browser { origin: b.origin.clone() }
         let result = run(mut isolated, req)
-        return "${envelope(result, isolated.revision, isolated.retry_seconds)}\n"
+        return "${envelope(result, isolated.revision, isolated.retry_seconds, isolated.receipt, isolated.document_mode, isolated.projected, isolated.css_unavailable)}\n"
     }
     let result = run(mut b, req)
-    let source = std.mem.replace(mut b.response_source, .None)
-    "${envelope(result, b.revision, b.retry_seconds, source)}\n"
+    let data = envelope(result, b.revision, b.retry_seconds, b.receipt, b.document_mode, b.projected, b.css_unavailable)
+    if b.channel == "--with-source" {
+        let source = std.mem.replace(mut b.response_source, .None)
+        if source is .Some(html) { return source_line(data, html) }
+    }
+    "$data\n"
 }
 
-priv fn serve(origin: str, channel: str, post_once: str, sandbox: bool) -> u8 needs { Https, std.sys.Fs, http.Client, std.sys.Clock, std.sys.Stdio } {
+priv fn serve(mut b: Browser, sandbox: bool) -> u8 needs { Https, std.sys.Fs, http.Client, std.sys.Clock, std.sys.Stdio } {
     if sandbox && Https.restrict_offline() != 0i32 { return cli_error("offline sandbox unavailable") }
-    let b = Browser { post_once: post_once.clone(), mcp: channel == "mcp", channel: channel.clone(), origin: origin.clone() }
     let buffer = std.bytes.Bytes.with_capacity(32768u64)
     let line = std.bytes.Bytes.new()
     loop {
@@ -277,17 +383,23 @@ priv fn serve(origin: str, channel: str, post_once: str, sandbox: bool) -> u8 ne
         for i in 0..n {
             if data[i] != 10u8 { continue }
             if line.len() + i - start > 8388608u64 { return 2u8 }
+            let parent = !b.offline_branch
             let answer = if line.is_empty() { reply(mut b, data[start..i]) } else {
                 line.push_bytes(data[start..i])
                 reply(mut b, line.view_of())
             }
             line.clear()
+            // Discard any commands prefetched from the parent's pipe.
+            if parent && b.offline_branch { start = n; break }
             if (try { std.sys.Stdio.write_out(answer)? }).is_err() { return 1u8 }
             start = i + 1u64
         }
         if n == 0u64 {
             if !line.is_empty() {
-                if (try { std.sys.Stdio.write_out(reply(mut b, line.view_of()))? }).is_err() { return 1u8 }
+                let parent = !b.offline_branch
+                let answer = reply(mut b, line.view_of())
+                if parent && b.offline_branch { line.clear(); continue }
+                if (try { std.sys.Stdio.write_out(answer)? }).is_err() { return 1u8 }
             }
             break
         }
@@ -309,22 +421,42 @@ pub fn main() -> u8 {
         let skip = if channel.is_empty() { 0u64 } else { 1u64 }
         let origin = ""
         let post_once = ""
+        let form_once = ""
+        let style_origin = ""
         let interactive = channel.is_empty() || channel == "mcp"
         let sandbox = !cli && interactive && args.len() == skip + 1u64 && args[skip] == "--offline-sandbox"
         if !cli && !sandbox && args.len() > skip {
             if args.len() < skip + 2u64 || args[skip] != "--origin" || !valid_origin(args[skip + 1u64]) { return cli_error(USAGE) }
             origin = args[skip + 1u64].clone()
-            if args.len() != skip + 2u64 {
-                if !interactive || args.len() != skip + 4u64 || args[skip + 2u64] != "--allow-post" { return cli_error(USAGE) }
-                let endpoint = args[skip + 3u64]
-                if !permitted(origin, endpoint) || endpoint.contains("#") { return cli_error("expected an exact same-origin POST URL") }
-                post_once = endpoint.clone()
+            let i = skip + 2u64
+            while i < args.len() {
+                if !interactive || i + 1u64 >= args.len() { return cli_error(USAGE) }
+                let flag = args[i]
+                let endpoint = args[i + 1u64]
+                if flag == "--style-origin" && style_origin.is_empty() {
+                    if !valid_origin(endpoint) || !endpoint.starts_with("https://") { return cli_error("expected a public HTTPS style origin") }
+                    style_origin = endpoint.clone()
+                } else {
+                    if !post_once.is_empty() || !form_once.is_empty() || (flag != "--allow-form" && flag != "--allow-post") { return cli_error(USAGE) }
+                    if !permitted(origin, endpoint) || endpoint.contains("#") { return cli_error("expected an exact same-origin POST URL") }
+                    if flag == "--allow-form" { form_once = endpoint.clone() } else { post_once = endpoint.clone() }
+                }
+                i += 2u64
             }
         }
         let local = if cli { args.len() >= 2u64 && args[1u64].starts_with("http://127.0.0.1:") } else { origin.starts_with("http://127.0.0.1:") }
         let config = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
         provide { http.Client.Reactor(config) } {
-            if cli { once(args, op) } else { serve(origin, channel, post_once, sandbox) }
+            if cli { return once(args, op) }
+            let b = Browser {
+                style_origin: move style_origin
+                form_once: move form_once
+                post_once: move post_once
+                mcp: channel == "mcp"
+                channel: move channel
+                origin: move origin
+            }
+            serve(mut b, sandbox)
         }
     }
 }

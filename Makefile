@@ -29,6 +29,8 @@ integration:
 	python3 tests/install.py
 	python3 tests/smoke.py "$(CB)"
 	python3 tests/verify.py
+	python3 tests/documents.py "$(CB)"
+	python3 tests/branches.py "$(CB)"
 	python3 tests/source.py "$(CB)"
 	python3 tests/negotiate.py "$(CB)"
 	python3 tests/response_policy.py "$(CB)"
@@ -38,3 +40,29 @@ integration:
 ifeq ($(shell uname -s),Darwin)
 	python3 tests/permissions.py "$(CB)"
 endif
+
+PYTHON ?= python3
+
+.PHONY: release-gate test-release-gate
+release-gate:
+	@test -n "$(EVIDENCE)" && test -n "$(BASE)" && test -n "$(CANDIDATE)" || { echo 'Set EVIDENCE, BASE and CANDIDATE' >&2; exit 2; }
+	@$(PYTHON) scripts/release-gate.py "$(EVIDENCE)" --base "$(BASE)" --candidate "$(CANDIDATE)"
+
+test-release-gate:
+	@$(PYTHON) tests/release_gate.py
+
+# Stage a private copy before validation. Test and archive those exact bytes.
+.PHONY: package
+package: test-release-gate
+	@test -n "$(CANDIDATE)" && test -x "$(CANDIDATE)" || { echo 'Set CANDIDATE to an executable' >&2; exit 2; }
+	@mkdir -p .build
+	@set -eu; stage=$$(mktemp -d "$(CURDIR)/.build/package.XXXXXX"); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	cp "$(CANDIDATE)" "$$stage/crimson"; \
+	$(MAKE) release-gate CANDIDATE="$$stage/crimson"; \
+	$(MAKE) test; \
+	$(MAKE) integration CB="$$stage/crimson"; \
+	tar -czf "$$stage/crimson.tar.gz" LICENSE SECURITY.md notices -C "$$stage" crimson; \
+	(cd "$$stage" && shasum -a 256 crimson.tar.gz > SHA256SUMS); \
+	mkdir -p .build/release; \
+	mv "$$stage/crimson.tar.gz" "$$stage/SHA256SUMS" .build/release/

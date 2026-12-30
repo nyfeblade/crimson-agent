@@ -143,6 +143,9 @@ priv fn split_slash_segments(s: str) -> Vec<str> {
 /// Canonicalize a module path by collapsing `.`, `..`, and duplicate `/` separators.
 pub fn normalize_module_path(path: str) -> str {
     if path.is_empty() { return "" }
+    // Registry keys that are URLs must retain their scheme separator,
+    // authority, query and fragment. Path-only rules apply to virtual files.
+    if has_explicit_url_scheme(path) { return path.clone() }
     let leading_slash = path.byte(0u64) == 47u8
     let segs = split_slash_segments(path)
     let stack: Vec<str> = []
@@ -168,7 +171,15 @@ pub fn normalize_module_path(path: str) -> str {
 
 /// Resolve a relative (`./`, `../`), root-relative (`/`), or bare specifier against `importer`.
 pub fn resolve_module_specifier(importer: str, raw_specifier: str) -> str {
-    if raw_specifier.starts_with("./") || raw_specifier.starts_with("../") {
+    let relative = raw_specifier.starts_with("./") || raw_specifier.starts_with("../")
+    if (relative || raw_specifier.starts_with("/")) && has_explicit_url_scheme(importer) {
+        if crimson.core.Url.parse(importer) is .Some(base) && (base.scheme == "https" || base.scheme == "http") {
+            if crimson.core.Url.resolve(base, raw_specifier) is .Some(resolved) {
+                return crimson.core.Url.to_string(resolved)
+            }
+        }
+    }
+    if relative {
         let norm_imp = normalize_module_path(importer)
         let last_slash: Option<u64> = .None
         for i in 0..norm_imp.len() {

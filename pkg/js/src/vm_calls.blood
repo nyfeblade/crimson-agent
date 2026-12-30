@@ -113,6 +113,7 @@ priv fn vm_maybe_gc(mut vm: Vm) {
     roots.push(.Obj { id: vm.url_proto_oid })
     roots.push(.Obj { id: vm.url_search_params_proto_oid })
     roots.push(.Obj { id: vm.local_storage_oid })
+    roots.push(.Obj { id: vm.session_storage_oid })
     roots.push(.Obj { id: vm.date_proto_oid })
     roots.push(.Obj { id: vm.intl_oid })
     roots.push(.Obj { id: vm.intl_numfmt_proto_oid })
@@ -693,8 +694,9 @@ priv fn vm_dispatch_method_on(
                 vm.logs.push(line)
                 return .Undefined
             }
-            if id == vm.local_storage_oid {
-                return call_local_storage_method(mut vm, method, call_args)
+            if id == vm.local_storage_oid || id == vm.session_storage_oid {
+                let op = storage_method(method)
+                if op != 0u32 { return call_storage_method(mut vm, recv, op, call_args) }
             }
             if id == vm.doc_oid {
                 if method == "contains" { return reflected_dom_call(mut vm, 5403u32, recv, call_args, depth) }

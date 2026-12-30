@@ -2,7 +2,7 @@
 /// live DOM state snapshots & reads (`textContent`, `value`, `classList`, `getAttribute`),
 /// DOM event listeners (`addEventListener`/`dispatch_event`), timers (`setTimeout`,
 /// `clearTimeout`, `setInterval`, `requestAnimationFrame`, `tick_timers`), and persistent
-/// `localStorage` — zero unsafe, `caps: []`.
+/// Web Storage — zero unsafe, `caps: []`.
 namespace crimson.js
 
 priv struct EventListenerEntry {
@@ -27,7 +27,7 @@ priv struct TimerEntry {
 
 /// Persistent JavaScript execution session for a live browser document.
 /// Retains heap objects, global bindings, closures, DOM state snapshots, registered
-/// event listeners, queued timers, and `localStorage` across `eval`, `dispatch_event`,
+/// event listeners, queued timers, and Web Storage across `eval`, `dispatch_event`,
 /// and `tick_timers` calls.
 pub struct JsSession {
     vm: Vm
@@ -236,59 +236,6 @@ priv fn vm_dom_get_style(vm: Vm, element_id: str, css_prop: str) -> Option<str> 
         }
     }
     .None
-}
-
-// ============================================================================
-// Persistent `localStorage` Helpers
-// ============================================================================
-
-priv fn call_local_storage_method(mut vm: Vm, method: str, args: Vec<JsVal>) -> JsVal {
-    if method == "getItem" {
-        if args.is_empty() { return .Null }
-        let k = vm.heap.val_to_string(args[0u64])
-        if vm.local_storage.get_view_str(k) is .Some(v) {
-            return vm.heap.intern_str(v.to_owned())
-        }
-        return .Null
-    }
-    if method == "setItem" {
-        if args.len() < 2u64 { return .Undefined }
-        let k = vm.heap.val_to_string(args[0u64])
-        let v = vm.heap.val_to_string(args[1u64])
-        let existed = vm.local_storage.get_view_str(k).is_some()
-        vm.local_storage.insert(k.clone(), v)
-        if !existed {
-            vm.local_storage_keys.push(k)
-        }
-        return .Undefined
-    }
-    if method == "removeItem" {
-        if args.is_empty() { return .Undefined }
-        let k = vm.heap.val_to_string(args[0u64])
-        let _ = vm.local_storage.remove(k)
-        let next_keys: Vec<str> = []
-        for ek in vm.local_storage_keys {
-            if ek != k { next_keys.push(ek.clone()) }
-        }
-        vm.local_storage_keys = move next_keys
-        return .Undefined
-    }
-    if method == "clear" {
-        vm.local_storage = Map.new<str, str>()
-        vm.local_storage_keys.clear()
-        return .Undefined
-    }
-    if method == "key" {
-        if args.is_empty() { return .Null }
-        let idx_f = vm.heap.val_to_num(args[0u64])
-        if std.f64.is_nan(idx_f) || idx_f < 0.0 { return .Null }
-        let idx = std.f64.trunc(idx_f).to_u64()
-        if idx < vm.local_storage_keys.len() {
-            return vm.heap.intern_str(vm.local_storage_keys[idx].clone())
-        }
-        return .Null
-    }
-    .Undefined
 }
 
 // ============================================================================
@@ -543,6 +490,7 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     // Release the token buffer before allocating any inline caches.
     c.tokens = []
     c.lexemes = []
+    c.name_ids = []
     if vm.enable_optimizer {
         let _ = optimize_chunks(mut c.chunks)
     }
@@ -660,29 +608,6 @@ priv fn compile_and_append_script(mut vm: Vm, source: str) -> Result<u64, str> {
     .Ok(chunk_base.to_u64())
 }
 
-priv fn clone_dom_mutation(m: DomMutation) -> DomMutation {
-    match m {
-        .SetTitle { title } => .SetTitle { title: title.clone() }
-        .SetTextById { element_id, text } => .SetTextById { element_id: element_id.clone(), text: text.clone() }
-        .SetCheckedById { element_id, checked } => .SetCheckedById { element_id: element_id.clone(), checked }
-        .SetAttrById { element_id, name, value } => .SetAttrById { element_id: element_id.clone(), name: name.clone(), value: value.clone() }
-        .RemoveAttrById { element_id, name } => .RemoveAttrById { element_id: element_id.clone(), name: name.clone() }
-        .SetHtmlById { element_id, html } => .SetHtmlById { element_id: element_id.clone(), html: html.clone() }
-        .AddClassById { element_id, class_name } => .AddClassById { element_id: element_id.clone(), class_name: class_name.clone() }
-        .RemoveClassById { element_id, class_name } => .RemoveClassById { element_id: element_id.clone(), class_name: class_name.clone() }
-        .SetStyleById { element_id, property, value } => .SetStyleById { element_id: element_id.clone(), property: property.clone(), value: value.clone() }
-        .AppendTextElement { parent_id, tag, id, text } => .AppendTextElement { parent_id: parent_id.clone(), tag: tag.clone(), id: id.clone(), text: text.clone() }
-        .CreateText { temp_id, text } => .CreateText { temp_id: temp_id.clone(), text: text.clone() }
-        .CreateComment { temp_id, text } => .CreateComment { temp_id: temp_id.clone(), text: text.clone() }
-        .InsertBefore { parent_id, child_id, before_id } => .InsertBefore { parent_id: parent_id.clone(), child_id: child_id.clone(), before_id: before_id.clone() }
-        .CreateElement { temp_id, tag } => .CreateElement { temp_id: temp_id.clone(), tag: tag.clone() }
-        .AppendChild { parent_id, child_id } => .AppendChild { parent_id: parent_id.clone(), child_id: child_id.clone() }
-        .RemoveNode { target_id } => .RemoveNode { target_id: target_id.clone() }
-        .Focus { target_id } => .Focus { target_id: target_id.clone() }
-        .SetStyleProp { target_id, prop, value } => .SetStyleProp { target_id: target_id.clone(), prop: prop.clone(), value: value.clone() }
-    }
-}
-
 priv fn finish_turn_result(
     mut vm: Vm
     result_val: JsVal
@@ -696,16 +621,12 @@ priv fn finish_turn_result(
     }
     vm.total_steps += vm.steps
     let val_str = vm.heap.val_to_string(result_val)
-    let out_logs: Vec<str> = []
-    for l in vm.logs { out_logs.push(l.clone()) }
-    vm.logs.clear()
-    let out_muts: Vec<DomMutation> = []
-    for m in vm.mutations { out_muts.push(clone_dom_mutation(m)) }
-    vm.mutations.clear()
+    // The result owns the completed turn. No retained copies of logs,
+    // mutation strings or canvas commands are needed by the next turn.
+    let out_logs = std.mem.take(mut vm.logs)
+    let out_muts = std.mem.take(mut vm.mutations)
+    let out_canvas = std.mem.take(mut vm.turn_canvas_batches)
     vm.pending_markup.clear()
-    let out_canvas: Vec<CanvasDrawBatch> = []
-    for b in vm.turn_canvas_batches { out_canvas.push(clone_canvas_batch(b)) }
-    vm.turn_canvas_batches.clear()
     vm.has_exception = false
     vm.exception_val = .Undefined
     let live = vm.heap.live_object_count()
@@ -736,7 +657,7 @@ priv fn finish_turn_result(
 // ============================================================================
 
 /// Create a fresh persistent JavaScript session with initialized ES2025 built-ins,
-/// DOM bridge, event listener registry, timer queue, and `localStorage`.
+/// DOM bridge, event listener registry, timer queue, and Web Storage.
 pub fn JsSession.new() -> JsSession {
     JsSession { vm: vm_new() }
 }
@@ -1242,4 +1163,12 @@ priv fn link_stack_frame(mut code: Vec<Op>, names: Vec<u32>, self_id: u32) -> bo
 /// timer callbacks before the current input task has completed.
 pub fn JsSession.advance_clock(mut sess: JsSession, now_ms: u64) {
     if now_ms > sess.vm.current_time_ms { sess.vm.current_time_ms = now_ms }
+}
+
+/// Check for imminent work without scheduling an extra frame on idle pages.
+pub fn JsSession.has_near_timer(sess: JsSession, deadline: u64) -> bool {
+    for t in sess.vm.timers {
+        if !t.cancelled && (t.is_raf || t.due_ms <= deadline) { return true }
+    }
+    false
 }

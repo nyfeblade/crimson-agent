@@ -242,12 +242,14 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
     if n == 0u64 { return false }
     let targets = compute_jump_targets(chunk.code.view_of())
     let old_to_new = Vec.filled<u32>(n + 1u64, 0u32)
-    let out: Vec<Op> = []
+    // All rewrites consume at least as many instructions as they emit.
+    // Keep the unread tail untouched and compact into the original buffer.
+    let write = 0u64
     let changed = false
 
     let i: u64 = 0u64
     while i < n {
-        let new_pos = out.len().to_u32()
+        let new_pos = write.to_u32()
         old_to_new[i] = new_pos
         let op0 = chunk.code[i]
 
@@ -260,7 +262,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             if op0 is .StoreVar { name_id: a } && op1 is .Pop && op2 is .LoadVar { name_id: b } && a == b {
                 old_to_new[i + 1u64] = new_pos
                 old_to_new[i + 2u64] = new_pos
-                out.push(.StoreVar { name_id: a })
+                chunk.code[write] = .StoreVar { name_id: a }
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 3u64
@@ -274,7 +277,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                     let cidx = push_num_const(mut chunk.consts, res)
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushConst { idx: cidx })
+                    chunk.code[write] = .PushConst { idx: cidx }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -283,7 +287,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if fold_binary_num_cmp(op2, a, b) is .Some(bres) {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: bres })
+                    chunk.code[write] = .PushBool { v: bres }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -297,7 +302,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .StrictEq || op2 is .Eq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: ba == bb })
+                    chunk.code[write] = .PushBool { v: ba == bb }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -306,7 +312,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .StrictNeq || op2 is .Neq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: ba != bb })
+                    chunk.code[write] = .PushBool { v: ba != bb }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -320,7 +327,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .StrictEq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: same_kind })
+                    chunk.code[write] = .PushBool { v: same_kind }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -329,7 +337,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .StrictNeq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: !same_kind })
+                    chunk.code[write] = .PushBool { v: !same_kind }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -338,7 +347,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .Eq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: true })
+                    chunk.code[write] = .PushBool { v: true }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -347,7 +357,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if op2 is .Neq {
                     old_to_new[i + 1u64] = new_pos
                     old_to_new[i + 2u64] = new_pos
-                    out.push(.PushBool { v: false })
+                    chunk.code[write] = .PushBool { v: false }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 3u64
@@ -383,7 +394,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
                 if fold_unary_num(op1, a) is .Some(res) {
                     let cidx = push_num_const(mut chunk.consts, res)
                     old_to_new[i + 1u64] = new_pos
-                    out.push(.PushConst { idx: cidx })
+                    chunk.code[write] = .PushConst { idx: cidx }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 2u64
@@ -395,7 +407,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             if op1 is .Not {
                 if const_truthiness(op0, chunk.consts.view_of()) is .Some(t) {
                     old_to_new[i + 1u64] = new_pos
-                    out.push(.PushBool { v: !t })
+                    chunk.code[write] = .PushBool { v: !t }
+                    write += 1u64
                     stats.folded_consts += 1u64
                     changed = true
                     i += 2u64
@@ -407,7 +420,7 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             if op1 is .JumpIfFalse { target } {
                 if const_truthiness(op0, chunk.consts.view_of()) is .Some(t) {
                     old_to_new[i + 1u64] = new_pos
-                    if !t { out.push(.Jump { target }) }
+                    if !t { chunk.code[write] = .Jump { target }; write += 1u64 }
                     stats.folded_consts += 1u64
                     changed = true
                     i += 2u64
@@ -417,7 +430,7 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             if op1 is .JumpIfTrue { target } {
                 if const_truthiness(op0, chunk.consts.view_of()) is .Some(t) {
                     old_to_new[i + 1u64] = new_pos
-                    if t { out.push(.Jump { target }) }
+                    if t { chunk.code[write] = .Jump { target }; write += 1u64 }
                     stats.folded_consts += 1u64
                     changed = true
                     i += 2u64
@@ -427,7 +440,7 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             if op1 is .JumpIfNotNullish { target } {
                 if const_is_nullish(op0, chunk.consts.view_of()) is .Some(is_null) {
                     old_to_new[i + 1u64] = new_pos
-                    if !is_null { out.push(.Jump { target }) }
+                    if !is_null { chunk.code[write] = .Jump { target }; write += 1u64 }
                     stats.folded_consts += 1u64
                     changed = true
                     i += 2u64
@@ -438,7 +451,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             // Superop fusion: Not + JumpIfFalse -> JumpIfTrue / Not + JumpIfTrue -> JumpIfFalse
             if op0 is .Not && op1 is .JumpIfFalse { target } {
                 old_to_new[i + 1u64] = new_pos
-                out.push(.JumpIfTrue { target })
+                chunk.code[write] = .JumpIfTrue { target }
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 2u64
@@ -446,7 +460,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             }
             if op0 is .Not && op1 is .JumpIfTrue { target } {
                 old_to_new[i + 1u64] = new_pos
-                out.push(.JumpIfFalse { target })
+                chunk.code[write] = .JumpIfFalse { target }
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 2u64
@@ -456,7 +471,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             // Idempotent numeric coercion fusion: (ToNum|Pos) + (ToNum|Pos) -> ToNum
             if (op0 is .ToNum || op0 is .Pos) && (op1 is .ToNum || op1 is .Pos) {
                 old_to_new[i + 1u64] = new_pos
-                out.push(.ToNum)
+                chunk.code[write] = .ToNum
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 2u64
@@ -466,7 +482,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             // Superop fusion: LoadVar + GetProp -> LoadGetProp (IC-accelerated)
             if op0 is .LoadVar { name_id: vid } && op1 is .GetProp { name_id: pid } {
                 old_to_new[i + 1u64] = new_pos
-                out.push(.LoadGetProp { var_id: vid, prop_id: pid })
+                chunk.code[write] = .LoadGetProp { var_id: vid, prop_id: pid }
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 2u64
@@ -476,7 +493,8 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             // Superop fusion: StoreVar + Pop -> StorePopVar
             if op0 is .StoreVar { name_id } && op1 is .Pop {
                 old_to_new[i + 1u64] = new_pos
-                out.push(.StorePopVar { name_id })
+                chunk.code[write] = .StorePopVar { name_id }
+                write += 1u64
                 stats.fused_superops += 1u64
                 changed = true
                 i += 2u64
@@ -492,14 +510,15 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats) -> boo
             continue
         }
 
-        out.push(op0)
+        if write < i { chunk.code[write] = op0 }
+        write += 1u64
         i += 1u64
     }
 
-    old_to_new[n] = out.len().to_u32()
+    old_to_new[n] = write.to_u32()
     if changed {
-        remap_all_jump_targets(mut out, old_to_new.view_of())
-        chunk.code = move out
+        chunk.code.truncate(write)
+        remap_all_jump_targets(mut chunk.code, old_to_new.view_of())
     }
     changed
 }
@@ -511,7 +530,9 @@ priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats) -> bool {
     if n == 0u64 { return false }
     let targets = compute_jump_targets(chunk.code.view_of())
     let old_to_new = Vec.filled<u32>(n + 1u64, 0u32)
-    let out: Vec<Op> = []
+    // All rewrites consume at least as many instructions as they emit.
+    // Keep the unread tail untouched and compact into the original buffer.
+    let write = 0u64
     let reachable = true
     let changed = false
     // Without block bindings all scopes resolve to the same parent.
@@ -522,23 +543,24 @@ priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats) -> bool {
 
     for i in 0..n {
         if targets[i] { reachable = true }
-        old_to_new[i] = out.len().to_u32()
+        old_to_new[i] = write.to_u32()
         if !reachable || (empty_scopes && (chunk.code[i] is .PushScope || chunk.code[i] is .PopScope)) {
             stats.removed_dead_ops += 1u64
             changed = true
             continue
         }
         let op = chunk.code[i]
-        out.push(op)
+        if write < i { chunk.code[write] = op }
+        write += 1u64
         if op is .Jump { .. } || op is .Return || op is .Throw {
             reachable = false
         }
     }
 
-    old_to_new[n] = out.len().to_u32()
+    old_to_new[n] = write.to_u32()
     if changed {
-        remap_all_jump_targets(mut out, old_to_new.view_of())
-        chunk.code = move out
+        chunk.code.truncate(write)
+        remap_all_jump_targets(mut chunk.code, old_to_new.view_of())
     }
     changed
 }

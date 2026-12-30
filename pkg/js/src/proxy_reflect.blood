@@ -507,6 +507,9 @@ priv fn vm_has_own(mut vm: Vm, oid: crimson.core.ObjId, k: PropKey, depth: u64) 
     for _ in 0..64u64 {
         if current.is_none() || current.index() >= vm.heap.objects.len() { return false }
         if vm.heap.objects[current.index()].obj_kind != OBJ_PROXY {
+            if !k.is_sym && vm.heap.objects[current.index()].obj_kind == OBJ_WEB_STORAGE {
+                return storage_has_own(vm, current, k.name)
+            }
             return vm.heap.has_own_prop_key(current, k)
         }
         let handler = vm.heap.objects[current.index()].proxy_handler

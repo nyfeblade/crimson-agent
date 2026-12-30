@@ -1,0 +1,105 @@
+/// Explicit, script-free navigation of server-rendered documents. No page
+/// content can authorize a mutation or promote an inline fixture to a URL.
+namespace crimson.agent
+
+priv fn stable_node(doc: crimson.dom.Document, target: str, epoch: u64) -> Option<crimson.core.NodeId> {
+    let prefix = "@n${epoch}-"
+    if epoch == 0u64 || !target.starts_with(prefix) { return .None }
+    let idx = std.num.parse_u64(target[prefix.len()..target.len()]) ?? doc.nodes.len()
+    if idx >= doc.nodes.len() { return .None }
+    let id = doc.nodes[idx].id
+    if !covers(doc, id, doc.root) || !(doc.nodes[idx].kind is .Element) { return .None }
+    .Some(id)
+}
+
+priv fn submit_document(mut b: Browser, doc: crimson.dom.Document, node: crimson.core.NodeId) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    if b.form_once.is_empty() { return .Err("form_denied") }
+    let .Some(form) = doc.closest(node, "form") else { return .Err("unsupported_control") }
+    if crimson.core.ascii_lower(doc.get_attr(form, "method") ?? "") != "post" ||
+        crimson.core.ascii_lower(doc.get_attr(form, "enctype") ?? "application/x-www-form-urlencoded") != "application/x-www-form-urlencoded" ||
+        doc.has_attribute(form, "target") || doc.has_attribute(node, "name") { return .Err("unsupported_form") }
+    for key in ["form", "formaction", "formtarget", "formenctype", "formmethod"] {
+        if doc.has_attribute(node, key) { return .Err("unsupported_form") }
+    }
+    let .Some(base) = crimson.core.Url.parse(doc.base_url) else { return .Err("invalid_url") }
+    let .Some(raw) = doc.get_attr(form, "action") else { return .Err("unsupported_form") }
+    let .Some(url) = base.resolve(raw) else { return .Err("invalid_url") }
+    let target = url.to_string()
+    let .Ok(approved) = b.policy.prepare_request_url(target, .FormAction) else { return .Err("form_denied") }
+    if approved != target || target != b.form_once || !permitted(b.live_origin, target) { return .Err("form_denied") }
+    // Only machine-supplied fields. Never guess at unsupplied user input,
+    // validity or multipart data in a document without a live form engine.
+    for field in doc.query_selector_all_from(form, "input, select, textarea") {
+        if doc.nodes[field.index()].tag != "input" || crimson.core.ascii_lower(doc.get_attr(field, "type") ?? "") != "hidden" ||
+            doc.has_attribute(field, "form") { return .Err("unsupported_form") }
+    }
+    let body = doc.serialize_form_urlencoded(form)
+    if body.len() > 262144u64 { return .Err("request_limit") }
+    let headers: Vec<crimson.net.HeaderPair> = [
+        crimson.net.HeaderPair { name: "Content-Type", value: "application/x-www-form-urlencoded" },
+        crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() },
+        crimson.net.HeaderPair { name: "Accept", value: "text/html,application/xhtml+xml" }
+    ]
+    b.form_once = ""
+    b.revision += 1u64
+    b.receipt = "{\"action\":\"submit\",\"outcome\":\"unknown\"}"
+    let .Ok(resp) = request(b.live_origin, target, mut b.cookies, move headers, true, body) else { return .Err("submission_unknown") }
+    b.receipt = "{\"action\":\"submit\",\"status\":${resp.status},\"outcome\":\"unverified\"}"
+    if resp.status != 302u16 && resp.status != 303u16 && (resp.status < 200u16 || resp.status >= 300u16) {
+        return .Err("http_${resp.status}")
+    }
+    .Ok("true")
+}
+
+priv fn document_action(mut b: Browser, doc: crimson.dom.Document, r: Request, fonts: crimson.font.FontSet) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    if r.op != "click" || !r.observe.is_empty() || !r.wait.is_empty() || !r.selector.is_empty() { return .Err("unsupported_control") }
+    let node: Option<crimson.core.NodeId> = if r.target.starts_with("@n") { stable_node(doc, r.target, b.document_id) } else {
+        let nodes = doc.query_selector_all(r.target)
+        if nodes.len() != 1u64 { return .Err("target_missing_or_ambiguous") }
+        let picked: Option<crimson.core.NodeId> = .Some(nodes[0u64])
+        picked
+    }
+    let .Some(id) = node else { return .Err("target_missing_or_ambiguous") }
+    if crimson.extract.control_hidden(doc, id) || doc.is_disabled(id) || (doc.get_attr(id, "aria-disabled") ?? "") == "true" { return .Err("disabled") }
+    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), b.linked_css)
+    if rules.hidden(doc, id) { return .Err("hidden") }
+    let tag = doc.nodes[id.index()].tag
+    if tag == "button" && crimson.core.ascii_lower(doc.get_attr(id, "type") ?? "submit") == "submit" {
+        return submit_document(mut b, doc, id)
+    }
+    if tag != "a" || doc.has_attribute(id, "download") { return .Err("unsupported_control") }
+    let .Some(href) = doc.get_attr(id, "href") else { return .Err("unsupported_control") }
+    let .Some(base) = crimson.core.Url.parse(doc.base_url) else { return .Err("invalid_url") }
+    let .Some(link) = base.resolve(href) else { return .Err("invalid_url") }
+    let next = link.to_string()
+    if !permitted(b.live_origin, next) { return .Err("origin_denied") }
+    if load(mut b, Request { op: "open", mode: "document", url: next.clone() }, fonts) is .Err(msg) { return .Err(msg) }
+    b.receipt = "{\"action\":\"click\",\"navigated\":true,\"status\":${b.protocol.status}}"
+    .Ok("true")
+}
+
+priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request) -> Result<str, str> {
+    let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), b.linked_css)
+    crimson.extract.inspect_controls(doc, b.document_id, r.limit, rules)
+}
+
+// Styles never inherit credentials and cannot upgrade their origin to a
+// script, navigation or form grant. Unavailable resources remain observable.
+priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https, http.Client, std.sys.Clock } {
+    b.styles_checked = true
+    let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
+    let count = 0u64
+    for href in sheets {
+        if b.style_origin.is_empty() || b.live_origin.is_empty() || count >= 8u64 { b.css_unavailable = true; break }
+        let .Ok(url) = b.policy.prepare_resource(href, .Stylesheet) else { b.css_unavailable = true; continue }
+        if !permitted(b.style_origin, url) { b.css_unavailable = true; continue }
+        count += 1u64
+        let jar = crimson.net.CookieJar.with_max(1u64)
+        let .Ok(res) = get(b.style_origin, url, mut jar) else { b.css_unavailable = true; continue }
+        let mime = crimson.core.ascii_lower(res.content_type)
+        if res.status != 200u16 || res.body.len() + b.linked_css.len() > 2097152u64 ||
+            (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
+        b.linked_css.push(res.body_text())
+        b.linked_css.push("\n")
+    }
+}

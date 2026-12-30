@@ -4,12 +4,12 @@ namespace crimson.agent
 
 priv const USAGE: str = r##"Crimson 0.4.5 preview
   crimson markdown|html|links URL
-  crimson text URL [--selector CSS]
-  crimson extract URL [--selector CSS [--table-caption TEXT] [--fields JSON]]
+  crimson text URL [--visible] [--selector CSS]
+  crimson extract URL [--visible] [--selector CSS [--table-caption TEXT] [--fields JSON]]
   crimson screenshot|pdf URL -o FILE [--width N --height N]
-  crimson mcp [--origin ORIGIN [--allow-post EXACT_URL] | --offline-sandbox]
+  crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
-  crimson [--origin ORIGIN [--allow-post EXACT_URL] | --offline-sandbox] < requests.jsonl
+  crimson [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
 
   crimson --with-source --origin ORIGIN < requests.jsonl
 
@@ -17,6 +17,9 @@ priv const USAGE: str = r##"Crimson 0.4.5 preview
 Use - for UTF-8 HTML on stdin. Add --live for scripts on trusted pages.
 Example fields: [{"name":"label"},{"name":"url","attr":"href","absolute":true}]
 Pre-alpha. Blood and its TLS code have not been security audited.
+--visible applies CSS display, visibility and whitespace rules. It cannot verify a hydrated page.
+--style-origin allows anonymous stylesheets on an explicitly approved HTTPS origin.
+--allow-form allows one document form POST with hidden fields to the exact URL.
 --allow-post permits one same-origin script POST per process, up to 256 KiB.
 --offline-sandbox is macOS only and accepts inline documents. Other modes are unsandboxed."##
 
@@ -76,6 +79,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     while i < args.len() {
         let key = args[i]
         i += 1u64
+        if key == "--visible" && (op == "text" || op == "extract") { r.visible = true; continue }
         if key == "--live" { r.mode = "live"; continue }
         if i == args.len() { return cli_error("missing option value") }
         let v = args[i]
@@ -92,14 +96,14 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     }
     if is_render(op) && dest.is_empty() { return cli_error("choose an output path with -o") }
     if op == "text" {
-        r.readable = true
+        r.readable = !r.visible
         if r.selector.is_empty() { r.selector = "body" }
     }
     if !r.tableCaption.is_empty() && r.selector.is_empty() { r.selector = "tbody > tr" }
     if op == "extract" && r.fields.is_empty() {
         if r.selector.is_empty() {
             r.selector = "html"
-            r.readable = true
+            r.readable = !r.visible
             r.fields.push(Column { name: "title", selector: "title" })
             r.fields.push(Column { name: "description", selector: "meta[name=description]", attr: "content" })
             r.fields.push(Column { name: "text", selector: "body" })
@@ -116,6 +120,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
         if !valid_origin(b.origin) { return cli_error("origin denied") }
     }
     let data = match run(mut b, r) { .Ok(value) => value, .Err(msg) => return cli_error(msg) }
+    if r.visible && b.css_unavailable { return cli_error("stylesheet_unavailable") }
     if op == "links" || op == "extract" { write_line(data); return 0u8 }
     let .Ok(text) = (try { std.json.decode<str>(data)? }) else { return cli_error("invalid response") }
     if !is_render(op) { write_line(text.trim()); return 0u8 }

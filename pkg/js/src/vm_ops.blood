@@ -52,8 +52,15 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                 if id == vm.doc_oid && k.name == "location" {
                     return .Obj { id: vm.location_oid }
                 }
-                if id == vm.local_storage_oid && k.name == "length" {
-                    return .Num { v: vm.local_storage_keys.len().to_f64() }
+                if vm.heap.objects[oi].obj_kind == OBJ_WEB_STORAGE {
+                    let op = storage_method(k.name)
+                    if op != 0u32 { return .NativeFn { id: op } }
+                    let value = if id == vm.session_storage_oid {
+                        storage_property(mut vm.heap, vm.storage.session, k.name)
+                    } else {
+                        storage_property(mut vm.heap, vm.storage.local, k.name)
+                    }
+                    if !(value is .Undefined) { return value }
                 }
                 if id == vm.history_oid {
                     if k.name == "length" {
@@ -434,6 +441,10 @@ priv fn vm_set_property(
     if vm.heap.objects[idx].obj_kind == OBJ_PROXY {
         return proxy_set(mut vm, id, k, val, receiver, depth + 1u64)
     }
+    if !k.is_sym && vm.heap.objects[idx].obj_kind == OBJ_WEB_STORAGE {
+        if k.name == "length" { return false }
+        return write_storage(mut vm, id, k.name, val)
+    }
     if !k.is_sym && vm.heap.objects[idx].dom_kind == 1u8 && dom_control_flag(vm.heap.objects[idx].dom_tag, k.name) {
         let key = vm.heap.objects[idx].dom_id.clone()
         let enabled = vm.heap.is_truthy(val)
@@ -646,6 +657,7 @@ priv fn vm_has_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth: u
         if !k.is_sym && vm.heap.objects[ci].dom_kind == 1u8 && dom_control_flag(vm.heap.objects[ci].dom_tag, k.name) { return true }
         if !k.is_sym {
             let kind = vm.heap.objects[ci].obj_kind
+            if kind == OBJ_WEB_STORAGE && (k.name == "length" || storage_method(k.name) != 0u32 || storage_has_own(vm, cur, k.name)) { return true }
             if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" { return true }
             if kind == OBJ_ARRAY_BUFFER && (k.name == "byteLength" || k.name == "resizable" || k.name == "maxByteLength") { return true }
             if kind == OBJ_TYPED_ARRAY && (k.name == "length" || k.name == "byteLength" || k.name == "byteOffset" || k.name == "buffer" || k.name == "BYTES_PER_ELEMENT") { return true }
@@ -662,6 +674,10 @@ priv fn vm_delete_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth
     let oi = id.index()
     if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
         return proxy_delete_property(mut vm, id, k, depth + 1u64)
+    }
+    if !k.is_sym && vm.heap.objects[oi].obj_kind == OBJ_WEB_STORAGE {
+        remove_storage_key(mut vm, id, k.name)
+        return true
     }
     if !k.is_sym && vm.heap.objects[oi].dom_kind == 4u8 {
         let dom_id = dom_effective_id(vm, id)
@@ -700,6 +716,10 @@ priv fn vm_own_keys(mut vm: Vm, id: crimson.core.ObjId, depth: u64) -> Vec<PropK
     let oi = id.index()
     if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
         return proxy_own_keys(mut vm, id, depth + 1u64)
+    }
+    if vm.heap.objects[oi].obj_kind == OBJ_WEB_STORAGE {
+        if id == vm.session_storage_oid { return storage_keys(vm.storage.session) }
+        return storage_keys(vm.storage.local)
     }
     if vm.heap.objects[oi].dom_kind == 4u8 {
         let dom_id = dom_effective_id(vm, id)
@@ -1386,7 +1406,7 @@ priv fn vm_try_ic_get_prop(
 }
 
 priv fn can_read_named(vm: Vm, id: crimson.core.ObjId, name: u32) -> bool {
-    id != vm.doc_oid && id != vm.local_storage_oid && id != vm.location_oid &&
+    id != vm.doc_oid && id != vm.location_oid &&
         id != vm.history_oid && id != vm.crypto_oid && heap_is_fast_shape_obj(vm.heap, id.index()) &&
         name.to_u64() < vm.heap.strings.len() && vm.heap.strings[name.to_u64()] != "__proto__"
 }

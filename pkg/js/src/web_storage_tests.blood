@@ -1,0 +1,48 @@
+namespace crimson.js
+
+test "web storage areas preserve separate ordered string keys, aliases and methods" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let result = sess.eval("""
+        localStorage.setItem("cart", 9);
+        window.sessionStorage.setItem("cart", 2);
+        sessionStorage.currency = "USD";
+        sessionStorage.setItem("cart", 3);
+        sessionStorage.setItem("length", "named");
+        const values = [localStorage.cart, sessionStorage.cart, sessionStorage.length,
+            sessionStorage.key(0), sessionStorage.getItem("currency"), sessionStorage.getItem("length")];
+        values.push(Object.keys(sessionStorage).join(","), "cart" in sessionStorage, Object.hasOwn(sessionStorage, "currency"));
+        values.push(Object.getOwnPropertyDescriptor(sessionStorage, "cart").value);
+        delete sessionStorage.cart;
+        sessionStorage.removeItem("unknown");
+        sessionStorage.removeItem("length");
+        values.push(sessionStorage.key(0), sessionStorage.getItem("cart") === null, sessionStorage.key(1) === null);
+        sessionStorage.clear();
+        values.push(sessionStorage.length, localStorage.length, typeof sessionStorage.getItem);
+        values.join("|")
+    """)
+    assert result.error.is_none()
+    assert result.value == "9|3|3|cart|USD|named|cart,currency|true|true|3|currency|true|true|0|1|function"
+}
+
+test "web storage stays out of workers and unrelated sessions" {
+    let first = JsSession.new()
+    assert first.eval("sessionStorage.id = 'A'; localStorage.id = 'B'").error.is_none()
+    let second = JsSession.new()
+    assert second.eval("sessionStorage.length + localStorage.length").value == "0"
+    second.restore_session_storage(first.take_session_storage())
+    assert first.eval("sessionStorage.length + localStorage.length").value == "0"
+    assert second.eval("sessionStorage.id + localStorage.id").value == "AB"
+    let worker = JsSession.new_dedicated_worker("https://example.test/worker.js")
+    assert worker.eval("typeof sessionStorage + ',' + typeof localStorage").value == "undefined,undefined"
+}
+
+test "web storage quota rejection keeps old bytes and value intact" {
+    let area = StorageArea {}
+    assert storage_put(mut area, "key", "old")
+    area.bytes = 5242880u64
+    assert !storage_put(mut area, "key", "larger")
+    assert area.bytes == 5242880u64 && area.keys.len() == 1u64
+    assert storage_put(mut area, "key", "x")
+    assert area.bytes == 5242878u64
+}

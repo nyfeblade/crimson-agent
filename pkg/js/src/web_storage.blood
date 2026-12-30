@@ -1,0 +1,148 @@
+/// Web Storage holds only owned strings. The host decides whether a new
+/// document inherits the two areas from a prior same-origin navigation.
+namespace crimson.js
+
+priv const OBJ_WEB_STORAGE: u8 = 90u8
+priv const STORAGE_GET: u32 = 5470u32
+priv const STORAGE_SET: u32 = 5471u32
+priv const STORAGE_REMOVE: u32 = 5472u32
+priv const STORAGE_CLEAR: u32 = 5473u32
+priv const STORAGE_KEY: u32 = 5474u32
+
+priv struct StorageArea {
+    entries: Map<str, str> = Map.new<str, str>()
+    keys: Vec<str> = []
+    bytes: u64 = 0u64
+}
+
+pub struct SessionStorageState {
+    priv local: StorageArea = StorageArea {}
+    priv session: StorageArea = StorageArea {}
+}
+
+pub fn JsSession.take_session_storage(mut sess: JsSession) -> SessionStorageState {
+    std.mem.replace(mut sess.vm.storage, SessionStorageState {})
+}
+
+pub fn JsSession.restore_session_storage(mut sess: JsSession, move state: SessionStorageState) {
+    sess.vm.storage = move state
+}
+
+priv fn storage_method(name: str) -> u32 {
+    match name {
+        "getItem" => STORAGE_GET
+        "setItem" => STORAGE_SET
+        "removeItem" => STORAGE_REMOVE
+        "clear" => STORAGE_CLEAR
+        "key" => STORAGE_KEY
+        _ => 0u32
+    }
+}
+
+priv fn storage_has_own(vm: Vm, id: crimson.core.ObjId, key: str) -> bool {
+    if key == "length" || storage_method(key) != 0u32 { return false }
+    if id == vm.session_storage_oid { return vm.storage.session.entries.get_view_str(key).is_some() }
+    vm.storage.local.entries.get_view_str(key).is_some()
+}
+
+priv fn storage_keys(area: StorageArea) -> Vec<PropKey> {
+    let keys: Vec<PropKey> = []
+    for name in area.keys {
+        if name != "length" && storage_method(name) == 0u32 { keys.push(PropKey.from_str(name)) }
+    }
+    keys
+}
+
+priv fn storage_property(mut heap: JsHeap, area: StorageArea, key: str) -> JsVal {
+    if key == "length" { return .Num { v: area.keys.len().to_f64() } }
+    if area.entries.get_view_str(key) is .Some(value) { return heap.intern_str(value.to_owned()) }
+    .Undefined
+}
+
+// Bound both payload and key count. Check the complete replacement before
+// touching the existing value, including when the storage area is full.
+priv fn storage_put(mut area: StorageArea, key: str, move value: str) -> bool {
+    let size = area.bytes + value.len()
+    let fresh = true
+    if area.entries.get_view_str(key) is .Some(old) {
+        size -= old.len()
+        fresh = false
+    } else {
+        if area.keys.len() >= 4096u64 { return false }
+        size += key.len()
+    }
+    if size > 5242880u64 { return false }
+    if fresh { area.keys.push(key.clone()) }
+    area.entries.insert(key.clone(), move value)
+    area.bytes = size
+    true
+}
+
+priv fn write_storage(mut vm: Vm, id: crimson.core.ObjId, key: str, val: JsVal) -> bool {
+    let value = vm.heap.val_to_string(val)
+    let stored = if id == vm.session_storage_oid {
+        storage_put(mut vm.storage.session, key, move value)
+    } else {
+        storage_put(mut vm.storage.local, key, move value)
+    }
+    if !stored { vm_throw_error(mut vm, "QuotaExceededError", "Web Storage quota exceeded") }
+    stored
+}
+
+priv fn storage_remove(mut area: StorageArea, key: str) {
+    let .Some(old) = area.entries.get_view_str(key) else { return }
+    area.bytes -= old.len() + key.len()
+    let _ = area.entries.remove(key)
+    for i in 0..area.keys.len() {
+        if area.keys[i] == key {
+            let _ = area.keys.remove(i) ?? ""
+            break
+        }
+    }
+}
+
+priv fn remove_storage_key(mut vm: Vm, id: crimson.core.ObjId, key: str) {
+    if id == vm.session_storage_oid { storage_remove(mut vm.storage.session, key) }
+    else { storage_remove(mut vm.storage.local, key) }
+}
+
+priv fn storage_read(mut heap: JsHeap, area: StorageArea, op: u32, arg: JsVal) -> JsVal {
+    if op == STORAGE_KEY {
+        let index = f64_to_u32(heap.val_to_num(arg)).to_u64()
+        if index < area.keys.len() { return heap.intern_str(area.keys[index]) }
+    } else {
+        let key = heap.val_to_string(arg)
+        if area.entries.get_view_str(key) is .Some(v) { return heap.intern_str(v.to_owned()) }
+    }
+    .Null
+}
+
+priv fn call_storage_method(mut vm: Vm, recv: JsVal, op: u32, args: Vec<JsVal>) -> JsVal {
+    let .Obj { id } = recv else {
+        vm_throw_error(mut vm, "TypeError", "Invalid Storage receiver")
+        return .Undefined
+    }
+    if id != vm.local_storage_oid && id != vm.session_storage_oid {
+        vm_throw_error(mut vm, "TypeError", "Invalid Storage receiver")
+        return .Undefined
+    }
+    if op == STORAGE_CLEAR {
+        if id == vm.session_storage_oid { vm.storage.session = StorageArea {} }
+        else { vm.storage.local = StorageArea {} }
+        return .Undefined
+    }
+    if args.is_empty() || (op == STORAGE_SET && args.len() < 2u64) {
+        vm_throw_error(mut vm, "TypeError", "Missing Storage argument")
+        return .Undefined
+    }
+    if op == STORAGE_SET || op == STORAGE_REMOVE {
+        let key = vm.heap.val_to_string(args[0u64])
+        if op == STORAGE_SET { let _ = write_storage(mut vm, id, key, args[1u64]) }
+        else { remove_storage_key(mut vm, id, key) }
+        return .Undefined
+    }
+    if id == vm.session_storage_oid {
+        return storage_read(mut vm.heap, vm.storage.session, op, args[0u64])
+    }
+    storage_read(mut vm.heap, vm.storage.local, op, args[0u64])
+}

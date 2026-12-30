@@ -459,8 +459,8 @@ priv fn call_object_keys(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal need
     if args.is_empty() { return .Obj { id: out } }
     if args[0u64] is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
         let oi = id.index()
-        if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
-            let keys = proxy_own_keys(mut vm, id, depth + 1u64)
+        if vm.heap.objects[oi].obj_kind == OBJ_PROXY || vm.heap.objects[oi].obj_kind == OBJ_WEB_STORAGE {
+            let keys = vm_own_keys(mut vm, id, depth + 1u64)
             if vm.has_exception { return .Obj { id: out } }
             for k in keys {
                 if !k.is_sym {
@@ -813,6 +813,13 @@ priv fn call_object_get_own_prop_desc(mut vm: Vm, args: Vec<JsVal>, depth: u64) 
     if vm.heap.objects[oi].obj_kind == OBJ_PROXY {
         let key = k.to_js_val(mut vm.heap)
         return proxy_descriptor(mut vm, id, key, depth)
+    }
+    if !k.is_sym && vm.heap.objects[oi].obj_kind == OBJ_WEB_STORAGE && storage_has_own(vm, id, k.name) {
+        let value = vm_get_property(mut vm, args[0u64], k, args[0u64], depth + 1u64)
+        let d = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+        vm.heap.set_prop(d, "value", value)
+        for name in ["writable", "enumerable", "configurable"] { vm.heap.set_prop(d, name, .Bool { v: true }) }
+        return .Obj { id: d }
     }
     if !k.is_sym && vm.heap.objects[oi].is_array {
         if k.name == "length" {

@@ -90,3 +90,34 @@ test "dynamic script type reflection keeps non-JavaScript and module requests ou
     assert page.title == "application/json/module"
     assert page.take_script_requests().is_empty()
 }
+
+test "host-supplied same-origin storage is visible to the first script" {
+    let fonts = crimson.font.FontSet.empty()
+    let src = PreparedDocument.parse("https://example.test/", """
+        <script>
+          sessionStorage.setItem('state', JSON.stringify({position: 42}));
+          localStorage.setItem('unit', 'px');
+        </script>
+    """)
+    let first = Page.from_document(move src, [], [], fonts, 320.0, 200.0)
+    let next = PreparedDocument.parse("https://example.test/items", """
+        <script>
+          const state = JSON.parse(window.sessionStorage.getItem('state') || '{}');
+          document.title = state.position + localStorage.getItem('unit');
+        </script>
+    """)
+    next.storage = .Some(first.js_session.take_session_storage())
+    let page = Page.from_document(move next, [], [], fonts, 320.0, 200.0)
+    assert page.title == "42px"
+}
+
+test "missing module sources fail explicitly using the correct import base" {
+    let src = PreparedDocument.parse("https://example.test/store/index.html", """
+        <script type="module">import './cart.js';</script>
+        <script type="module" src="/assets/app.js"></script>
+    """)
+    let page = Page.from_document(move src, [], ["import './menu.js';"], crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.js_errors.len() == 2u64
+    assert page.js_errors[0u64].contains("Module not found: 'https://example.test/store/cart.js'")
+    assert page.js_errors[1u64].contains("Module not found: 'https://example.test/assets/menu.js'")
+}

@@ -137,6 +137,7 @@ pub struct RequestOptions {
     pub if_none_match: str = ""
     pub if_modified_since: str = ""
     pub max_redirects: u32 = 10u32
+    pub manual_redirect: bool = false
     pub block_private: bool = true
 }
 
@@ -1021,7 +1022,7 @@ priv fn fetch_http_with_policy(
                 let corp_header = resp.headers.get("cross-origin-resource-policy") ?? ""
                 let ct = resp.headers.get("content-type") ?? "text/html"
 
-                if is_redirect_status(resp.status) {
+                if is_redirect_status(resp.status) && !options.manual_redirect {
                     let .Some(loc) = resp.headers.get("location") else {
                         let enc = resp.headers.get("content-encoding") ?? ""
                         let decoded = decode_body(move resp.body, enc)

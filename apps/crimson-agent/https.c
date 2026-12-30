@@ -149,6 +149,17 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     if (len > 32768 || size > 16384 || payload_len > 262144) return -2;
     if (post > 1 || (payload_len && (!post || !payload))) return -1;
     for (uint64_t i = 0; i < len; i++) if (cookie[i] < 32 || cookie[i] == 127) return -1;
+    // Each JSONL worker has one site grant. Bound all HTTPS traffic in
+    // that process, including scripted subrequests and optional styles.
+    static struct timespec samples[16];
+    static unsigned next;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    struct timespec prev = samples[next];
+    if ((prev.tv_sec || prev.tv_nsec) && (now.tv_sec == prev.tv_sec ||
+        (now.tv_sec == prev.tv_sec + 1 && now.tv_nsec < prev.tv_nsec))) return -6;
+    samples[next] = now;
+    next = (next + 1) % 16;
     char url[8193];
     memcpy(url,src,n);
     url[n] = 0;

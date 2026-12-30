@@ -2,16 +2,6 @@
 /// markup, and separate structural blocks without inventing punctuation.
 namespace crimson.agent
 
-priv fn separates_text(tag: str) -> bool {
-    tag == "p" || tag == "br" || tag == "li" || tag == "div" || tag == "ul" ||
-        tag == "ol" || tag == "hr" || tag == "article" || tag == "section" ||
-        tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" ||
-        tag == "h6" || tag == "tr" || tag == "td" || tag == "th" || tag == "table" ||
-        tag == "pre" || tag == "blockquote" || tag == "figure" || tag == "figcaption" ||
-        tag == "dl" || tag == "dt" || tag == "dd" || tag == "header" || tag == "footer" ||
-        tag == "main" || tag == "aside" || tag == "nav" || tag == "address"
-}
-
 priv fn append_readable(doc: crimson.dom.Document, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64) {
     if !doc.is_valid(id) || depth > 256u64 { return }
     let i = id.index()
@@ -23,7 +13,7 @@ priv fn append_readable(doc: crimson.dom.Document, id: crimson.core.NodeId, mut 
     let tag = doc.nodes[i].tag
     if tag == "style" || tag == "script" || tag == "template" || tag == "iframe" ||
         doc.has_attribute(id, "hidden") { return }
-    let block = separates_text(tag)
+    let block = crimson.extract.separates_text(tag)
     if block { out.push_byte(32u8) }
     let child = doc.nodes[i].first_child
     while doc.is_valid(child) {
@@ -31,6 +21,11 @@ priv fn append_readable(doc: crimson.dom.Document, id: crimson.core.NodeId, mut 
         child = doc.nodes[child.index()].next_sibling
     }
     if block { out.push_byte(32u8) }
+}
+
+priv fn visible_context(doc: crimson.dom.Document, req: Request, linked_css: str, scroll: crimson.core.Point) -> Option<crimson.extract.VisibleText> {
+    if !req.visible { return .None }
+    .Some(crimson.extract.VisibleText.new(doc, req.width.to_f32(), req.height.to_f32(), linked_css, scroll))
 }
 
 priv fn query_text(doc: crimson.dom.Document, node: crimson.core.NodeId, readable: bool) -> str {
