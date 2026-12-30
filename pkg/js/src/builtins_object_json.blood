@@ -610,7 +610,10 @@ priv fn assign_record(mut vm: Vm, dst: crimson.core.ObjId, src: crimson.core.Obj
 }
 
 priv fn call_object_assign(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
-    if args.is_empty() { return .Undefined }
+    if args.is_empty() || args[0u64] is .Undefined || args[0u64] is .Null {
+        vm_throw_error(mut vm, "TypeError", "Object.assign requires a target")
+        return .Undefined
+    }
     let dst = args[0u64]
     if dst is .Obj { id: doid } && doid.is_some() && doid.index() < vm.heap.objects.len() {
         for si in 1..args.len() {
@@ -622,12 +625,19 @@ priv fn call_object_assign(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal ne
                     if vm.heap.objects[soid.index()].obj_kind != OBJ_PROXY {
                         if vm.heap.find_own_prop_idx(soid, k) is .Some(pi) {
                             if !vm.heap.objects[soid.index()].props[pi].enumerable { continue }
+                        } else if !vm.heap.has_own_prop_key(soid, k) {
+                            // A previous getter can delete a key after enumeration.
+                            continue
                         }
                     }
                     let v = vm_get_property(mut vm, .Obj { id: soid }, k, .Obj { id: soid }, depth + 1u64)
                     if vm.has_exception { return dst }
-                    let _ = vm_set_property(mut vm, doid, k, v, .Obj { id: doid }, depth + 1u64)
+                    let written = vm_set_property(mut vm, doid, k, v, .Obj { id: doid }, depth + 1u64)
                     if vm.has_exception { return dst }
+                    if !written {
+                        vm_throw_error(mut vm, "TypeError", "Object.assign could not write a property")
+                        return dst
+                    }
                 }
             }
         }

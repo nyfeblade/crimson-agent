@@ -1728,3 +1728,44 @@ test "descriptor reads respect earlier changes, inherited receivers and proxy tr
     assert result.value == "9|7|x|henumerable,hconfigurable,hvalue,gvalue,hwritable,hget,hset"
     assert eval_unoptimized(src).value == result.value
 }
+
+test "assign stops after a rejected write and preserves previous effects" {
+    let src = """
+        const proto = {}, log = [];
+        Object.defineProperty(proto, 'locked', {value: 7});
+        const target = Object.create(proto);
+        try {
+            Object.assign(target, {first:1, locked:2, get after(){log.push('late');return 3}});
+        } catch (e) { log.push(e.name, target.first, target.locked); }
+        try { Object.assign(Object.preventExtensions({}), {a:1}); } catch (e) { log.push(e.name); }
+        try { Object.assign({set x(v){throw Error('setter')}}, {x:1}); } catch (e) { log.push(e.message); }
+        try { Object.assign(null, {}); } catch (e) { log.push(e.name); }
+        const changing = {get a(){delete this.b;return 2}, b:3};
+        log.push(Object.keys(Object.assign({}, changing)).join(','));
+        log.join('|')
+    """
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "TypeError|1|7|TypeError|setter|TypeError|a"
+    assert eval_unoptimized(src).value == result.value
+}
+
+test "null prototype dictionaries keep an ordinary proto key" {
+    let src = """
+        const dict = Object.create(null);
+        const before = typeof dict.__proto__;
+        dict.__proto__ = {v:3};
+        const dst = Object.assign({}, dict);
+        const copied = Object.assign(Object.create(null), dict);
+        const other = {};
+        Object.defineProperty(other, '__proto__', {value:2,writable:true});
+        other.__proto__ = 4;
+        [before, Object.keys(dict).join(','), Object.getPrototypeOf(dict) === null,
+         dst.v, copied.__proto__.v, Object.getPrototypeOf(copied) === null,
+         other.__proto__, Object.getPrototypeOf(other) === Object.prototype].join('|')
+    """
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "undefined|__proto__|true|3|3|true|4|true"
+    assert eval_unoptimized(src).value == result.value
+}

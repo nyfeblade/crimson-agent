@@ -311,17 +311,6 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     && !vm.chunks[vm.heap.objects[oi].fn_id.to_u64()].is_arrow {
                     return .Obj { id: vm_ensure_fn_prototype(mut vm, id) }
                 }
-                if k.name == "__proto__" {
-                    if vm.heap.find_own_prop_idx(id, k) is .Some(pi) {
-                        if vm.heap.objects[oi].props[pi].is_accessor() {
-                            let g = prop_accessor(vm.heap.objects[oi], pi).getter
-                            return if vm.heap.is_callable(g) { vm_invoke_val(mut vm, g, receiver, [], depth + 1u64) } else { .Undefined }
-                        }
-                        return vm.heap.objects[oi].props[pi].val
-                    }
-                    let p = vm.heap.objects[oi].proto
-                    return if p.is_some() { .Obj { id: p } } else { .Null }
-                }
                 if vm.heap.objects[oi].is_array {
                     if k.name == "length" {
                         return .Num { v: vm.heap.objects[oi].elements.len().to_f64() }
@@ -375,6 +364,14 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     return vm.heap.objects[ci].props[pi].val
                 }
                 if !k.is_sym {
+                    // The legacy accessor is inherited from Object.prototype.
+                    // An explicit descriptor anywhere earlier in the chain wins.
+                    if cur == vm.object_proto_oid && k.name == "__proto__" {
+                        let obj = if receiver is .Obj { id: rid } { rid } else { id }
+                        if obj.is_none() || obj.index() >= vm.heap.objects.len() { return .Undefined }
+                        let proto = vm.heap.objects[obj.index()].proto
+                        return if proto.is_some() { .Obj { id: proto } } else { .Null }
+                    }
                     let kind = vm.heap.objects[ci].obj_kind
                     if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" {
                         return .Num { v: vm.heap.objects[ci].map_keys.len().to_f64() }
@@ -523,18 +520,6 @@ priv fn vm_set_property(
         })
         return true
     }
-    if !k.is_sym && k.name == "__proto__" {
-        let new_proto: crimson.core.ObjId = match val {
-            .Null => crimson.core.ObjId.none()
-            .Obj { id: poid } => poid
-            _ => return false
-        }
-        if !vm.heap.set_proto_checked(id, new_proto) {
-            vm_throw_error(mut vm, "TypeError", "Cyclic __proto__ value")
-            return false
-        }
-        return true
-    }
     if !k.is_sym && vm.heap.objects[idx].obj_kind == OBJ_TYPED_ARRAY {
         let kf = parse_js_num_str(k.name)
         if !std.f64.is_nan(kf) && kf >= 0.0 && std.f64.trunc(kf) == kf {
@@ -592,6 +577,11 @@ priv fn vm_set_property(
         vm.heap.objects[idx].props[pi].val = val
         return true
     }
+    // Handle the legacy accessor only when lookup reaches Object.prototype.
+    // Null-prototype dictionaries store "__proto__" like any other key.
+    if id == vm.object_proto_oid && !k.is_sym && k.name == "__proto__" {
+        return set_legacy_proto(mut vm, receiver, val)
+    }
     // Walk prototype chain for inherited setter or non-writable data property
     let cur = vm.heap.objects[idx].proto
     let guard: u64 = 0u64
@@ -619,6 +609,9 @@ priv fn vm_set_property(
                 return false
             }
             break
+        }
+        if cur == vm.object_proto_oid && !k.is_sym && k.name == "__proto__" {
+            return set_legacy_proto(mut vm, receiver, val)
         }
         cur = vm.heap.objects[ci].proto
         guard += 1u64
@@ -656,6 +649,20 @@ priv fn vm_set_property(
     vm.heap.set_prop_key(target_id, k, val)
 }
 
+priv fn set_legacy_proto(mut vm: Vm, receiver: JsVal, value: JsVal) -> bool {
+    let .Obj { id } = receiver else { return true }
+    let proto = match value {
+        .Null => crimson.core.ObjId.none()
+        .Obj { id: parent } => parent
+        _ => return true
+    }
+    if (id == vm.object_proto_oid && proto.is_some()) || !vm.heap.set_proto_checked(id, proto) {
+        vm_throw_error(mut vm, "TypeError", "Cannot set prototype")
+        return false
+    }
+    true
+}
+
 priv fn dom_control_flag(tag: str, name: str) -> bool {
     if name == "checked" { return tag == "input" }
     if name == "readOnly" { return tag == "input" || tag == "textarea" }
@@ -684,6 +691,7 @@ priv fn vm_has_property(mut vm: Vm, id: crimson.core.ObjId, k: PropKey, depth: u
         if vm.heap.has_own_prop_key(cur, k) { return true }
         if !k.is_sym && vm.heap.objects[ci].dom_kind == 1u8 && dom_control_flag(vm.heap.objects[ci].dom_tag, k.name) { return true }
         if !k.is_sym {
+            if cur == vm.object_proto_oid && k.name == "__proto__" { return true }
             let kind = vm.heap.objects[ci].obj_kind
             if kind == OBJ_WEB_STORAGE && (k.name == "length" || storage_method(k.name) != 0u32 || storage_has_own(vm, cur, k.name)) { return true }
             if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" { return true }
