@@ -1,0 +1,101 @@
+/// Move existing handles in the JS tree and replay the same ordering on commit.
+/// A DocumentFragment transfers its children. Its wrapper remains detached.
+namespace crimson.js
+
+priv fn dom_insert_before(
+    mut vm: Vm, parent: crimson.core.ObjId, child: crimson.core.ObjId, before: crimson.core.ObjId
+) -> JsVal needs { ScriptLayout } {
+    if child.is_none() || child.index() >= vm.heap.objects.len() { return .Undefined }
+    let pkey = dom_effective_id(vm, parent)
+    let ckey = dom_effective_id(vm, child)
+    let bkey = dom_effective_id(vm, before)
+    let .Some(pi) = dom_find_node_idx(vm, pkey) else { return .Undefined }
+    let .Some(ci) = dom_find_node_idx(vm, ckey) else { return .Undefined }
+    if before.is_some() {
+        let valid = if dom_find_node_idx(vm, bkey) is .Some(i) {
+            vm.dom_nodes[i].parent_key == pkey
+        } else { false }
+        if !valid {
+            vm_throw_error(mut vm, "NotFoundError", "Invalid insertion reference")
+            return .Undefined
+        }
+        if child == before { return .Obj { id: child } }
+    }
+    if parent == child || is_descendant_of(vm, pi, ckey) {
+        vm_throw_error(mut vm, "HierarchyRequestError", "Cannot insert ancestor")
+        return .Undefined
+    }
+    if vm.dom_nodes[ci].tag == "#document-fragment" {
+        let nodes: Vec<str> = []
+        for key in vm.dom_nodes[ci].children { nodes.push(key.clone()) }
+        for key in nodes {
+            let item = dom_make_element_handle(mut vm, key)
+            let _ = dom_insert_before(mut vm, parent, item, before)
+            if vm.has_exception { break }
+        }
+        return .Obj { id: child }
+    }
+    let out = dom_append_child_op(mut vm, parent, child)
+    if vm.has_exception || before.is_none() { return out }
+    let next: Vec<str> = []
+    for key in vm.dom_nodes[pi].children {
+        if key == bkey { next.push(ckey.clone()) }
+        if key != ckey { next.push(key.clone()) }
+    }
+    vm.dom_nodes[pi].children = move next
+    if vm.dom_nodes[pi].attached {
+        // Usually the final instruction is the corresponding append. A custom
+        // element may also have enqueued work during its connected callback.
+        let n = vm.mutations.len()
+        if n > 0u64 && vm.mutations[n - 1u64] is .AppendChild { parent_id, child_id }
+            && parent_id == pkey && child_id == ckey {
+            vm.mutations[n - 1u64] = .InsertBefore { parent_id: pkey, child_id: ckey, before_id: bkey }
+        } else {
+            vm.mutations.push(.InsertBefore { parent_id: pkey, child_id: ckey, before_id: bkey })
+        }
+    }
+    out
+}
+
+// Validate the complete list before touching the receiver. Moving a node or a
+// parsed fragment reuses its wrapper. Strings always become plain text nodes.
+priv fn dom_replace_children(mut vm: Vm, parent: crimson.core.ObjId, args: Vec<JsVal>) -> JsVal needs { ScriptLayout } {
+    let key = dom_effective_id(vm, parent)
+    let .Some(pi) = dom_find_node_idx(vm, key) else { return .Undefined }
+    for value in args {
+        if value is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
+            let child = dom_effective_id(vm, id)
+            if id == parent || id == vm.doc_oid || vm.heap.objects[id.index()].dom_tag == "#document" ||
+                (!child.is_empty() && is_descendant_of(vm, pi, child)) {
+                vm_throw_error(mut vm, "HierarchyRequestError", "Invalid replacement child")
+                return .Undefined
+            }
+        }
+    }
+    let previous = std.mem.replace(mut vm.dom_nodes[pi].children, [])
+    for item in previous { dom_mark_subtree_removed(mut vm, item, 0u64) }
+    let _ = vm.dom_texts.remove(key)
+    let _ = vm.dom_htmls.remove(key)
+    if vm.dom_nodes[pi].attached {
+        vm.mutations.push(.SetTextById { element_id: key.clone(), text: "" })
+    }
+    if !previous.is_empty() {
+        vm_notify_mutation_observers(mut vm, DomMutationNotice {
+            kind: .ChildList, target_id: key, attr_name: .None, old_value: .None, added_ids: [], removed_ids: move previous
+        })
+    }
+    for value in args {
+        let child = if value is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() && vm.heap.objects[id.index()].dom_kind == 1u8 {
+            id
+        } else {
+            let text = vm.heap.val_to_string(value)
+            let node = dom_create_element_handle(mut vm, "#text")
+            let node_key = dom_effective_id(vm, node)
+            vm.dom_texts.insert(node_key, text)
+            node
+        }
+        let _ = dom_insert_before(mut vm, parent, child, crimson.core.ObjId.none())
+        if vm.has_exception { break }
+    }
+    .Undefined
+}

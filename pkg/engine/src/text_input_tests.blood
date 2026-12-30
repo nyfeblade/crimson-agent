@@ -1,0 +1,177 @@
+namespace crimson.engine
+
+test "engine paste dispatches one input event and honors UTF-16 maxlength" {
+    let page = Page.load_html("about:test", """
+        <input id="field" value="A" maxlength="4">
+        <script>document.getElementById('field').addEventListener('input', function () {
+            console.log(document.getElementById('field').value);
+        });</script>
+    """, [], 400.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(id) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(id)
+    assert page.insert_text("\r\nβ😀Z", fonts)
+    assert page.doc.input_value(id) == "Aβ😀"
+    assert page.console_logs.len() == 1u64
+    assert page.console_logs[0u64] == "Aβ😀"
+    assert !page.type_char(32u32, fonts)
+    assert page.backspace_focused(fonts)
+    assert page.doc.input_value(id) == "Aβ"
+    assert page.console_logs.len() == 2u64
+}
+
+test "engine textarea normalizes pasted line endings and guards readonly fields" {
+    let page = Page.load_html("about:test", "<textarea id='memo'></textarea><input readonly value='a'><input disabled value='b'><input type='file' value='c'><input type='checkbox' value='d'>", [], 400.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(id) = page.doc.find_by_id("memo") else { assert false; return }
+    page.doc.set_focused(id)
+    assert page.insert_text("one\r\n雪\rtwo", fonts)
+    assert page.doc.input_value(id) == "one\n雪\ntwo"
+    for ctrl in page.doc.find_all_tag("input") {
+        page.doc.set_focused(ctrl)
+        assert !page.type_char(65u32, fonts)
+        assert !page.insert_text("paste", fonts)
+        assert !page.backspace_focused(fonts)
+    }
+}
+
+test "engine keyboard focus skips clipped, transparent, and visibility hidden controls" {
+    let page = Page.load_html("about:test", """
+        <form>
+            <input id="a" value="a" style="visibility:hidden">
+            <div style="opacity:0"><input id="b" value="b"></div>
+            <div style="height:0;overflow:hidden"><input id="c" value="c"></div>
+            <input id="d">
+        </form>
+    """, [], 400.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(visible) = page.doc.find_by_id("d") else { assert false; return }
+    for key in ["a", "b", "c"] {
+        let .Some(ctrl) = page.doc.find_by_id(key) else { assert false; return }
+        page.doc.set_focused(ctrl)
+        assert !page.can_insert_text()
+        assert !page.backspace_focused(fonts)
+        assert page.submit_focused_form(fonts) == .None
+        assert page.doc.input_value(ctrl) == key
+    }
+    assert page.focus_next_control(false, fonts)
+    assert page.doc.focused_node == visible
+    assert page.can_insert_text()
+}
+
+test "live input layout follows edits and resize without rewriting the default value" {
+    let page = Page.load_html("about:test", "<input id='field' value='Artery' placeholder='Search'>", [], 600.0, 220.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.layout.to_json().contains("Artery")
+    for _ in 0u64..6u64 { assert page.backspace_focused(fonts) }
+    assert page.layout.to_json().contains("Search")
+    assert page.insert_text("Crimson", fonts)
+    assert page.layout.to_json().contains("Crimson")
+    page.resize_with_fonts(460.0, 260.0, fonts)
+    let layout = page.layout.to_json()
+    assert layout.contains("Crimson") && !layout.contains("Artery") && !layout.contains("Search")
+    assert (page.doc.get_attr(field, "value") ?? "") == "Artery"
+}
+
+test "live password edits remain masked and button labels retain their defaults" {
+    let page = Page.load_html("about:test", """
+        <input type="password" id="pass" value="" placeholder="Password">
+        <input type="submit"><input type="reset"><input type="submit" value="Send">
+    """, [], 680.0, 220.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("pass") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.insert_text("abc", fonts)
+    let layout = page.layout.to_json()
+    assert layout.contains("***") && !layout.contains("abc") && !layout.contains("Password")
+    assert layout.contains("Submit") && layout.contains("Reset") && layout.contains("Send")
+    for _ in 0u64..3u64 { assert page.backspace_focused(fonts) }
+    assert page.layout.to_json().contains("Password")
+}
+
+priv fn editor_caret(page: Page) -> Option<crimson.core.Rect> {
+    let (dl, _) = page.build_display_list()
+    for cmd in dl.commands {
+        if cmd is .DrawFormControl { kind: .TextCaret, rect, .. } { return .Some(rect) }
+    }
+    .None
+}
+
+test "textarea paints the live edit and follows the last line without growing" {
+    let page = Page.load_html("about:edit", """
+        <body style="margin:0"><textarea id="memo" style="display:block;width:120px;height:40px;line-height:20px;padding:0;border:0">a</textarea>
+    """, [], 320.0, 180.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(id) = page.doc.find_by_id("memo") else { assert false; return }
+    assert page.focus_next_control(false, fonts)
+    assert page.insert_text("\nb", fonts)
+    let .Some(caret) = editor_caret(page) else { assert false; return }
+    assert caret.y == 20.0 && caret.h == 20.0
+    let saw = false
+    for b in page.layout.boxes {
+        if b.node != id { continue }
+        assert b.content_rect.h == 40.0 && b.text_runs.len() == 2u64
+        assert b.text_runs[1u64].text == "b" && b.text_runs[1u64].w == caret.x
+        saw = true
+    }
+    assert saw
+    assert page.insert_text("\n", fonts)
+    let .Some(next_line) = editor_caret(page) else { assert false; return }
+    assert next_line.x == 0.0 && next_line.y == 20.0
+    assert page.insert_text("c", fonts)
+    assert page.doc.input_value(id) == "a\nb\nc" && page.doc.text_content(id) == "a"
+    for b in page.layout.boxes {
+        if b.node != id { continue }
+        assert b.content_rect.h == 40.0 && b.scroll_height == 60.0
+        assert b.text_runs[2u64].text == "c" && b.text_runs[2u64].y == 20.0
+    }
+}
+
+test "text field caret ignores outlines and placeholders and stays inside long edits" {
+    let page = Page.load_html("about:edit", """
+        <body style="margin:0"><input id="q" placeholder="Find" style="display:block;width:40px;line-height:20px;padding:0;border:0;outline:1px solid red">
+        <input readonly value="Read only">
+    """, [], 320.0, 180.0)
+    let fonts = crimson.font.FontSet.empty()
+    assert editor_caret(page).is_none()
+    assert page.focus_next_control(false, fonts)
+    let .Some(start) = editor_caret(page) else { assert false; return }
+    assert start.x == 0.0 && start.y == 0.0
+    assert page.insert_text("a long search query", fonts)
+    let .Some(end) = editor_caret(page) else { assert false; return }
+    assert end.right() == 40.0
+    let .Some(id) = page.doc.find_by_id("q") else { assert false; return }
+    for b in page.layout.boxes {
+        if b.node == id {
+            let run = b.text_runs[0u64]
+            assert run.x < 0.0 && run.x + run.w == 40.0
+        }
+    }
+    assert page.focus_next_control(false, fonts)
+    assert editor_caret(page).is_none()
+}
+
+test "keyboard rechecks visibility when keydown hides the target" {
+    let page = Page.load_html("about:test", """
+        <input id="field"><input id="other">
+        <script>
+        var field = document.getElementById('field');
+        field.addEventListener('keydown', function () {
+            field.setAttribute('style', 'display:none');
+        });
+        field.addEventListener('keypress', function () { console.log('keypress'); });
+        field.addEventListener('keyup', function () { console.log('keyup'); });
+        </script>
+    """, [], 400.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.js_errors.is_empty()
+    assert page.console_logs.is_empty()
+    assert !page.can_insert_text()
+    let .Some(other) = page.doc.find_by_id("other") else { assert false; return }
+    assert visible_control(page, other)
+}

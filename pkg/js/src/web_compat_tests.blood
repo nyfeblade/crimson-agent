@@ -1,0 +1,39 @@
+namespace crimson.js
+
+test "whole URI encoding preserves delimiters and escaped reserved characters" {
+    let js = JsSession.new()
+    assert js.eval("encodeURI('https://host/a b?q=1&n=é#ok')").value == "https://host/a%20b?q=1&n=%C3%A9#ok"
+    assert js.eval("decodeURI('/%2f%3F%23/%C3%A9')").value == "/%2f%3F%23/é"
+    assert js.eval("decodeURIComponent('%2f%3F%23')").value == "/?#"
+    assert js.eval("decodeURI('%xy')").error.is_some()
+}
+
+test "legacy substr accepts a relative start and a length" {
+    let js = JsSession.new()
+    assert js.eval("'ABCD'.substr(1)").value == "BCD"
+    assert js.eval("'ABCD'.substr(-3, 2)").value == "BC"
+    assert js.eval("'ABCD'.substr(1, -2)").value == ""
+    assert js.eval("'ABCD'.substr(-20, 1)").value == "A"
+}
+
+test "ready timers only include currently due, uncancelled callbacks" {
+    let js = JsSession.new()
+    let r = js.eval("clearTimeout(setTimeout(function(){},0)); setTimeout(function(){},20); requestAnimationFrame(function(){});")
+    assert r.error.is_none()
+    assert !js.has_due_timers(0u64)
+    let _ = js.eval("setTimeout(function(){setTimeout(function(){},0)},0)")
+    assert js.has_due_timers(0u64)
+    let _ = js.tick_timers(0u64)
+    assert js.has_due_timers(0u64)
+    let _ = js.tick_timers(0u64)
+    assert !js.has_due_timers(0u64)
+    assert js.has_due_timers(20u64)
+}
+
+test "detached array concat accepts apply and join converts user objects in order" {
+    let js = JsSession.new()
+    assert js.eval("var f = [].concat; f.apply([], [[1,2],3,[4]]).join('')").value == "1234"
+    assert js.eval("[{toString:function(){return 'a'}},'b'].join('')").value == "ab"
+    assert js.eval("var a=[{toString:function(){a.length=1;return 'a'}},'b']; a.join(',')").value == "a,"
+    assert js.eval("[Symbol('x')].join()").error.is_some()
+}

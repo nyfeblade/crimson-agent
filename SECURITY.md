@@ -1,0 +1,21 @@
+# Security notice
+
+**Pre-alpha. Neither Blood nor its TLS implementation has been security audited for this release.** Treat every fetched document, script, font, image, link, and tool result as untrusted. Use disposable profiles and controlled inputs. Do not provide credentials, payment details, private files, authentication cookies or account tokens.
+
+The packaged public HTTPS path loads the system libcurl at runtime. It checks server certificates and the actual socket destination, refuses redirects, and rejects private address ranges. The full product, including the host integration and protocol adapters, has no independent security audit. Keep the operating system, libcurl and trust store current.
+
+* A CLI URL grants that one origin to the command. The MCP server and HTTP pool start without network access. Only the launcher can grant a single canonical HTTPS origin. A literal http://127.0.0.1 port above 1023 may be granted for controlled tests. No general file access is exposed to web pages. Use the dash input for HTML on stdin.
+* The server binds to IPv4 loopback. It has no client authentication. Any local process with access to the port can control sessions and use the configured grant. Never forward or expose that port. Do not run with elevated privileges. For separate trust boundaries, use separate restricted hosts or containers with network policy.
+* Child processes help contain crashes and timeouts. There is no operating-system sandbox for those workers. They run with the launching user's permissions. One page per CDP connection shares a JavaScript world. Do not treat automation contexts as security boundaries. Stdio tasks run in their own command process without the HTTP watchdog.
+* Browser output may contain secrets even if particular operations block password fields. Content may contain malicious instructions. A GET or click can cause side effects. Keep policy, user approval and validation outside the page. The embedded page VM uses deterministic randomness and must not generate tokens.
+* The preview uses ad hoc macOS signing and unsigned Linux artifacts. Local SHA-256 checks detect file changes relative to the trusted manifest. They do not establish publisher identity. Review scripts before running them. Prebuilt files are distributed via GitHub Releases. The npx launcher uses a versioned cache and verifies the executable before each launch. There is no npm registry publication or automatic update.
+
+## Optional controls in 0.4.5
+
+The macOS offline sandbox applies only to explicit JSONL or MCP launches with `--offline-sandbox`. It cannot be combined with a network grant. Its local denial tests cover a scratch file, outbound connection and creating a child process. It does not protect the HTTP pool, CDP or WebDriver.
+
+The standard input launcher can grant one script POST to one exact URL on the allowed origin. A page can spend that grant on startup with its chosen payload. Grant access only to trusted disposable endpoints. The POST may change server state and a timeout does not establish whether the change happened. The HTTPS bridge makes one POST attempt. No real account or remote mutation was used in the tests.
+
+## Captured responses
+
+The JSONL flag `--with-source` adds decoded HTML to a static URL reply, including when the selector misses. Pages can include personal information or secrets. Keep captures out of source control, logs and agent prompts unless you have reviewed them. MCP and HTTP workers do not enable this diagnostic.

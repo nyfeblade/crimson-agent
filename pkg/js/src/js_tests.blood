@@ -1,0 +1,3652 @@
+/// Comprehensive unit tests for `crimson.js` (lexer, compiler, bytecode VM, closures,
+/// exceptions, stdlib built-ins, JSON, Math, DOM mutations, O(1) interning, and automatic GC).
+namespace crimson.js
+
+test "bytecode vm evaluates functions, loops, arrays, and dom mutations" {
+    let code = """
+    function sumTo(n) {
+        let total = 0;
+        let i = 1;
+        while (i <= n) {
+            total = total + i;
+            i = i + 1;
+        }
+        return total;
+    }
+    let res = sumTo(10);
+    console.log("sum =", res);
+    let badge = document.getElementById("js-status");
+    badge.textContent = "JS VM Active: sum(1..10) = " + res;
+    res
+    """
+    let out = eval(code)
+    assert out.value == "55"
+    assert out.logs.len() == 1u64
+    assert out.logs[0u64] == "sum = 55"
+    assert out.mutations.len() == 1u64
+    match out.mutations[0u64] {
+        .SetTextById { element_id, text } => {
+            assert element_id == "js-status"
+            assert text == "JS VM Active: sum(1..10) = 55"
+        }
+        _ => assert false
+    }
+}
+
+test "index-based mark and sweep gc reclaims cyclic unreachable objects" {
+    let heap = JsHeap.new()
+    let keep = heap.alloc_object(false)
+    let a = heap.alloc_object(false)
+    let b = heap.alloc_object(false)
+    // Create a cycle a -> b -> a that is unreachable from `keep`
+    heap.set_prop(a, "peer", .Obj { id: b })
+    heap.set_prop(b, "peer", .Obj { id: a })
+    let roots: Vec<JsVal> = []
+    roots.push(.Obj { id: keep })
+    let freed = heap.gc_collect(roots)
+    assert freed == 2u64
+    assert heap.objects[keep.index()].alive
+    assert !heap.objects[a.index()].alive
+    assert !heap.objects[b.index()].alive
+}
+
+test "lexical closures and counter factory survive outer return" {
+    let code = r#"
+    function makeCounter(start) {
+        let count = start;
+        return () => {
+            count += 1;
+            return count;
+        };
+    }
+    const c1 = makeCounter(10);
+    const c2 = makeCounter(100);
+    const a = c1();
+    const b = c1();
+    const c = c2();
+
+    // Multi-level nested closure
+    function makeAdder(x) {
+        return function(y) {
+            return (z) => x + y + z;
+        };
+    }
+    const sum3 = makeAdder(1)(2)(3);
+
+    // Per-iteration `let` capture inside `for`
+    const fns = [];
+    for (let i = 0; i < 4; i++) {
+        fns.push(() => i * 10);
+    }
+    const captured = fns.map(f => f()).join(",");
+    `${a},${b},${c}|${sum3}|${captured}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "11,12,101|6|0,10,20,30"
+}
+
+test "function expressions, named recursion, arrow functions, and this binding" {
+    let code = r#"
+    const mul = function(a, b = 3) { return a * b; };
+    const fact = function f(n) { return n <= 1 ? 1 : n * f(n - 1); };
+    const sq = x => x * x;
+    const add = (a, b) => a + b;
+    const blockArrow = x => {
+        const d = x * 2;
+        return d + 1;
+    };
+    const curried = a => b => a + b;
+    const iife = ((v) => v + 5)(37);
+
+    const obj = {
+        base: 100,
+        compute(n) {
+            const inner = () => this.base + n;
+            return inner();
+        }
+    };
+    `${mul(4)}|${mul(4, 5)}|${fact(5)}|${sq(6)}|${add(7, 8)}|${blockArrow(4)}|${curried(10)(20)}|${iife}|${obj.compute(23)}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "12|20|120|36|15|9|30|42|123"
+}
+
+test "for loops, for-of, while, do-while, break, and continue" {
+    let code = r#"
+    let sum = 0;
+    for (let i = 0; i < 10; i++) {
+        if (i % 2 === 0) continue;
+        if (i === 9) break;
+        sum += i;
+    }
+
+    let prod = 1;
+    for (const x of [2, 3, 4, 5]) {
+        if (x === 4) continue;
+        prod *= x;
+    }
+
+    let chars = "";
+    for (let ch of "abcd") {
+        if (ch === "c") break;
+        chars += ch;
+    }
+
+    let pairs = 0;
+    for (let i = 0, j = 6; i < j; i++, j--) {
+        pairs += i + j;
+    }
+
+    let d = 0;
+    do {
+        d += 1;
+    } while (d < 3);
+
+    // Nested loops with inner break and continue
+    let grid = 0;
+    for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 5; c++) {
+            if (c === 1) continue;
+            if (c === 3) break;
+            grid += 1;
+        }
+    }
+    `${sum}|${prod}|${chars}|${pairs}|${d}|${grid}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "16|30|ab|18|3|6"
+}
+
+test "compound assignments and prefix postfix increment decrement" {
+    let code = r#"
+    let x = 10;
+    x += 5;
+    x -= 3;
+    x *= 2;
+    x /= 4;
+    x %= 4;
+
+    let a = 5;
+    const preInc = ++a;
+    const postInc = a++;
+    const preDec = --a;
+    const postDec = a--;
+
+    const o = { v: 10 };
+    o.v += 5;
+    const oPost = o.v++;
+    const oPre = ++o.v;
+
+    const arr = [1, 20, 3];
+    arr[1] -= 5;
+    const aPost = arr[1]++;
+    const aPre = ++arr[1];
+    `${x}|${preInc},${postInc},${preDec},${postDec},${a}|${oPost},${oPre},${o.v}|${aPost},${aPre},${arr[1]}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2|6,6,6,6,5|15,17,17|15,17,17"
+}
+
+test "ternary, typeof, void, nullish coalescing, and bitwise operators" {
+    let code = r#"
+    const t1 = true ? "yes" : "no";
+    const t2 = false ? 1 : false ? 2 : 3;
+    const to1 = typeof 42;
+    const to2 = typeof "hi";
+    const to3 = typeof true;
+    const to4 = typeof undefined;
+    const to5 = typeof null;
+    const to6 = typeof (() => 1);
+    const to7 = typeof undeclaredIdentifier;
+
+    let side = 0;
+    const vd = void (side = 99);
+
+    const n1 = null ?? "fallback";
+    const n2 = 0 ?? 42;
+
+    const bw1 = 0b1100 & 0b1010;
+    const bw2 = 0b1100 | 0b0011;
+    const bw3 = 0b1100 ^ 0b1010;
+    const bw4 = ~5;
+    const bw5 = 1 << 4;
+    const bw6 = -16 >> 2;
+    const bw7 = -1 >>> 0;
+
+    `${t1},${t2}|${to1},${to2},${to3},${to4},${to5},${to6},${to7}|${vd},${side}|${n1},${n2}|${bw1},${bw2},${bw3},${bw4},${bw5},${bw6},${bw7}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "yes,3|number,string,boolean,undefined,object,function,undefined|undefined,99|fallback,0|8,15,6,-6,16,-4,4294967295"
+}
+
+test "switch statements with grouping, break, fallthrough, and default" {
+    let code = r#"
+    function classify(v) {
+        let out = "";
+        switch (v) {
+            case 1:
+            case 2:
+                out = "small";
+                break;
+            case 3:
+                out += "three-";
+            case 4:
+                out += "mid";
+                break;
+            default:
+                out = "other";
+        }
+        return out;
+    }
+
+    // `continue` inside `switch` inside `for` continues the loop
+    let acc = 0;
+    for (let i = 0; i < 4; i++) {
+        switch (i) {
+            case 1:
+                continue;
+            default:
+                acc += i;
+        }
+    }
+    `${classify(1)}|${classify(2)}|${classify(3)}|${classify(4)}|${classify(99)}|${acc}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "small|small|three-mid|mid|other|5"
+}
+
+test "try catch finally and throw across function calls" {
+    let code = r#"
+    const trace = [];
+    function boom(n) {
+        if (n < 0) throw new Error("negative:" + n);
+        return n * 2;
+    }
+    try {
+        trace.push("try1:" + boom(3));
+        boom(-7);
+        trace.push("unreachable");
+    } catch (e) {
+        trace.push("catch1:" + e.name + ":" + e.message);
+    } finally {
+        trace.push("fin1");
+    }
+
+    // Rethrow from catch still executes inner finally and is caught by outer catch
+    try {
+        try {
+            throw "inner";
+        } catch (e) {
+            trace.push("mid:" + e);
+            throw "rethrown";
+        } finally {
+            trace.push("innerFin");
+        }
+    } catch (e2) {
+        trace.push("outer:" + e2);
+    }
+
+    // `return` inside `try` still runs `finally`
+    function withFinally() {
+        try {
+            return 42;
+        } finally {
+            trace.push("retFin");
+        }
+    }
+    const rv = withFinally();
+    `${rv}|${trace.join(",")}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "42|try1:6,catch1:Error:negative:-7,fin1,mid:inner,innerFin,outer:rethrown,retFin"
+
+    // Uncaught throw populates `EvalResult.error`
+    let uncaught = eval("throw new TypeError('bad arg');")
+    if uncaught.error is .Some(msg) {
+        assert msg == "Uncaught TypeError: bad arg"
+    } else {
+        assert false
+    }
+}
+
+test "template literals with expressions and nested templates" {
+    let code = r#"
+    const user = { name: "Ada", scores: [10, 20, 30] };
+    const total = user.scores.reduce((a, b) => a + b, 0);
+    const msg = `User: ${user.name}, avg=${total / 3}, tag=${total > 50 ? `top(${total})` : "norm"}`;
+    const bare = `${100 + 23}`;
+    `${msg}|${bare}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "User: Ada, avg=20, tag=top(60)|123"
+}
+
+test "indexed property assignment and object literal shorthands" {
+    let code = r#"
+    const arr = [1, 2];
+    arr[0] = 10;
+    arr[3] = 40;
+    const obj = {};
+    const k = "dynamicKey";
+    obj[k] = 77;
+    obj["count"] = 5;
+    obj["count"] += 3;
+
+    const x = 11, y = 22;
+    const pt = { x, y, sum() { return this.x + this.y; } };
+    `${arr.length}:${arr[0]},${arr[2]},${arr[3]}|${obj.dynamicKey},${obj["count"]}|${pt.sum()}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "4:10,undefined,40|77,8|33"
+}
+
+test "string standard library methods" {
+    let code = r#"
+    const s = "  Hello, Crimson JS!  ";
+    const t = s.trim();
+    const r1 = `${t.length}|${t.slice(0, 5)}|${t.slice(-3)}|${t.substring(7, 14)}|${t.substring(14, 7)}`;
+    const r2 = `${t.indexOf("Crimson")}|${t.indexOf("nope")}|${t.includes("JS")}|${t.startsWith("Hello")}|${t.endsWith("!")}`;
+    const r3 = `${"a,b,c,d".split(",").join("-")}|${"abc".split("").join(".")}|${"foo foo".replace("foo", "bar")}`;
+    const r4 = `${"AbC".toLowerCase()}|${"AbC".toUpperCase()}|${"XYZ".charAt(1)}|${"A".charCodeAt(0)}`;
+    const r5 = `${"ha".repeat(3)}|${"7".padStart(4, "0")}|${"hi".padEnd(5, ".")}|${"hello"[1]}`;
+    `${r1}#${r2}#${r3}#${r4}#${r5}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "18|Hello|JS!|Crimson|Crimson#7|-1|true|true|true#a-b-c-d|a.b.c|bar foo#abc|ABC|Y|65#hahaha|0007|hi...|e"
+}
+
+test "array standard library and higher-order callback methods" {
+    let code = r#"
+    const a = [1, 2, 3];
+    const len1 = a.push(4, 5);
+    const popped = a.pop();
+    const shifted = a.shift();
+    const len2 = a.unshift(0, 1);
+    const sliced = a.slice(1, 4).join(",");
+    const joined = a.concat([5, 6], 7).join("-");
+    const idx = a.indexOf(3);
+    const inc = a.includes(2);
+    const rev = [1, 2, 3].reverse().join(",");
+
+    let feSum = 0;
+    [10, 20, 30].forEach((v, i) => { feSum += v + i; });
+
+    const pipeline = [1, 2, 3, 4, 5, 6]
+        .filter(x => x % 2 === 0)
+        .map(x => x * x)
+        .reduce((acc, x) => acc + x, 0);
+
+    const found = [3, 7, 12, 18].find(x => x > 10);
+    const hasBig = [1, 5, 20].some(x => x > 10);
+    const allPos = [1, 2, 3].every(x => x > 0);
+    const allEven = [2, 4, 5].every(x => x % 2 === 0);
+
+    // Exception thrown inside map callback propagates cleanly to try/catch
+    let caught = "";
+    try {
+        [1, 2, 3].map(x => { if (x === 2) throw "stop-at-2"; return x; });
+    } catch (e) {
+        caught = e;
+    }
+
+    `${len1},${popped},${shifted},${len2}|${sliced}|${joined}|${idx},${inc}|${rev}|${feSum}|${pipeline}|${found},${hasBig},${allPos},${allEven}|${caught}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "5,5,1,5|1,2,3|0-1-2-3-4-5-6-7|3,true|3,2,1|63|56|12,true,true,false|stop-at-2"
+}
+
+test "object, global, and math built-in functions" {
+    let code = r#"
+    const o = { a: 1, b: 2 };
+    const keys = Object.keys(o).join(",");
+    const vals = Object.values(o).join(",");
+    const ents = Object.entries(o).map(e => `${e[0]}=${e[1]}`).join(";");
+    const merged = Object.assign({ a: 0, c: 3 }, o, { d: 4 });
+    const isArr = `${Array.isArray([1])},${Array.isArray(o)}`;
+
+    const pi1 = parseInt("42px", 10);
+    const pi2 = parseInt("ff", 16);
+    const pi3 = parseInt("0x10");
+    const pi4 = parseInt("1011", 2);
+    const pf = parseFloat("3.25rem");
+    const nan1 = isNaN("abc");
+    const nan2 = isNaN(123);
+    const nums = ["10", "20", "30"].map(Number).reduce((a, b) => a + b, 0);
+    const truthy = [0, 1, "", "ok", null, 2].filter(Boolean).length;
+    const strConv = String(false) + ":" + Boolean(0) + ":" + Number("7");
+
+    const m1 = `${Math.abs(-9)},${Math.floor(-1.2)},${Math.ceil(1.2)},${Math.round(2.5)},${Math.trunc(-3.9)}`;
+    const m2 = `${Math.min(5, -2, 9)},${Math.max(5, -2, 9)},${Math.pow(2, 8)},${Math.sqrt(81)},${Math.sign(-42)},${Math.sign(0)},${Math.sign(7)}`;
+    const m3 = `${Math.floor(Math.PI * 100)},${Math.floor(Math.E * 100)}`;
+
+    `${keys}|${vals}|${ents}|${merged.a},${merged.c},${merged.d}|${isArr}|${pi1},${pi2},${pi3},${pi4},${pf},${nan1},${nan2},${nums},${truthy},${strConv}|${m1}|${m2}|${m3}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "a,b|1,2|a=1;b=2|1,3,4|true,false|42,255,16,11,3.25,true,false,60,3,false:false:7|9,-2,2,3,-3|-2,9,256,9,-1,0,1|314,271"
+}
+
+test "json stringify and parse round-trip and syntax errors" {
+    let code = r#"
+    const payload = {
+        name: "Crimson \"v1\"\nEngine",
+        version: 2,
+        ok: true,
+        empty: null,
+        skip: undefined,
+        items: [1, "two", false, null, undefined]
+    };
+    const encoded = JSON.stringify(payload);
+    const parsed = JSON.parse(encoded);
+    const check = `${parsed.name.includes("Crimson")}|${parsed.version}|${parsed.ok}|${parsed.empty}|${parsed.items.length}|${parsed.items[1]}|${parsed.items[4]}`;
+
+    let errName = "";
+    try {
+        JSON.parse("{broken");
+    } catch (e) {
+        errName = e.name;
+    }
+    `${encoded}|${check}|${errName}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == r#"{"name":"Crimson \"v1\"\nEngine","version":2,"ok":true,"empty":null,"items":[1,"two",false,null,null]}|true|2|true|null|5|two|null|SyntaxError"#
+}
+
+test "expanded dom bridge emits html, classList, style, querySelector, and append mutations" {
+    let code = r##"
+    document.title = "Crimson Dashboard";
+    const card = document.querySelector("#hero-card");
+    const miss = document.querySelector(".not-an-id");
+    card.innerHTML = "<strong>Ready</strong>";
+    card.classList.add("active", "elevated");
+    card.classList.remove("loading");
+    card.style.color = "crimson";
+    card.style.backgroundColor = "#111";
+
+    const list = document.getElementById("items");
+    const li = document.createElement("li");
+    li.id = "item-1";
+    li.textContent = "First Entry";
+    list.appendChild(li);
+
+    miss === null
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true"
+    assert out.mutations.len() == 8u64
+    assert out.mutations[0u64] == .SetTitle { title: "Crimson Dashboard" }
+    assert out.mutations[1u64] == .SetHtmlById { element_id: "hero-card", html: "<strong>Ready</strong>" }
+    assert out.mutations[2u64] == .AddClassById { element_id: "hero-card", class_name: "active" }
+    assert out.mutations[3u64] == .AddClassById { element_id: "hero-card", class_name: "elevated" }
+    assert out.mutations[4u64] == .RemoveClassById { element_id: "hero-card", class_name: "loading" }
+    assert out.mutations[5u64] == .SetStyleById { element_id: "hero-card", property: "color", value: "crimson" }
+    assert out.mutations[6u64] == .SetStyleById { element_id: "hero-card", property: "background-color", value: "#111" }
+    assert out.mutations[7u64] == .AppendTextElement { parent_id: "items", tag: "li", id: "item-1", text: "First Entry" }
+}
+
+test "o1 string interning and automatic memory-bounded gc under allocation loop" {
+    // Verify O(1) intern_str map deduplication
+    let heap = JsHeap.new()
+    let s1 = heap.intern_str("crimson")
+    let s2 = heap.intern_str("engine")
+    let s3 = heap.intern_str("crimson")
+    assert s1 == s3
+    assert s1 != s2
+    assert heap.strings.len() == 2u64
+    assert heap.str_intern.len() == 2u64
+
+    // Run a heavy allocation loop (2500 iterations * multiple objects/arrays/envs)
+    // while keeping a live closure and state object across automatic GC cycles.
+    let code = r#"
+    function makeAcc() {
+        let state = { sum: 0 };
+        return (n) => {
+            state.sum += n;
+            return state.sum;
+        };
+    }
+    const acc = makeAcc();
+    let last = 0;
+    for (let i = 0; i < 2500; i++) {
+        const scratch = { idx: i, pair: [i, i + 1] };
+        if (i % 100 === 0) {
+            last = acc(scratch.pair[0]);
+        }
+    }
+    last
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    // Sum of 0 + 100 + 200 + ... + 2400 = 100 * (24 * 25 / 2) = 30000
+    assert out.value == "30000"
+    assert out.gc_runs > 0u64
+    assert out.gc_reclaimed > 2000u64
+    assert out.live_objects < 1024u64
+}
+
+test "gc safety during higher-order array pipelines with closures and objects" {
+    let code = r#"
+    const nums = [];
+    for (let i = 1; i <= 600; i++) {
+        nums.push(i);
+    }
+    const factor = 3;
+    const summary = nums
+        .map(x => ({ raw: x, scaled: x * factor }))
+        .filter(item => item.scaled % 6 === 0)
+        .reduce((acc, item) => ({ count: acc.count + 1, sum: acc.sum + item.scaled }), { count: 0, sum: 0 });
+    `${summary.count}:${summary.sum}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    // Even numbers 2,4,...,600 (300 items); scaled by 3 -> 6*(1+2+...+300) = 6 * 45150 = 270900
+    assert out.value == "300:270900"
+    assert out.gc_runs > 0u64
+    assert out.gc_reclaimed > 500u64
+}
+
+test "equality semantics, block vs var scoping, and arrow object literals" {
+    let code = r#"
+    const eqs = [
+        "5" == 5,
+        "5" === 5,
+        null == undefined,
+        null === undefined,
+        NaN === NaN,
+        [1, NaN, 3].includes(NaN),
+        Number.isNaN(NaN),
+        Number.isNaN("abc"),
+        isNaN("abc")
+    ].join(",");
+
+    {
+        var leaked = 42;
+        let scoped = 99;
+    }
+    const scoping = `${typeof leaked}:${leaked}:${typeof scoped}`;
+
+    const mk = x => ({ k: x, v: x * 2 });
+    const obj = mk(7);
+
+    const arr = [10, 20, 30, 40];
+    arr.length = 2;
+
+    const ofFns = [];
+    for (let item of [3, 6, 9]) {
+        ofFns.push(() => item);
+    }
+    `${eqs}|${scoping}|${obj.k}:${obj.v}|${arr.join(",")}|${ofFns.map(f => f()).join(",")}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true,false,true,false,false,true,true,false,true|number:42:undefined|7:14|10,20|3,6,9"
+}
+
+test "try-finally without catch, break from catch, and bitwise compound assignments" {
+    let code = r#"
+    const log = [];
+    try {
+        try {
+            log.push("a");
+            throw "boom";
+        } finally {
+            log.push("b");
+        }
+    } catch (e) {
+        log.push("c:" + e);
+    }
+
+    // Break out of catch inside a loop must cleanly pop its TryFrame
+    let sum = 0;
+    for (let i = 0; i < 5; i++) {
+        try {
+            if (i === 3) throw "stop";
+            sum += i;
+        } catch (e) {
+            log.push("brk:" + e);
+            break;
+        }
+    }
+    // Verify outer try still catches normally after breaking out of inner catch
+    try {
+        throw "after";
+    } catch (e) {
+        log.push("post:" + e);
+    }
+
+    let bits = 0b1111;
+    bits &= 0b1010;
+    bits |= 0b0101;
+    bits ^= 0b0011;
+    bits <<= 2;
+    bits >>= 1;
+    let u = -8;
+    u >>>= 1;
+
+    `${sum}|${bits}|${u}|${log.join(",")}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "3|24|2147483644|a,b,c:boom,brk:stop,post:after"
+}
+
+test "end-to-end real-web json pipeline updating dom styles, html, classes, and children" {
+    let code = r##"
+    const data = JSON.parse('{"title":"Tasks","items":[{"id":"t1","name":"Lex","done":true},{"id":"t2","name":"GC","done":false}]}');
+    document.title = `${data.title} (${data.items.length})`;
+    const root = document.querySelector("#app");
+    const pending = data.items.filter(it => !it.done).map(it => it.name);
+    root.innerHTML = `<p>Pending: ${pending.join(", ")}</p>`;
+    root.classList.add("ready");
+    root.style.marginTop = "12px";
+    root.style["font-size"] = "15px";
+    root.style.setProperty("opacity", "0.95");
+    for (const item of data.items) {
+        const el = document.createElement("div");
+        el.id = item.id;
+        el.textContent = `${item.name}:${item.done ? "ok" : "todo"}`;
+        root.appendChild(el);
+    }
+    pending.length
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1"
+    assert out.mutations.len() == 8u64
+    assert out.mutations[0u64] == .SetTitle { title: "Tasks (2)" }
+    assert out.mutations[1u64] == .SetHtmlById { element_id: "app", html: "<p>Pending: GC</p>" }
+    assert out.mutations[2u64] == .AddClassById { element_id: "app", class_name: "ready" }
+    assert out.mutations[3u64] == .SetStyleById { element_id: "app", property: "margin-top", value: "12px" }
+    assert out.mutations[4u64] == .SetStyleById { element_id: "app", property: "font-size", value: "15px" }
+    assert out.mutations[5u64] == .SetStyleById { element_id: "app", property: "opacity", value: "0.95" }
+    assert out.mutations[6u64] == .AppendTextElement { parent_id: "app", tag: "div", id: "t1", text: "Lex:ok" }
+    assert out.mutations[7u64] == .AppendTextElement { parent_id: "app", tag: "div", id: "t2", text: "GC:todo" }
+}
+
+
+// ============================================================================
+// Phase 3 ES2023 / Test262-Style Conformance Suite (24 tests)
+// ============================================================================
+
+test "es2023 prototype chains, Object.create, getPrototypeOf, setPrototypeOf, and cycle guard" {
+    let code = r#"
+    const grand = { a: 1, shared: "grand" };
+    const parent = Object.create(grand);
+    parent.b = 2;
+    parent.shared = "parent";
+    const child = Object.create(parent);
+    child.c = 3;
+
+    // Shadowing does not mutate prototype
+    child.shared = "child";
+    const vals = `${child.a},${child.b},${child.c},${child.shared},${parent.shared},${grand.shared}`;
+
+    // Prototype inspection & own property checks
+    const p1 = Object.getPrototypeOf(child) === parent;
+    const p2 = Object.getPrototypeOf(parent) === grand;
+    const p3 = Object.getPrototypeOf(grand) === Object.prototype;
+    const p4 = Object.getPrototypeOf(Object.prototype) === null;
+    const own = `${child.hasOwnProperty("c")},${child.hasOwnProperty("a")},${Object.prototype.hasOwnProperty.call(child, "shared")}`;
+
+    // Null-prototype dictionary
+    const dict = Object.create(null);
+    dict.key = 42;
+    const dictChecks = `${Object.getPrototypeOf(dict) === null},${dict.key},${dict.toString === undefined},${Object.prototype.hasOwnProperty.call(dict, "key")}`;
+
+    // Dynamic setPrototypeOf + cycle detection throws TypeError
+    const x = { v: 10 };
+    const y = { w: 20 };
+    Object.setPrototypeOf(y, x);
+    let cycErr = "";
+    try {
+        Object.setPrototypeOf(x, y);
+    } catch (e) {
+        cycErr = e.name;
+    }
+
+    `${vals}|${p1},${p2},${p3},${p4}|${own}|${dictChecks}|${y.v}:${y.w}:${cycErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1,2,3,child,parent,grand|true,true,true,true|true,false,true|true,42,true,true|10:20:TypeError"
+}
+
+test "es2023 constructor functions, new, Function.prototype call/apply/bind, and instanceof" {
+    let code = r#"
+    function Vec2(x, y) {
+        this.x = x;
+        this.y = y;
+    }
+    Vec2.prototype.len2 = function() {
+        return this.x * this.x + this.y * this.y;
+    };
+    const v = new Vec2(3, 4);
+    const i1 = v instanceof Vec2;
+    const i2 = v instanceof Object;
+    const i3 = !(v instanceof Array);
+    const ctorMatch = v.constructor === Vec2;
+
+    // Explicit primitive vs object return from constructor
+    function RetPrim() { this.ok = true; return 123; }
+    function RetObj() { this.ok = false; return { custom: 99 }; }
+    const rp = new RetPrim();
+    const ro = new RetObj();
+
+    // call, apply, and bind with partial application
+    function greet(prefix, suffix) {
+        return `${prefix}:${this.name}:${suffix}`;
+    }
+    const ctx = { name: "Crimson" };
+    const c1 = greet.call(ctx, "Hi", "!");
+    const c2 = greet.apply(ctx, ["Yo", "?"]);
+    const bound = greet.bind(ctx, "Hey");
+    const c3 = bound("!!");
+
+    `${v.len2()}|${i1},${i2},${i3},${ctorMatch}|${rp.ok},${ro.custom}|${c1}|${c2}|${c3}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "25|true,true,true,true|true,99|Hi:Crimson:!|Yo:Crimson:?|Hey:Crimson:!!"
+}
+
+test "es2023 class declarations, expressions, static methods, default constructors, and non-enumerable methods" {
+    let code = r#"
+    class Counter {
+        constructor(start = 0) {
+            this.value = start;
+        }
+        inc(by = 1) {
+            this.value += by;
+            return this.value;
+        }
+        static fromDouble(n) {
+            return new Counter(n * 2);
+        }
+    }
+    const c = Counter.fromDouble(5);
+    c.inc();
+    c.inc(4);
+
+    const Box = class {
+        constructor(v) { this.v = v; }
+        unwrap() { return this.v; }
+    };
+    class Empty {}
+    const e = new Empty();
+
+    const keys = Object.keys(c).join(",");
+    const protoKeys = Object.keys(Counter.prototype).join(",");
+    `${typeof Counter}|${c.value}|${new Box(77).unwrap()}|${e instanceof Empty}|${keys}|[${protoKeys}]`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "function|15|77|true|value|[]"
+}
+
+test "es2023 class extends, multi-level super calls, static inheritance, default derived ctor, and Error subclass" {
+    let code = r#"
+    class Animal {
+        constructor(name) {
+            this.name = name;
+        }
+        speak() {
+            return this.name;
+        }
+        static kingdom() {
+            return "Animalia";
+        }
+        static tag() {
+            return "A";
+        }
+    }
+    class Mammal extends Animal {
+        constructor(name, warm) {
+            super(name);
+            this.warm = warm;
+        }
+        speak() {
+            return super.speak() + ":mammal";
+        }
+        static tag() {
+            return super.tag() + "M";
+        }
+    }
+    class Dog extends Mammal {
+        constructor(name, breed) {
+            super(name, true);
+            this.breed = breed;
+        }
+        speak() {
+            return super.speak() + ":woof(" + this.breed + ")";
+        }
+        static tag() {
+            return super.tag() + "D";
+        }
+    }
+    class Puppy extends Dog {}
+
+    const d = new Dog("Rex", "Husky");
+    const p = new Puppy("Pip", "Corgi");
+    const a = new Animal("Fish");
+
+    class HttpError extends Error {
+        constructor(code, msg) {
+            super(msg);
+            this.code = code;
+        }
+    }
+    const he = new HttpError(404, "Not Found");
+
+    const inst = `${p instanceof Puppy},${p instanceof Dog},${p instanceof Mammal},${p instanceof Animal},${p instanceof Object},${!(a instanceof Dog)}`;
+    const stat = `${Dog.kingdom()}|${Dog.tag()}|${Puppy.tag()}`;
+    const errCheck = `${he instanceof HttpError},${he instanceof Error},${he.code},${he.message}`;
+    `${d.speak()}|${p.speak()}|${inst}|${stat}|${errCheck}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "Rex:mammal:woof(Husky)|Pip:mammal:woof(Corgi)|true,true,true,true,true,true|Animalia|AMD|AMD|true,true,404,Not Found"
+}
+
+test "es2023 default parameters, rest parameters, and destructured function parameters" {
+    let code = r#"
+    function compute(a = 10, b = a + 1, ...rest) {
+        return a + b + rest.reduce((acc, x) => acc + x, 0);
+    }
+    const arrowDef = (x = 5, y = x * 2) => x + y;
+    const arrowRest = (first, ...others) => `${first}:[${others.join(",")}]`;
+
+    function connect({ host = "localhost", port = 8080 } = {}, [proto = "http", ver = 2] = []) {
+        return `${proto}/${ver}://${host}:${port}`;
+    }
+
+    const r1 = compute();
+    const r2 = compute(3);
+    const r3 = compute(3, 4, 5, 6);
+    const r4 = compute(undefined, 100);
+    const r5 = compute(0, 0);
+    const a1 = `${arrowDef()},${arrowDef(4)},${arrowRest("a", "b", "c")}`;
+    const c1 = connect();
+    const c2 = connect({ port: 443 }, ["https"]);
+    `${r1},${r2},${r3},${r4},${r5}|${a1}|${c1}|${c2}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "21,7,18,110,0|15,12,a:[b,c]|http/2://localhost:8080|https/2://localhost:443"
+}
+
+test "es2023 array destructuring with elisions, nested patterns, defaults, rest, swaps, and iterables" {
+    let code = r#"
+    let [a, , b = 99, [c, d = 40], ...rest] = [1, 2, undefined, [3], 5, 6, 7];
+    let x = "left", y = "right";
+    [x, y] = [y, x];
+
+    const [ch0, ch1, ...chRest] = "hello";
+    const [s0, s1] = new Set([100, 200, 300]);
+
+    `${a},${b},${c},${d},[${rest.join(",")}]|${x}:${y}|${ch0},${ch1},${chRest.join("")}|${s0},${s1}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1,99,3,40,[5,6,7]|right:left|h,e,llo|100,200"
+}
+
+test "es2023 object destructuring with renaming, defaults, nesting, computed keys, rest, and for-of" {
+    let code = r#"
+    const dyn = "score";
+    const src = { x: 10, y: undefined, nested: { z: 7 }, score: 95, extra1: "a", extra2: "b" };
+    const { x, y: renamed = 42, nested: { z, w = 8 }, [dyn]: sc, ...rest } = src;
+
+    let p = 0, q = 0;
+    ({ p, q = 55 } = { p: 12 });
+
+    const pairs = [{ id: 1, name: "one" }, { id: 2, name: "two" }];
+    const items = [];
+    for (const { id, name } of pairs) {
+        items.push(`${id}=${name}`);
+    }
+    const kvList = [];
+    for (const [k, v] of Object.entries({ k1: 10, k2: 20 })) {
+        kvList.push(`${k}:${v}`);
+    }
+
+    `${x},${renamed},${z},${w},${sc}|${Object.keys(rest).join(",")}:${rest.extra1}:${rest.extra2}|${p},${q}|${items.join(";")}|${kvList.join(";")}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "10,42,7,8,95|extra1,extra2:a:b|12,55|1=one;2=two|k1:10;k2:20"
+}
+
+test "es2023 spread in array literals, object literals, calls, method calls, and new expressions" {
+    let code = r#"
+    const a = [2, 3];
+    const s = new Set([5, 6]);
+    const arr = [1, ...a, 4, ...s, ..."hi"];
+
+    const o1 = { a: 1, b: 2 };
+    const o2 = { b: 20, c: 30 };
+    const k = "dyn";
+    const merged = { ...o1, ...null, ...undefined, ...o2, [k]: 99, d: 40 };
+
+    function sum4(w, x, y, z) { return w + x + y + z; }
+    const callRes = sum4(1, ...a, 4);
+    const maxRes = Math.max(...[4, 19, 2, 11]);
+
+    const calc = {
+        base: 100,
+        add(...nums) { return this.base + nums.reduce((acc, n) => acc + n, 0); }
+    };
+    const mRes = calc.add(10, ...a, 5);
+
+    class Pair {
+        constructor(l, r) { this.l = l; this.r = r; }
+    }
+    const pair = new Pair(...[7, 8]);
+
+    `${arr.join(",")}|${merged.a},${merged.b},${merged.c},${merged.dyn},${merged.d}|${callRes}|${maxRes}|${mRes}|${pair.l}:${pair.r}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1,2,3,4,5,6,h,i|1,20,30,99,40|10|19|120|7:8"
+}
+
+test "es2023 optional chaining short-circuiting, computed, calls, method this-binding, and ternary float" {
+    let code = r#"
+    let sideEffects = 0;
+    function bump() { sideEffects += 1; return 1; }
+
+    const deep = { a: { b: [10, 20, 30] }, mult: 5, scale(n) { return this.mult * n; }, missing: null };
+    const nothing = null;
+
+    const r1 = deep?.a?.b?.[1];
+    const r2 = deep?.nope?.b?.[0];
+    const r3 = nothing?.a.b[bump()](bump());
+    const r4 = deep.scale?.(6);
+    const r5 = deep.missing?.(bump());
+    const fn = (x, y) => x + y;
+    const nullFn = undefined;
+    const r6 = fn?.(3, 4);
+    const r7 = nullFn?.(bump());
+    const ternaryDot = true ? .5 : 1.5;
+
+    `${r1},${r2},${r3},${r4},${r5},${r6},${r7}|side=${sideEffects}|${ternaryDot}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "20,undefined,undefined,30,undefined,7,undefined|side=0|0.5"
+}
+
+test "es2023 logical assignments (??=, ||=, &&=), **=, in, delete, and for..in" {
+    let code = r#"
+    let evals = 0;
+    function rhs(v) { evals += 1; return v; }
+
+    let a = null;
+    a ??= rhs(10);
+    a ??= rhs(99);
+    let b = 0;
+    b ??= rhs(88);
+    b ||= rhs(20);
+    b ||= rhs(77);
+    let c = 1;
+    c &&= rhs(30);
+    let d = 0;
+    d &&= rhs(66);
+
+    const obj = { x: null, y: 5 };
+    obj.x ??= rhs(42);
+    obj.y &&= rhs(50);
+    const arr = [0, 2];
+    arr[0] ||= rhs(7);
+    arr[1] **= 3;
+
+    // `in` and `delete` with prototype chain
+    const proto = { inherited: "yes", keep: 1 };
+    const inst = Object.create(proto);
+    inst.own = "here";
+    inst.temp = 123;
+    const in1 = `${"own" in inst},${"inherited" in inst},${"missing" in inst},${0 in arr},${"length" in arr}`;
+    const del1 = delete inst.temp;
+    const del2 = delete inst.inherited; // delete never removes prototype property
+    const afterDel = `${"temp" in inst},${"inherited" in inst}`;
+
+    // `for..in` with per-iteration let closure capture
+    const seen = [];
+    const fns = [];
+    for (let k in inst) {
+        seen.push(k);
+        fns.push(() => k);
+    }
+
+    `${a},${b},${c},${d}|${obj.x},${obj.y}|${arr[0]},${arr[1]}|evals=${evals}|${in1}|${del1},${del2}|${afterDel}|${seen.join(",")}|${fns.map(f => f()).join(",")}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "10,20,30,0|42,50|7,8|evals=6|true,true,false,true,true|true,true|false,true|own,inherited,keep|own,inherited,keep"
+}
+
+test "es2023 Map full API, SameValueZero keys, object keys, chaining, forEach, and iteration" {
+    let code = r#"
+    const kObj = { id: 1 };
+    const kObj2 = { id: 1 };
+    const m = new Map([["a", 1], ["b", 2]]);
+    m.set("c", 3).set("b", 20).set(kObj, "objVal").set(NaN, "nan1").set(NaN, "nan2");
+
+    const checks = `${m instanceof Map},${m.size},${m.get("b")},${m.get(kObj)},${m.get(kObj2)},${m.get(NaN)},${m.has("c")},${m.has("z")}`;
+    const delOk = m.delete("a");
+    const delMiss = m.delete("nope");
+
+    const keys = m.keys().filter(k => typeof k === "string").join(",");
+    const vals = m.values().join(",");
+
+    const fe = [];
+    m.forEach((v, k) => {
+        if (typeof k === "string") fe.push(`${k}=${v}`);
+    });
+
+    const ofPairs = [];
+    for (const [k, v] of m) {
+        if (typeof k === "string") ofPairs.push(`${k}:${v}`);
+    }
+    const spreadLen = [...m].length;
+
+    m.clear();
+    `${checks}|${delOk},${delMiss}|${keys}|${vals}|${fe.join(";")}|${ofPairs.join(";")}|${spreadLen}|${m.size}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true,5,20,objVal,undefined,nan2,true,false|true,false|b,c|20,3,objVal,nan2|b=20;c=3|b:20;c:3|4|0"
+}
+
+test "es2023 Set full API, deduplication, SameValueZero, chaining, forEach, and iteration" {
+    let code = r#"
+    const s = new Set([1, 2, 2, 3, NaN, NaN]);
+    s.add(4).add(3);
+    const checks = `${s instanceof Set},${s.size},${s.has(2)},${s.has(NaN)},${s.has(99)}`;
+    const del1 = s.delete(2);
+    const del2 = s.delete(2);
+    const vals = s.values().join(",");
+    const fe = [];
+    s.forEach(v => fe.push(v));
+    const spread = [...s].join("-");
+    s.clear();
+    `${checks}|${del1},${del2}|${vals}|${fe.join(",")}|${spread}|${s.size}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true,5,true,true,false|true,false|1,3,NaN,4|1,3,NaN,4|1-3-NaN-4|0"
+}
+
+test "es2023 RegExp literals, division disambiguation, flags (i/g/m/s), test, exec, and lastIndex" {
+    let code = r#"
+    // Division vs RegExp literal disambiguation
+    const div1 = 20 / 4 / 2;
+    const div2 = (10 + 6) / 4;
+    let ifRe = false;
+    if (true) ifRe = /abc/i.test("xABCy");
+    function getRe() { return /foo\/bar[a/b]+/i; }
+    const escOk = getRe().test("FOO/BAR/a");
+
+    // Constructor, properties, and instanceof
+    const re = new RegExp("([a-z]+)=(\\d+)", "gi");
+    const meta = `${re instanceof RegExp}|${re.global}|${re.ignoreCase}|${re.multiline}|${re.flags}`;
+
+    // Stateful global exec loop advancing lastIndex
+    const text = "x=10, Y=25, z=300";
+    const found = [];
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        found.push(`${m[1]}:${m[2]}@${m.index}`);
+    }
+    const resetIdx = re.lastIndex;
+
+    // Multiline ^ and $ and dotAll s
+    const multi = /^line\d$/gm;
+    const mlMatches = "line1\nline2\nline3".match(multi).join(",");
+    const dotNoS = /a.b/.test("a\nb");
+    const dotWithS = /a.b/s.test("a\nb");
+
+    `${div1},${div2}|${ifRe},${escOk}|${meta}|${found.join(";")}|li=${resetIdx}|${mlMatches}|${dotNoS},${dotWithS}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2.5,4|true,true|true|true|true|false|gi|x:10@0;Y:25@6;z:300@12|li=0|line1,line2,line3|false,true"
+}
+
+test "es2023 RegExp engine quantifiers, classes, escapes, captures, backrefs, lookahead, and ReDoS step bound" {
+    let code = r#"
+    const dateRe = /^(\d{4})-(\d{2})-(\d{2})$/;
+    const dm = dateRe.exec("2026-12-27");
+    const dateStr = `${dm[1]}/${dm[2]}/${dm[3]}`;
+
+    // Greedy vs lazy quantifiers
+    const greedy = /a.*b/.exec("a1b2b")[0];
+    const lazy = /a.*?b/.exec("a1b2b")[0];
+
+    // Character classes, negation, shorthands, word boundaries
+    const cls = /[^aeiou\s]+/g;
+    const c1 = "hello world".match(cls).join("|");
+    const wb = /\bcat\b/.test("the cat sat") && !/\bcat\b/.test("category");
+    const shorthands = /^\d+\s+\w+\D+\S+$/.test("42   foo_1---!");
+
+    // Alternation, non-capturing group, backreference, lookahead
+    const alt = /(?:cat|dog|bird)s?/.exec("two dogs")[0];
+    const backref = /(\w+)=\1/.test("ok=ok") && !/(\w+)=\1/.test("ok=no");
+    const la = "foobar foobaz".match(/foo(?=bar)/g).join(",");
+    const nla = "foobar foobaz".match(/foo(?!bar)/g).join(",");
+
+    // Bounded quantifiers {n,m}
+    const qm = /^a{2,4}$/.test("aaa") && !/^a{2,4}$/.test("a") && !/^a{2,4}$/.test("aaaaa");
+
+    // Step-bounded protection against catastrophic backtracking (ReDoS)
+    const redos = /(a+)+b/.test("aaaaaaaaaaaaaaaaaaaa!");
+
+    `${dateStr}|${greedy}|${lazy}|${c1}|${wb},${shorthands}|${alt}|${backref}|${la}|${nla}|${qm}|${redos}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2026/12/27|a1b2b|a1b|h|ll|w|rld|true,true|dogs|true|foo|foo|true|false"
+}
+
+test "es2023 String match, search, replace, replaceAll, and split with RegExp and callbacks" {
+    let code = r#"
+    const m1 = "item=42".match(/(\w+)=(\d+)/);
+    const m2 = "a1 b22 c333".match(/\d+/g).join(",");
+    const m3 = "abc".match(/\d+/);
+    const sIdx = "hello 99 world".search(/\d+/);
+
+    const r1 = "John Smith".replace(/(\w+)\s+(\w+)/, "$2, $1 ($& $$)");
+    const r2 = "a1 b2 c3".replace(/\d+/g, (m) => String(Number(m) * 10));
+    const r3 = "foo   bar\tbaz".replaceAll(/\s+/g, "-");
+
+    let nonGlobalErr = "";
+    try {
+        "abc".replaceAll(/a/, "x");
+    } catch (e) {
+        nonGlobalErr = e.name;
+    }
+
+    const sp1 = "a, b;  c,d".split(/[,;]\s*/).join("|");
+    const sp2 = "a1b2c".split(/(\d)/).join("|");
+
+    `${m1[1]}:${m1[2]}@${m1.index}|${m2}|${m3}|${sIdx}|${r1}|${r2}|${r3}|${nonGlobalErr}|${sp1}|${sp2}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "item:42@0|1,22,333|null|6|Smith, John (John Smith $)|a10 b20 c30|foo-bar-baz|TypeError|a|b|c|d|a|1|b|2|c"
+}
+
+test "es2023 Error hierarchy constructors, prototypes, instanceof, and toString" {
+    let code = r#"
+    const e0 = new Error("base");
+    const e1 = new TypeError("bad type");
+    const e2 = new ReferenceError("missing ref");
+    const e3 = new RangeError("out of bounds");
+    const e4 = SyntaxError("bad syntax");
+    const eEmpty = new Error();
+
+    const strs = [e0.toString(), e1.toString(), e2.toString(), e3.toString(), e4.toString(), eEmpty.toString()].join("|");
+    const coerce = `${e1}`;
+    const inst = [
+        e0 instanceof Error,
+        e1 instanceof TypeError,
+        e1 instanceof Error,
+        e1 instanceof Object,
+        !(e1 instanceof RangeError),
+        e2 instanceof ReferenceError,
+        e2 instanceof Error,
+        e3 instanceof RangeError,
+        e4 instanceof SyntaxError
+    ].join(",");
+
+    let jsonErr = "";
+    try {
+        JSON.parse("???");
+    } catch (e) {
+        jsonErr = `${e instanceof SyntaxError}:${e instanceof Error}:${e.name}`;
+    }
+
+    `${strs}#${coerce}#${inst}#${jsonErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "Error: base|TypeError: bad type|ReferenceError: missing ref|RangeError: out of bounds|SyntaxError: bad syntax|Error#TypeError: bad type#true,true,true,true,true,true,true,true,true#true:true:SyntaxError"
+}
+
+test "es2023 Array.from/of/sort/at/flatMap, Object.fromEntries/is, Number.*, URI encoding, and performance.now" {
+    let code = r#"
+    const af1 = Array.from("abc").join("-");
+    const af2 = Array.from(new Set([10, 20, 30])).join(",");
+    const af3 = Array.from({ length: 4 }, (_, i) => i * i).join(",");
+    const aof = Array.of(5).join(",");
+    const sortedNum = [10, 2, 30, 1].sort((a, b) => a - b).join(",");
+    const sortedLex = [10, 2, 30].sort().join(",");
+    const atVal = `${[10, 20, 30].at(-1)},${"xyz".at(-2)}`;
+    const fm = [1, 2, 3].flatMap(x => [x, x * 10]).join(",");
+
+    const feObj = Object.fromEntries(new Map([["k1", 1], ["k2", 2]]));
+    const ois = `${Object.is(NaN, NaN)},${Object.is(1, 1)},${Object.is("a", "b")}`;
+
+    const numChecks = `${Number.isNaN(NaN)},${Number.isNaN("x")},${Number.isFinite(42)},${Number.isFinite(Infinity)},${Number.isInteger(5.0)},${Number.isInteger(5.5)},${isFinite("123")},${isFinite("abc")}`;
+
+    const raw = "hello world&a=1+2 café!";
+    const enc = encodeURIComponent(raw);
+    const dec = decodeURIComponent(enc);
+    let uriErr = "";
+    try {
+        decodeURIComponent("%ZZ");
+    } catch (e) {
+        uriErr = e.name;
+    }
+
+    const t1 = performance.now();
+    let acc = 0;
+    for (let i = 0; i < 20; i++) acc += i;
+    const t2 = performance.now();
+    const mono = t1 >= 0 && t2 > t1;
+
+    `${af1}|${af2}|${af3}|${aof}|${sortedNum}|${sortedLex}|${atVal}|${fm}|${feObj.k1}:${feObj.k2}|${ois}|${numChecks}|${enc}|${dec === raw}|${uriErr}|${mono}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "a-b-c|10,20,30|0,1,4,9|5|1,2,10,30|10,2,30|30,y|1,10,2,20,3,30|1:2|true,true,false|true,false,true,false,true,false,true,false|hello%20world%26a%3D1%2B2%20caf%C3%A9!|true|URIError|true"
+}
+
+test "es2023 Promise chaining, rejection recovery, finally, deferred resolve, and microtask ordering" {
+    let code = r#"
+    const log = [];
+    log.push("sync1");
+
+    queueMicrotask(() => log.push("micro-direct"));
+
+    let resolveLater;
+    const deferred = new Promise(r => { resolveLater = r; });
+    const p1 = deferred
+        .then(v => {
+            log.push("def:" + v);
+            return Promise.resolve(v * 2);
+        })
+        .then(v => log.push("unwrap:" + v));
+
+    const p2 = Promise.resolve(10)
+        .then(x => x + 5)
+        .then(x => { throw new Error("fail:" + x); })
+        .then(() => log.push("skipped"))
+        .catch(e => {
+            log.push("caught:" + e.message);
+            return "recovered";
+        })
+        .finally(() => {
+            log.push("fin");
+            return Promise.resolve("ignored-by-finally");
+        })
+        .then(v => log.push("after-fin:" + v));
+
+    // Synchronous throw in Promise executor rejects the promise
+    const p3 = new Promise(() => { throw "exec-boom"; })
+        .catch(e => log.push("exec:" + e));
+
+    resolveLater(21);
+    log.push("sync2");
+
+    Promise.all([p1, p2, p3]).then(() => {
+        console.log(log.join("|"));
+    });
+    "ok"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.logs.len() == 1u64
+    let trace = out.logs[0u64]
+    assert trace.starts_with("sync1|sync2|micro-direct|")
+    assert trace.contains("def:21")
+    assert trace.contains("unwrap:42")
+    assert trace.contains("caught:fail:15")
+    assert trace.contains("fin")
+    assert trace.contains("after-fin:recovered")
+    assert trace.contains("exec:exec-boom")
+    assert !trace.contains("skipped")
+}
+
+test "es2023 Promise.all order preservation, empty, rejection, and Promise.race" {
+    let code = r#"
+    let resSlow;
+    const pSlow = new Promise(r => { resSlow = r; });
+    const pFast = Promise.resolve("fast");
+
+    Promise.all([pSlow, 42, pFast]).then(arr => {
+        console.log("all:" + arr.join(","));
+    });
+    Promise.all([]).then(arr => {
+        console.log("empty:" + arr.length);
+    });
+    Promise.all([Promise.resolve(1), Promise.reject("boom"), Promise.resolve(3)]).catch(e => {
+        console.log("all-rej:" + e);
+    });
+
+    const never = new Promise(() => {});
+    Promise.race([never, Promise.resolve("winner")]).then(v => {
+        console.log("race:" + v);
+    });
+
+    resSlow("slow");
+    "done"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    let joined = ""
+    for l in out.logs { joined.push(l); joined.push("|") }
+    assert joined.contains("all:slow,42,fast|")
+    assert joined.contains("empty:0|")
+    assert joined.contains("all-rej:boom|")
+    assert joined.contains("race:winner|")
+}
+
+test "es2023 async functions, arrows, class methods, await suspension/resumption, loops, and try/catch/finally" {
+    let code = r#"
+    const trace = [];
+    let release;
+    const gate = new Promise(r => { release = r; });
+
+    async function doubleAsync(x) {
+        const v = await Promise.resolve(x);
+        return v * 2;
+    }
+
+    const arrowAsync = async (n) => (await doubleAsync(n)) + 1;
+
+    class Worker {
+        constructor(prefix) { this.prefix = prefix; }
+        async run(items) {
+            trace.push("start");
+            const factor = await gate;
+            let sum = 0;
+            for (const it of items) {
+                sum += await Promise.resolve(it * factor);
+            }
+            const combined = (await doubleAsync(3)) + (await arrowAsync(4));
+            let errNote = "";
+            try {
+                await Promise.reject(new RangeError("too-big"));
+                errNote = "bad";
+            } catch (e) {
+                errNote = `${e instanceof RangeError}:${e.message}`;
+            } finally {
+                trace.push("fin");
+            }
+            return `${this.prefix}:${sum}:${combined}:${errNote}`;
+        }
+    }
+
+    const w = new Worker("W");
+    const job = w.run([1, 2, 3, 4]);
+    trace.push("after-call");
+    release(10);
+
+    job.then(res => {
+        console.log(`${res}|${trace.join(",")}`);
+    });
+    job instanceof Promise
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true"
+    assert out.logs.len() == 1u64
+    // sum = (1+2+3+4)*10 = 100; combined = doubleAsync(3) + arrowAsync(4) = 6 + 9 = 15
+    assert out.logs[0u64] == "W:100:15:true:too-big|start,after-call,fin"
+}
+
+test "es2023 infinite microtask loop is step-bounded and terminates cleanly" {
+    let code = r#"
+    let ticks = 0;
+    function spin() {
+        ticks += 1;
+        if (ticks === 50) console.log("reached-50");
+        queueMicrotask(spin);
+    }
+    spin();
+    "launched"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "launched"
+    assert out.logs.len() == 1u64
+    assert out.logs[0u64] == "reached-50"
+}
+
+test "es2023 GC stress with classes, prototypes, closures, Maps, Sets, RegExps, and Promises" {
+    let code = r#"
+    class Node {
+        constructor(id, val) { this.id = id; this.val = val; }
+        score() { return this.id + this.val; }
+    }
+    class WeightedNode extends Node {
+        constructor(id, val, w) { super(id, val); this.w = w; }
+        score() { return super.score() * this.w; }
+    }
+
+    const liveMap = new Map();
+    const liveSet = new Set();
+    const liveRe = /k(\d+)/;
+
+    for (let i = 0; i < 600; i++) {
+        // Ephemeral allocations exercising GC across all Phase 3 object kinds
+        const tmpNode = new WeightedNode(i, i + 1, 2);
+        const tmpMap = new Map([["a", tmpNode]]);
+        const tmpSet = new Set([i, i + 1]);
+        const tmpRe = new RegExp("x" + i, "i");
+        if (i % 100 === 0) {
+            const key = "k" + i;
+            const m = liveRe.exec(key);
+            liveMap.set(key, tmpNode.score() + Number(m[1]));
+            liveSet.add(tmpMap.size + tmpSet.size + (tmpRe.test("x" + i) ? 1 : 0));
+        }
+    }
+
+    let total = 0;
+    for (const [k, v] of liveMap) {
+        total += v;
+    }
+    `${liveMap.size}|${liveSet.size}|${total}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    // i in {0, 100, 200, 300, 400, 500}: score = (2*i + 1)*2, + i = 5*i + 2 -> sum = 5*(1500) + 12 = 7512
+    assert out.value == "6|1|7512"
+    assert out.gc_runs > 0u64
+    assert out.gc_reclaimed > 1500u64
+    assert out.live_objects < 1024u64
+}
+
+test "es2023 GC safety across suspended async frames and in-flight Promise chains" {
+    let code = r#"
+    let unlock;
+    const barrier = new Promise(r => { unlock = r; });
+
+    async function computeWithCapturedState(seed) {
+        const state = { base: seed, list: [1, 2, 3] };
+        const mult = await barrier;
+        const sum = state.list.reduce((a, b) => a + b, 0);
+        return (state.base + sum) * mult;
+    }
+
+    const p = computeWithCapturedState(10);
+    p.then(v => console.log("survived:" + v));
+
+    // Trigger multiple GC cycles while `p` and its AsyncFrame are suspended!
+    for (let i = 0; i < 1500; i++) {
+        const trash = { a: i, b: [i, i + 1], c: new Map([["x", i]]) };
+        void trash;
+    }
+
+    unlock(3);
+    "armed"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.gc_runs > 0u64
+    assert out.logs.len() == 1u64
+    // (10 + 6) * 3 = 48
+    assert out.logs[0u64] == "survived:48"
+}
+
+test "es2023 end-to-end async app pipeline combining class, Map, Set, RegExp, destructuring, spread, and DOM" {
+    let code = r##"
+    class BaseStore {
+        constructor() { this.items = new Map(); }
+        put(id, rec) { this.items.set(id, rec); }
+    }
+    class TaskStore extends BaseStore {
+        async ingest(lines) {
+            const pat = /^#(\w+):\s*(.+?)\s*\[(\w+)\]$/;
+            const tags = new Set();
+            for (const line of lines) {
+                const m = pat.exec(line);
+                if (!m) continue;
+                const [, id, title, tag] = m;
+                const enriched = await Promise.resolve({ id, title, tag });
+                this.put(id, enriched);
+                tags.add(tag);
+            }
+            return [...tags];
+        }
+    }
+
+    const store = new TaskStore();
+    async function main() {
+        const tags = await store.ingest([
+            "#t1: Ship Prototypes [core]",
+            "#t2: Ship RegExp [std]",
+            "#t3: Ship Promises [core]"
+        ]);
+        const root = document.querySelector("#board");
+        root.innerHTML = `<h2>Tags: ${tags.join(", ")}</h2>`;
+        for (const [id, { title, tag }] of store.items) {
+            const el = document.createElement("div");
+            el.id = id;
+            el.textContent = `${title} (${tag})`;
+            root.appendChild(el);
+        }
+        console.log(`count=${store.items.size},tags=${tags.join("+")}`);
+    }
+    main();
+    "started"
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.logs.len() == 1u64
+    assert out.logs[0u64] == "count=3,tags=core+std"
+    assert out.mutations.len() == 4u64
+    assert out.mutations[0u64] == .SetHtmlById { element_id: "board", html: "<h2>Tags: core, std</h2>" }
+    assert out.mutations[1u64] == .AppendTextElement { parent_id: "board", tag: "div", id: "t1", text: "Ship Prototypes (core)" }
+    assert out.mutations[2u64] == .AppendTextElement { parent_id: "board", tag: "div", id: "t2", text: "Ship RegExp (std)" }
+    assert out.mutations[3u64] == .AppendTextElement { parent_id: "board", tag: "div", id: "t3", text: "Ship Promises (core)" }
+}
+
+// ============================================================================
+// Phase 5 Track A: Persistent JsSession, Live DOM, Events, Timers, localStorage
+// ============================================================================
+
+test "p5 session persists globals, closures, and functions across eval turns" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    let count = 10;
+    function inc(by = 1) {
+        count += by;
+        return count;
+    }
+    const makeTag = prefix => `${prefix}:${count}`;
+    count
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "10"
+
+    let r2 = sess.eval("inc(5)")
+    assert r2.error.is_none()
+    assert r2.value == "15"
+
+    let r3 = sess.eval(r#"inc(); makeTag("live")"#)
+    assert r3.error.is_none()
+    assert r3.value == "live:16"
+}
+
+test "p5 session recovers cleanly after compile and runtime errors" {
+    let sess = JsSession.new()
+    let r1 = sess.eval("let state = 42; state")
+    assert r1.error.is_none()
+    assert r1.value == "42"
+
+    let r2 = sess.eval("throw new TypeError('boom');")
+    assert r2.error.is_some()
+
+    let r3 = sess.eval("state += 8; state")
+    assert r3.error.is_none()
+    assert r3.value == "50"
+}
+
+test "p5 session preserves distinct class private brands across multiple eval calls" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    class BoxA {
+        #v = 10;
+        get() { return this.#v; }
+    }
+    const a = new BoxA();
+    a.get()
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "10"
+
+    let r2 = sess.eval(r#"
+    class BoxB {
+        #v = 99;
+        get() { return this.#v; }
+        readOther(o) { return o.#v; }
+    }
+    const b = new BoxB();
+    let crossErr = false;
+    try { b.readOther(a); } catch (e) { crossErr = e instanceof TypeError; }
+    `${a.get()}|${b.get()}|${crossErr}`
+    "#)
+    assert r2.error.is_none()
+    assert r2.value == "10|99|true"
+}
+
+test "p5 session seed_dom_snapshot enables live DOM reads for textContent, value, classList, and attributes" {
+    let sess = JsSession.new()
+    sess.seed_dom_snapshot(
+        [("heading", "Welcome Crimson"), ("counter", "0")]
+        [("email-input", "ada@crimson.dev")]
+        [("card", "panel active highlighted")]
+    )
+    sess.set_dom_value("card", "data-role", "hero")
+
+    let res = sess.eval(r#"
+    const h = document.getElementById("heading");
+    const inp = document.getElementById("email-input");
+    const card = document.getElementById("card");
+    `${h.textContent}|${inp.value}|${card.classList.contains("active")}|${card.classList.contains("hidden")}|${card.classList.length}|${card.className}|${card.getAttribute("data-role")}|${card.getAttribute("class")}|${card.getAttribute("missing")}`
+    "#)
+    assert res.error.is_none()
+    assert res.value == "Welcome Crimson|ada@crimson.dev|true|false|3|panel active highlighted|hero|panel active highlighted|null"
+}
+
+test "p5 session set_dom_value updates live state and document title" {
+    let sess = JsSession.new()
+    sess.set_dom_value("document", "title", "Crimson Tab")
+    sess.set_dom_value("status", "textContent", "Idle")
+    sess.set_dom_value("query", "value", "rust")
+    sess.set_dom_value("box", "class", "open")
+    sess.set_dom_value("link", "href", "https://example.com")
+
+    let r1 = sess.eval(r#"
+    `${document.title}|${document.getElementById("status").textContent}|${document.getElementById("query").value}|${document.getElementById("box").classList.contains("open")}|${document.getElementById("link").getAttribute("href")}`
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "Crimson Tab|Idle|rust|true|https://example.com"
+
+    // Host updates input value externally; next eval observes the new live value
+    sess.set_dom_value("query", "value", "blood-lang")
+    let r2 = sess.eval(r#"document.getElementById("query").value"#)
+    assert r2.error.is_none()
+    assert r2.value == "blood-lang"
+}
+
+test "p5 session DOM writes persist into tracked DOM state across evals" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    const el = document.getElementById("banner");
+    el.textContent = "Step 1";
+    el.value = "v1";
+    el.setAttribute("data-step", "1");
+    el.style.backgroundColor = "navy";
+    document.title = "Updated Title";
+    "ok"
+    "#)
+    assert r1.error.is_none()
+    assert r1.mutations.len() == 5u64
+
+    let r2 = sess.eval(r#"
+    const el = document.getElementById("banner");
+    const before = `${document.title}|${el.textContent}|${el.value}|${el.getAttribute("data-step")}|${el.hasAttribute("data-step")}|${el.style.backgroundColor}|${el.style.getPropertyValue("background-color")}`;
+    el.removeAttribute("data-step");
+    `${before}|${el.hasAttribute("data-step")}|${el.getAttribute("data-step")}`
+    "#)
+    assert r2.error.is_none()
+    assert r2.value == "Updated Title|Step 1|v1|1|true|navy|navy|false|null"
+}
+
+test "p5 session classList.toggle emits accurate AddClassById and RemoveClassById mutations" {
+    let sess = JsSession.new()
+    sess.seed_dom_snapshot([], [], [("menu", "nav open")])
+
+    let r1 = sess.eval(r#"
+    const m = document.getElementById("menu");
+    const t1 = m.classList.toggle("open");       // was present -> remove -> false
+    const t2 = m.classList.toggle("open");       // was absent  -> add    -> true
+    const t3 = m.classList.toggle("open", true); // already present + force true -> no extra mutation, returns true
+    const t4 = m.classList.toggle("open", false);// present + force false -> remove -> false
+    const t5 = m.classList.toggle("pinned", true);// absent + force true -> add -> true
+    const rep = m.classList.replace("nav", "sidebar");
+    `${t1},${t2},${t3},${t4},${t5}|${rep}|${m.classList.contains("open")}|${m.classList.contains("pinned")}|${m.classList.contains("sidebar")}|${m.classList.toString()}`
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "false,true,true,false,true|true|false|true|true|pinned sidebar"
+    assert r1.mutations.len() == 6u64
+    assert r1.mutations[0u64] == .RemoveClassById { element_id: "menu", class_name: "open" }
+    assert r1.mutations[1u64] == .AddClassById { element_id: "menu", class_name: "open" }
+    assert r1.mutations[2u64] == .RemoveClassById { element_id: "menu", class_name: "open" }
+    assert r1.mutations[3u64] == .AddClassById { element_id: "menu", class_name: "pinned" }
+    assert r1.mutations[4u64] == .RemoveClassById { element_id: "menu", class_name: "nav" }
+    assert r1.mutations[5u64] == .AddClassById { element_id: "menu", class_name: "sidebar" }
+}
+
+test "p5 session addEventListener and dispatch_event run persistent closures and return mutations" {
+    let sess = JsSession.new()
+    sess.seed_dom_snapshot([("count", "0")], [], [("btn", "ready")])
+
+    let init = sess.eval(r#"
+    let clicks = 0;
+    const btn = document.getElementById("btn");
+    btn.addEventListener("click", (e) => {
+        clicks += 1;
+        console.log(`clicked:${e.type}:${e.target.id}:${clicks}`);
+        document.getElementById("count").textContent = String(clicks);
+        e.target.classList.toggle("active");
+        return clicks;
+    });
+    "wired"
+    "#)
+    assert init.error.is_none()
+
+    let c1 = sess.dispatch_event("btn", "click")
+    assert c1.error.is_none()
+    assert c1.value == "1"
+    assert c1.logs.len() == 1u64
+    assert c1.logs[0u64] == "clicked:click:btn:1"
+    assert c1.mutations.len() == 2u64
+    assert c1.mutations[0u64] == .SetTextById { element_id: "count", text: "1" }
+    assert c1.mutations[1u64] == .AddClassById { element_id: "btn", class_name: "active" }
+
+    let c2 = sess.dispatch_event("btn", "click")
+    assert c2.error.is_none()
+    assert c2.value == "2"
+    assert c2.logs[0u64] == "clicked:click:btn:2"
+    assert c2.mutations[0u64] == .SetTextById { element_id: "count", text: "2" }
+    assert c2.mutations[1u64] == .RemoveClassById { element_id: "btn", class_name: "active" }
+}
+
+test "p5 session document listeners, event bubbling, stopPropagation, and preventDefault" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const trace = [];
+    document.addEventListener("click", (e) => {
+        trace.push(`doc:${e.target.id}:${e.defaultPrevented}`);
+    });
+    document.getElementById("child").addEventListener("click", (e) => {
+        e.preventDefault();
+        trace.push(`child:${e.defaultPrevented}`);
+    });
+    document.getElementById("stopper").addEventListener("click", (e) => {
+        e.stopPropagation();
+        trace.push("stopper");
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+        trace.push("loaded");
+    });
+    "#)
+    assert r.error.is_none()
+
+    let _ = sess.dispatch_event("document", "DOMContentLoaded")
+    let _ = sess.dispatch_event("child", "click")
+    let _ = sess.dispatch_event("stopper", "click")
+
+    let check = sess.eval(r#"trace.join("|")"#)
+    assert check.error.is_none()
+    assert check.value == "loaded|child:true|doc:child:true|stopper"
+}
+
+test "p5 session removeEventListener and once listener option" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const log = [];
+    const btn = document.getElementById("b");
+    function onClick() { log.push("perm"); }
+    btn.addEventListener("click", onClick);
+    btn.addEventListener("click", onClick); // duplicate ignored
+    btn.addEventListener("click", () => { log.push("once"); }, { once: true });
+    "#)
+    assert r.error.is_none()
+
+    let _ = sess.dispatch_event("b", "click")
+    let _ = sess.dispatch_event("b", "click")
+    let _ = sess.eval(r#"document.getElementById("b").removeEventListener("click", onClick);"#)
+    let _ = sess.dispatch_event("b", "click")
+
+    let check = sess.eval(r#"log.join(",")"#)
+    assert check.error.is_none()
+    assert check.value == "perm,once,perm"
+}
+
+test "p5 session async event listener drains microtasks on dispatch_event" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    document.getElementById("load").addEventListener("click", async () => {
+        const v = await Promise.resolve("hydrated");
+        document.getElementById("panel").textContent = v;
+        console.log("done:" + v);
+    });
+    "#)
+    let ev = sess.dispatch_event("load", "click")
+    assert ev.error.is_none()
+    assert ev.logs.len() == 1u64
+    assert ev.logs[0u64] == "done:hydrated"
+    assert ev.mutations.len() == 1u64
+    assert ev.mutations[0u64] == .SetTextById { element_id: "panel", text: "hydrated" }
+}
+
+test "p5 session setTimeout, tick_timers, pending_timer_count, and chronological firing" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const order = [];
+    setTimeout((a, b) => {
+        order.push(`late:${a + b}`);
+        document.getElementById("out").textContent = "done";
+    }, 100, 20, 22);
+    setTimeout(() => {
+        order.push("early");
+        setTimeout(() => order.push("chained"), 30);
+    }, 50);
+    "#)
+    assert r.error.is_none()
+    assert sess.pending_timer_count() == 2u64
+
+    let t1 = sess.tick_timers(40u64)
+    assert t1.error.is_none()
+    assert sess.pending_timer_count() == 2u64
+
+    let t2 = sess.tick_timers(50u64)
+    assert t2.error.is_none()
+    // early fired and queued chained (due at 50 + 30 = 80); late still pending (due at 100)
+    assert sess.pending_timer_count() == 2u64
+
+    let t3 = sess.tick_timers(120u64)
+    assert t3.error.is_none()
+    assert sess.pending_timer_count() == 0u64
+    assert t3.mutations.len() == 1u64
+    assert t3.mutations[0u64] == .SetTextById { element_id: "out", text: "done" }
+
+    let check = sess.eval(r#"order.join(",")"#)
+    assert check.error.is_none()
+    assert check.value == "early,chained,late:42"
+}
+
+test "p5 session clearTimeout cancels pending and same-tick sibling timers" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const fired = [];
+    const id1 = setTimeout(() => fired.push("t1"), 10);
+    clearTimeout(id1);
+    let id3 = 0;
+    setTimeout(() => {
+        fired.push("t2");
+        clearTimeout(id3);
+    }, 20);
+    id3 = setTimeout(() => fired.push("t3"), 20);
+    "#)
+    assert r.error.is_none()
+    assert sess.pending_timer_count() == 2u64
+
+    let t = sess.tick_timers(30u64)
+    assert t.error.is_none()
+    assert sess.pending_timer_count() == 0u64
+
+    let check = sess.eval(r#"fired.join(",")"#)
+    assert check.error.is_none()
+    assert check.value == "t2"
+}
+
+test "p5 session requestAnimationFrame schedules frame callback with timestamp without intra-tick recursion" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const frames = [];
+    const cancelMe = requestAnimationFrame(() => frames.push("cancelled"));
+    cancelAnimationFrame(cancelMe);
+    function step(ts) {
+        frames.push(ts);
+        if (frames.length < 3) {
+            requestAnimationFrame(step);
+        }
+    }
+    requestAnimationFrame(step);
+    "#)
+    assert r.error.is_none()
+    assert sess.pending_timer_count() == 1u64
+
+    let _ = sess.tick_timers(16u64)
+    assert sess.pending_timer_count() == 1u64
+    let _ = sess.tick_timers(32u64)
+    assert sess.pending_timer_count() == 1u64
+    let _ = sess.tick_timers(48u64)
+    assert sess.pending_timer_count() == 0u64
+
+    let check = sess.eval(r#"frames.join(",")"#)
+    assert check.error.is_none()
+    assert check.value == "16,32,48"
+}
+
+test "p5 session setInterval and clearInterval fire repeatedly across ticks" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    let ticks = 0;
+    const handle = setInterval(() => {
+        ticks += 1;
+        if (ticks >= 3) clearInterval(handle);
+    }, 25);
+    "#)
+    assert sess.pending_timer_count() == 1u64
+    let _ = sess.tick_timers(25u64)
+    assert sess.pending_timer_count() == 1u64
+    let _ = sess.tick_timers(50u64)
+    assert sess.pending_timer_count() == 1u64
+    let _ = sess.tick_timers(75u64)
+    assert sess.pending_timer_count() == 0u64
+
+    let check = sess.eval("ticks")
+    assert check.error.is_none()
+    assert check.value == "3"
+}
+
+test "p5 session localStorage persists across eval, dispatch_event, and tick_timers" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    localStorage.setItem("theme", "dark");
+    localStorage.setItem("visits", 1);
+    document.getElementById("save").addEventListener("click", () => {
+        const n = Number(localStorage.getItem("visits")) + 1;
+        localStorage.setItem("visits", n);
+    });
+    setTimeout(() => {
+        localStorage.setItem("synced", "yes");
+    }, 10);
+    `${localStorage.length}|${localStorage.getItem("theme")}|${localStorage.getItem("missing")}|${localStorage.key(0)}`
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "2|dark|null|theme"
+
+    let _ = sess.dispatch_event("save", "click")
+    let _ = sess.tick_timers(15u64)
+
+    let r2 = sess.eval(r#"
+    const snap = `${localStorage.length}|${localStorage.getItem("theme")}|${localStorage.getItem("visits")}|${localStorage.getItem("synced")}`;
+    localStorage.removeItem("theme");
+    const afterRem = `${localStorage.length}|${localStorage.getItem("theme")}`;
+    localStorage.clear();
+    `${snap}#${afterRem}#${localStorage.length}`
+    "#)
+    assert r2.error.is_none()
+    assert r2.value == "3|dark|2|yes#2|null#0"
+}
+
+test "p5 session GC safety preserves event listeners and queued timers under allocation pressure" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    function makeWidget(secret) {
+        const state = { tag: secret, count: 0 };
+        document.getElementById("w").addEventListener("click", () => {
+            state.count += 1;
+            return `${state.tag}:${state.count}`;
+        });
+        setTimeout(() => {
+            state.count += 10;
+            console.log(`timer:${state.tag}:${state.count}`);
+        }, 50);
+    }
+    makeWidget("crimson");
+    "#)
+
+    // Force multiple GC cycles across heap allocations while closures live ONLY in listeners & timers!
+    let stress = sess.eval(r#"
+    for (let i = 0; i < 2000; i++) {
+        const junk = { idx: i, arr: [i, i + 1] };
+        void junk;
+    }
+    "gc-done"
+    "#)
+    assert stress.error.is_none()
+    assert stress.gc_runs > 0u64
+
+    let ev = sess.dispatch_event("w", "click")
+    assert ev.error.is_none()
+    assert ev.value == "crimson:1"
+
+    let tm = sess.tick_timers(60u64)
+    assert tm.error.is_none()
+    assert tm.logs.len() == 1u64
+    assert tm.logs[0u64] == "timer:crimson:11"
+}
+
+// ============================================================================
+// Phase 5 Track A: ES2025 Standard Library & RegExp Expansion
+// ============================================================================
+
+test "p5 es2025 String.prototype replaceAll, trimLeft/trimRight, padStart/padEnd, at, repeat" {
+    let code = r#"
+    const r1 = "a-b-a-c-a".replaceAll("a", "X");
+    const r2 = "cat bat rat".replaceAll(/[cbr]at/g, m => m.toUpperCase());
+    const r3 = "foo bar foo".replaceAll("foo", "[$&]");
+    let nonGlobalErr = false;
+    try { "aaa".replaceAll(/a/, "b"); } catch (e) { nonGlobalErr = e instanceof TypeError; }
+    let negRepErr = false;
+    try { "x".repeat(-1); } catch (e) { negRepErr = e instanceof RangeError; }
+
+    const s = "  hello  ";
+    const t = `${s.trimLeft()}|${s.trimStart()}|${s.trimRight()}|${s.trimEnd()}`;
+    const p = `${"42".padStart(5, "0")}|${"hi".padEnd(6, "-+")}|${"abcdef".at(-1)}|${"abcdef".at(-10)}|${"ab".repeat(3)}`;
+    `${r1}#${r2}#${r3}#${nonGlobalErr},${negRepErr}#${t}#${p}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "X-b-X-c-X#CAT BAT RAT#[foo] bar [foo]#true,true#hello  |hello  |  hello|  hello#00042|hi-+-+|f|undefined|ababab"
+}
+
+test "p5 es2025 String codePointAt, fromCodePoint, fromCharCode, and indexed startsWith/endsWith/includes" {
+    let code = r#"
+    const rocket = String.fromCodePoint(0x1F680);
+    const ascii = String.fromCodePoint(65, 66, 67);
+    const fc = String.fromCharCode(72, 105);
+    const cp0 = rocket.codePointAt(0);
+    const cpOob = ascii.codePointAt(9);
+    const cpNeg = ascii.codePointAt(-1);
+    let badCp = false;
+    try { String.fromCodePoint(0x110000); } catch (e) { badCp = e instanceof RangeError; }
+
+    const hay = "hello crimson world";
+    const sw = `${hay.startsWith("crimson", 6)},${hay.startsWith("crimson", 7)}`;
+    const ew = `${hay.endsWith("crimson", 13)},${hay.endsWith("world", 13)}`;
+    const inc = `${hay.includes("hello", 0)},${hay.includes("hello", 1)}`;
+    let reSwErr = false;
+    try { hay.startsWith(/hello/); } catch (e) { reSwErr = e instanceof TypeError; }
+
+    `${ascii}|${fc}|${cp0}|${cpOob}|${cpNeg}|${badCp}|${sw}|${ew}|${inc}|${reSwErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "ABC|Hi|128640|undefined|undefined|true|true,false|true,false|true,false|true"
+}
+
+test "p5 es2025 String.prototype.matchAll with named groups, iterator protocol, and lastIndex isolation" {
+    let code = r#"
+    const re = /(?<k>[a-z]+)=(?<v>\d+)/g;
+    re.lastIndex = 0;
+    const text = "x=10 y=25 z=300";
+    const all = [...text.matchAll(re)];
+    const summary = all.map(m => `${m[0]}:${m.groups.k}->${m.groups.v}@${m.index}`).join("|");
+    // Original RegExp.lastIndex must remain untouched
+    const liAfter = re.lastIndex;
+
+    const it = "a1 b2".matchAll(/([a-z])(\d)/g);
+    const first = it.next();
+    const second = it.next();
+    const end = it.next();
+
+    let nonGlobalErr = false;
+    try { "abc".matchAll(/a/); } catch (e) { nonGlobalErr = e instanceof TypeError; }
+
+    `${summary}#li=${liAfter}#${first.value[0]},${second.value[0]},${end.done}#${nonGlobalErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "x=10:x->10@0|y=25:y->25@5|z=300:z->300@10#li=0#a1,b2,true#true"
+}
+
+test "p5 es2025 Array.prototype flat(depth) and flatMap" {
+    let code = r#"
+    const deep = [1, [2, [3, [4, 5]]]];
+    const f0 = deep.flat(0).length;
+    const f1 = JSON.stringify(deep.flat());
+    const f2 = JSON.stringify(deep.flat(2));
+    const fInf = deep.flat(Infinity).join(",");
+    const fm = [1, 2, 3].flatMap(x => [x, x * 10]).join(",");
+    `${f0}|${f1}|${f2}|${fInf}|${fm}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2|[1,2,[3,[4,5]]]|[1,2,3,[4,5]]|1,2,3,4,5|1,10,2,20,3,30"
+}
+
+test "p5 es2025 Array.prototype findLast, findLastIndex, and at" {
+    let code = r#"
+    const nums = [5, 12, 8, 130, 44, 12];
+    const fl = nums.findLast(x => x > 10);
+    const fli = nums.findLastIndex(x => x > 10);
+    const flMiss = nums.findLast(x => x > 500);
+    const fliMiss = nums.findLastIndex(x => x > 500);
+    const a1 = nums.at(0);
+    const a2 = nums.at(-1);
+    const a3 = nums.at(-2);
+    const a4 = nums.at(99);
+    `${fl}|${fli}|${flMiss}|${fliMiss}|${a1},${a2},${a3},${a4}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "12|5|undefined|-1|5,12,44,undefined"
+}
+
+test "p5 es2025 Array.prototype immutable toSorted, toReversed, toSpliced, and with" {
+    let code = r#"
+    const orig = [30, 5, 20, 10];
+    const sortedDef = orig.toSorted().join(",");
+    const sortedNum = orig.toSorted((a, b) => a - b).join(",");
+    const rev = orig.toReversed().join(",");
+    const spl = orig.toSpliced(1, 2, 99, 100).join(",");
+    const w1 = orig.with(1, 77).join(",");
+    const w2 = orig.with(-1, 88).join(",");
+    let oobErr = false;
+    try { orig.with(10, 1); } catch (e) { oobErr = e instanceof RangeError; }
+    let badCmp = false;
+    try { orig.toSorted(123); } catch (e) { badCmp = e instanceof TypeError; }
+
+    `${orig.join(",")}|${sortedDef}|${sortedNum}|${rev}|${spl}|${w1}|${w2}|${oobErr},${badCmp}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "30,5,20,10|10,20,30,5|5,10,20,30|10,20,5,30|30,99,100,10|30,77,20,10|30,5,20,88|true,true"
+}
+
+test "p5 es2025 Array.prototype copyWithin, fill, and Array statics" {
+    let code = r#"
+    const a = [1, 2, 3, 4, 5];
+    const cw1 = a.copyWithin(0, 3, 5).join(","); // [4, 5, 3, 4, 5]
+    const b = [1, 2, 3, 4, 5];
+    const cw2 = b.copyWithin(1, 0, 3).join(","); // overlapping forward -> [1, 1, 2, 3, 5]
+    const c = [1, 2, 3, 4, 5];
+    const cw3 = c.copyWithin(-2, -3, -1).join(","); // [1, 2, 3, 3, 4]
+
+    const f1 = [1, 2, 3, 4].fill(0, 1, 3).join(",");
+    const f2 = [1, 2, 3].fill(9).join(",");
+    const f3 = [1, 2, 3, 4].fill(7, -2).join(",");
+
+    const af = Array.from({ length: 4 }, (_, i) => i * 2).join(",");
+    const ao = Array.of(7, 8, 9).join(",");
+    const ia = `${Array.isArray(Array.of(1))},${Array.isArray("abc")}`;
+    `${cw1}|${cw2}|${cw3}|${f1}|${f2}|${f3}|${af}|${ao}|${ia}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "4,5,3,4,5|1,1,2,3,5|1,2,3,3,4|1,0,0,4|9,9,9|1,2,7,7|0,2,4,6|7,8,9|true,false"
+}
+
+test "p5 es2025 Object.hasOwn, Object.groupBy, and full Object statics" {
+    let code = r#"
+    const proto = { inherited: 1 };
+    const child = Object.create(proto);
+    child.own = 2;
+    const nullProto = Object.create(null);
+    nullProto.k = 3;
+
+    const ho = [
+        Object.hasOwn(child, "own"),
+        Object.hasOwn(child, "inherited"),
+        Object.hasOwn(nullProto, "k"),
+        Object.hasOwn([10, 20], 1),
+        Object.hasOwn([10, 20], 5),
+        Object.hasOwn("hi", 0)
+    ].join(",");
+    let nullErr = false;
+    try { Object.hasOwn(null, "a"); } catch (e) { nullErr = e instanceof TypeError; }
+
+    const items = [
+        { name: "apple", kind: "fruit" },
+        { name: "carrot", kind: "veg" },
+        { name: "pear", kind: "fruit" }
+    ];
+    const grouped = Object.groupBy(items, x => x.kind);
+    const isNullProto = Object.getPrototypeOf(grouped) === null;
+    const fruits = grouped.fruit.map(x => x.name).join(",");
+    const vegs = grouped.veg.map(x => x.name).join(",");
+
+    const rebuilt = Object.fromEntries(Object.entries({ a: 1, b: 2 }));
+    const isCheck = `${Object.is(NaN, NaN)},${Object.is(+0, -0)},${Object.values(rebuilt).join("+")}`;
+    const names = Object.getOwnPropertyNames(child).join(",");
+
+    `${ho}|${nullErr}|${isNullProto}|${fruits}|${vegs}|${isCheck}|${names}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true,false,true,true,false,true|true|true|apple,pear|carrot|true,false,1+2|own"
+}
+
+test "p5 es2025 Promise.allSettled and Promise.race" {
+    let code = r#"
+    async function run() {
+        const settled = await Promise.allSettled([
+            Promise.resolve(10),
+            Promise.reject("err1"),
+            30
+        ]);
+        const emptySettled = await Promise.allSettled([]);
+        const desc = settled.map(s => s.status === "fulfilled" ? `ok:${s.value}` : `no:${s.reason}`).join("|");
+
+        let fastRes;
+        const slow = new Promise(r => { fastRes = r; });
+        const won = await Promise.race([slow, Promise.resolve("winner")]);
+        fastRes("late");
+        console.log(`${desc}#empty=${emptySettled.length}#race=${won}`);
+    }
+    run();
+    "ok"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.logs.len() == 1u64
+    assert out.logs[0u64] == "ok:10|no:err1|ok:30#empty=0#race=winner"
+}
+
+test "p5 es2025 Promise.any and Promise.withResolvers" {
+    let code = r#"
+    async function run() {
+        const d1 = Promise.withResolvers();
+        const d2 = Promise.withResolvers();
+        d1.reject("fail-1");
+        d2.resolve("good-2");
+        const anyOk = await Promise.any([d1.promise, d2.promise, Promise.reject("fail-3")]);
+
+        let aggName = "";
+        let aggErrs = "";
+        try {
+            await Promise.any([Promise.reject("e1"), Promise.reject("e2")]);
+        } catch (e) {
+            aggName = e.name;
+            aggErrs = e.errors.join(",");
+        }
+
+        let emptyAgg = false;
+        try {
+            await Promise.any([]);
+        } catch (e) {
+            emptyAgg = e.name === "AggregateError" && e.errors.length === 0;
+        }
+        console.log(`${anyOk}|${aggName}:${aggErrs}|${emptyAgg}`);
+    }
+    run();
+    "ok"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.logs.len() == 1u64
+    assert out.logs[0u64] == "good-2|AggregateError:e1,e2|true"
+}
+
+test "p5 es2025 RegExp i, m, s, g flags and positive/negative lookahead" {
+    let code = r#"
+    const reI = /crimson/i;
+    const reM = /^\w+$/gm;
+    const reS = /a.b/s;
+    const reNoS = /a.b/;
+    const lines = "alpha\nbeta\ngamma".match(reM).join(",");
+    const posLa = "100px 200em 300px".match(/\d+(?=px)/g).join(",");
+    const negLa = "foo1 foo2 bar1".match(/foo(?!2)\d/g).join(",");
+    const reG = /\d+/g;
+    const m1 = reG.exec("a10b20c30");
+    const m2 = reG.exec("a10b20c30");
+    const li2 = reG.lastIndex;
+    `${reI.test("CrImSoN")}|${lines}|${reS.test("a\nb")}|${reNoS.test("a\nb")}|${posLa}|${negLa}|${m1[0]},${m2[0]},${li2}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|alpha,beta,gamma|true|false|100,300|foo1|10,20,6"
+}
+
+test "p5 es2025 RegExp named capture groups, backreferences, and named replacements" {
+    let code = r#"
+    const dateRe = /(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})/;
+    const m = dateRe.exec("shipped 2026-12-27 ok");
+    const noGroups = /abc/.exec("abc").groups;
+
+    const optRe = /(?:(?<a>foo)|(?<b>bar))/;
+    const mo = optRe.exec("foo");
+    const optCheck = `${mo.groups.a}|${mo.groups.b}|${"b" in mo.groups}`;
+
+    const backRe = /(?<word>[a-z]+)=\k<word>/i;
+    const bk = `${backRe.test("ok=OK")},${backRe.test("ok=no")}`;
+
+    const reformatted = "2026-12-27".replace(dateRe, "$<day>/$<month>/$<year>");
+    const cbRes = "2026-12-27".replace(dateRe, (full, y, mo2, d, off, inp, groups) => {
+        return `${groups.year}.${groups.month}.${groups.day}@${off}`;
+    });
+
+    `${m.groups.year}-${m.groups.month}-${m.groups.day}|${m[1]}|${noGroups}|${optCheck}|${bk}|${reformatted}|${cbRes}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2026-12-27|2026|undefined|foo|undefined|true|true,false|27/12/2026|2026.12.27@0"
+}
+
+test "p5 es2025 URL and URLSearchParams full API and live synchronization" {
+    let code = r#"
+    const u = new URL("/docs/api?lang=en&tag=js&tag=es2025#intro", "https://crimson.dev:8443/start");
+    const p1 = `${u.protocol}|${u.hostname}|${u.port}|${u.host}|${u.origin}|${u.pathname}|${u.search}|${u.hash}`;
+    const sp = u.searchParams;
+    const q1 = `${sp.get("lang")}|${sp.get("missing")}|${sp.getAll("tag").join(",")}|${sp.has("tag")}|${sp.has("tag", "js")}|${sp.size}`;
+
+    sp.set("tag", "v5");
+    sp.append("q", "hello world");
+    sp.delete("lang");
+    const entries = [...sp.entries()].map(([k, v]) => `${k}=${v}`).join(";");
+    const hrefSynced = u.href;
+
+    const standalone = new URLSearchParams({ b: "2", a: "1" });
+    standalone.sort();
+    const sortedQs = standalone.toString();
+
+    let badUrlErr = false;
+    try { new URL("not a valid url"); } catch (e) { badUrlErr = e instanceof TypeError; }
+    const jsonUrl = JSON.stringify(new URL("https://example.com/path"));
+
+    `${p1}#${q1}#${entries}#${hrefSynced}#${sortedQs}#${badUrlErr}#${jsonUrl}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == r#"https:|crimson.dev|8443|crimson.dev:8443|https://crimson.dev:8443|/docs/api|?lang=en&tag=js&tag=es2025|#intro#en|null|js,es2025|true|true|3#tag=v5;q=hello world#https://crimson.dev:8443/docs/api?tag=v5&q=hello+world#intro#a=1&b=2#true#"https://example.com/path""#
+}
+
+test "p5 es2025 structuredClone deep copy, collections, typed arrays, cycles, and DataCloneError" {
+    let code = r#"
+    const original = {
+        name: "crimson",
+        nested: [1, { deep: true }],
+        map: new Map([["k", { v: 10 }]]),
+        set: new Set(["a", "b"]),
+        re: /foo\d+/gi,
+        bytes: new Uint8Array([10, 20, 30])
+    };
+    original.self = original;
+
+    const copy = structuredClone(original);
+    copy.nested[1].deep = false;
+    copy.map.get("k").v = 99;
+    copy.set.add("c");
+    copy.bytes[0] = 255;
+
+    const cycleOk = copy.self === copy && copy !== original;
+    const isolated = `${original.nested[1].deep}|${original.map.get("k").v}|${original.set.size}|${copy.set.size}|${original.bytes[0]}:${copy.bytes[0]}|${copy.re.source}:${copy.re.flags}`;
+
+    let fnCloneErr = false;
+    try { structuredClone({ f: () => 1 }); } catch (e) { fnCloneErr = e.message.includes("DataCloneError"); }
+
+    `${cycleOk}|${isolated}|${fnCloneErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|true|10|2|3|10:255|foo\\d+:gi|true"
+}
+
+test "p5 es2025 JSON.stringify pretty indentation, replacer fn/array, toJSON, and circular check" {
+    let code = r#"
+    const obj = { a: 1, b: [2, 3], c: { d: "hi" } };
+    const pretty2 = JSON.stringify(obj, null, 2);
+    const prettyTab = JSON.stringify({ x: 1 }, null, "\t");
+    const picked = JSON.stringify({ a: 1, b: 2, c: 3 }, ["c", "a"]);
+    const replaced = JSON.stringify({ a: 1, secret: 99, b: 2 }, (k, v) => k === "secret" ? undefined : (typeof v === "number" ? v * 10 : v));
+    const custom = JSON.stringify({ val: 7, toJSON() { return { wrapped: this.val }; } });
+    const cyc = {};
+    cyc.self = cyc;
+    let cycErr = false;
+    try { JSON.stringify(cyc); } catch (e) { cycErr = e instanceof TypeError; }
+
+    `${pretty2}#${prettyTab}#${picked}#${replaced}#${custom}#${cycErr}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    let expected = "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ],\n  \"c\": {\n    \"d\": \"hi\"\n  }\n}#{\n\t\"x\": 1\n}#{\"c\":3,\"a\":1}#{\"a\":10,\"b\":20}#{\"wrapped\":7}#true"
+    assert out.value == expected
+}
+
+test "p5 es2025 Number statics, Math functions, and URI component encoding" {
+    let code = r#"
+    const nums = [
+        Number.isFinite(42),
+        Number.isFinite("42"),
+        Number.isFinite(Infinity),
+        Number.isNaN(NaN),
+        Number.isNaN("NaN"),
+        Number.isInteger(5.0),
+        Number.isInteger(5.5),
+        Number.isSafeInteger(9007199254740991),
+        Number.isSafeInteger(9007199254740992),
+        Number.isSafeInteger("10")
+    ].join(",");
+
+    const fmt = `${(3.14159).toFixed(2)}|${(255).toString(16)}|${(10).toString(2)}`;
+
+    const mathRes = [
+        Math.hypot(3, 4),
+        Math.hypot(3, 4, 12),
+        Math.hypot(),
+        Math.sign(-7),
+        Math.sign(0),
+        Math.sign(9),
+        Math.cbrt(27),
+        Math.cbrt(-8),
+        Math.log2(1024),
+        Math.log2(1),
+        Math.log10(1000),
+        Math.log10(1),
+        Math.trunc(-4.9),
+        Math.trunc(4.9),
+        Math.clz32(1),
+        Math.imul(0xffffffff, 5)
+    ].join(",");
+
+    const raw = "hello world & a=1/b?c#d";
+    const enc = encodeURIComponent(raw);
+    const dec = decodeURIComponent(enc);
+    `${nums}#${fmt}#${mathRes}#${enc}#${dec === raw}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true,false,false,true,false,true,false,true,false,false#3.14|ff|1010#5,13,0,-1,0,1,3,-2,10,0,3,0,-4,4,31,-5#hello%20world%20%26%20a%3D1%2Fb%3Fc%23d#true"
+}
+
+
+// ============================================================================
+// Phase 6 Track A: Canvas 2D Recording API, Queued Fetch Bridge, Live DOM &
+// CSS Selectors, Base64 (`atob`/`btoa`), `Date`, `Intl.NumberFormat`
+// ============================================================================
+
+test "p6 canvas getContext 2d returns cached context, null for unsupported, and defaults 300x150" {
+    let code = r#"
+    const c = document.getElementById("chart");
+    const ctx1 = c.getContext("2d");
+    const ctx2 = c.getContext("2d");
+    const gl = c.getContext("webgl");
+    `${ctx1 === ctx2}|${ctx1.canvas === c}|${gl === null}|${c.width}|${c.height}|${ctx1.fillStyle}|${ctx1.strokeStyle}|${ctx1.lineWidth}|${ctx1.globalAlpha}|${ctx1.font}|${ctx1.textAlign}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|true|true|300|150|#000000|#000000|1|1|10px sans-serif|start"
+    assert out.canvas_batches.is_empty()
+}
+
+test "p6 canvas fillRect, strokeRect, clearRect with fillStyle, strokeStyle, lineWidth, globalAlpha" {
+    let code = r##"
+    const c = document.getElementById("board");
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#e11d48";
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 3;
+    ctx.globalAlpha = 0.75;
+    ctx.fillRect(10, 20, 120, 60);
+    ctx.strokeRect(12, 22, 116, 56);
+    ctx.clearRect(0, 0, 10, 10);
+    "ok"
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.canvas_batches.len() == 1u64
+    let b = out.canvas_batches[0u64]
+    assert b.element_id == "board"
+    assert b.width == 300.0
+    assert b.height == 150.0
+    assert b.ops.len() == 7u64
+    assert b.ops[0u64] == .SetFillStyle { color: "#e11d48" }
+    assert b.ops[1u64] == .SetStrokeStyle { color: "#0f172a" }
+    assert b.ops[2u64] == .SetLineWidth { width: 3.0 }
+    assert b.ops[3u64] == .SetGlobalAlpha { alpha: 0.75 }
+    assert b.ops[4u64] == .FillRect { x: 10.0, y: 20.0, w: 120.0, h: 60.0 }
+    assert b.ops[5u64] == .StrokeRect { x: 12.0, y: 22.0, w: 116.0, h: 56.0 }
+    assert b.ops[6u64] == .ClearRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }
+}
+
+test "p6 canvas path ops beginPath, moveTo, lineTo, closePath, fill, stroke" {
+    let code = r##"
+    const ctx = document.getElementById("tri").getContext("2d");
+    ctx.fillStyle = "crimson";
+    ctx.beginPath();
+    ctx.moveTo(50, 10);
+    ctx.lineTo(90, 90);
+    ctx.lineTo(10, 90);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#222";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    "done"
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.canvas_batches.len() == 1u64
+    let ops = out.canvas_batches[0u64].ops
+    assert ops.len() == 10u64
+    assert ops[0u64] == .BeginPath
+    assert ops[1u64] == .MoveTo { x: 50.0, y: 10.0 }
+    assert ops[2u64] == .LineTo { x: 90.0, y: 90.0 }
+    assert ops[3u64] == .LineTo { x: 10.0, y: 90.0 }
+    assert ops[4u64] == .ClosePath
+    assert ops[5u64] == .SetFillStyle { color: "crimson" }
+    assert ops[6u64] == .Fill
+    assert ops[7u64] == .SetStrokeStyle { color: "#222" }
+    assert ops[8u64] == .SetLineWidth { width: 2.0 }
+    assert ops[9u64] == .Stroke
+}
+
+test "p6 canvas curve and shape ops quadraticCurveTo, bezierCurveTo, arc, rect, roundRect" {
+    let code = r#"
+    const ctx = document.getElementById("curves").getContext("2d");
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(50, 10, 100, 50);
+    ctx.bezierCurveTo(110, 60, 120, 70, 150, 80);
+    ctx.arc(80, 80, 25, 0, 3.5, true);
+    ctx.rect(5, 5, 40, 30);
+    ctx.roundRect(10, 10, 80, 40, [8]);
+    ctx.roundRect(20, 20, 60, 30, 12);
+    ctx.stroke();
+    "ok"
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    let ops = out.canvas_batches[0u64].ops
+    assert ops.len() == 9u64
+    assert ops[2u64] == .QuadraticCurveTo { cpx: 50.0, cpy: 10.0, x: 100.0, y: 50.0 }
+    assert ops[3u64] == .BezierCurveTo { cp1x: 110.0, cp1y: 60.0, cp2x: 120.0, cp2y: 70.0, x: 150.0, y: 80.0 }
+    assert ops[4u64] == .Arc { x: 80.0, y: 80.0, r: 25.0, start_angle: 0.0, end_angle: 3.5, ccw: true }
+    assert ops[5u64] == .Rect { x: 5.0, y: 5.0, w: 40.0, h: 30.0 }
+    assert ops[6u64] == .RoundRect { x: 10.0, y: 10.0, w: 80.0, h: 40.0, r: 8.0 }
+    assert ops[7u64] == .RoundRect { x: 20.0, y: 20.0, w: 60.0, h: 30.0, r: 12.0 }
+    assert ops[8u64] == .Stroke
+}
+
+test "p6 canvas transforms and save/restore state stack sync" {
+    let code = r#"
+    const ctx = document.getElementById("xf").getContext("2d");
+    ctx.fillStyle = "red";
+    ctx.save();
+    ctx.translate(100, 50);
+    ctx.scale(2, 1.5);
+    ctx.rotate(0.5);
+    ctx.fillStyle = "blue";
+    ctx.fillRect(0, 0, 20, 20);
+    ctx.restore();
+    const restoredColor = ctx.fillStyle;
+    ctx.fillRect(30, 30, 10, 10);
+    restoredColor
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "red"
+    let ops = out.canvas_batches[0u64].ops
+    assert ops.len() == 9u64
+    assert ops[0u64] == .SetFillStyle { color: "red" }
+    assert ops[1u64] == .Save
+    assert ops[2u64] == .Translate { x: 100.0, y: 50.0 }
+    assert ops[3u64] == .Scale { x: 2.0, y: 1.5 }
+    assert ops[4u64] == .Rotate { angle: 0.5 }
+    assert ops[5u64] == .SetFillStyle { color: "blue" }
+    assert ops[6u64] == .FillRect { x: 0.0, y: 0.0, w: 20.0, h: 20.0 }
+    assert ops[7u64] == .Restore
+    assert ops[8u64] == .FillRect { x: 30.0, y: 30.0, w: 10.0, h: 10.0 }
+}
+
+test "p6 canvas text ops font, textAlign, fillText, strokeText, and measureText" {
+    let code = r##"
+    const ctx = document.getElementById("txt").getContext("2d");
+    ctx.font = "24px sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#111";
+    ctx.fillText("Crimson", 150, 75);
+    ctx.strokeText("Engine", 150, 110);
+    const m = ctx.measureText("Crimson");
+    m.width > 0
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true"
+    let ops = out.canvas_batches[0u64].ops
+    assert ops.len() == 5u64
+    assert ops[0u64] == .SetFillStyle { color: "#111" }
+    assert ops[1u64] == .SetFont { font: "24px sans-serif" }
+    assert ops[2u64] == .SetTextAlign { align: "center" }
+    assert ops[3u64] == .FillText { text: "Crimson", x: 150.0, y: 75.0 }
+    assert ops[4u64] == .StrokeText { text: "Engine", x: 150.0, y: 110.0 }
+}
+
+test "p6 canvas width and height read/write, seeded attributes, and node_id propagation" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot {
+            id: "plot"
+            node_id: 42u64
+            tag: "canvas"
+            attrs: [("width", "640"), ("height", "360")]
+        }
+    ])
+    let r1 = sess.eval(r#"
+    const c = document.querySelector("canvas#plot");
+    const initDims = `${c.width}x${c.height}`;
+    c.width = 800;
+    c.height = 450;
+    const ctx = c.getContext("2d");
+    ctx.fillRect(0, 0, c.width, c.height);
+    `${initDims}|${c.width}x${c.height}`
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "640x360|800x450"
+    assert r1.canvas_batches.len() == 1u64
+    assert r1.canvas_batches[0u64].element_id == "plot"
+    assert r1.canvas_batches[0u64].node_id == 42u64
+    assert r1.canvas_batches[0u64].width == 800.0
+    assert r1.canvas_batches[0u64].height == 450.0
+    assert r1.canvas_batches[0u64].ops[0u64] == .FillRect { x: 0.0, y: 0.0, w: 800.0, h: 450.0 }
+}
+
+test "p6 canvas createElement canvas and querySelector canvas draw recording" {
+    let sess = JsSession.new()
+    let r = sess.eval(r#"
+    const c = document.createElement("canvas");
+    c.id = "dyn-canvas";
+    c.width = 200;
+    c.height = 100;
+    document.body.appendChild(c);
+    const queried = document.querySelector("canvas");
+    const ctx = queried.getContext("2d");
+    ctx.fillStyle = "teal";
+    ctx.fillRect(5, 5, 50, 50);
+    `${queried.id}|${queried.width}x${queried.height}`
+    "#)
+    assert r.error.is_none()
+    assert r.value == "dyn-canvas|200x100"
+    assert r.canvas_batches.len() == 1u64
+    assert r.canvas_batches[0u64].element_id == "dyn-canvas"
+    assert r.canvas_batches[0u64].width == 200.0
+    assert r.canvas_batches[0u64].height == 100.0
+}
+
+test "p6 canvas multi-canvas batches and JsSession.take_canvas_batches drain semantics" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    const a = document.getElementById("c1").getContext("2d");
+    const b = document.getElementById("c2").getContext("2d");
+    a.fillRect(1, 2, 3, 4);
+    b.strokeRect(5, 6, 7, 8);
+    "#)
+    assert r1.error.is_none()
+    assert r1.canvas_batches.len() == 2u64
+
+    let r2 = sess.eval(r#"
+    document.getElementById("c1").getContext("2d").clearRect(0, 0, 10, 10);
+    "#)
+    assert r2.error.is_none()
+    assert r2.canvas_batches.len() == 1u64
+    assert r2.canvas_batches[0u64].ops.len() == 1u64
+
+    let all = sess.take_canvas_batches()
+    assert all.len() == 2u64
+    assert all[0u64].element_id == "c1"
+    assert all[0u64].ops.len() == 2u64
+    assert all[1u64].element_id == "c2"
+    assert all[1u64].ops.len() == 1u64
+    assert sess.take_canvas_batches().is_empty()
+}
+
+test "p6 canvas invalid lineWidth, globalAlpha, negative arc radius, and non-finite guards" {
+    let code = r#"
+    const ctx = document.getElementById("guard").getContext("2d");
+    ctx.lineWidth = 4;
+    ctx.lineWidth = -2;
+    ctx.lineWidth = 0;
+    ctx.lineWidth = NaN;
+    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 1.5;
+    ctx.globalAlpha = -0.1;
+    ctx.fillRect(NaN, 0, 10, 10);
+    ctx.fillRect(1, 2, 3, 4);
+    let arcThrew = false;
+    try { ctx.arc(10, 10, -5, 0, 1); } catch (e) { arcThrew = e instanceof RangeError; }
+    `${ctx.lineWidth}|${ctx.globalAlpha}|${arcThrew}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "4|0.5|true"
+    assert out.canvas_batches.len() == 1u64
+    let ops = out.canvas_batches[0u64].ops
+    assert ops.len() == 3u64
+    assert ops[0u64] == .SetLineWidth { width: 4.0 }
+    assert ops[1u64] == .SetGlobalAlpha { alpha: 0.5 }
+    assert ops[2u64] == .FillRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0 }
+}
+
+test "p6 fetch basic GET queues PendingFetch and resolve_fetch delivers Response.text" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    let result = "pending";
+    fetch("https://example.test/hello.txt")
+        .then(res => {
+            console.log(`status=${res.status},ok=${res.ok},text=${res.statusText}`);
+            return res.text();
+        })
+        .then(txt => {
+            result = txt;
+            document.getElementById("msg").textContent = txt;
+        });
+    result
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "pending"
+    assert sess.has_pending_fetches()
+    let reqs = sess.take_pending_fetches()
+    assert !sess.has_pending_fetches()
+    assert reqs.len() == 1u64
+    assert reqs[0u64] == PendingFetch {
+        id: 1u64
+        url: "https://example.test/hello.txt"
+        method: "GET"
+        body: ""
+        content_type: ""
+    }
+
+    let r2 = sess.resolve_fetch(1u64, 200u16, "Hello from Crimson!", true)
+    assert r2.error.is_none()
+    assert r2.logs.len() == 1u64
+    assert r2.logs[0u64] == "status=200,ok=true,text=OK"
+    assert r2.mutations.len() == 1u64
+    assert r2.mutations[0u64] == .SetTextById { element_id: "msg", text: "Hello from Crimson!" }
+
+    let r3 = sess.eval("result")
+    assert r3.value == "Hello from Crimson!"
+}
+
+test "p6 fetch POST with body and case-insensitive Content-Type header" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    fetch("https://api.test/items", {
+        method: "post",
+        headers: { "X-Custom": "1", "cOnTeNt-TyPe": "application/json; charset=utf-8" },
+        body: JSON.stringify({ name: "widget", count: 3 })
+    });
+    fetch(new URL("/v2/ping", "https://api.test"), {
+        method: "PUT",
+        headers: new Map([["content-type", "text/plain"]]),
+        body: "ping"
+    });
+    "#)
+    assert r1.error.is_none()
+    let reqs = sess.take_pending_fetches()
+    assert reqs.len() == 2u64
+    assert reqs[0u64] == PendingFetch {
+        id: 1u64
+        url: "https://api.test/items"
+        method: "POST"
+        body: "{\"name\":\"widget\",\"count\":3}"
+        content_type: "application/json; charset=utf-8"
+    }
+    assert reqs[1u64] == PendingFetch {
+        id: 2u64
+        url: "https://api.test/v2/ping"
+        method: "PUT"
+        body: "ping"
+        content_type: "text/plain"
+    }
+}
+
+test "p6 fetch async/await response.json drives live DOM mutations and canvas batches" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r##"
+    async function renderChart() {
+        const resp = await fetch("https://api.test/metrics");
+        const data = await resp.json();
+        document.getElementById("headline").textContent = `${data.title}: ${data.values.length}`;
+        const ctx = document.getElementById("spark").getContext("2d");
+        ctx.fillStyle = "#2563eb";
+        for (let i = 0; i < data.values.length; i++) {
+            ctx.fillRect(i * 20, 100 - data.values[i], 15, data.values[i]);
+        }
+        console.log("rendered");
+    }
+    renderChart();
+    "##)
+    assert r1.error.is_none()
+    let reqs = sess.take_pending_fetches()
+    assert reqs.len() == 1u64
+
+    let r2 = sess.resolve_fetch(reqs[0u64].id, 200u16, r#"{"title":"FPS","values":[60,55,60]}"#, true)
+    assert r2.error.is_none()
+    assert r2.logs.len() == 1u64
+    assert r2.logs[0u64] == "rendered"
+    assert r2.mutations.len() == 1u64
+    assert r2.mutations[0u64] == .SetTextById { element_id: "headline", text: "FPS: 3" }
+    assert r2.canvas_batches.len() == 1u64
+    assert r2.canvas_batches[0u64].element_id == "spark"
+    assert r2.canvas_batches[0u64].ops.len() == 4u64
+    assert r2.canvas_batches[0u64].ops[0u64] == .SetFillStyle { color: "#2563eb" }
+    assert r2.canvas_batches[0u64].ops[1u64] == .FillRect { x: 0.0, y: 40.0, w: 15.0, h: 60.0 }
+    assert r2.canvas_batches[0u64].ops[3u64] == .FillRect { x: 40.0, y: 40.0, w: 15.0, h: 60.0 }
+}
+
+test "p6 fetch non-ok HTTP status preserves ok=false, status, and statusText" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    let info = "";
+    fetch("https://api.test/missing").then(async r => {
+        const body = await r.text();
+        info = `${r.ok}|${r.status}|${r.statusText}|${body}`;
+    });
+    "#)
+    let reqs = sess.take_pending_fetches()
+    let r2 = sess.resolve_fetch(reqs[0u64].id, 404u16, "not found", false)
+    assert r2.error.is_none()
+    let r3 = sess.eval("info")
+    assert r3.value == "false|404|Not Found|not found"
+}
+
+test "p6 fetch invalid JSON in response.json rejects with SyntaxError" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    let errName = "";
+    fetch("https://api.test/broken")
+        .then(r => r.json())
+        .catch(e => { errName = e.name; });
+    "#)
+    let reqs = sess.take_pending_fetches()
+    let r2 = sess.resolve_fetch(reqs[0u64].id, 200u16, "{not valid json", true)
+    assert r2.error.is_none()
+    let r3 = sess.eval("errName")
+    assert r3.value == "SyntaxError"
+}
+
+test "p6 fetch reject_fetch rejects promise with TypeError caught by async try-catch" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    let caught = "";
+    async function run() {
+        try {
+            await fetch("https://offline.test/data");
+        } catch (e) {
+            caught = `${e instanceof TypeError}|${e.name}|${e.message}`;
+            document.getElementById("err").textContent = e.message;
+        }
+    }
+    run();
+    "#)
+    let reqs = sess.take_pending_fetches()
+    assert reqs.len() == 1u64
+    let r2 = sess.reject_fetch(reqs[0u64].id, "Network connection refused")
+    assert r2.error.is_none()
+    assert r2.mutations.len() == 1u64
+    assert r2.mutations[0u64] == .SetTextById { element_id: "err", text: "Network connection refused" }
+    let r3 = sess.eval("caught")
+    assert r3.value == "true|TypeError|Network connection refused"
+}
+
+test "p6 fetch chained sequential fetches and concurrent Promise.all fetches" {
+    let sess = JsSession.new()
+    let _ = sess.eval(r#"
+    let summary = "";
+    async function pipeline() {
+        const tokRes = await fetch("https://auth.test/token");
+        const { token } = await tokRes.json();
+        const [a, b] = await Promise.all([
+            fetch("https://api.test/a?t=" + token).then(r => r.json()),
+            fetch("https://api.test/b?t=" + token).then(r => r.json())
+        ]);
+        summary = `${a.v}+${b.v}=${a.v + b.v}`;
+    }
+    pipeline();
+    "#)
+    let step1 = sess.take_pending_fetches()
+    assert step1.len() == 1u64
+    let _ = sess.resolve_fetch(step1[0u64].id, 200u16, r#"{"token":"xyz"}"#, true)
+    assert sess.has_pending_fetches()
+    let step2 = sess.take_pending_fetches()
+    assert step2.len() == 2u64
+    assert step2[0u64].url == "https://api.test/a?t=xyz"
+    assert step2[1u64].url == "https://api.test/b?t=xyz"
+    let _ = sess.resolve_fetch(step2[0u64].id, 200u16, r#"{"v":17}"#, true)
+    let _ = sess.resolve_fetch(step2[1u64].id, 200u16, r#"{"v":25}"#, true)
+    let r_end = sess.eval("summary")
+    assert r_end.value == "17+25=42"
+}
+
+test "p6 fetch in-flight promises survive aggressive mark-and-sweep GC before resolution" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    let finalVal = "";
+    fetch("https://api.test/gc").then(r => r.text()).then(t => { finalVal = "survived:" + t; });
+    for (let i = 0; i < 1500; i++) {
+        const trash = { idx: i, arr: [i, i + 1] };
+    }
+    "allocated"
+    "#)
+    assert r1.error.is_none()
+    assert r1.gc_runs > 0u64
+    let reqs = sess.take_pending_fetches()
+    assert reqs.len() == 1u64
+    let r2 = sess.resolve_fetch(reqs[0u64].id, 200u16, "OK", true)
+    assert r2.error.is_none()
+    let r3 = sess.eval("finalVal")
+    assert r3.value == "survived:OK"
+}
+
+test "p6 dom createElement and appendChild without explicit id emit CreateElement and AppendChild" {
+    let code = r#"
+    const host = document.getElementById("host");
+    const box = document.createElement("section");
+    box.textContent = "Anonymous Card";
+    host.appendChild(box);
+    `${box.tagName}|${box.id === ""}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "SECTION|true"
+    assert out.mutations.len() == 3u64
+    assert out.mutations[0u64] == .CreateElement { temp_id: "__el_1", tag: "section" }
+    assert out.mutations[1u64] == .SetTextById { element_id: "__el_1", text: "Anonymous Card" }
+    assert out.mutations[2u64] == .AppendChild { parent_id: "host", child_id: "__el_1" }
+}
+
+test "p6 dom nested createElement tree flushes CreateElement, attrs, classes, styles, and AppendChild" {
+    let code = r##"
+    const feed = document.getElementById("feed");
+    const card = document.createElement("article");
+    card.classList.add("post", "featured");
+    card.setAttribute("data-author", "ada");
+    card.style.setProperty("padding", "16px");
+    const h = document.createElement("h2");
+    h.textContent = "Release v0.6";
+    card.appendChild(h);
+    feed.appendChild(card);
+    document.querySelectorAll("#feed article.featured h2").length
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1"
+    let has_create_article = for m in out.mutations {
+        if m == (.CreateElement { temp_id: "__el_1", tag: "article" }) { break true }
+    } else {
+        false
+    }
+    let has_create_h2 = for m in out.mutations {
+        if m == (.CreateElement { temp_id: "__el_2", tag: "h2" }) { break true }
+    } else {
+        false
+    }
+    let has_style_prop = for m in out.mutations {
+        if m == (.SetStyleProp { target_id: "__el_1", prop: "padding", value: "16px" }) { break true }
+    } else {
+        false
+    }
+    let has_append_h2 = for m in out.mutations {
+        if m == (.AppendChild { parent_id: "__el_1", child_id: "__el_2" }) { break true }
+    } else {
+        false
+    }
+    let has_append_card = for m in out.mutations {
+        if m == (.AppendChild { parent_id: "feed", child_id: "__el_1" }) { break true }
+    } else {
+        false
+    }
+    assert has_create_article
+    assert has_create_h2
+    assert has_style_prop
+    assert has_append_h2
+    assert has_append_card
+}
+
+test "p6 dom el.remove and removeChild emit RemoveNode and hide element from queries" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "list", tag: "ul" }
+        DomNodeSnapshot { id: "i1", tag: "li", parent_id: "list", classes: "row" }
+        DomNodeSnapshot { id: "i2", tag: "li", parent_id: "list", classes: "row" }
+    ])
+    let r = sess.eval(r#"
+    const before = document.querySelectorAll(".row").length;
+    document.getElementById("i1").remove();
+    const after1 = document.querySelectorAll(".row").length;
+    const miss1 = document.getElementById("i1") === null;
+    const ul = document.getElementById("list");
+    const i2 = document.getElementById("i2");
+    ul.removeChild(i2);
+    const after2 = document.querySelectorAll(".row").length;
+    `${before}|${after1}|${miss1}|${after2}`
+    "#)
+    assert r.error.is_none()
+    assert r.value == "2|1|true|0"
+    assert r.mutations.len() == 2u64
+    assert r.mutations[0u64] == .RemoveNode { target_id: "i1" }
+    assert r.mutations[1u64] == .RemoveNode { target_id: "i2" }
+}
+
+test "p6 dom setAttribute, getAttribute, hasAttribute, removeAttribute lifecycle" {
+    let code = r#"
+    const el = document.getElementById("btn");
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-pressed", "true");
+    const a = `${el.hasAttribute("role")}|${el.getAttribute("role")}|${el.getAttribute("aria-pressed")}`;
+    el.removeAttribute("aria-pressed");
+    const b = `${el.hasAttribute("aria-pressed")}|${el.getAttribute("aria-pressed") === null}`;
+    `${a}#${b}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|button|true#false|true"
+}
+
+test "p6 dom style.setProperty, getPropertyValue, removeProperty, and CSS custom props emit SetStyleProp" {
+    let code = r##"
+    const el = document.getElementById("theme-box");
+    el.style.setProperty("--accent", "#e11d48");
+    const accent = el.style.getPropertyValue("--accent");
+    const removed = el.style.removeProperty("--accent");
+    const after = el.style.getPropertyValue("--accent");
+    `${accent}|${removed}|${after === ""}`
+    "##
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "#e11d48|#e11d48|true"
+    assert out.mutations.len() == 2u64
+    assert out.mutations[0u64] == .SetStyleProp { target_id: "theme-box", prop: "--accent", value: "#e11d48" }
+    assert out.mutations[1u64] == .SetStyleProp { target_id: "theme-box", prop: "--accent", value: "" }
+}
+
+test "p6 dom dataset camelCase to data-* read, write, delete, in, and Object.keys" {
+    let code = r#"
+    const el = document.getElementById("user-card");
+    el.setAttribute("data-user-id", "u42");
+    el.dataset.accountTier = "pro";
+    el.dataset.active = "yes";
+    const r1 = `${el.dataset.userId}|${el.getAttribute("data-account-tier")}|${"accountTier" in el.dataset}|${Object.keys(el.dataset).join(",")}`;
+    delete el.dataset.active;
+    const r2 = `${el.dataset.active}|${el.hasAttribute("data-active")}|${"active" in el.dataset}`;
+    `${r1}#${r2}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "u42|pro|true|userId,accountTier,active#undefined|false|false"
+}
+
+test "p6 dom querySelector and querySelectorAll for #id, .class, tag, tag.class, and [attr=val]" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "nav", tag: "nav", classes: "top-bar" }
+        DomNodeSnapshot { id: "l1", tag: "a", parent_id: "nav", classes: "link active", attrs: [("href", "/home"), ("data-kind", "primary")] }
+        DomNodeSnapshot { id: "l2", tag: "a", parent_id: "nav", classes: "link", attrs: [("href", "/docs"), ("data-kind", "secondary")] }
+        DomNodeSnapshot { id: "b1", tag: "button", parent_id: "nav", classes: "active", attrs: [("type", "submit")] }
+    ])
+    let r = sess.eval(r##"
+    const byId = document.querySelector("#l2").getAttribute("href");
+    const byClass = document.querySelectorAll(".active").map(e => e.id).join(",");
+    const byTag = document.querySelectorAll("a").map(e => e.id).join(",");
+    const byTagClass = document.querySelectorAll("a.active").map(e => e.id).join(",");
+    const byAttr = document.querySelector('[data-kind="secondary"]').id;
+    const byAttrUnquoted = document.querySelector("[type=submit]").id;
+    const byAttrPrefix = document.querySelectorAll('a[href^="/"]').length;
+    `${byId}|${byClass}|${byTag}|${byTagClass}|${byAttr}|${byAttrUnquoted}|${byAttrPrefix}`
+    "##)
+    assert r.error.is_none()
+    assert r.value == "/docs|l1,b1|l1,l2|l1|l2|b1|2"
+}
+
+test "p6 dom querySelectorAll comma lists, descendant combinator, and direct child combinator" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "main", tag: "main" }
+        DomNodeSnapshot { id: "sec", tag: "section", parent_id: "main", classes: "panel" }
+        DomNodeSnapshot { id: "p1", tag: "p", parent_id: "sec", classes: "lead" }
+        DomNodeSnapshot { id: "sp1", tag: "span", parent_id: "p1", classes: "hi" }
+        DomNodeSnapshot { id: "foot", tag: "footer" }
+        DomNodeSnapshot { id: "sp2", tag: "span", parent_id: "foot", classes: "hi" }
+    ])
+    let r = sess.eval(r##"
+    const desc = document.querySelectorAll("main span.hi").map(e => e.id).join(",");
+    const directMiss = document.querySelectorAll("main > span").length;
+    const directHit = document.querySelectorAll("section.panel > p.lead").map(e => e.id).join(",");
+    const comma = document.querySelectorAll("#p1, footer span").map(e => e.id).join(",");
+    `${desc}|${directMiss}|${directHit}|${comma}`
+    "##)
+    assert r.error.is_none()
+    assert r.value == "sp1|0|p1|p1,sp2"
+}
+
+test "p6 dom element-scoped querySelector, parentElement, children, and document.body" {
+    let code = r#"
+    const wrap = document.createElement("div");
+    wrap.id = "wrap";
+    const c1 = document.createElement("span");
+    c1.id = "c1";
+    c1.classList.add("chip");
+    const c2 = document.createElement("span");
+    c2.id = "c2";
+    c2.classList.add("chip");
+    wrap.appendChild(c1);
+    wrap.appendChild(c2);
+    const detachedCount = wrap.querySelectorAll(".chip").length;
+    const docBefore = document.querySelectorAll(".chip").length;
+    document.body.appendChild(wrap);
+    const docAfter = document.querySelectorAll(".chip").length;
+    const kids = wrap.children.map(e => e.id).join(",");
+    const par = c1.parentElement.id;
+    `${detachedCount}|${docBefore}|${docAfter}|${kids}|${par}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "2|0|2|c1,c2|wrap"
+}
+
+test "p6 dom seed_dom_tree integrates with live createElement, appendChild, and remove" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "todo-list", tag: "ul" }
+        DomNodeSnapshot { id: "t1", tag: "li", parent_id: "todo-list", classes: "item", text: "Seeded" }
+    ])
+    let r = sess.eval(r##"
+    const ul = document.querySelector("ul#todo-list");
+    const t2 = document.createElement("li");
+    t2.classList.add("item");
+    t2.textContent = "Dynamic";
+    ul.appendChild(t2);
+    const allTexts = document.querySelectorAll("#todo-list li.item").map(e => e.textContent).join(",");
+    document.getElementById("t1").remove();
+    const afterTexts = document.querySelectorAll("#todo-list li.item").map(e => e.textContent).join(",");
+    `${allTexts}|${afterTexts}`
+    "##)
+    assert r.error.is_none()
+    assert r.value == "Seeded,Dynamic|Dynamic"
+}
+
+test "p6 web btoa and atob ASCII, padding lengths, whitespace tolerance, and Latin-1 roundtrip" {
+    let code = r#"
+    const e0 = btoa("");
+    const e1 = btoa("f");
+    const e2 = btoa("fo");
+    const e3 = btoa("foo");
+    const eHello = btoa("Hello, Crimson!");
+    const dHello = atob(eHello);
+    const dWs = atob("  SGVs \n bG8s \t IENyaW1zb24h  ");
+    const dUnpadded = atob("Zm8");
+    const latin1 = String.fromCharCode(0, 65, 127, 128, 233, 255);
+    const roundtrip = atob(btoa(latin1)) === latin1;
+    `${e0}|${e1}|${e2}|${e3}|${eHello}|${dHello}|${dWs}|${dUnpadded}|${roundtrip}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "|Zg==|Zm8=|Zm9v|SGVsbG8sIENyaW1zb24h|Hello, Crimson!|Hello, Crimson!|fo|true"
+}
+
+test "p6 web btoa rejects non-Latin1 (>255) and atob rejects malformed Base64" {
+    let code = r#"
+    let nonLatin = false;
+    try { btoa("hi \u0100"); } catch (e) { nonLatin = e.message.includes("InvalidCharacterError"); }
+    let badChar = false;
+    try { atob("ab$d"); } catch (e) { badChar = e.message.includes("InvalidCharacterError"); }
+    let badLen = false;
+    try { atob("abcde"); } catch (e) { badLen = e.message.includes("InvalidCharacterError"); }
+    let noArgBtoa = false;
+    try { btoa(); } catch (e) { noArgBtoa = e instanceof TypeError; }
+    let noArgAtob = false;
+    try { atob(); } catch (e) { noArgAtob = e instanceof TypeError; }
+    `${nonLatin}|${badChar}|${badLen}|${noArgBtoa}|${noArgAtob}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|true|true|true|true"
+}
+
+test "p6 web performance.now is strictly monotonic across calls and session timer ticks" {
+    let sess = JsSession.new()
+    let r1 = sess.eval(r#"
+    const t0 = performance.now();
+    let s = 0;
+    for (let i = 0; i < 20; i++) s += i;
+    const t1 = performance.now();
+    const t2 = performance.now();
+    `${t1 > t0}|${t2 > t1}`
+    "#)
+    assert r1.error.is_none()
+    assert r1.value == "true|true"
+
+    let _ = sess.eval(r#"
+    let afterTick = 0;
+    const beforeTick = performance.now();
+    setTimeout(() => { afterTick = performance.now(); }, 50);
+    "#)
+    let _ = sess.tick_timers(100u64)
+    let r2 = sess.eval("afterTick - beforeTick >= 50")
+    assert r2.error.is_none()
+    assert r2.value == "true"
+}
+
+test "p6 web Date.now, Date.parse ISO-8601 (UTC and offsets), and Date.UTC" {
+    let code = r#"
+    const now = Date.now();
+    const epoch = Date.parse("1970-01-01T00:00:00.000Z");
+    const dateOnly = Date.parse("2026-03-15");
+    const withTz = Date.parse("2026-07-04T14:30:00+02:00");
+    const utcSame = Date.parse("2026-07-04T12:30:00Z");
+    const utcFn = Date.UTC(2026, 6, 4, 12, 30, 0, 0);
+    const bad = Number.isNaN(Date.parse("not-a-date"));
+    const badFeb = Number.isNaN(Date.parse("2025-02-29"));
+    const goodLeap = !Number.isNaN(Date.parse("2024-02-29"));
+    `${now > 1700000000000}|${epoch}|${dateOnly === Date.UTC(2026, 2, 15)}|${withTz === utcSame}|${utcSame === utcFn}|${bad}|${badFeb}|${goodLeap}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "true|0|true|true|true|true|true|true"
+}
+
+test "p6 web new Date constructors: ms, ISO string, components, leap years, pre-1970 negative ms" {
+    let code = r#"
+    const d0 = new Date(0);
+    const dNeg = new Date(-1);
+    const dIso = new Date("2000-02-29T23:59:59.500Z");
+    const dComp = new Date(2026, 11, 25, 8, 15, 30, 250);
+    const dOverflow = new Date(2024, 0, 32);
+    const dTwoDigit = new Date(99, 0, 1);
+    const dCopy = new Date(dComp);
+    `${d0.toISOString()}|${dNeg.toISOString()}|${dIso.toISOString()}|${dComp.toISOString()}|${dOverflow.toISOString()}|${dTwoDigit.getUTCFullYear()}|${dCopy.getTime() === dComp.getTime()}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1970-01-01T00:00:00.000Z|1969-12-31T23:59:59.999Z|2000-02-29T23:59:59.500Z|2026-12-25T08:15:30.250Z|2024-02-01T00:00:00.000Z|1999|true"
+}
+
+test "p6 web Date UTC getters, toISOString, toJSON, valueOf arithmetic, and Invalid Date RangeError" {
+    let code = r#"
+    const d = new Date("2026-07-04T12:34:56.789Z");
+    const parts = [
+        d.getUTCFullYear(),
+        d.getUTCMonth(),
+        d.getUTCDate(),
+        d.getUTCDay(),
+        d.getUTCHours(),
+        d.getUTCMinutes(),
+        d.getUTCSeconds(),
+        d.getUTCMilliseconds()
+    ].join(",");
+    const d2 = new Date(d.getTime() + 1000);
+    const diff = d2 - d;
+    const jsonStr = JSON.stringify({ when: d });
+    const inv = new Date("bogus");
+    let isoThrew = false;
+    try { inv.toISOString(); } catch (e) { isoThrew = e instanceof RangeError; }
+    `${parts}|${diff}|${d.valueOf() === d.getTime()}|${jsonStr}|${Number.isNaN(inv.getTime())}|${inv.toString()}|${isoThrew}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == r#"2026,6,4,6,12,34,56,789|1000|true|{"when":"2026-07-04T12:34:56.789Z"}|true|Invalid Date|true"#
+}
+
+test "p6 web Intl.NumberFormat decimal, currency (USD/EUR/JPY), percent, and useGrouping" {
+    let code = r#"
+    const dec = new Intl.NumberFormat("en-US").format(1234567.8912);
+    const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(1234.5);
+    const eurNeg = new Intl.NumberFormat("en-US", { style: "currency", currency: "EUR" }).format(-42.5);
+    const jpy = new Intl.NumberFormat("en-US", { style: "currency", currency: "JPY" }).format(1500);
+    const pct = new Intl.NumberFormat("en-US", { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(0.1234);
+    const noGrp = new Intl.NumberFormat("en-US", { useGrouping: false }).format(1234567);
+    `${dec}|${usd}|${eurNeg}|${jpy}|${pct}|${noGrp}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "1,234,567.891|$1,234.50|-€42.50|¥1,500|12.3%|1234567"
+}
+
+test "p6 web Intl.NumberFormat fraction bounds, locale separators, bound format, and error checks" {
+    let code = r#"
+    const de = new Intl.NumberFormat("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(98765.4);
+    const boundFmt = Intl.NumberFormat("en-US", { minimumFractionDigits: 2 }).format;
+    const mapped = [10, 1000.5].map(boundFmt).join(";");
+    let missingCurrency = false;
+    try { new Intl.NumberFormat("en-US", { style: "currency" }); } catch (e) { missingCurrency = e instanceof TypeError; }
+    let badStyle = false;
+    try { new Intl.NumberFormat("en-US", { style: "bogus" }); } catch (e) { badStyle = e instanceof RangeError; }
+    let badDigits = false;
+    try { new Intl.NumberFormat("en-US", { minimumFractionDigits: 5, maximumFractionDigits: 2 }); } catch (e) { badDigits = e instanceof RangeError; }
+    `${de}|${mapped}|${missingCurrency}|${badStyle}|${badDigits}`
+    "#
+    let out = eval(code)
+    assert out.error.is_none()
+    assert out.value == "98.765,40|10.00;1,000.50|true|true|true"
+}
+
+test "comma expressions execute every operand once and preserve the last value" {
+    let result = eval("""
+        let order = '';
+        (function(){order += 'a'})(), (function(){order += 'b'})();
+        function pair(x,y) { return x + '/' + y }
+        function last() { return order += 'c', 42 }
+        const items = [pair((order += 'd', 1), 2), last()];
+        order + ':' + items[0] + ':' + items[1];
+    """)
+    assert result.error.is_none()
+    assert result.value == "abdc:1/2:42"
+}
+
+test "abrupt completion of a comma expression skips all subsequent operands" {
+    let result = eval("""
+        let mark = 0;
+        function fail() { throw 3 }
+        try { mark = 1, fail(), mark = 2 } catch(e) { mark += e }
+        mark;
+    """)
+    assert result.error.is_none() && result.value == "4"
+}
+
+test "Math.random produces distinct unit interval samples as a method and a function" {
+    let r = eval("const draw=Math.random; let a=draw(), b=Math.random(); a>=0 && a<1 && b>=0 && b<1 && a!==b")
+    assert r.error.is_none()
+    assert r.value == "true"
+}
+
+test "compact frames handle collisions, lexical shadowing and reuse across calls" {
+    let h = JsHeap.new()
+    let base = h.alloc_env(0u32)
+    for i in 0..193u64 { let _ = h.intern_str("v$i") }
+    let i = 193u64
+    while i > 0u64 {
+        i -= 1u64
+        h.env_define(base, "v$i", .Num { v: i.to_f64() })
+    }
+    let nested = h.alloc_env(base)
+    h.env_define(nested, "v64", .Undefined)
+    assert h.env_get(nested, "v64") is .Some(.Undefined)
+    assert h.env_get(nested, "v128") == .Some(.Num { v: 128.0 })
+    assert h.env_set(nested, "v0", .Num { v: 90.0 })
+    assert h.env_get(base, "v0") == .Some(.Num { v: 90.0 })
+    let _ = h.gc_collect_with_envs([], [base])
+    let next = h.alloc_env(base)
+    assert next == nested
+    assert h.env_get(next, "v64") == .Some(.Num { v: 64.0 })
+    assert h.env_get(next, "absent") is .None
+}
+
+test "stored closures outlive unrelated short function calls and thrown frames" {
+    let s = JsSession.new()
+    let r = s.eval(r#"
+        function save(a){ return function(b){a+=b;return a;} }
+        function plain(c,d){var c; if(d) { let x=c+d; return x; } throw c;}
+        let f=save(3), g=save(100);
+        for(let i=0;i<1200;i++){ plain(i,2); }
+        try { plain(0,0); } catch(e) {}
+        [f(7),g(10),f(2),plain(3,4),plain.length].join(',')
+    "#)
+    assert r.error.is_none()
+    assert r.value == "10,110,12,7,2"
+    let again = s.eval("g(2) + f(1)")
+    assert again.value == "125"
+}
+
+test "a pending lexical shadows a window property even on a fast read" {
+    let r = eval("window.externalValue=9; let n=0; try { typeof externalValue; let externalValue=3; } catch(e) { n++; } [n,externalValue].join(',')")
+    assert r.value == "1,9"
+}
+
+test "stack locals keep missing and surplus arguments separate across nested calls" {
+    let js = JsSession.new()
+    let r = js.eval("""
+        function merge(a,b,c){ var s=b; b=a; return [s,b,typeof c,this.z].join('/'); }
+        function apply(item){ return merge.call(item,8,0,9,99); }
+        function fill(a,b){ var c; return [a,typeof b,typeof c].join('/'); }
+        [apply({z:3}),fill(1),fill(2,3,4),fill(),fill(9)].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "0/8/number/3|1/undefined/undefined|2/number/undefined|/undefined/undefined|9/undefined/undefined"
+}
+
+test "optimized locals survive throws, gc, recursion and direct eval" {
+    let js = JsSession.new()
+    js.vm.heap.gc_threshold = 8u64
+    let src = """
+        function down(n) { if(!n) return 0; return n+down(n-1); }
+        function sum(a,b) {var x={v:down(a)};return x.v+down(b);}
+        function read(a){return eval('a+3');}
+        function bounce(a){if(a) throw a; return 42;}
+        var v=0; try {bounce(2);} catch (e){v=e;}
+        [sum(10,4),v,bounce(false),read(7),down(4)].join('|')
+    """
+    let r = js.eval(src)
+    assert r.error.is_none() && r.value == "65|2|42|10|10"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "property hints check keys and honor accessors and frozen data" {
+    let script = """
+        var value = 0;
+        function change(o,v) { o.x = v; return o.x; }
+        var one={x:0,y:1}, two={y:4,x:0};
+        change(one,1); change(two,2); delete one.x; change(one,3);
+        var three={get x(){return value;},set x(a){value=a+2;}};
+        var four=Object.freeze({x:10});
+        [one.y,two.y,one.x,two.x,change(three,4),change(four,9),change(two,5)].join('|')
+    """
+    let r = eval(script)
+    assert r.error.is_none() && r.value == "1|4|3|2|6|10|5"
+    assert r.value == eval_unoptimized(script).value
+}
+
+test "dictionary transitions share metadata and keep dense name order" {
+    let t = ShapeTable.new()
+    let s = t.root_shape()
+    for i in 0..64u64 { s = t.transition_add(s, "prefix${i}suffix") }
+    let keys = t.property_names(s)
+    assert keys.len() == 64u64
+    for i in 0..64u64 {
+        assert keys[i] == "prefix${i}suffix"
+        assert t.lookup_slot(s, keys[i]) == .Some(i.to_u32())
+    }
+    assert t.lookup_slot(s, "prefix97suffix").is_none()
+    let d = t.transition_delete(s)
+    for _ in 0..500u64 { assert t.transition_delete(s) == d }
+    assert t.shape_count() == 66u64
+    assert t.parent_shape(d) == s
+}
+
+test "test programs do not share matching state across flags or eviction" {
+    let js = JsSession.new()
+    let r = js.eval(r#"
+        var g=/a/g;
+        var v=[g.test('a'),g.lastIndex,/a/i.test('A'),/a/.test('A'),g.test('a'),g.lastIndex];
+        for(var i=0;i<40;i++) v.push(new RegExp('^'+i+'$').test(String(i)));
+        [v.slice(0,6).join(','),v[45],/^a|z/.test('xz'),/^b/m.test('a\nb'),/a/i.test('A')].join('|')
+    "#)
+    assert r.error.is_none() && r.value == "true,1,true,false,false,0|true|true|true|true"
+    assert js.vm.tests.len() <= 8u64
+}
+
+test "large key sets preserve collisions, symbols and descriptor changes" {
+    let source = """
+        var o={},sym=Symbol('test');
+        for(var i=0;i<400;i++){o['entry'+i]=i;}
+        var total=0;
+        for(var j=0;j<400;j++){
+            if(Object.prototype.hasOwnProperty.call(o,'entry'+j)) total+=o['entry'+j];
+        }
+        var miss=Object.prototype.hasOwnProperty.call(o,'entry482');
+        var found=o.entry179;
+        o[sym]=5;
+        delete o.entry3;
+        o.entry3=77;
+        Object.defineProperty(o,'entry4',{get:function(){return 19;}});
+        [total,found,miss,o.entry3,o.entry4,o[sym],o.entry399].join('|')
+    """
+    let r = eval(source)
+    assert r.error.is_none() && r.value == "79800|179|false|77|19|5|399"
+    assert r.value == eval_unoptimized(source).value
+}
+
+test "repeated switches and loop locals preserve fallthrough and shadowing" {
+    let source = """
+        function f(k){
+            var __sw_0=19,r=0;
+            for(var j=0;j<4;j++){
+                switch(j){
+                    case 0: r+=k; break;
+                    case 1: switch(k){case 2:r+=5;break;default:r+=9;} break;
+                    case 2: r+=2;
+                    default: r+=1;
+                }
+            }
+            return r+__sw_0;
+        }
+        function local(v){ var v=v+1; return v;}
+        function shadow(v){ if(v){let v=3; return v;} return v;}
+        [f(2),f(1),local(5),shadow(2),shadow(0)].join('|')
+    """
+    let r = eval(source)
+    assert r.error.is_none() && r.value == "30|33|6|3|0"
+    assert r.value == eval_unoptimized(source).value
+}
+
+test "conditional dispatch preserves short circuit, equality and assignment values" {
+    let source = """
+        var hits=0;
+        function touch(){ hits+=1; return 7; }
+        function run(x){ var o={}; o.a=x; if(o.a===3||o.a!==x)return o.a; return (o.b=o.a&&touch()); }
+        [run(3),run(0),run(8),run(false),run('x'),hits].join('|')
+    """
+    let r = eval(source)
+    assert r.error.is_none() && r.value == "3|0|7|false|7|2"
+    assert r.value == eval_unoptimized(source).value
+}
+
+test "for in keys keep independent cursors, closures, and jump targets" {
+    let src = """
+        function pairs(a,b){
+            var s='',__iter_0='kept';
+            for(var x in a){
+                if(x==='skip') continue;
+                for(var y in b){
+                    if(y==='stop') break;
+                    s+=x+y;
+                }
+            }
+            return s+':'+__iter_0;
+        }
+        function capture(o){
+            var f=[];
+            for(let key in o) f.push(function(){return key;});
+            return f[0]()+f[1]();
+        }
+        var a={a:1,skip:1,b:2}, b={q:1,r:1,stop:1,z:1};
+        [pairs(a,b),pairs({},b),capture({x:1,y:2}),pairs(a,{z:1})].join('|')
+    """
+    let js = JsSession.new()
+    js.vm.heap.gc_threshold = 4u64
+    let r = js.eval(src)
+    assert r.error.is_none() && r.value == "aqarbqbr:kept|:kept|xy|azbz:kept"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "linked arguments retain extra values, length, caller isolation and shadowed parameters" {
+    let src = """
+        function numbers(a,b) {
+            var s = arguments.length + '/'+ arguments[2];
+            arguments[0] = 99;
+            return s + '/' + a;
+        }
+        function shadow(arguments) { return arguments[0]; }
+        function saved(a) { return arguments; }
+        var old = saved(4,5,6);
+        [numbers(8,9,10),numbers(1),shadow([12]),saved(7)[0],old[1]].join('|')
+    """
+    let js = JsSession.new()
+    js.vm.heap.gc_threshold = 4u64
+    let result = js.eval(src)
+    assert result.error.is_none() && result.value == "3/10/8|1/undefined/1|12|7|5"
+    assert result.value == eval_unoptimized(src).value
+}
+
+test "linked copies respect prototype changes, accessors and thrown exceptions exactly once" {
+    let src = """
+        function copy(d,s) { d.x=s.x; return d.x; }
+        var hits=0, written=0, got=0;
+        var reader={get x(){hits++;return 12;}};
+        var proto={set x(v){written+=v;},get x(){return written;}};
+        var target=Object.create(proto);
+        var out=[copy({x:1},{x:9}),copy(target,reader)];
+        var bad={get x(){hits++;throw 7;}};
+        try { copy(target,bad); } catch (e) { got=e; }
+        var srcp={x:4}, child=Object.create(srcp);
+        out.push(copy({},child)); delete srcp.x;
+        out.push(typeof copy({},child),hits,written,got);
+        out.join('|')
+    """
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "9|12|4|undefined|2|12|7"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "changing computed keys never borrow a slot from a different name" {
+    let src = """
+        function put(o,k,v){ o[k]=v; return o[k]; }
+        function own(o,k){ return o.hasOwnProperty(k); }
+        var obj = {a:1,b:2};
+        var out = [put(obj,'b',7),put(obj,'a',9),put(obj,'c',11),obj.b];
+        delete obj.b; out.push(own(obj,'b'),own(obj,'a'));
+        obj.hasOwnProperty=function(k){return k;};
+        out.push(own(obj,'custom'));
+        var key=Symbol('a'); out.push(put(obj,key,31),obj.a);
+        out.join('|')
+    """
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "7|9|11|7|false|true|custom|31|9"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "indexed loads fall back for holes and fractional keys" {
+    let src = """
+        function at(a,i){return a[i];}
+        var a=[3,4,5]; delete a[1]; a[1.5]=7;
+        var out=[at(a,0),typeof at(a,1),at(a,1.5),at(a,2),typeof at(a,88)];
+        a[1]=9; out.push(at(a,1)); out.join('|')
+    """
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "3|undefined|7|5|undefined|9"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "extended operations resume the right catch and finally without replay" {
+    let src = """
+        var n=0;
+        var obj={get x(){n++;throw 5;}};
+        function tryRead(o,key) {
+            try { return o[key]; } catch(e) { return e+1; } finally { n+=10; }
+        }
+        [tryRead(obj,'x'),tryRead({x:3},'x'),n].join('|')
+    """
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "6|3|21"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "start-anchored searches preserve alternatives, multiline and global offsets" {
+    let src = r#"
+        const g = /^a/g;
+        g.lastIndex = 1;
+        [g.exec('aa') === null, g.lastIndex,
+         'xa'.match(/^a/) === null, 'xa'.match(/^z|a/).index,
+         'x\na'.search(/^a/m), 'x\na'.replace(/^a/gm, 'b'),
+         'aa'.match(/^a/g).length, 'abc'.replace(/^/g, '_')].join('|')
+    "#
+    let r = eval(src)
+    assert r.error.is_none() && r.value == "true|0|true|1|2|x\nb|1|_abc"
+    assert r.value == eval_unoptimized(src).value
+}
+
+test "method operands remain distinct through nested calls, throws and wide lists" {
+    let result = eval(r#"
+        const tool = {
+            inner(a, b) { return a - b; },
+            outer(a, b) { return this.inner(b, a) + ":" + a + ":" + b; },
+            fail(x) { throw this.inner(x, 3); },
+            wide() { return arguments[16] + arguments[0]; }
+        };
+        let caught = 0;
+        try { tool.fail(11); } catch (v) { caught = v; }
+        [caught,tool.outer(3,9),tool.wide(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17),tool.inner(7,2)].join("|")
+    "#)
+    assert result.error.is_none()
+    assert result.value == "8|6:3:9|18|5"
+}
+
+test "numeric bytecode preserves coercion, zero signs and dynamic array length" {
+    let result = eval(r#"
+        function calc(a,b){ return [a/b,a%b,a>>>b,a+b].join(","); }
+        let calls = 0;
+        const object = { valueOf() { calls++; return 3; } };
+        const xs = [1,,3];
+        function size(x){ return x.length; }
+        const before = size(xs);
+        xs.pop();
+        [before,size(xs),size({get length(){return 12;}}),calc(1,-0),calc(-5,1),object*4,calls].join("|")
+    "#)
+    assert result.error.is_none()
+    assert result.value == "3|2|12|-Infinity,NaN,1,1|-5,0,2147483645,-4|12|1"
+}
+
+test "method lookup keeps temporary callbacks alive across proxy and getter collection" {
+    let js = JsSession.new()
+    let result = js.eval("""
+        function pressure() { for (let i = 0; i < 2500; i++) { ({}); } }
+        const p = new Proxy([7], { get(t, k) { pressure(); return t[k]; } });
+        const obj = {0: 8, length: 1, get filter() { pressure(); return Array.prototype.filter; }};
+        const a = p.filter(x => x === 7).join();
+        const b = obj.filter(...[x => x === 8]).join();
+        a + '/' + b
+    """)
+    assert result.error.is_none() && result.value == "7/8"
+    assert js.vm.temp_roots.is_empty()
+}

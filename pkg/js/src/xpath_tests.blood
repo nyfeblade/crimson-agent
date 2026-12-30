@@ -1,0 +1,21 @@
+namespace crimson.js
+
+test "XPath evaluates descendant attribute predicates within the requested subtree" {
+    let s = JsSession.new()
+    s.seed_dom_tree([
+        DomNodeSnapshot { id: "base", tag: "div", attrs: [("data-ref", "")] },
+        DomNodeSnapshot { id: "a", parent_id: "base", tag: "span", attrs: [("data-marker", "x")] },
+        DomNodeSnapshot { id: "b", parent_id: "base", tag: "i", attrs: [("alt", "data-marker")] },
+        DomNodeSnapshot { id: "c", parent_id: "b", tag: "i", attrs: [("aria-label", "text")] },
+        DomNodeSnapshot { id: "other", tag: "i", attrs: [("aria-hidden", "true")] }
+    ])
+    let r = s.eval("""
+        var xp = new XPathEvaluator().createExpression('.//*[@*[ starts-with(name(), "aria-") or starts-with(name(), "data-") ]]');
+        var nodes = xp.evaluate(document.getElementById('base'));
+        [nodes.iterateNext().id, nodes.iterateNext().id, nodes.iterateNext()===null].join(',')
+    """)
+    assert r.error.is_none()
+    assert r.value == "a,c,true"
+    assert s.eval("document.evaluate('//span', document).iterateNext().id").value == "a"
+    assert s.eval("document.createExpression('.//*[@*[invalid]]')").error.is_some()
+}

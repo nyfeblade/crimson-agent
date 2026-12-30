@@ -1,0 +1,77 @@
+/// The object environment of non-strict "with" statements. Only instructions
+/// compiled inside such an environment perform dynamic property resolution.
+/// The synthetic slot is outside the string pool. Normal lexical GC and closure
+/// capture therefore retain the base object without a field on every frame.
+namespace crimson.js
+
+priv const WITH_BASE: u32 = 0xFFFFFFFFu32
+
+priv fn object_binding(
+    mut vm: Vm, start: u32, name: u32, depth: u64
+) -> crimson.core.ObjId needs { ScriptLayout } {
+    let env = start
+    let none = crimson.core.ObjId.none()
+    for _ in 0..256u64 {
+        if env == 0u32 || env.to_u64() > vm.heap.envs.len() { return none }
+        let i = (env - 1u32).to_u64()
+        let n = vm.heap.envs[i].bindings.len()
+        if n != 0u64 {
+            let j = binding_index(vm.heap.envs[i], name)
+            if j < n && vm.heap.envs[i].bindings[j].name == name { return none }
+            if vm.heap.envs[i].bindings[n - 1u64].name == WITH_BASE
+                && vm.heap.envs[i].bindings[n - 1u64].val is .Obj { id } {
+                let key = PropKey.from_val(vm.heap, .Str { id: name })
+                if vm_has_property(mut vm, id, key, depth + 1u64) {
+                    let base = JsVal.Obj { id }
+                    let skip = vm_get_property(mut vm, base, PropKey.from_sym(SYM_UNSCOPABLES), base, depth + 1u64)
+                    if vm.has_exception { return none }
+                    if !(skip is .Obj { .. }) { return id }
+                    let excluded = vm_get_property(mut vm, skip, key, skip, depth + 1u64)
+                    if vm.has_exception || !vm.heap.is_truthy(excluded) { return id }
+                }
+                if vm.has_exception { return none }
+            }
+        }
+        env = vm.heap.envs[i].parent
+    }
+    none
+}
+
+priv fn object_instruction(
+    mut vm: Vm, op: Op, env: u32, name: u32, depth: u64
+) needs { ScriptLayout } {
+    let id = object_binding(mut vm, env, name, depth)
+    if vm.has_exception { return }
+    let receiver = if id.is_some() { JsVal.Obj { id } } else { JsVal.Undefined }
+    if op is .WithStore { .. } {
+        let value = if vm.stack.is_empty() { JsVal.Undefined } else { vm.stack[vm.stack.len() - 1u64] }
+        if id.is_some() {
+            let key = PropKey.from_val(vm.heap, .Str { id: name })
+            let _ = vm_set_property(mut vm, id, key, value, receiver, depth + 1u64)
+        } else if !assign_id(mut vm.heap, env, name, value) {
+            if env_pending(vm.heap, env, name) {
+                vm_throw_error(mut vm, "ReferenceError", "Cannot access binding before initialization")
+            } else {
+                bind_id(mut vm.heap, vm.global_env_id, name, value, false)
+            }
+        }
+        return
+    }
+    let value = if id.is_some() {
+        let key = PropKey.from_val(vm.heap, .Str { id: name })
+        vm_get_property(mut vm, receiver, key, receiver, depth + 1u64)
+    } else if lookup_binding(vm, env, name) is .Some(v) { v }
+    else if op is .WithType { .. } && !env_pending(vm.heap, env, name) { JsVal.Undefined }
+    else {
+        let label = vm.heap.get_str(name)
+        vm_throw_error(mut vm, "ReferenceError", "$label is not defined")
+        return
+    }
+    if vm.has_exception { return }
+    if op is .WithType { .. } {
+        vm.stack.push(vm.heap.intern_str(vm.heap.typeof_of(value)))
+    } else {
+        vm.stack.push(value)
+        if op is .WithLoad { call: true, .. } { vm.stack.push(receiver) }
+    }
+}

@@ -1,0 +1,205 @@
+/// Differential checks for the guarded hot-loop tier and interpreter fallbacks.
+namespace crimson.js
+
+test "numeric loops promote after warming and preserve lexical scope and step cost" {
+    let src = r#"
+        let s = 1;
+        let outer = 13;
+        for (let i = 1; i <= 150; ++i) {
+            let outer = i * 2;
+            s += outer - i;
+        }
+        [s,outer].join("|")
+    "#
+    let fast = JsSession.new()
+    let slow = JsSession.new()
+    slow.vm.enable_numeric_loops = false
+    let a = fast.eval(src)
+    let b = slow.eval(src)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "11326|13"
+    assert a.value == b.value
+    assert fast.vm.fast_loop_iterations > 120u64
+    assert slow.vm.fast_loop_iterations == 0u64
+    assert fast.vm.steps == slow.vm.steps
+}
+
+test "numeric while loops preserve updates, operand snapshots and signed values" {
+    let src = r#"
+        function run(n) {
+            let s = 0, x = 2;
+            while (n > 0) {
+                s += x + (x = -n);
+                n--;
+            }
+            return [s,n,x].join("|");
+        }
+        run(101)
+    "#
+    let fast = JsSession.new()
+    let a = fast.eval(src)
+    let b = eval_unoptimized(src)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == b.value
+    assert fast.vm.fast_loop_iterations > 80u64
+}
+
+test "property access, callbacks and nonnumeric operands stay in the interpreter" {
+    let src = r#"
+        let log = "";
+        let count = 0;
+        const obj = {get key(){ count++; return "x"; }};
+        for (let i = 0; i < 35; ++i) { log += obj.key; }
+        function tap(n) { count += n; }
+        for (let i = 0; i < 64; ++i) tap(1);
+        let big = 0n;
+        for (let i = 0; i < 20; ++i) big += 2n;
+        [log.length, count, big].join("|")
+    "#
+    let sess = JsSession.new()
+    let result = sess.eval(src)
+    assert result.error.is_none()
+    assert result.value == "35|99|40"
+    assert sess.vm.fast_loop_iterations == 0u64
+}
+
+test "one function can alternate between numeric and generic loops" {
+    let sess = JsSession.new()
+    let x = sess.eval("function add(x,n){while(n>0){ x+=1; n--; } return x;} add(2,200)")
+    assert x.value == "202"
+    let before = sess.vm.fast_loop_iterations
+    assert before > 160u64
+    let y = sess.eval("add('x', 30).length")
+    assert y.value == "31"
+    assert sess.vm.fast_loop_iterations == before
+    let z = sess.eval("add(-2,110)")
+    assert z.value == "108"
+    assert sess.vm.fast_loop_iterations > before + 80u64
+}
+
+test "numeric tier preserves the interpreter step limit on an unfinished iteration" {
+    let script = "let x=0; while(x<10000000) { x++; } x"
+    let fast = JsSession.new()
+    let slow = JsSession.new()
+    slow.vm.enable_numeric_loops = false
+    let _ = fast.eval(script)
+    let _ = slow.eval(script)
+    assert fast.vm.fast_loop_iterations > 0u64
+    assert fast.vm.steps == slow.vm.steps
+    let a = fast.eval("x")
+    let b = slow.eval("x")
+    assert a.value == b.value
+}
+
+test "numeric register execution preserves IEEE values and count-down loop signs" {
+    let src = r#"
+        let n = 89, nan = NaN, over = Number.MAX_VALUE, neg = -0, tiny = Number.MIN_VALUE;
+        for (let i = n; i > 0; i--) {
+            nan += i;
+            over *= 2;
+            neg = -neg;
+            tiny *= -1;
+        }
+        let finite = 1, trips = 0;
+        while (finite >= 0) {
+            finite *= 1e18;
+            finite += -(finite * 0);
+            trips++;
+        }
+        [Number.isNaN(nan),over,1/neg,tiny === -Number.MIN_VALUE,Number.isNaN(finite),trips].join("|")
+    "#
+    let fast = JsSession.new()
+    let regular = JsSession.new()
+    regular.vm.enable_numeric_loops = false
+    let a = fast.eval(src)
+    let b = regular.eval(src)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "true|Infinity|Infinity|true|true|18"
+    assert fast.vm.fast_loop_iterations >= 80u64
+    assert fast.vm.steps == regular.vm.steps
+    assert a.value == b.value
+}
+
+test "a promoted loop commits enclosing slots to closures but never captures iteration environments" {
+    let source = r#"
+        function factory(x) {
+            return n => { while(n>0) { x+=2; --n; } return x; };
+        }
+        const change = factory(3);
+        const callbacks = [];
+        for(let i=0;i<40;i++) callbacks.push(() => i);
+        [change(20),change(30),callbacks[17](),callbacks[38]()].join("|")
+    "#
+    let a = JsSession.new()
+    let b = JsSession.new()
+    b.vm.enable_numeric_loops = false
+    let result = a.eval(source)
+    let baseline = b.eval(source)
+    assert result.error.is_none()
+    assert result.value == "43|103|17|38"
+    assert result.value == baseline.value
+    assert a.vm.steps == b.vm.steps
+    assert a.vm.fast_loop_iterations > 20u64
+}
+
+test "block temporal dead zones reject shadowed reads, writes, typeof and captured reads" {
+    let src = r#"
+        let x=7; let count=0;
+        function record(e) { if(e instanceof ReferenceError) count++; }
+        try { for(let i=0; i<50; i++){ const y=x; let x=i; } } catch(e) { record(e); }
+        try { for(let i=0; i<50; i++){ let x=x+1; } } catch(e) { record(e); }
+        try { for(let i=0; i<50; i++){ x++; let x=3; } } catch(e) { record(e); }
+        try { x=4; const x=5; } catch(e) { record(e); }
+        try { typeof x; let x; } catch(e) { record(e); }
+        try { const f=()=>x; f(); let x=5; } catch(e) { record(e); }
+        try { x.length; let x='later'; } catch(e) { record(e); }
+        try { const [a=x,x=1]=[]; } catch(e) { record(e); }
+        try { class A extends A {} } catch(e) { record(e); }
+        let y;
+        [count,x,typeof y,typeof neverDeclared].join('|')
+    "#
+    let a = eval(src)
+    let b = eval_unoptimized(src)
+    assert a.error.is_none()
+    assert b.error.is_none()
+    assert a.value == "9|7|undefined|undefined"
+    assert b.value == a.value
+}
+
+test "loop headers and switch cases reserve names before evaluating their initializers" {
+    let src = r#"
+        const x = [5];
+        let caught=0;
+        try { for(let x=x; x<1; x++) {} } catch(e) { if(e instanceof ReferenceError) caught++; }
+        try { for(let x of x) {} } catch(e) { if(e instanceof ReferenceError) caught++; }
+        try { for(const x in x) {} } catch(e) { if(e instanceof ReferenceError) caught++; }
+        try { switch(1){case 1: x; break; case 2: let x=2;} } catch(e) { if(e instanceof ReferenceError) caught++; }
+        [caught,x[0]].join('|')
+    "#
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "4|5"
+}
+
+test "declaration instantiation does not leak shadow names across function calls or blocks" {
+    let source = r#"
+        let value=90;
+        function read() {
+            function get() {return value;}
+            try {get();}catch(e){if(!(e instanceof ReferenceError)) throw e;}
+            let value=30;
+            return get();
+        }
+        let sum = 0;
+        for (let i=0; i<150; i++) { let value=i+1; sum += value; }
+        [value,read(),sum].join('|')
+    "#
+    let sess = JsSession.new()
+    let result = sess.eval(source)
+    assert result.error.is_none()
+    assert result.value == "90|30|11325"
+    assert sess.vm.fast_loop_iterations > 110u64
+}

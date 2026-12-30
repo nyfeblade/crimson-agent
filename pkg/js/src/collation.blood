@@ -1,0 +1,128 @@
+/// A small English collator. Numeric segments compare as digit strings so
+/// sorting does not round long identifiers through floating point.
+namespace crimson.js
+
+priv const NAT_COLLATOR: u32 = 5460u32
+priv const NAT_COLLATE: u32 = 5461u32
+
+priv fn collation_skip(b: u8) -> bool {
+    b <= 32u8 || (b >= 33u8 && b <= 47u8) || (b >= 58u8 && b <= 64u8) ||
+        (b >= 91u8 && b <= 96u8) || (b >= 123u8 && b <= 126u8)
+}
+
+priv fn compare_english(a: str, b: str, numeric: bool, ignore: bool, upper_first: bool, fold_case: bool) -> f64 {
+    let i = 0u64
+    let j = 0u64
+    let tie: f64 = 0.0
+    loop {
+        if ignore {
+            while i < a.len() && collation_skip(a.byte(i)) { i += 1u64 }
+            while j < b.len() && collation_skip(b.byte(j)) { j += 1u64 }
+        }
+        if i == a.len() || j == b.len() { break }
+        let x = a.byte(i)
+        let y = b.byte(j)
+        if numeric && crimson.core.is_ascii_digit(x) && crimson.core.is_ascii_digit(y) {
+            while i < a.len() && a.byte(i) == 48u8 { i += 1u64 }
+            while j < b.len() && b.byte(j) == 48u8 { j += 1u64 }
+            let l = i
+            let r = j
+            while i < a.len() && crimson.core.is_ascii_digit(a.byte(i)) { i += 1u64 }
+            while j < b.len() && crimson.core.is_ascii_digit(b.byte(j)) { j += 1u64 }
+            if i - l != j - r { return if i - l < j - r { -1.0 } else { 1.0 } }
+            for k in 0..(i - l) {
+                if a.byte(l+k) != b.byte(r+k) { return if a.byte(l+k) < b.byte(r+k) { -1.0 } else { 1.0 } }
+            }
+            continue
+        }
+        let left = if crimson.core.is_ascii_upper(x) { x + 32u8 } else { x }
+        let right = if crimson.core.is_ascii_upper(y) { y + 32u8 } else { y }
+        if left != right { return if left < right { -1.0 } else { 1.0 } }
+        if tie == 0.0 && !fold_case && x != y { tie = if crimson.core.is_ascii_upper(x) == upper_first { -1.0 } else { 1.0 } }
+        i += 1u64
+        j += 1u64
+    }
+    if i < a.len() { 1.0 } else if j < b.len() { -1.0 } else { tie }
+}
+
+priv fn new_collator(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
+    let obj = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    let numeric = false
+    let ignore = false
+    let upper = false
+    let fold = false
+    if args.len() >= 2u64 && args[1u64] is .Obj { id: opts } {
+        numeric = vm.heap.is_truthy(vm.heap.get_prop(opts, "numeric"))
+        ignore = vm.heap.is_truthy(vm.heap.get_prop(opts, "ignorePunctuation"))
+        upper = vm.heap.val_to_string(vm.heap.get_prop(opts, "caseFirst")) == "upper"
+        let sense = vm.heap.val_to_string(vm.heap.get_prop(opts, "sensitivity"))
+        fold = sense == "base" || sense == "accent"
+    }
+    let bound = vm.heap.alloc_bound_fn_object(.NativeFn { id: NAT_COLLATE }, .Obj { id: obj },
+        [.Bool { v: numeric }, .Bool { v: ignore }, .Bool { v: upper }, .Bool { v: fold }], vm.func_proto_oid)
+    vm.heap.set_prop_non_enum(obj, "compare", .Obj { id: bound })
+    .Obj { id: obj }
+}
+
+priv fn collate_values(vm: Vm, args: Vec<JsVal>) -> JsVal {
+    if args.len() < 4u64 { return .Undefined }
+    let a = if args.len() >= 5u64 { vm.heap.val_to_string(args[4u64]) } else { "undefined" }
+    let b = if args.len() >= 6u64 { vm.heap.val_to_string(args[5u64]) } else { "undefined" }
+    .Num { v: compare_english(a, b, vm.heap.is_truthy(args[0u64]), vm.heap.is_truthy(args[1u64]),
+        vm.heap.is_truthy(args[2u64]), vm.heap.is_truthy(args[3u64])) }
+}
+
+// Canonical pairs in Latin-1 and Latin Extended A, ordered by composed code point.
+// The ASCII fast path requires no table lookup. Full Unicode normalization is pending.
+priv const LATIN_PAIRS: str = "ÀÀÁÁÂÂÃÃÄÄÅÅÇÇÈÈÉÉÊÊËËÌÌÍÍÎÎÏÏÑÑÒÒÓÓÔÔÕÕÖÖÙÙÚÚÛÛÜÜÝÝààááââããääååççèèééêêëëììííîîïïññòòóóôôõõööùùúúûûüüýýÿÿĀĀāāĂĂăăĄĄąąĆĆććĈĈĉĉĊĊċċČČččĎĎďďĒĒēēĔĔĕĕĖĖėėĘĘęęĚĚěěĜĜĝĝĞĞğğĠĠġġĢĢģģĤĤĥĥĨĨĩĩĪĪīīĬĬĭĭĮĮįįİİĴĴĵĵĶĶķķĹĹĺĺĻĻļļĽĽľľŃŃńńŅŅņņŇŇňňŌŌōōŎŎŏŏŐŐőőŔŔŕŕŖŖŗŗŘŘřřŚŚśśŜŜŝŝŞŞşşŠŠššŢŢţţŤŤťťŨŨũũŪŪūūŬŬŭŭŮŮůůŰŰűűŲŲųųŴŴŵŵŶŶŷŷŸŸŹŹźźŻŻżżŽŽžž"
+
+priv fn normalize_latin(mut vm: Vm, s: str, args: Vec<JsVal>) -> JsVal {
+    let form = if args.is_empty() || args[0u64] is .Undefined { "NFC" } else { vm.heap.val_to_string(args[0u64]) }
+    if form != "NFC" && form != "NFD" && form != "NFKC" && form != "NFKD" {
+        vm_throw_error(mut vm, "RangeError", "Invalid normalization form")
+        return .Undefined
+    }
+    let non_ascii = for i in 0..s.len() { if s.byte(i) >= 128u8 { break true } } else { false }
+    if !non_ascii { return vm.heap.intern_str(s) }
+    let compose = form == "NFC" || form == "NFKC"
+    let table = str_to_chars(LATIN_PAIRS)
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let prev = 0u32
+    let pending = false
+    for ch in s.chars() {
+        let cp = ch + 0u32
+        if (!compose && cp >= 192u32 && cp <= 383u32) || (compose && pending && cp >= 768u32 && cp <= 879u32) {
+            for k in 0..(table.len()/3u64) {
+                let i = k * 3u64
+                if compose && prev == table[i+1u64] && cp == table[i+2u64] {
+                    cp = table[i]
+                    pending = false
+                    break
+                }
+                if !compose && cp == table[i] {
+                    if pending { push_utf8_cp(mut out, prev) }
+                    prev = table[i+1u64]
+                    pending = true
+                    cp = table[i+2u64]
+                    break
+                }
+            }
+        }
+        if pending { push_utf8_cp(mut out, prev) }
+        pending = true
+        prev = cp
+    }
+    if pending { push_utf8_cp(mut out, prev) }
+    vm.heap.intern_str(out.to_str() ?? "")
+}
+
+test "English numeric collation keeps long digit runs ordered and supports bound compare" {
+    let result = eval("""
+        let cmp = new Intl.Collator('en',{numeric:true,ignorePunctuation:true}).compare;
+        ['c10','C-2','c1'].sort(cmp).join(',')+'|'+cmp('100000000000000002','100000000000000001')
+    """)
+    assert result.value == "c1,C-2,c10|1"
+    assert eval("'café'.normalize('NFD').length").value == "5"
+    assert eval("'café'.normalize('NFD').normalize()").value == "café"
+    assert eval("'abc'.normalize('invalid')").error.is_some()
+}

@@ -1,0 +1,253 @@
+// Synchronous libcurl host bridge. Blood checks the exact origin before entry.
+// Each transfer has a fresh easy handle (no inherited cookies or credentials).
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <arpa/inet.h>
+#include <curl/curl.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+// Local replays and offline tools should not pay for a public TLS stack.
+// The handle stays open for the process lifetime, with no URL-selected library.
+static pthread_once_t once = PTHREAD_ONCE_INIT;
+static __typeof__(&curl_easy_init) easy_init;
+static __typeof__(&curl_easy_setopt) easy_setopt;
+static __typeof__(&curl_easy_perform) easy_perform;
+static __typeof__(&curl_easy_getinfo) easy_getinfo;
+static __typeof__(&curl_easy_cleanup) easy_cleanup;
+static __typeof__(&curl_slist_append) slist_append;
+static __typeof__(&curl_slist_free_all) slist_free;
+
+static void load_https(void) {
+#if defined(__APPLE__)
+    void *lib = dlopen("/usr/lib/libcurl.4.dylib", RTLD_LOCAL | RTLD_LAZY | RTLD_FIRST);
+#else
+    void *lib = dlopen("libcurl.so.4", RTLD_LOCAL | RTLD_LAZY);
+#endif
+    if (!lib) return;
+    easy_init = dlsym(lib, "curl_easy_init");
+    easy_setopt = dlsym(lib, "curl_easy_setopt");
+    easy_perform = dlsym(lib, "curl_easy_perform");
+    easy_getinfo = dlsym(lib, "curl_easy_getinfo");
+    easy_cleanup = dlsym(lib, "curl_easy_cleanup");
+    slist_append = dlsym(lib, "curl_slist_append");
+    slist_free = dlsym(lib, "curl_slist_free_all");
+}
+
+enum { BODY_LIMIT = 8 << 20, HEAD_LIMIT = 65536, TIMEOUT_MS = 4000 };
+typedef struct { uint8_t *data; size_t len, cap; } Bytes;
+typedef struct { Bytes body, headers; int failure; } Response;
+
+// There is no suspension between receive and copy in the stdio host.
+static _Thread_local Response reply;
+
+static void clear_reply(void) {
+    free(reply.body.data);
+    free(reply.headers.data);
+    reply = (Response){0};
+}
+
+static size_t append(Bytes *b, const char *data, size_t n, size_t limit) {
+    if (n > limit - b->len) { reply.failure = -2; return 0; }
+    if (n + b->len > b->cap) {
+        size_t cap = b->cap ? b->cap : 1024;
+        while (cap < b->len + n) cap *= 2;
+        void *p = realloc(b->data, cap);
+        if (!p) { reply.failure = -1; return 0; }
+        b->data = p;
+        b->cap = cap;
+    }
+    if (n) memcpy(b->data + b->len, data, n);
+    b->len += n;
+    return n;
+}
+static size_t write_body(char *p, size_t size, size_t n, void *ctx) {
+    (void)ctx;
+    return size == 1 ? append(&reply.body, p, n, BODY_LIMIT) : 0;
+}
+static size_t write_header(char *p, size_t size, size_t n, void *ctx) {
+    (void)ctx;
+    if (size != 1) return 0;
+    if (n >= 5 && !memcmp(p, "HTTP/", 5)) reply.headers.len = 0; // discard informational headers
+    return append(&reply.headers, p, n, HEAD_LIMIT);
+}
+
+// Validate the actual socket destination on every address attempt. Exclude
+// non-global ranges, including v4-mapped, translation and tunnel addresses.
+static int public_ip(const struct sockaddr *addr) {
+    if (addr->sa_family == AF_INET) {
+        uint32_t ip = ntohl(((const struct sockaddr_in *)addr)->sin_addr.s_addr);
+        unsigned a = ip >> 24, b = (ip >> 16) & 255, c = (ip >> 8) & 255;
+        if (!a || a == 10 || a == 127 || a >= 224) return 0;
+        if (a == 100 && b >= 64 && b <= 127) return 0;
+        if (a == 169 && b == 254) return 0;
+        if (a == 172 && b >= 16 && b <= 31) return 0;
+        if (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99))) return 0;
+        if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return 0;
+        return !(a == 203 && b == 0 && c == 113);
+    }
+    if (addr->sa_family != AF_INET6) return 0;
+    const uint8_t *p = ((const struct sockaddr_in6 *)addr)->sin6_addr.s6_addr;
+    if ((p[0] & 0xe0) != 0x20) return 0;
+    if (p[0] == 0x20 && (p[1] == 2 || (p[1] == 1 && (p[2] < 2 || (p[2] == 0x0d && p[3] == 0xb8))))) return 0;
+    return !(p[0] == 0x3f && (p[1] & 0xf0) == 0xf0);
+}
+
+static curl_socket_t public_socket(void *ctx, curlsocktype purpose, struct curl_sockaddr *s) {
+    if (purpose != CURLSOCKTYPE_IPCXN || !public_ip(&s->addr)) {
+        *(int *)ctx = 1;
+        return CURL_SOCKET_BAD;
+    }
+    return socket(s->family, s->socktype, s->protocol);
+}
+
+// libcurl calls this after TLS verification, before sending the GET. Even
+// a failure with no response bytes must never replay a one-use URL.
+static int before_request(void *ctx, char *remote, char *local, int port, int local_port) {
+    (void)remote; (void)local; (void)port; (void)local_port;
+    *(int *)ctx = 1;
+    return CURL_PREREQFUNC_OK;
+}
+
+// A transient socket error can leave enough time for one fresh connection.
+// Keep the full deadline for slow handshakes and never restart a transfer.
+static CURLcode perform_get(CURL *h, const int *no_reconnect) {
+    struct timespec start, now;
+    int timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
+    CURLcode result = easy_perform(h);
+    if (result != CURLE_COULDNT_CONNECT || *no_reconnect || !timed ||
+        reply.failure || reply.headers.len || reply.body.len) return result;
+    long reason, sent;
+    if (easy_getinfo(h, CURLINFO_OS_ERRNO, &reason) != CURLE_OK ||
+        (reason != ETIMEDOUT && reason != ECONNRESET && reason != ECONNABORTED &&
+         reason != ENETRESET && reason != EHOSTUNREACH && reason != ENETUNREACH) ||
+        easy_getinfo(h, CURLINFO_REQUEST_SIZE, &sent) != CURLE_OK || sent != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &now) != 0) return result;
+    int64_t elapsed = (now.tv_sec - start.tv_sec) * INT64_C(1000000000) + now.tv_nsec - start.tv_nsec;
+    long left = TIMEOUT_MS - (long)((elapsed + 999999) / 1000000);
+    if (left < 150 || left > TIMEOUT_MS ||
+        easy_setopt(h, CURLOPT_TIMEOUT_MS, left) != CURLE_OK) return result;
+    return easy_perform(h);
+}
+
+int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cookie,
+                            uint64_t len, const uint8_t *fields, uint64_t size,
+                            uint32_t post, const uint8_t *payload, uint64_t payload_len,
+                            uint64_t *body, uint64_t *head) {
+    clear_reply();
+    if (n < 9 || n > 8192 || memcmp(src,"https://",8) || memchr(src,0,n)) return -1;
+    if (len > 32768 || size > 16384 || payload_len > 262144) return -2;
+    if (post > 1 || (payload_len && (!post || !payload))) return -1;
+    for (uint64_t i = 0; i < len; i++) if (cookie[i] < 32 || cookie[i] == 127) return -1;
+    char url[8193];
+    memcpy(url,src,n);
+    url[n] = 0;
+    pthread_once(&once, load_https);
+    if (!easy_init || !easy_setopt || !easy_perform || !easy_getinfo || !easy_cleanup) return -1;
+    CURL *h = easy_init();
+    if (!h) return -1;
+    int rc = -1;
+    long status = 0;
+    int no_reconnect = 0;
+#define SET(key, value) if (easy_setopt(h, CURLOPT_##key, value) != CURLE_OK) goto done
+    struct curl_slist *headers = NULL;
+    char *cookies = NULL;
+    if (size) {
+        if (!slist_append || !slist_free || fields[size - 1] != '\n') goto done;
+        char line[8192 + 128 + 3];
+        size_t used = 0;
+        for (size_t i = 0; i < size; i++) {
+            if (fields[i] != '\n') {
+                if (used == sizeof(line) - 1 || fields[i] < 32 || fields[i] == 127) goto done;
+                line[used++] = (char)fields[i];
+                continue;
+            }
+            if (!used) goto done;
+            line[used] = 0;
+            struct curl_slist *next = slist_append(headers, line);
+            if (!next) goto done;
+            headers = next;
+            used = 0;
+        }
+        SET(HTTPHEADER, headers);
+    }
+    if (len) {
+        cookies = malloc(len + 1);
+        if (!cookies) goto done;
+        memcpy(cookies, cookie, len);
+        cookies[len] = 0;
+        SET(COOKIE, cookies);
+    }
+    if (post) {
+        SET(POSTFIELDSIZE, (long)payload_len);
+        SET(POSTFIELDS, payload_len ? (const char *)payload : "");
+    }
+    SET(URL, url);
+    SET(PROTOCOLS_STR, "https");
+    SET(DISALLOW_USERNAME_IN_URL, 1L);
+    SET(FOLLOWLOCATION, 0L);
+    SET(PROXY, "");
+    SET(SSL_VERIFYHOST, 2L);
+    SET(SSL_VERIFYPEER, 1L);
+    SET(OPENSOCKETFUNCTION, public_socket);
+    SET(OPENSOCKETDATA, &no_reconnect);
+    SET(PREREQFUNCTION, before_request);
+    SET(PREREQDATA, &no_reconnect);
+    SET(NOSIGNAL, 1L);
+    SET(TIMEOUT_MS, (long)TIMEOUT_MS);
+    SET(HAPPY_EYEBALLS_TIMEOUT_MS, 150L);
+    SET(DNS_CACHE_TIMEOUT, 0L);
+    SET(ACCEPT_ENCODING, "");
+    SET(USERAGENT, "Crimson-Agent/0.4.5");
+    SET(WRITEFUNCTION, write_body);
+    SET(HEADERFUNCTION, write_header);
+#undef SET
+    CURLcode result = post ? easy_perform(h) : perform_get(h, &no_reconnect);
+    if (result == CURLE_OK && easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
+        status >= 100 && status <= 599 && (status < 300 || status >= 400)) {
+        rc = (int)status;
+    } else if (reply.failure) rc = reply.failure;
+    else if (result == CURLE_OPERATION_TIMEDOUT) rc = -3;
+    else if (result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_SSL_CONNECT_ERROR) rc = -4;
+    else if (result == CURLE_COULDNT_RESOLVE_HOST) rc = -5;
+done:
+    easy_cleanup(h);
+    if (headers) slist_free(headers);
+    free(cookies);
+    if (rc < 0) clear_reply();
+    *body = reply.body.len;
+    *head = reply.headers.len;
+    return rc;
+}
+
+int32_t crimson_https_copy(uint8_t *body, uint64_t n, uint8_t *head, uint64_t m) {
+    int ok = n == reply.body.len && m == reply.headers.len;
+    if (ok && n) memcpy(body, reply.body.data, n);
+    if (ok && m) memcpy(head, reply.headers.data, m);
+    clear_reply();
+    return ok;
+}
+
+// Enter only after the runtime has initialized and before accepting any input.
+// No process launch, network, or general filesystem grants are required for
+// inline HTML on inherited stdio. Unsupported platforms fail closed.
+int32_t crimson_restrict_offline(void) {
+#ifdef __APPLE__
+    void *lib = dlopen("/usr/lib/libsandbox.1.dylib", RTLD_LOCAL | RTLD_LAZY);
+    if (!lib) return -1;
+    int (*apply)(const char *, uint64_t, char **) = dlsym(lib, "sandbox_init");
+    if (!apply) return -1;
+    return apply("(version 1)(deny default)(allow sysctl-read)"
+                 "(allow signal (target self))"
+                 "(allow file-read* (literal \"/dev/urandom\") (literal \"/dev/random\"))",
+                 0, NULL);
+#else
+    return -1;
+#endif
+}

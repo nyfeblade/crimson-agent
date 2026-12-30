@@ -1,0 +1,1115 @@
+/// Comprehensive unit, streaming, security, and fuzz tests for `crimson.ipc`.
+namespace crimson.ipc
+
+priv fn roundtrip_assert(msg: IpcMsg) {
+    let wire = encode_msg(msg)
+    let .Some(decoded) = decode_msg(wire.view_of()) else {
+        assert false
+        return
+    }
+    assert decoded == msg
+}
+
+test "IPC codec round-trips all 19 browser, renderer, and network message variants" {
+    roundtrip_assert(IpcMsg.Navigate { tab_id: 3u32, url: "https://example.com/path?q=1#top" })
+    roundtrip_assert(IpcMsg.LoadHtml {
+        tab_id: 4u32
+        url: "https://example.com/doc"
+        html: "<!doctype html><html><body><h1>Hello Crimson 🚀</h1></body></html>"
+    })
+    roundtrip_assert(IpcMsg.Resize { tab_id: 1u32, width: 1920u32, height: 1080u32, dpi_milli: 2000u32 })
+    roundtrip_assert(IpcMsg.Scroll { tab_id: 2u32, dy_px: -240i32 })
+    roundtrip_assert(IpcMsg.Click { tab_id: 2u32, x_px: -12i32, y_px: 480i32 })
+    roundtrip_assert(IpcMsg.MouseMove { tab_id: 2u32, x_px: 512i32, y_px: 384i32 })
+    roundtrip_assert(IpcMsg.KeyInput {
+        tab_id: 5u32
+        key: "KeyA"
+        text: "A"
+        mods: KEY_MOD_SHIFT | KEY_MOD_CTRL
+    })
+    roundtrip_assert(IpcMsg.FocusInput { tab_id: 5u32, node_raw: 42u32 })
+
+    let pixels: Vec<u8> = [
+        0x10u8, 0x20u8, 0x30u8, 0xFFu8,
+        0x40u8, 0x50u8, 0x60u8, 0xFFu8,
+        0x70u8, 0x80u8, 0x90u8, 0xFFu8,
+        0xA0u8, 0xB0u8, 0xC0u8, 0xFFu8,
+    ]
+    roundtrip_assert(IpcMsg.FrameTile {
+        tab_id: 7u32
+        seq: 0x0000000200000009u64
+        x: 64u32
+        y: 128u32
+        w: 2u32
+        h: 2u32
+        bgra_pixels: move pixels
+    })
+    roundtrip_assert(IpcMsg.LinkHover { tab_id: 7u32, href: "https://crimson.dev/docs" })
+    roundtrip_assert(IpcMsg.TitleChanged { tab_id: 7u32, title: "Crimson — 日本語 Title" })
+    roundtrip_assert(IpcMsg.UrlChanged { tab_id: 7u32, url: "https://crimson.dev/docs#ipc" })
+    roundtrip_assert(IpcMsg.ConsoleLog { tab_id: 7u32, level: .Debug, message: "dbg" })
+    roundtrip_assert(IpcMsg.ConsoleLog { tab_id: 7u32, level: .Info, message: "info" })
+    roundtrip_assert(IpcMsg.ConsoleLog { tab_id: 7u32, level: .Warn, message: "warn" })
+    roundtrip_assert(IpcMsg.ConsoleLog { tab_id: 7u32, level: .Error, message: "boom" })
+    roundtrip_assert(IpcMsg.ResourceRequest {
+        req_id: 9000000001u64
+        tab_id: 7u32
+        url: "https://cdn.example.com/app.css"
+    })
+    let resp_bytes: Vec<u8> = [0x89u8, 0x50u8, 0x4Eu8, 0x47u8, 0x00u8, 0xFFu8]
+    roundtrip_assert(IpcMsg.ResourceResponse {
+        req_id: 9000000001u64
+        status: 200u16
+        content_type: "image/png"
+        body: move resp_bytes
+    })
+    roundtrip_assert(IpcMsg.CrashReport { pid: 4042u32, reason: "SIGSEGV in layout" })
+    roundtrip_assert(IpcMsg.Heartbeat { seq: 1234567890123u64 })
+    roundtrip_assert(IpcMsg.HeartbeatAck { seq: 1234567890123u64 })
+    roundtrip_assert(IpcMsg.Shutdown)
+}
+
+test "IPC binary codec backwards-compat decode_msg rejects empty and short slices" {
+    let m1 = IpcMsg.Navigate { tab_id: 3u32, url: "https://example.com/path" }
+    let w1 = encode_msg(m1)
+    assert decode_msg(w1.view_of()) == .Some(IpcMsg.Navigate { tab_id: 3u32, url: "https://example.com/path" })
+
+    let m2 = IpcMsg.Resize { tab_id: 1u32, width: 1440u32, height: 900u32, dpi_milli: 2000u32 }
+    assert decode_msg(encode_msg(m2).view_of()) == .Some(m2)
+    assert decode_msg([]) is .None
+    assert decode_msg([1u8, 0u8, 0u8]) is .None
+}
+
+test "IPC streaming decoder handles 1-byte-at-a-time trickle reads" {
+    let expected: Vec<IpcMsg> = [
+        IpcMsg.Navigate { tab_id: 1u32, url: "https://site-a.example/home" }
+        IpcMsg.LoadHtml { tab_id: 1u32, url: "https://site-a.example/home", html: "<p>hello</p>" }
+        IpcMsg.KeyInput { tab_id: 1u32, key: "Enter", text: "\n", mods: KEY_MOD_META }
+        IpcMsg.Heartbeat { seq: 77u64 }
+        IpcMsg.Shutdown
+    ]
+    let wire: Vec<u8> = []
+    for i in 0..expected.len() {
+        let frame = encode_msg(expected[i])
+        wire.push_bytes(frame.view_of())
+    }
+
+    let dec = IpcStreamDecoder.new()
+    let got: Vec<IpcMsg> = []
+    let wlen = wire.len()
+    for i in 0..wlen {
+        dec.push(wire.view_of()[i..i + 1u64])
+        match dec.next_msg() {
+            .Message(m) => got.push(move m)
+            .NeedMore => ()
+            .ProtocolError(_) => assert false
+        }
+    }
+    assert got.len() == expected.len()
+    for i in 0..expected.len() {
+        assert got[i] == expected[i]
+    }
+    assert dec.frames_decoded() == 5u64
+    assert dec.buffered_bytes() == 0u64
+    assert dec.raw_buffer_len() == 0u64
+}
+
+test "IPC streaming decoder drains coalesced multi-frame buffer cleanly" {
+    let m1 = IpcMsg.TitleChanged { tab_id: 10u32, title: "First" }
+    let m2 = IpcMsg.UrlChanged { tab_id: 10u32, url: "https://example.org/2" }
+    let m3 = IpcMsg.LinkHover { tab_id: 10u32, href: "https://example.org/next" }
+    let m4 = IpcMsg.HeartbeatAck { seq: 999u64 }
+    let blob: Vec<u8> = []
+    blob.push_bytes(encode_msg(m1).view_of())
+    blob.push_bytes(encode_msg(m2).view_of())
+    blob.push_bytes(encode_msg(m3).view_of())
+    blob.push_bytes(encode_msg(m4).view_of())
+
+    let dec = IpcStreamDecoder.new()
+    let (msgs, err) = dec.drain_chunk(blob.view_of())
+    assert err is .None
+    assert msgs.len() == 4u64
+    assert msgs[0u64] == m1
+    assert msgs[1u64] == m2
+    assert msgs[2u64] == m3
+    assert msgs[3u64] == m4
+    assert dec.buffered_bytes() == 0u64
+    assert dec.raw_buffer_len() == 0u64
+}
+
+test "IPC streaming decoder handles irregular prime-sized chunk boundaries" {
+    let px: Vec<u8> = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+    let m1 = IpcMsg.FrameTile { tab_id: 2u32, seq: 11u64, x: 0u32, y: 0u32, w: 2u32, h: 1u32, bgra_pixels: move px }
+    let m2 = IpcMsg.ResourceResponse {
+        req_id: 55u64
+        status: 201u16
+        content_type: "text/plain; charset=utf-8"
+        body: [65u8, 66u8, 67u8, 68u8, 69u8]
+    }
+    let m3 = IpcMsg.ConsoleLog { tab_id: 2u32, level: .Warn, message: "Unicode: αβγδε" }
+    let stream: Vec<u8> = []
+    stream.push_bytes(encode_msg(m1).view_of())
+    stream.push_bytes(encode_msg(m2).view_of())
+    stream.push_bytes(encode_msg(m3).view_of())
+
+    let dec = IpcStreamDecoder.new()
+    let decoded: Vec<IpcMsg> = []
+    let pos: u64 = 0u64
+    let step: u64 = 7u64
+    while pos < stream.len() {
+        let end = if pos + step > stream.len() { stream.len() } else { pos + step }
+        dec.push(stream.view_of()[pos..end])
+        let pumping = true
+        while pumping {
+            match dec.next_msg() {
+                .Message(m) => decoded.push(move m)
+                .NeedMore => pumping = false
+                .ProtocolError(_) => {
+                    assert false
+                    pumping = false
+                }
+            }
+        }
+        pos = end
+    }
+    assert decoded.len() == 3u64
+    assert decoded[0u64] == m1
+    assert decoded[1u64] == m2
+    assert decoded[2u64] == m3
+    assert dec.raw_buffer_len() == 0u64
+}
+
+test "IPC streaming decoder compacts overlapping partial buffers with zero unbounded growth" {
+    let dec = IpcStreamDecoder.new()
+    let sample = encode_msg(IpcMsg.UrlChanged {
+        tab_id: 4u32
+        url: "https://streaming-compaction-check.example.com/very/long/path/segment/0123456789"
+    })
+    let flen = sample.len()
+    let split = flen / 2u64
+
+    // Feed initial half of frame 0 so buffer always retains a partial trailing frame.
+    dec.push(sample.view_of()[0u64..split])
+    assert dec.next_msg() is .NeedMore
+
+    let total_frames: u64 = 160u64
+    for _ in 0..total_frames {
+        // Complete previous frame AND start next frame in one coalesced push.
+        let chunk: Vec<u8> = []
+        chunk.push_bytes(sample.view_of()[split..flen])
+        chunk.push_bytes(sample.view_of()[0u64..split])
+        let (msgs, err) = dec.drain_chunk(chunk.view_of())
+        assert err is .None
+        assert msgs.len() == 1u64
+        // Raw backing buffer must stay strictly bounded (compacts at threshold).
+        assert dec.raw_buffer_len() < 8192u64
+    }
+
+    // Complete final partial frame and verify total cleanup.
+    let (tail, err) = dec.drain_chunk(sample.view_of()[split..flen])
+    assert err is .None
+    assert tail.len() == 1u64
+    assert dec.frames_decoded() == total_frames + 1u64
+    assert dec.compactions() >= 2u64
+    assert dec.buffered_bytes() == 0u64
+    assert dec.raw_buffer_len() == 0u64
+}
+
+test "IPC streaming decoder rejects oversized frame header immediately without buffering payload" {
+    let dec = IpcStreamDecoder.new()
+    // Claim payload length = MAX_IPC_FRAME_BYTES + 1 (0x01000001 LE)
+    let hdr: Vec<u8> = [0x01u8, 0x00u8, 0x00u8, 0x01u8]
+    dec.push(hdr.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+    assert dec.is_poisoned()
+    assert dec.raw_buffer_len() == 0u64
+
+    // Custom tight frame limit also fails fast.
+    let tight = IpcStreamDecoder.with_limits(64u64, 32u64)
+    let big_msg = encode_msg(IpcMsg.Navigate {
+        tab_id: 1u32
+        url: "https://example.com/this-url-definitely-exceeds-sixty-four-bytes-in-encoded-form"
+    })
+    tight.push(big_msg.view_of()[0u64..4u64])
+    assert tight.next_msg() is .ProtocolError(_)
+}
+
+test "IPC streaming decoder rejects zero-length frame and recovers only after explicit reset" {
+    let dec = IpcStreamDecoder.new()
+    let zero_hdr: Vec<u8> = [0u8, 0u8, 0u8, 0u8]
+    dec.push(zero_hdr.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+    assert dec.is_poisoned()
+
+    // Pushing valid frame while poisoned still reports protocol error (prevents desync).
+    let good = encode_msg(IpcMsg.Heartbeat { seq: 5u64 })
+    dec.push(good.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+
+    // Explicit reset restores clean decoding.
+    dec.reset()
+    assert !dec.is_poisoned()
+    dec.push(good.view_of())
+    assert dec.next_msg() == .Message(IpcMsg.Heartbeat { seq: 5u64 })
+}
+
+test "IPC streaming decoder enforces max_str_bytes and max_buffer_bytes DoS caps" {
+    let dec = IpcStreamDecoder.with_limits(256u64, 16u64)
+    let long_str = encode_msg(IpcMsg.TitleChanged {
+        tab_id: 1u32
+        title: "this-title-is-longer-than-16-bytes"
+    })
+    dec.push(long_str.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+
+    // Flooding an unframed buffer past max_buffer_bytes triggers protocol error cleanly.
+    let flood_dec = IpcStreamDecoder.with_limits(32u64, 16u64)
+    let junk: Vec<u8> = []
+    for _ in 0..200u64 {
+        junk.push(0x20u8)
+    }
+    flood_dec.push(junk.view_of())
+    assert flood_dec.is_poisoned()
+    assert flood_dec.raw_buffer_len() == 0u64
+    assert flood_dec.next_msg() is .ProtocolError(_)
+}
+
+test "IPC fuzz resistance: every truncated prefix of valid frames is cleanly rejected" {
+    let samples: Vec<IpcMsg> = [
+        IpcMsg.Navigate { tab_id: 1u32, url: "https://example.com" }
+        IpcMsg.LoadHtml { tab_id: 2u32, url: "https://a.com", html: "<b>hi</b>" }
+        IpcMsg.KeyInput { tab_id: 3u32, key: "a", text: "a", mods: 0u32 }
+        IpcMsg.FrameTile { tab_id: 4u32, seq: 1u64, x: 0u32, y: 0u32, w: 1u32, h: 1u32, bgra_pixels: [1u8, 2u8, 3u8, 4u8] }
+        IpcMsg.ResourceResponse { req_id: 9u64, status: 404u16, content_type: "text/html", body: [60u8, 62u8] }
+        IpcMsg.CrashReport { pid: 10u32, reason: "oom" }
+    ]
+    for si in 0..samples.len() {
+        let wire = encode_msg(samples[si])
+        let wlen = wire.len()
+        for cut in 0..wlen {
+            let prefix = wire.view_of()[0u64..cut]
+            assert decode_msg(prefix) is .None
+            let dec = IpcStreamDecoder.new()
+            dec.push(prefix)
+            assert dec.next_msg() is .NeedMore
+        }
+    }
+}
+
+test "IPC fuzz resistance: rejects unknown tag, trailing bytes, invalid UTF-8, and bad ConsoleLevel" {
+    // 1. Unknown tag 0x7F
+    let bad_tag: Vec<u8> = [1u8, 0u8, 0u8, 0u8, 0x7Fu8]
+    assert decode_msg(bad_tag.view_of()) is .None
+
+    // 2. Trailing garbage byte inside declared payload of Shutdown (tag 255 expects plen == 1)
+    let bad_shutdown: Vec<u8> = [2u8, 0u8, 0u8, 0u8, 255u8, 0xAAu8]
+    assert decode_msg(bad_shutdown.view_of()) is .None
+
+    // 3. Trailing garbage byte appended inside Navigate payload
+    let nav = encode_msg(IpcMsg.Navigate { tab_id: 1u32, url: "https://a.com" })
+    let bloated: Vec<u8> = []
+    let new_plen = (nav.len() - 4u64 + 1u64).to_u32()
+    bloated.push((new_plen & 0xFFu32).to_u8())
+    bloated.push(((new_plen >> 8u32) & 0xFFu32).to_u8())
+    bloated.push(((new_plen >> 16u32) & 0xFFu32).to_u8())
+    bloated.push(((new_plen >> 24u32) & 0xFFu32).to_u8())
+    bloated.push_bytes(nav.view_of()[4u64..nav.len()])
+    bloated.push(0x99u8)
+    assert decode_msg(bloated.view_of()) is .None
+
+    // 4. Invalid UTF-8 bytes (0xFF 0xFE) inside TitleChanged string
+    let bad_utf8: Vec<u8> = [
+        11u8, 0u8, 0u8, 0u8,
+        5u8,
+        1u8, 0u8, 0u8, 0u8,
+        2u8, 0u8, 0u8, 0u8,
+        0xFFu8, 0xFEu8,
+    ]
+    assert decode_msg(bad_utf8.view_of()) is .None
+    let dec = IpcStreamDecoder.new()
+    dec.push(bad_utf8.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+
+    // 5. Invalid ConsoleLevel byte 99 (only 0..=3 valid)
+    let bad_lvl: Vec<u8> = [
+        11u8, 0u8, 0u8, 0u8,
+        13u8,
+        1u8, 0u8, 0u8, 0u8,
+        99u8,
+        1u8, 0u8, 0u8, 0u8,
+        65u8,
+    ]
+    assert decode_msg(bad_lvl.view_of()) is .None
+}
+
+test "IPC fuzz resistance: rejects forged FrameTile dimensions and pixel-count mismatch" {
+    // Build valid 1x1 tile, then corrupt pixel length mismatch (claims w=2, h=2 but only 4 bytes).
+    let valid_tile = encode_msg(IpcMsg.FrameTile {
+        tab_id: 1u32
+        seq: 1u64
+        x: 0u32
+        y: 0u32
+        w: 1u32
+        h: 1u32
+        bgra_pixels: [1u8, 2u8, 3u8, 4u8]
+    })
+    assert decode_msg(valid_tile.view_of()) is .Some(_)
+
+    // Offset of `w` in frame: 4 (hdr) + 1 (tag) + 4 (tab_id) + 8 (seq) + 4 (x) + 4 (y) = 25
+    let forged = valid_tile.clone()
+    forged[25u64] = 2u8
+    assert decode_msg(forged.view_of()) is .None
+
+    // Absurd width > MAX_IPC_TILE_DIM (0x00010000 = 65536)
+    let huge_dim = valid_tile.clone()
+    huge_dim[25u64] = 0u8
+    huge_dim[26u64] = 0u8
+    huge_dim[27u64] = 1u8
+    huge_dim[28u64] = 0u8
+    let dec = IpcStreamDecoder.new()
+    dec.push(huge_dim.view_of())
+    assert dec.next_msg() is .ProtocolError(_)
+}
+
+priv fn xorshift64(s: u64) -> u64 {
+    let x = s ^ (s << 13u64)
+    let y = x ^ (x >> 7u64)
+    y ^ (y << 17u64)
+}
+
+test "IPC deterministic fuzz corpus: mutated and random wire payloads never panic" {
+    let seed: u64 = 0x5EED1234CAFEBABEu64
+    let base = encode_msg(IpcMsg.LoadHtml {
+        tab_id: 3u32
+        url: "https://fuzz.example"
+        html: "<div>fuzz</div>"
+    })
+    let accepted: u64 = 0u64
+    let rejected: u64 = 0u64
+    for iter in 0..200u64 {
+        seed = xorshift64(seed)
+        let buf: Vec<u8> = []
+        if iter % 2u64 == 0u64 {
+            // Mutate a real encoded frame at a deterministic byte offset
+            let mutated = base.clone()
+            let idx = (seed >> 16u64) % mutated.len()
+            mutated[idx] = mutated[idx] ^ (((seed >> 8u64) & 0xFFu64).to_u8() | 1u8)
+            buf = move mutated
+        } else {
+            // Pure pseudo-random bytes of length 1..40
+            let len = ((seed >> 24u64) % 40u64) + 1u64
+            for _ in 0..len {
+                seed = xorshift64(seed)
+                buf.push(((seed >> 32u64) & 0xFFu64).to_u8())
+            }
+        }
+        let dec = IpcStreamDecoder.new()
+        dec.push(buf.view_of())
+        match dec.next_msg() {
+            .Message(m) => {
+                // If accepted, re-encoding must round-trip identically.
+                let .Some(rt) = decode_msg(encode_msg(m).view_of()) else {
+                    assert false
+                    return
+                }
+                assert rt == m
+                accepted += 1u64
+            }
+            .NeedMore => rejected += 1u64
+            .ProtocolError(_) => rejected += 1u64
+        }
+    }
+    assert accepted + rejected == 200u64
+    assert rejected > 150u64
+}
+
+test "IPC metadata helpers return consistent tags, variant names, and tab IDs" {
+    let nav = IpcMsg.Navigate { tab_id: 42u32, url: "https://crimson.dev" }
+    assert IpcMsg.tag(nav) == 1u8
+    assert IpcMsg.variant_name(nav) == "Navigate"
+    assert IpcMsg.tab_id(nav) == .Some(42u32)
+
+    let tile = IpcMsg.FrameTile { tab_id: 7u32, seq: 9u64, x: 0u32, y: 0u32, w: 0u32, h: 0u32, bgra_pixels: [] }
+    assert IpcMsg.tag(tile) == 10u8
+    assert IpcMsg.variant_name(tile) == "FrameTile"
+    assert IpcMsg.tab_id(tile) == .Some(7u32)
+    roundtrip_assert(tile)
+
+    assert IpcMsg.tag(IpcMsg.Shutdown) == 255u8
+    assert IpcMsg.variant_name(IpcMsg.Shutdown) == "Shutdown"
+    assert IpcMsg.tab_id(IpcMsg.Shutdown) is .None
+    assert IpcMsg.tab_id(IpcMsg.Heartbeat { seq: 1u64 }) is .None
+    assert IpcMsg.tab_id(IpcMsg.CrashReport { pid: 1001u32, reason: "abort" }) is .None
+}
+
+test "IpcPolicyValidator allows exact Renderer allowlist and rejects privileged control messages" {
+    // All 7 allowed Renderer -> Browser messages must pass.
+    let allowed: Vec<IpcMsg> = [
+        IpcMsg.FrameTile { tab_id: 1u32, seq: 1u64, x: 0u32, y: 0u32, w: 0u32, h: 0u32, bgra_pixels: [] }
+        IpcMsg.LinkHover { tab_id: 1u32, href: "https://example.com" }
+        IpcMsg.TitleChanged { tab_id: 1u32, title: "Example" }
+        IpcMsg.UrlChanged { tab_id: 1u32, url: "https://example.com" }
+        IpcMsg.ConsoleLog { tab_id: 1u32, level: .Info, message: "ready" }
+        IpcMsg.ResourceRequest { req_id: 1u64, tab_id: 1u32, url: "https://example.com/style.css" }
+        IpcMsg.HeartbeatAck { seq: 1u64 }
+    ]
+    for i in 0..allowed.len() {
+        assert IpcPolicyValidator.validate_sender(.Renderer, allowed[i]) == .Allow
+        assert IpcPolicyValidator.validate_route(.Renderer, .Browser, allowed[i]) == .Allow
+    }
+
+    // All 12 privileged Browser/Network control messages MUST be denied from Renderer!
+    let forbidden: Vec<IpcMsg> = [
+        IpcMsg.Navigate { tab_id: 1u32, url: "https://evil.com" }
+        IpcMsg.LoadHtml { tab_id: 1u32, url: "https://bank.com", html: "<script>steal()</script>" }
+        IpcMsg.Resize { tab_id: 1u32, width: 800u32, height: 600u32, dpi_milli: 1000u32 }
+        IpcMsg.Scroll { tab_id: 1u32, dy_px: 100i32 }
+        IpcMsg.Click { tab_id: 1u32, x_px: 10i32, y_px: 10i32 }
+        IpcMsg.MouseMove { tab_id: 1u32, x_px: 10i32, y_px: 10i32 }
+        IpcMsg.KeyInput { tab_id: 1u32, key: "a", text: "a", mods: 0u32 }
+        IpcMsg.FocusInput { tab_id: 1u32, node_raw: 1u32 }
+        IpcMsg.ResourceResponse { req_id: 1u64, status: 200u16, content_type: "text/html", body: [] }
+        IpcMsg.CrashReport { pid: 1000u32, reason: "spoofed" }
+        IpcMsg.Heartbeat { seq: 1u64 }
+        IpcMsg.Shutdown
+    ]
+    for i in 0..forbidden.len() {
+        assert IpcPolicyValidator.validate_sender(.Renderer, forbidden[i]) is .Deny(_)
+        assert IpcPolicyValidator.validate_route(.Renderer, .Browser, forbidden[i]) is .Deny(_)
+    }
+}
+
+test "IpcPolicyValidator blocks Renderer file:// fetch, direct Renderer->Network, and cross-tab spoofing" {
+    // Renderer cannot request local file:// resources.
+    let file_req = IpcMsg.ResourceRequest { req_id: 2u64, tab_id: 1u32, url: "file:///etc/passwd" }
+    assert IpcPolicyValidator.validate_sender(.Renderer, file_req) is .Deny(_)
+
+    // Renderer cannot talk directly to Network or another Renderer.
+    let net_req = IpcMsg.ResourceRequest { req_id: 3u64, tab_id: 1u32, url: "https://api.example.com" }
+    assert IpcPolicyValidator.validate_route(.Renderer, .Network, net_req) is .Deny(_)
+    assert IpcPolicyValidator.validate_route(.Renderer, .Renderer, net_req) is .Deny(_)
+
+    // Network can ONLY send ResourceResponse / HeartbeatAck to Browser, never directly to Renderer.
+    let resp = IpcMsg.ResourceResponse { req_id: 3u64, status: 200u16, content_type: "application/json", body: [] }
+    assert IpcPolicyValidator.validate_route(.Network, .Browser, resp) == .Allow
+    assert IpcPolicyValidator.validate_route(.Network, .Renderer, resp) is .Deny(_)
+    assert IpcPolicyValidator.validate_sender(.Network, IpcMsg.Shutdown) is .Deny(_)
+
+    // Browser broker can send Navigate to Renderer and ResourceRequest to Network.
+    assert IpcPolicyValidator.validate_route(.Browser, .Renderer, IpcMsg.Navigate { tab_id: 1u32, url: "https://a.com" }) == .Allow
+    assert IpcPolicyValidator.validate_route(.Browser, .Network, net_req) == .Allow
+
+    // Per-connection tab ownership confinement stops cross-tab spoofing.
+    let val = IpcPolicyValidator.for_renderer([10u32, 11u32])
+    assert val.validate(IpcMsg.TitleChanged { tab_id: 10u32, title: "Owned Tab" }) == .Allow
+    assert val.validate(IpcMsg.HeartbeatAck { seq: 42u64 }) == .Allow
+    assert val.validate(IpcMsg.TitleChanged { tab_id: 99u32, title: "Spoofed Tab" }) is .Deny(_)
+    assert val.validate(IpcMsg.Shutdown) is .Deny(_)
+    assert val.allowed_count == 2u64
+    assert val.denied_count == 2u64
+}
+
+
+// ============================================================================
+// Pillar 6: CRC32 Framed IPC v2 Protocol, FramebufferRing & IpcMessageRouter Tests
+// ============================================================================
+
+priv fn assert_v2_roundtrip(seq_id: u64, msg: IpcMessage) {
+    let wire = encode_framed_message(seq_id, msg)
+    match decode_framed_message(wire.view_of()) {
+        .Ok(pkt) => {
+            assert pkt.seq_id == seq_id
+            assert pkt.message == msg
+        }
+        .Err(_) => assert false
+    }
+}
+
+test "CRC32 IEEE 802.3 matches standard test vector 123456789" {
+    let sample = std.bytes.of_str("123456789")
+    assert crc32_ieee(sample.view_of()) == 0xCBF43926u32
+    assert crc32_ieee([]) == 0x00000000u32
+}
+
+test "Framed IPC v2 round-trips Navigate and CommitNavigation with sequence IDs and CRC32" {
+    assert_v2_roundtrip(1u64, IpcMessage.Navigate {
+        tab_id: 7u32
+        nav_id: 1001u64
+        url: "https://app.example.com/dashboard?v=2#metrics"
+        origin_lock: "origin:https://app.example.com:443"
+    })
+    assert_v2_roundtrip(2u64, IpcMessage.CommitNavigation {
+        tab_id: 7u32
+        nav_id: 1001u64
+        final_url: "https://app.example.com/dashboard?v=2#metrics"
+        title: "Crimson Dashboard — 日本語"
+        content_height: 4820u32
+    })
+}
+
+test "Framed IPC v2 round-trips RenderFrameReady with multiple DirtyRects" {
+    let rects: Vec<DirtyRect> = [
+        DirtyRect.new(0u32, 0u32, 800u32, 64u32)
+        DirtyRect.new(120u32, 240u32, 300u32, 180u32)
+    ]
+    assert_v2_roundtrip(3u64, IpcMessage.RenderFrameReady {
+        tab_id: 3u32
+        frame_seq: 99u64
+        slot_idx: 2u8
+        width: 1920u32
+        height: 1080u32
+        dirty_rects: move rects
+    })
+}
+
+test "Framed IPC v2 round-trips all InputEventKind variants with signed coordinates and UTF-8 text" {
+    let kinds: Vec<InputEventKind> = [
+        .MouseDown, .MouseUp, .MouseMove, .Wheel, .KeyDown, .KeyUp, .TextInput, .Focus, .Blur,
+    ]
+    for i in 0..kinds.len() {
+        assert_v2_roundtrip(10u64 + i, IpcMessage.InputEvent {
+            tab_id: 4u32
+            kind: kinds[i]
+            x: -48i32
+            y: 320i32
+            key_code: 65u32
+            modifiers: KEY_MOD_CTRL | KEY_MOD_SHIFT
+            text: "Ω"
+        })
+    }
+}
+
+test "Framed IPC v2 round-trips JsEvalRequest and JsEvalReply with Some and None errors" {
+    assert_v2_roundtrip(20u64, IpcMessage.JsEvalRequest {
+        tab_id: 5u32
+        req_id: 8001u64
+        source: "document.title + ' 🚀'"
+    })
+    assert_v2_roundtrip(21u64, IpcMessage.JsEvalReply {
+        tab_id: 5u32
+        req_id: 8001u64
+        value: "\"Home 🚀\""
+        error: .None
+    })
+    assert_v2_roundtrip(22u64, IpcMessage.JsEvalReply {
+        tab_id: 5u32
+        req_id: 8002u64
+        value: ""
+        error: .Some("ReferenceError: x is not defined")
+    })
+}
+
+test "Framed IPC v2 round-trips NetworkFetchRequest and NetworkFetchReply with headers and binary body" {
+    let req_body: Vec<u8> = [0x7Bu8, 0x22u8, 0x61u8, 0x22u8, 0x3Au8, 0x31u8, 0x7Du8]
+    assert_v2_roundtrip(30u64, IpcMessage.NetworkFetchRequest {
+        tab_id: 6u32
+        req_id: 9001u64
+        method: "POST"
+        url: "https://api.example.com/v1/items"
+        body: move req_body
+        content_type: "application/json"
+        origin: "https://app.example.com"
+    })
+    let headers: Vec<IpcHeader> = [
+        IpcHeader { name: "content-type", value: "application/octet-stream" }
+        IpcHeader { name: "cross-origin-resource-policy", value: "same-site" }
+    ]
+    let resp_body: Vec<u8> = [0x00u8, 0xFFu8, 0x42u8, 0x99u8]
+    assert_v2_roundtrip(31u64, IpcMessage.NetworkFetchReply {
+        tab_id: 6u32
+        req_id: 9001u64
+        status: 200u16
+        headers: move headers
+        body: move resp_body
+    })
+}
+
+test "Framed IPC v2 round-trips RendererHealth and RendererCrashed" {
+    assert_v2_roundtrip(40u64, IpcMessage.RendererHealth {
+        worker_id: 2001u32
+        rss_kb: 65536u64
+        active_tabs: 3u32
+        frame_ms: 16u32
+    })
+    assert_v2_roundtrip(41u64, IpcMessage.RendererCrashed {
+        worker_id: 2001u32
+        reason: "SIGSEGV in WebAssembly trap"
+    })
+}
+
+test "Framed IPC v2 rejects corrupted payload bit-flip via CRC32 checksum mismatch" {
+    let wire = encode_framed_message(50u64, IpcMessage.RendererHealth {
+        worker_id: 10u32
+        rss_kb: 4096u64
+        active_tabs: 1u32
+        frame_ms: 8u32
+    })
+    let tampered = wire.clone()
+    let last = tampered.len() - 1u64
+    tampered[last] = tampered[last] ^ 0x01u8
+    assert decode_framed_message(tampered.view_of()) is .Err(.ChecksumMismatch { .. })
+}
+
+test "Framed IPC v2 rejects tampered sequence ID via CRC32 checksum coverage" {
+    let wire = encode_framed_message(100u64, IpcMessage.JsEvalRequest {
+        tab_id: 1u32
+        req_id: 1u64
+        source: "1 + 1"
+    })
+    let tampered = wire.clone()
+    // Offset 8..16 is seq_id LE.
+    tampered[8u64] = tampered[8u64] ^ 0x04u8
+    assert decode_framed_message(tampered.view_of()) is .Err(.ChecksumMismatch { .. })
+}
+
+test "Framed IPC v2 rejects oversized frame header, invalid magic, empty payload, trailing bytes, and invalid UTF-8" {
+    // 1. Oversized frame DoS header (declares 20 MiB > 16 MiB cap).
+    let oversized: Vec<u8> = [
+        0x32u8, 0x49u8, 0x52u8, 0x43u8,
+        0x00u8, 0x00u8, 0x40u8, 0x01u8,
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8,
+    ]
+    assert decode_framed_message(oversized.view_of()) is .Err(.OversizedFrame { .. })
+
+    // 2. Invalid magic bytes.
+    let bad_magic = oversized.clone()
+    bad_magic[0u64] = 0xFFu8
+    assert decode_framed_message(bad_magic.view_of()) == .Err(.InvalidMagic)
+
+    // 3. Empty payload (len == 0).
+    let empty_plen: Vec<u8> = [
+        0x32u8, 0x49u8, 0x52u8, 0x43u8,
+        0u8, 0u8, 0u8, 0u8,
+        1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8,
+    ]
+    assert decode_framed_message(empty_plen.view_of()) == .Err(.EmptyPayload)
+
+    // 4. Trailing byte beyond frame boundary.
+    let valid = encode_framed_message(1u64, IpcMessage.RendererCrashed { worker_id: 2u32, reason: "oom" })
+    let trailing = valid.clone()
+    trailing.push(0xAAu8)
+    assert decode_framed_message(trailing.view_of()) == .Err(.TrailingBytes)
+
+    // 5. Valid CRC32 over invalid UTF-8 bytes in RendererCrashed.reason.
+    let bad_payload: Vec<u8> = [10u8, 2u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0xFFu8, 0xFEu8]
+    let crc = compute_frame_checksum(7u64, bad_payload.view_of())
+    let utf8_frame: Vec<u8> = []
+    push_u32_le(mut utf8_frame, IPC_V2_MAGIC)
+    push_u32_le(mut utf8_frame, bad_payload.len().to_u32())
+    push_u64_le(mut utf8_frame, 7u64)
+    push_u32_le(mut utf8_frame, crc)
+    utf8_frame.push_bytes(bad_payload.view_of())
+    assert decode_framed_message(utf8_frame.view_of()) == .Err(.InvalidUtf8)
+}
+
+test "Framed IPC v2 encode_framed_message_capped enforces max payload ceiling" {
+    let msg = IpcMessage.JsEvalRequest {
+        tab_id: 1u32
+        req_id: 1u64
+        source: "console.log('a string longer than sixteen bytes')"
+    }
+    assert encode_framed_message_capped(1u64, msg, 16u64) is .None
+    assert encode_framed_message_capped(1u64, msg, 1024u64) is .Some(_)
+}
+
+test "FramedStreamDecoder handles trickle 1-byte and coalesced multi-frame packets and poisons on bad CRC" {
+    let f1 = encode_framed_message(1u64, IpcMessage.RendererHealth { worker_id: 5u32, rss_kb: 1024u64, active_tabs: 1u32, frame_ms: 12u32 })
+    let f2 = encode_framed_message(2u64, IpcMessage.JsEvalReply { tab_id: 1u32, req_id: 7u64, value: "42", error: .None })
+    let stream: Vec<u8> = []
+    stream.push_bytes(f1.view_of())
+    stream.push_bytes(f2.view_of())
+
+    let dec = FramedStreamDecoder.new(4096u64)
+    let got_seqs: Vec<u64> = []
+    let got_msgs: Vec<IpcMessage> = []
+    for i in 0..stream.len() {
+        dec.push(stream.view_of()[i..i + 1u64])
+        match dec.next_packet() {
+            .Ok(FramedIpcPacket { seq_id, message, .. }) => {
+                got_seqs.push(seq_id)
+                got_msgs.push(move message)
+            }
+            .Err(.NeedMore) => ()
+            .Err(_) => assert false
+        }
+    }
+    assert got_seqs.len() == 2u64
+    assert got_seqs[0u64] == 1u64
+    assert got_seqs[1u64] == 2u64
+    assert got_msgs[0u64] is .RendererHealth { worker_id: 5u32, .. }
+    assert got_msgs[1u64] is .JsEvalReply { tab_id: 1u32, .. }
+    assert dec.frames_decoded() == 2u64
+    assert dec.buffered_bytes() == 0u64
+
+    // Feed a corrupted frame -> stream poisons immediately.
+    let bad = f1.clone()
+    bad[bad.len() - 1u64] = bad[bad.len() - 1u64] ^ 0xFFu8
+    dec.push(bad.view_of())
+    assert dec.next_packet() is .Err(.ChecksumMismatch { .. })
+    assert dec.is_poisoned()
+}
+
+test "FramebufferRing enforces triple-buffered Free -> Writing -> Ready -> Presenting -> Free lifecycle" {
+    let ring = FramebufferRing.new(1u32, 77u64, 16u64 * 1024u64 * 1024u64)
+    assert ring.slots.len() == 3u64
+    assert ring.total_region_bytes == 48u64 * 1024u64 * 1024u64
+
+    let .Acquired(lease) = ring.acquire_write_slot() else {
+        assert false
+        return
+    }
+    assert lease.slot_idx == 0u8
+    assert lease.generation == 1u64
+    assert ring.slots[0u64].state == .Writing
+
+    let rects: Vec<DirtyRect> = [DirtyRect.new(10u32, 20u32, 100u32, 50u32)]
+    let .Committed { slot_idx, frame_seq, generation, byte_len } = ring.commit_write(
+        lease.slot_idx,
+        lease.generation,
+        1280u32,
+        720u32,
+        0u32,
+        rects
+    ) else {
+        assert false
+        return
+    }
+    assert slot_idx == 0u8
+    assert frame_seq == 1u64
+    assert generation == 1u64
+    assert byte_len == 1280u64 * 720u64 * 4u64
+    assert ring.slots[0u64].state == .Ready
+
+    let .Presenting(desc) = ring.acquire_present_slot() else {
+        assert false
+        return
+    }
+    assert desc.slot_idx == 0u8
+    assert desc.state == .Presenting
+    assert desc.dirty_rects.len() == 1u64
+    assert ring.slots[0u64].state == .Presenting
+
+    let .Released { slot_idx: rel_idx, .. } = ring.finish_present(desc.slot_idx, desc.generation) else {
+        assert false
+        return
+    }
+    assert rel_idx == 0u8
+    assert ring.slots[0u64].state == .Free
+    assert ring.frames_committed == 1u64
+    assert ring.frames_presented == 1u64
+}
+
+test "FramebufferRing tracks monotonic generation counters and rejects stale ABA commit and release" {
+    let ring = FramebufferRing.new(2u32, 88u64, 8u64 * 1024u64 * 1024u64)
+    let .Acquired(l1) = ring.acquire_write_slot() else { assert false; return }
+    assert ring.commit_write(l1.slot_idx, l1.generation + 99u64, 100u32, 100u32, 0u32, []) is .Err(.GenerationMismatch { .. })
+    assert ring.commit_write(l1.slot_idx, l1.generation, 100u32, 100u32, 0u32, []) is .Committed { .. }
+
+    let .Presenting(p1) = ring.acquire_present_slot() else { assert false; return }
+    assert ring.finish_present(p1.slot_idx, p1.generation + 1u64) is .Err(.GenerationMismatch { .. })
+    assert ring.finish_present(p1.slot_idx, p1.generation) is .Released { .. }
+
+    // Re-acquiring slot 0 yields a strictly higher generation counter (no ABA reuse).
+    let .Acquired(l2) = ring.acquire_write_slot() else { assert false; return }
+    assert l2.slot_idx == 0u8
+    assert l2.generation > l1.generation
+}
+
+test "FramebufferRing mailbox triple-buffering supersedes unpresented Ready slot while Presenting holds scanout" {
+    let ring = FramebufferRing.new(3u32, 99u64, 8u64 * 1024u64 * 1024u64)
+    // Frame 1 -> slot 0 -> Presenting (held by display compositor).
+    let .Acquired(l0) = ring.acquire_write_slot() else { assert false; return }
+    assert ring.commit_write(l0.slot_idx, l0.generation, 640u32, 480u32, 0u32, []) is .Committed { .. }
+    let .Presenting(p0) = ring.acquire_present_slot() else { assert false; return }
+    assert p0.slot_idx == 0u8
+
+    // Frame 2 -> slot 1 -> Ready (not yet presented).
+    let .Acquired(l1) = ring.acquire_write_slot() else { assert false; return }
+    assert l1.slot_idx == 1u8
+    assert ring.commit_write(l1.slot_idx, l1.generation, 640u32, 480u32, 0u32, []) is .Committed { .. }
+
+    // Frame 3 -> slot 2 -> Ready supersedes slot 1 (slot 1 returns to Free, frames_dropped == 1).
+    let .Acquired(l2) = ring.acquire_write_slot() else { assert false; return }
+    assert l2.slot_idx == 2u8
+    assert ring.commit_write(l2.slot_idx, l2.generation, 640u32, 480u32, 0u32, []) is .Committed { .. }
+    assert ring.slots[0u64].state == .Presenting
+    assert ring.slots[1u64].state == .Free
+    assert ring.slots[2u64].state == .Ready
+    assert ring.latest_ready_slot == .Some(2u8)
+    assert ring.frames_dropped == 1u64
+}
+
+test "FramebufferRing abort_write cleanly returns Writing slot to Free" {
+    let ring = FramebufferRing.new(4u32, 100u64, 4u64 * 1024u64 * 1024u64)
+    let .Acquired(lease) = ring.acquire_write_slot() else { assert false; return }
+    assert ring.abort_write(lease.slot_idx, lease.generation + 1u64) is .Err(.GenerationMismatch { .. })
+    assert ring.abort_write(lease.slot_idx, lease.generation) is .Released { .. }
+    assert ring.slots[lease.slot_idx.to_u64()].state == .Free
+}
+
+test "FramebufferRing rejects forged huge dimensions, integer-overflow stride*height, and pixel budget overrun" {
+    // 32-bit overflow dimensions (0xFFFFFFFF x 0xFFFFFFFF)
+    assert checked_framebuffer_bytes(0xFFFFFFFFu32, 0xFFFFFFFFu32, 0u32, DEFAULT_SLOT_PIXEL_BUDGET_BYTES)
+        is .Invalid(.InvalidDimensions { .. })
+    // Zero dimensions
+    assert checked_framebuffer_bytes(0u32, 100u32, 0u32, DEFAULT_SLOT_PIXEL_BUDGET_BYTES)
+        is .Invalid(.InvalidDimensions { .. })
+    // Max-dim 16384x16384*4 = 1 GiB exceeds 64 MiB slot budget
+    assert checked_framebuffer_bytes(16384u32, 16384u32, 0u32, DEFAULT_SLOT_PIXEL_BUDGET_BYTES)
+        is .Invalid(.PixelBudgetExceeded { .. })
+    // Forged stride smaller than width*4
+    assert checked_framebuffer_bytes(100u32, 100u32, 399u32, DEFAULT_SLOT_PIXEL_BUDGET_BYTES)
+        is .Invalid(.StrideTooSmall { .. })
+    // Forged huge stride causing stride * height overflow against budget
+    assert checked_framebuffer_bytes(16u32, 16u32, 0xFFFFFFFFu32, DEFAULT_SLOT_PIXEL_BUDGET_BYTES)
+        is .Invalid(.PixelBudgetExceeded { .. })
+
+    let ring = FramebufferRing.new(5u32, 101u64, 1024u64 * 1024u64)
+    let bad_msg = IpcMessage.RenderFrameReady {
+        tab_id: 5u32
+        frame_seq: 1u64
+        slot_idx: 0u8
+        width: 2048u32
+        height: 2048u32
+        dirty_rects: []
+    }
+    assert ring.validate_ipc_frame_ready(bad_msg) is .Invalid(.PixelBudgetExceeded { .. })
+    assert ring.validate_header(3u8, 64u32, 64u32, 0u32, []) is .Invalid(.InvalidSlotIndex(3u8))
+}
+
+test "FramebufferRing rejects out-of-bounds and 32-bit-wraparound DirtyRects and computes bounding damage rect" {
+    let oob: Vec<DirtyRect> = [DirtyRect.new(100u32, 0u32, 50u32, 10u32)]
+    assert validate_dirty_rects(120u32, 120u32, oob.view_of()) is .Some(.DirtyRectOutOfBounds { .. })
+
+    // 32-bit wraparound attack: x = 0xFFFFFFF0, width = 0x20 wraps in u32 to 0x10 < 120, MUST be caught!
+    let wrap: Vec<DirtyRect> = [DirtyRect.new(0xFFFFFFF0u32, 0u32, 0x20u32, 10u32)]
+    assert validate_dirty_rects(120u32, 120u32, wrap.view_of()) is .Some(.DirtyRectOutOfBounds { .. })
+
+    let valid: Vec<DirtyRect> = [
+        DirtyRect.new(10u32, 20u32, 30u32, 40u32)
+        DirtyRect.new(25u32, 5u32, 50u32, 15u32)
+    ]
+    assert validate_dirty_rects(200u32, 200u32, valid.view_of()) is .None
+    let bb = bounding_dirty_rect(200u32, 200u32, valid.view_of())
+    assert bb == DirtyRect.new(10u32, 5u32, 65u32, 55u32)
+}
+
+test "FramebufferRing rejects invalid state transitions and double-present while slot is busy" {
+    let ring = FramebufferRing.new(6u32, 102u64, 4u64 * 1024u64 * 1024u64)
+    assert ring.acquire_present_slot() is .Err(.NoReadySlot)
+    assert ring.commit_write(0u8, 1u64, 64u32, 64u32, 0u32, []) is .Err(.InvalidStateTransition { .. })
+
+    let .Acquired(l0) = ring.acquire_write_slot() else { assert false; return }
+    assert ring.commit_write(l0.slot_idx, l0.generation, 64u32, 64u32, 0u32, []) is .Committed { .. }
+    assert ring.acquire_present_slot() is .Presenting(_)
+    // Second present while slot 0 is still Presenting must fail with PresentSlotBusy(0).
+    assert ring.acquire_present_slot() is .Err(.PresentSlotBusy(0u8))
+}
+
+test "IpcMessageRouter allows valid Renderer->Browser and Network->Browser framed packets in monotonic order" {
+    let router = IpcMessageRouter.new()
+    let lock = OriginLock.from_url("https://app.example.com/start", .SiteLocked)
+    assert router.register_worker(101u32, .Renderer, lock, [1u32, 2u32])
+    assert router.register_worker(201u32, .Network, OriginLock.unbound(), [])
+
+    let f1 = encode_framed_message(1u64, IpcMessage.CommitNavigation {
+        tab_id: 1u32
+        nav_id: 10u64
+        final_url: "https://api.example.com/profile"
+        title: "Profile"
+        content_height: 1200u32
+    })
+    let d1 = router.route_raw_frame(101u32, f1.view_of())
+    assert d1.action == .Allow
+    assert d1.target_role == .Some(.Browser)
+
+    let f2 = encode_framed_message(2u64, IpcMessage.NetworkFetchRequest {
+        tab_id: 2u32
+        req_id: 55u64
+        method: "GET"
+        url: "https://cdn.other.org/bundle.js"
+        body: []
+        content_type: ""
+        origin: "https://app.example.com"
+    })
+    let d2 = router.route_raw_frame(101u32, f2.view_of())
+    assert d2.action == .Allow
+    assert d2.target_role == .Some(.Network)
+
+    let f3 = encode_framed_message(1u64, IpcMessage.NetworkFetchReply {
+        tab_id: 2u32
+        req_id: 55u64
+        status: 200u16
+        headers: []
+        body: [1u8, 2u8]
+    })
+    let d3 = router.route_raw_frame(201u32, f3.view_of())
+    assert d3.action == .Allow
+    assert d3.target_role == .Some(.Browser)
+    assert router.total_routed == 3u64
+    assert router.total_kills == 0u64
+}
+
+test "IpcMessageRouter kills Renderer on BrowserOnly privilege escalation" {
+    let lock = OriginLock.from_url("https://evil.example", .SiteLocked)
+    let forbidden: Vec<IpcMessage> = [
+        IpcMessage.Navigate { tab_id: 1u32, nav_id: 1u64, url: "https://bank.example", origin_lock: "" }
+        IpcMessage.InputEvent { tab_id: 1u32, kind: .MouseDown, x: 0i32, y: 0i32, key_code: 0u32, modifiers: 0u32, text: "" }
+        IpcMessage.JsEvalRequest { tab_id: 1u32, req_id: 1u64, source: "alert(1)" }
+        IpcMessage.NetworkFetchReply { tab_id: 1u32, req_id: 1u64, status: 200u16, headers: [], body: [] }
+    ]
+    for i in 0..forbidden.len() {
+        let router = IpcMessageRouter.new()
+        let wid = 300u32 + i.to_u32()
+        assert router.register_worker(wid, .Renderer, lock, [1u32])
+        let frame = encode_framed_message(1u64, forbidden[i])
+        let dec = router.route_raw_frame(wid, frame.view_of())
+        assert dec.action == .KillWorker
+        assert dec.violation == .Some(.UnauthorizedPrivilege)
+        assert router.is_worker_killed(wid)
+    }
+}
+
+test "IpcMessageRouter kills Renderer on bad CRC32, oversized frame, malformed bytes, and sequence replay" {
+    // 1. Bad CRC32
+    let r1 = IpcMessageRouter.new()
+    let lock = OriginLock.from_url("https://a.example", .SiteLocked)
+    assert r1.register_worker(1u32, .Renderer, lock, [1u32])
+    let frame = encode_framed_message(1u64, IpcMessage.RendererHealth { worker_id: 1u32, rss_kb: 100u64, active_tabs: 1u32, frame_ms: 8u32 })
+    let bad_crc = frame.clone()
+    bad_crc[bad_crc.len() - 1u64] = bad_crc[bad_crc.len() - 1u64] ^ 0x40u8
+    let d1 = r1.route_raw_frame(1u32, bad_crc.view_of())
+    assert d1.action == .KillWorker
+    assert d1.violation == .Some(.BadChecksum)
+    assert r1.is_worker_killed(1u32)
+
+    // 2. Oversized frame against worker limit
+    let r2 = IpcMessageRouter.with_max_frame_bytes(32u64)
+    assert r2.register_worker(2u32, .Renderer, lock, [1u32])
+    let big = encode_framed_message(1u64, IpcMessage.JsEvalReply {
+        tab_id: 1u32
+        req_id: 1u64
+        value: "payload-significantly-larger-than-thirty-two-bytes-cap"
+        error: .None
+    })
+    let d2 = r2.route_raw_frame(2u32, big.view_of())
+    assert d2.action == .KillWorker
+    assert d2.violation == .Some(.OversizedFrame)
+
+    // 3. Malformed random bytes
+    let r3 = IpcMessageRouter.new()
+    assert r3.register_worker(3u32, .Renderer, lock, [1u32])
+    let d3 = r3.route_raw_frame(3u32, [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8])
+    assert d3.action == .KillWorker
+    assert d3.violation == .Some(.MalformedFrame)
+
+    // 4. Sequence replay (seq 5 followed by seq 5)
+    let r4 = IpcMessageRouter.new()
+    assert r4.register_worker(4u32, .Renderer, lock, [1u32])
+    let ok_f = encode_framed_message(5u64, IpcMessage.RendererHealth { worker_id: 4u32, rss_kb: 100u64, active_tabs: 1u32, frame_ms: 8u32 })
+    assert r4.route_raw_frame(4u32, ok_f.view_of()).action == .Allow
+    let replay = r4.route_raw_frame(4u32, ok_f.view_of())
+    assert replay.action == .KillWorker
+    assert replay.violation == .Some(.SequenceReplay)
+}
+
+test "IpcMessageRouter kills Renderer on file:// fetch, forged cross-site Origin header, cross-tab spoof, and forged framebuffer" {
+    let lock = OriginLock.from_url("https://evil.example", .SiteLocked)
+
+    // 1. file:// fetch forbidden
+    let r1 = IpcMessageRouter.new()
+    assert r1.register_worker(11u32, .Renderer, lock, [1u32])
+    let d1 = r1.route_message(11u32, 1u64, move IpcMessage.NetworkFetchRequest {
+        tab_id: 1u32
+        req_id: 1u64
+        method: "GET"
+        url: "file:///etc/shadow"
+        body: []
+        content_type: ""
+        origin: "https://evil.example"
+    })
+    assert d1.action == .KillWorker
+    assert d1.violation == .Some(.ForbiddenScheme)
+
+    // 2. Spoofed cross-site origin header
+    let r2 = IpcMessageRouter.new()
+    assert r2.register_worker(12u32, .Renderer, lock, [1u32])
+    let d2 = r2.route_message(12u32, 1u64, move IpcMessage.NetworkFetchRequest {
+        tab_id: 1u32
+        req_id: 1u64
+        method: "POST"
+        url: "https://bank.example/transfer"
+        body: []
+        content_type: "application/json"
+        origin: "https://bank.example"
+    })
+    assert d2.action == .KillWorker
+    assert d2.violation == .Some(.CrossSiteOriginSpoof)
+
+    // 3. Cross-tab spoofing
+    let r3 = IpcMessageRouter.new()
+    assert r3.register_worker(13u32, .Renderer, lock, [1u32])
+    let d3 = r3.route_message(13u32, 1u64, move IpcMessage.JsEvalReply {
+        tab_id: 99u32
+        req_id: 1u64
+        value: "stolen"
+        error: .None
+    })
+    assert d3.action == .KillWorker
+    assert d3.violation == .Some(.CrossTabSpoof)
+
+    // 4. Forged out-of-bounds framebuffer header in RenderFrameReady
+    let r4 = IpcMessageRouter.new()
+    assert r4.register_worker(14u32, .Renderer, lock, [1u32])
+    let d4 = r4.route_message(14u32, 1u64, move IpcMessage.RenderFrameReady {
+        tab_id: 1u32
+        frame_seq: 1u64
+        slot_idx: 0u8
+        width: 16384u32
+        height: 16384u32
+        dirty_rects: []
+    })
+    assert d4.action == .KillWorker
+    assert d4.violation == .Some(.InvalidFramebufferHeader)
+}
+
+test "IpcMessageRouter enforces one-way OriginLock, strict origin isolation, cross-site storage block, and role confinement" {
+    let router = IpcMessageRouter.new()
+    // Spare unbound renderer gets one-way strict-origin lock to https://app.example.com
+    assert router.register_worker(50u32, .Renderer, OriginLock.unbound(), [10u32])
+    let strict_lock = OriginLock.from_url("https://app.example.com", .StrictOriginLocked)
+    assert router.lock_worker_origin(50u32, strict_lock)
+    // Cannot re-lock to another origin!
+    let other_lock = OriginLock.from_url("https://other.example.com", .StrictOriginLocked)
+    assert !router.lock_worker_origin(50u32, other_lock)
+
+    // Same-origin storage access allowed; same-site different subdomain denied under StrictOriginLocked!
+    assert router.check_storage_access(50u32, "https://app.example.com/cookies").action == .Allow
+    let storage_kill = router.check_storage_access(50u32, "https://billing.example.com/cookies")
+    assert storage_kill.action == .KillWorker
+    assert storage_kill.violation == .Some(.CrossSiteStorageAccess)
+    assert router.is_worker_killed(50u32)
+
+    // Subsequent message from killed worker is immediately rejected as WorkerAlreadyKilled.
+    let after_kill = router.route_message(50u32, 1u64, move IpcMessage.RendererHealth {
+        worker_id: 50u32
+        rss_kb: 10u64
+        active_tabs: 0u32
+        frame_ms: 1u32
+    })
+    assert after_kill.action == .KillWorker
+    assert after_kill.violation == .Some(.WorkerAlreadyKilled)
+
+    // ImageDecoder and Network cannot send unauthorized message variants.
+    assert router.register_worker(60u32, .ImageDecoder, OriginLock.unbound(), [])
+    let dec_kill = router.route_message(60u32, 1u64, move IpcMessage.RendererHealth {
+        worker_id: 60u32
+        rss_kb: 10u64
+        active_tabs: 0u32
+        frame_ms: 1u32
+    })
+    assert dec_kill.action == .KillWorker
+    assert dec_kill.violation == .Some(.UnauthorizedPrivilege)
+}

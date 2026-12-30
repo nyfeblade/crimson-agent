@@ -1,0 +1,2972 @@
+/// Unit tests for `crimson.css`.
+namespace crimson.css
+
+test "color parsing hex, named, rgba, hsl, and hsla" {
+    let .Some(c1) = parse_color("#dc143c") else { assert false; return }
+    assert c1.r == 220u8 && c1.g == 20u8 && c1.b == 60u8 && c1.a == 255u8
+    let .Some(c2) = parse_color("#0f8") else { assert false; return }
+    assert c2.r == 0u8 && c2.g == 255u8 && c2.b == 136u8
+    let .Some(c3) = parse_color("rgba(10, 20, 30, 0.5)") else { assert false; return }
+    assert c3.r == 10u8 && c3.g == 20u8 && c3.b == 30u8 && c3.a >= 126u8 && c3.a <= 129u8
+
+    // HSL & HSLA
+    let .Some(h_red) = parse_color("hsl(0, 100%, 50%)") else { assert false; return }
+    assert h_red.r == 255u8 && h_red.g == 0u8 && h_red.b == 0u8 && h_red.a == 255u8
+    let .Some(h_green) = parse_color("hsl(120deg, 100%, 50%)") else { assert false; return }
+    assert h_green.r == 0u8 && h_green.g == 255u8 && h_green.b == 0u8
+    let .Some(h_blue) = parse_color("hsla(240, 100%, 50%, 0.5)") else { assert false; return }
+    assert h_blue.r == 0u8 && h_blue.g == 0u8 && h_blue.b == 255u8 && h_blue.a >= 127u8 && h_blue.a <= 129u8
+    let .Some(h_space) = parse_color("hsl(60 100% 50% / 50%)") else { assert false; return }
+    assert h_space.r == 255u8 && h_space.g == 255u8 && h_space.b == 0u8 && h_space.a >= 127u8 && h_space.a <= 129u8
+    // Negative and >360 hue normalization
+    let .Some(h_neg) = parse_color("hsl(-120, 100%, 50%)") else { assert false; return }
+    assert h_neg.r == 0u8 && h_neg.g == 0u8 && h_neg.b == 255u8
+    let .Some(h_wrap) = parse_color("hsl(480, 100%, 50%)") else { assert false; return }
+    assert h_wrap.r == 0u8 && h_wrap.g == 255u8 && h_wrap.b == 0u8
+
+    // Extended standard CSS named colors
+    let .Some(indigo) = parse_color("indigo") else { assert false; return }
+    assert indigo == crimson.core.Color.rgb(75u8, 0u8, 130u8)
+    let .Some(maroon) = parse_color("maroon") else { assert false; return }
+    assert maroon == crimson.core.Color.rgb(128u8, 0u8, 0u8)
+    let .Some(olive) = parse_color("olive") else { assert false; return }
+    assert olive == crimson.core.Color.rgb(128u8, 128u8, 0u8)
+    assert parse_color("slate").is_some()
+    assert parse_color("zinc").is_some()
+    assert parse_color("rebeccapurple").is_some()
+}
+
+test "cascade specificity, custom properties, and inheritance" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let body = doc.create_element("body")
+    let card = doc.create_element("div")
+    doc.set_attr(card, "id", "hero")
+    doc.set_attr(card, "class", "box")
+    let p = doc.create_element("p")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, body)
+    doc.append_child(body, card)
+    doc.append_child(card, p)
+
+    let css = """
+    :root { --accent: #dc143c; }
+    div { color: blue; padding: 8px; }
+    .box { color: green; padding: 16px; }
+    #hero { color: var(--accent); display: flex; gap: 12px; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let table = compute_styles(doc, sheets)
+    let hero_st = table.get(card)
+    assert hero_st.color == crimson.core.Color.rgb(220u8, 20u8, 60u8)
+    assert hero_st.display is .Flex
+    assert hero_st.gap == 12.0
+    assert hero_st.padding_top == 16.0
+    // Child <p> inherits color from #hero
+    assert table.get(p).color == crimson.core.Color.rgb(220u8, 20u8, 60u8)
+}
+
+test "RuleIndex buckets candidate rules and preserves cascade source order" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "id", "target")
+    doc.set_attr(el, "class", "b a")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let css = """
+    .unrelated1 { color: red; }
+    .unrelated2 { color: red; }
+    .unrelated3 { color: red; }
+    #other1 { color: red; }
+    #other2 { color: red; }
+    span { color: red; }
+    section { color: red; }
+    article { color: red; }
+    .a { padding: 10px; }
+    .b { padding: 24px; }
+    div { margin-top: 6px; }
+    #target { gap: 8px; }
+    * { box-sizing: border-box; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+
+    let index = RuleIndex.build(sheets, 1024.0, 680.0)
+    // Out of 13 total rules, element should only inspect its 5 matching bucket entries (#target, .b, .a, div, *)
+    let cands = index.candidates_for(doc, el)
+    assert index.entries.len() == 13u64
+    assert cands.len() == 5u64
+
+    // Source order check: `.b` appears AFTER `.a` in stylesheet even though class attr is "b a"
+    let table = compute_styles_vp(doc, sheets, 1024.0, 680.0)
+    let st = table.get(el)
+    assert st.padding_top == 24.0
+    assert st.margin_top == 6.0
+    assert st.gap == 8.0
+    assert st.box_sizing is .BorderBox
+}
+
+test "@media evaluation filters mobile, desktop, print, and color-scheme rules" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let body = doc.create_element("body")
+    let box = doc.create_element("div")
+    doc.set_attr(box, "class", "panel")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, body)
+    doc.append_child(body, box)
+
+    let css = """
+    :root { --bg: #ffffff; }
+    .panel { width: 900px; background: var(--bg); }
+    @media (max-width: 700px) {
+        .panel { width: 320px; }
+    }
+    @media screen and (min-width: 800px) {
+        .panel { padding: 20px; }
+    }
+    @media print {
+        .panel { display: none; }
+    }
+    @media (prefers-color-scheme: dark) {
+        :root { --bg: #111111; }
+        .panel { color: white; }
+    }
+    @media (prefers-color-scheme: light) {
+        .panel { border-radius: 8px; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+
+    // Desktop 1024x768: max-width:700px inactive, min-width:800px active, print inactive, dark inactive, light active
+    let desktop = compute_styles_vp(doc, sheets, 1024.0, 768.0)
+    let dst = desktop.get(box)
+    assert dst.display is .Block
+    assert Length.resolve_px(dst.width, 1024.0, 0.0) == 900.0
+    assert dst.padding_top == 20.0
+    assert dst.border_radius == 8.0
+    assert dst.bg_color == crimson.core.Color.rgb(255u8, 255u8, 255u8)
+
+    // Mobile 500x800: max-width:700px active, min-width:800px inactive
+    let mobile = compute_styles_vp(doc, sheets, 500.0, 800.0)
+    let mst = mobile.get(box)
+    assert Length.resolve_px(mst.width, 500.0, 0.0) == 320.0
+    assert mst.padding_top == 0.0
+    assert mst.border_radius == 8.0
+}
+
+test "Selectors L4 combinators, attribute matchers, and pseudo-classes" {
+    let doc = crimson.dom.Document.new()
+    let ul = doc.create_element("ul")
+    let li1 = doc.create_element("li")
+    let ws = doc.create_text("   \n  ")
+    let li2 = doc.create_element("li")
+    let li3 = doc.create_element("li")
+    let li4 = doc.create_element("li")
+    doc.set_attr(li1, "class", "item active")
+    doc.set_attr(li2, "class", "item")
+    doc.set_attr(li3, "class", "item muted")
+    doc.set_attr(li4, "class", "item")
+    let a = doc.create_element("a")
+    doc.set_attr(a, "href", "https://example.org/docs/guide.pdf")
+    doc.set_attr(a, "data-tags", "alpha beta gamma")
+    let t1 = doc.create_text("one")
+    let t2 = doc.create_text("two")
+    let t3 = doc.create_text("three")
+
+    doc.append_child(doc.root, ul)
+    doc.append_child(ul, li1)
+    doc.append_child(li1, t1)
+    doc.append_child(ul, ws)
+    doc.append_child(ul, li2)
+    doc.append_child(li2, t2)
+    doc.append_child(ul, li3)
+    doc.append_child(li3, t3)
+    doc.append_child(ul, li4)
+    doc.append_child(li1, a)
+
+    // Adjacent sibling `+` ignores intervening whitespace text node
+    assert matches_selector(doc, li2, "li.active + li").is_some()
+    assert matches_selector(doc, li3, "li.active + li").is_none()
+
+    // General sibling `~` matches later siblings
+    assert matches_selector(doc, li3, "li.active ~ li").is_some()
+    assert matches_selector(doc, li4, "li.active ~ li").is_some()
+    assert matches_selector(doc, li1, "li.active ~ li").is_none()
+
+    // Attribute matchers: [attr], =, ^=, $=, *=, ~=
+    assert matches_selector(doc, a, "a[href]").is_some()
+    assert matches_selector(doc, a, "a[href^=\"https://\"]").is_some()
+    assert matches_selector(doc, a, "a[href^=\"http://\"]").is_none()
+    assert matches_selector(doc, a, "a[href$=\".pdf\"]").is_some()
+    assert matches_selector(doc, a, "a[href*=\"example.org\"]").is_some()
+    assert matches_selector(doc, a, "a[data-tags~=\"beta\"]").is_some()
+    assert matches_selector(doc, a, "a[data-tags~=\"bet\"]").is_none()
+
+    // :not(), :is(), :where(), :nth-child(), :empty
+    assert matches_selector(doc, li2, "li:not(.active, .muted)").is_some()
+    assert matches_selector(doc, li3, "li:not(.active, .muted)").is_none()
+    assert matches_selector(doc, li1, ":is(.active, .muted)").is_some()
+    assert matches_selector(doc, li2, ":is(.active, .muted)").is_none()
+
+    let .Some(where_sp) = matches_selector(doc, li1, ":where(.active, #nope)") else { assert false; return }
+    assert where_sp.id == 0u32 && where_sp.class_attr == 0u32 && where_sp.tag == 0u32
+
+    assert matches_selector(doc, li1, "li:nth-child(odd)").is_some()
+    assert matches_selector(doc, li2, "li:nth-child(odd)").is_none()
+    assert matches_selector(doc, li2, "li:nth-child(even)").is_some()
+    assert matches_selector(doc, li3, "li:nth-child(3)").is_some()
+    assert matches_selector(doc, li4, "li:nth-child(2n)").is_some()
+
+    assert matches_selector(doc, li4, "li:empty").is_some()
+    assert matches_selector(doc, li2, "li:empty").is_none()
+}
+
+test "box-shadow, linear-gradient, grid, text-transform, visibility, and UA table/list defaults" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let card = doc.create_element("div")
+    doc.set_attr(card, "class", "card")
+    let table_el = doc.create_element("table")
+    let tr = doc.create_element("tr")
+    let th = doc.create_element("th")
+    let td = doc.create_element("td")
+    let ul = doc.create_element("ul")
+    let li = doc.create_element("li")
+    let ul_plain = doc.create_element("ul")
+    doc.set_attr(ul_plain, "class", "plain")
+    let li_plain = doc.create_element("li")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, card)
+    doc.append_child(body, table_el)
+    doc.append_child(table_el, tr)
+    doc.append_child(tr, th)
+    doc.append_child(tr, td)
+    doc.append_child(body, ul)
+    doc.append_child(ul, li)
+    doc.append_child(body, ul_plain)
+    doc.append_child(ul_plain, li_plain)
+
+    let css = """
+    .card {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+        text-transform: uppercase;
+        visibility: hidden;
+        box-shadow: 2px 6px 14px rgba(0, 0, 0, 0.25);
+        background: linear-gradient(to right, #ff0000, #0000ff);
+    }
+    .plain { list-style: none; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    let cst = styles.get(card)
+    assert cst.display is .Grid
+    assert cst.grid_cols == 3u8
+    assert cst.gap == 16.0
+    assert cst.text_transform is .Uppercase
+    assert cst.visibility_hidden
+    assert cst.shadow_dx == 2.0 && cst.shadow_dy == 6.0 && cst.shadow_blur == 14.0
+    assert cst.shadow_color.a >= 63u8 && cst.shadow_color.a <= 65u8
+    assert cst.grad_horiz
+    assert cst.grad_start == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert cst.grad_end == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+
+    assert styles.get(table_el).display is .Table
+    assert styles.get(tr).display is .TableRow
+    assert styles.get(th).display is .TableCell && styles.get(th).font_bold
+    assert styles.get(td).display is .TableCell
+    assert styles.get(li).display is .ListItem && styles.get(li).list_bullet
+    assert styles.get(li_plain).display is .ListItem && !styles.get(li_plain).list_bullet
+}
+
+test "calc(), min(), max(), and clamp() with mixed units and nested parens" {
+    let .Some(l1) = parse_length_full("calc(100% - 32px)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l1, 500.0, 0.0) == 468.0
+    assert Length.resolve_px(l1, 800.0, 0.0) == 768.0
+
+    let .Some(l2) = parse_length_full("calc((100% - 40px) / 2 + 1rem)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let r2 = Length.resolve_px(l2, 600.0, 0.0)
+    assert r2 >= 295.5 && r2 <= 296.5
+
+    let .Some(l3) = parse_length_full("min(100% - 32px, 800px)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l3, 500.0, 0.0) == 468.0
+    assert Length.resolve_px(l3, 1000.0, 0.0) == 800.0
+
+    let .Some(l4) = parse_length_full("max(200px, 25%)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l4, 600.0, 0.0) == 200.0
+    assert Length.resolve_px(l4, 1000.0, 0.0) == 250.0
+
+    let .Some(l5) = parse_length_full("clamp(160px, 50% - 20px, 500px)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l5, 300.0, 0.0) == 160.0
+    assert Length.resolve_px(l5, 800.0, 0.0) == 380.0
+    assert Length.resolve_px(l5, 1400.0, 0.0) == 500.0
+
+    let .Some(l6) = parse_length_full("calc(clamp(100px, 50%, 300px) + 20px)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l6, 100.0, 0.0) == 120.0
+    assert Length.resolve_px(l6, 400.0, 0.0) == 220.0
+    assert Length.resolve_px(l6, 800.0, 0.0) == 320.0
+
+    // Division by zero is rejected cleanly
+    assert parse_length_full("calc(100px / 0)", 16.0, 16.0, 1000.0, 800.0).is_none()
+}
+
+test "CSS units: rem from :root font-size, em, ch, vmin, vmax, and pt" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let body = doc.create_element("body")
+    let box = doc.create_element("div")
+    doc.set_attr(box, "class", "units")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, body)
+    doc.append_child(body, box)
+
+    let css = """
+    :root { font-size: 20px; }
+    .units {
+        font-size: 24px;
+        width: 2rem;
+        height: 10ch;
+        padding-left: 1.5em;
+        padding-top: 12pt;
+        margin-left: 10vmin;
+        margin-right: 10vmax;
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles_vp(doc, sheets, 1200.0, 800.0)
+    let st = styles.get(box)
+
+    assert Length.resolve_px(st.width, 0.0, 0.0) == 40.0
+    let h_ch = Length.resolve_px(st.height, 0.0, 0.0)
+    assert h_ch >= 131.9 && h_ch <= 132.1
+    assert st.padding_left == 36.0
+    assert st.padding_top >= 15.9 && st.padding_top <= 16.1
+    assert st.margin_left == 80.0
+    assert st.margin_right == 120.0
+}
+
+test "CSS Color 4 space-separated syntax, currentColor, and inherit/initial/unset" {
+    let .Some(c_rgb4) = parse_color("rgb(255 0 128 / 50%)") else { assert false; return }
+    assert c_rgb4.r == 255u8 && c_rgb4.g == 0u8 && c_rgb4.b == 128u8 && c_rgb4.a >= 127u8 && c_rgb4.a <= 129u8
+
+    let .Some(c_hsl4) = parse_color("hsl(210 80% 50% / 0.8)") else { assert false; return }
+    assert c_hsl4.b > c_hsl4.g && c_hsl4.g > c_hsl4.r && c_hsl4.a >= 203u8 && c_hsl4.a <= 205u8
+
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("div")
+    doc.set_attr(parent, "class", "parent")
+    let child = doc.create_element("div")
+    doc.set_attr(child, "class", "child")
+    let reset = doc.create_element("div")
+    doc.set_attr(reset, "class", "reset")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, parent)
+    doc.append_child(parent, child)
+    doc.append_child(parent, reset)
+
+    let css = """
+    .parent {
+        color: #dc143c;
+        padding: 18px;
+        border: 2px solid currentColor;
+        outline: 1px solid currentColor;
+    }
+    .child {
+        padding: inherit;
+        background-color: currentColor;
+        color: unset;
+    }
+    .reset {
+        color: initial;
+        padding: unset;
+        display: initial;
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    let pst = styles.get(parent)
+    let crimson_col = crimson.core.Color.rgb(220u8, 20u8, 60u8)
+    assert pst.border_color == crimson_col
+    assert pst.border_top_color == crimson_col
+    assert pst.outline_color == crimson_col
+
+    let cst = styles.get(child)
+    assert cst.padding_top == 18.0
+    assert cst.color == crimson_col
+    assert cst.bg_color == crimson_col
+
+    let rst = styles.get(reset)
+    assert rst.color == crimson.core.Color.rgb(24u8, 24u8, 27u8)
+    assert rst.padding_top == 0.0
+    assert rst.display is .Inline
+}
+
+test "typography properties: white-space, text-overflow, word-break, letter-spacing, vertical-align" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let p1 = doc.create_element("p")
+    doc.set_attr(p1, "style", "white-space: pre-wrap; text-overflow: ellipsis; word-break: break-all; letter-spacing: 2px; vertical-align: middle;")
+    let span = doc.create_element("span")
+    let p2 = doc.create_element("p")
+    doc.set_attr(p2, "style", "white-space: pre-line; word-break: break-word; vertical-align: top;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, p1)
+    doc.append_child(p1, span)
+    doc.append_child(body, p2)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let s1 = styles.get(p1)
+    assert s1.white_space is .PreWrap
+    assert s1.text_overflow is .Ellipsis
+    assert s1.word_break is .BreakAll
+    assert s1.letter_spacing == 2.0
+    assert s1.vertical_align is .Middle
+
+    // Child inherits white-space, word-break, letter-spacing, but NOT vertical-align or text-overflow
+    let ss = styles.get(span)
+    assert ss.white_space is .PreWrap
+    assert ss.word_break is .BreakAll
+    assert ss.letter_spacing == 2.0
+    assert ss.vertical_align is .Baseline
+    assert ss.text_overflow is .Clip
+
+    let s2 = styles.get(p2)
+    assert s2.white_space is .PreLine
+    assert s2.word_break is .BreakWord
+    assert s2.vertical_align is .Top
+}
+
+test "per-side border widths/colors and outline parsing" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "color: #112233; border: 2px solid #0000ff; border-top-color: #ff0000; border-right-width: 5px; border-bottom: 3px dashed currentColor; outline: 4px solid #00ff00; outline-offset: 2px;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+
+    assert st.border_top == 2.0
+    assert st.border_right == 5.0
+    assert st.border_bottom == 3.0
+    assert st.border_left == 2.0
+    assert st.border_top_color == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert st.border_right_color == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    assert st.border_bottom_color == crimson.core.Color.rgb(17u8, 34u8, 51u8)
+    assert st.border_left_color == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    assert st.outline_width == 4.0
+    assert st.outline_color == crimson.core.Color.rgb(0u8, 255u8, 0u8)
+    assert st.outline_offset == 2.0
+}
+
+test "aspect-ratio, float, clear, position: sticky, and transform parsing" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "style", "aspect-ratio: 16 / 9; float: left; position: sticky; top: 10px; transform: translateX(-50%) translateY(12px) scale(1.5);")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "style", "float: right; clear: both; transform: translate(calc(-50% + 10px), 25%);")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let sa = styles.get(a)
+    assert sa.aspect_ratio >= 1.77 && sa.aspect_ratio <= 1.78
+    assert sa.float_mode is .Left
+    assert sa.position is .Sticky
+    assert Length.resolve_px(sa.transform_tx, 200.0, 0.0) == -100.0
+    assert Length.resolve_px(sa.transform_ty, 200.0, 0.0) == 12.0
+    assert sa.transform_scale_x == 1.5 && sa.transform_scale_y == 1.5
+
+    let sb = styles.get(b)
+    assert sb.float_mode is .Right
+    assert sb.clear_mode is .Both
+    assert Length.resolve_px(sb.transform_tx, 200.0, 0.0) == -90.0
+    assert Length.resolve_px(sb.transform_ty, 100.0, 0.0) == 25.0
+}
+
+test "flexbox shorthand, flex-wrap, align-self, order, justify-content, and gaps" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let c = doc.create_element("div")
+    doc.set_attr(c, "style", "display: flex; flex-wrap: wrap-reverse; justify-content: space-evenly; row-gap: 12px; column-gap: 24px;")
+    let i1 = doc.create_element("div")
+    doc.set_attr(i1, "style", "flex: 1; order: 2; align-self: center;")
+    let i2 = doc.create_element("div")
+    doc.set_attr(i2, "style", "flex: 0 0 240px; order: -1; align-self: flex-end;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, c)
+    doc.append_child(c, i1)
+    doc.append_child(c, i2)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let sc = styles.get(c)
+    assert sc.flex_wrap && sc.flex_wrap_reverse
+    assert sc.justify_content is .SpaceEvenly
+    assert sc.row_gap == 12.0 && sc.column_gap == 24.0
+
+    let s1 = styles.get(i1)
+    assert s1.flex_grow == 1.0 && s1.flex_shrink == 1.0
+    assert Length.resolve_px(s1.flex_basis, 500.0, -1.0) == 0.0
+    assert s1.order == 2
+    assert s1.align_self is .Center
+
+    let s2 = styles.get(i2)
+    assert s2.flex_grow == 0.0 && s2.flex_shrink == 0.0
+    assert Length.resolve_px(s2.flex_basis, 500.0, -1.0) == 240.0
+    assert s2.order == -1
+    assert s2.align_self is .FlexEnd
+}
+
+test "grid mixed template tracks, template-rows, and grid-column/grid-row placement" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let g = doc.create_element("div")
+    doc.set_attr(g, "style", "display: grid; grid-template-columns: 200px 1fr 2fr auto; grid-template-rows: 60px 1fr 40px; gap: 10px 20px;")
+    let h = doc.create_element("div")
+    doc.set_attr(h, "style", "grid-column: 1 / -1;")
+    let side = doc.create_element("div")
+    doc.set_attr(side, "style", "grid-row: span 2;")
+    let main = doc.create_element("div")
+    doc.set_attr(main, "style", "grid-column: 2 / 4; grid-row: 2 / span 2;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, g)
+    doc.append_child(g, h)
+    doc.append_child(g, side)
+    doc.append_child(g, main)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let sg = styles.get(g)
+    assert sg.grid_cols == 4u8
+    assert sg.row_gap == 10.0 && sg.column_gap == 20.0
+    let ct = styles.col_tracks(sg.grid_col_tracks_id)
+    assert ct.len() == 4u64
+    assert ct[0u64].kind is .Px && ct[0u64].value == 200.0
+    assert ct[1u64].kind is .Fr && ct[1u64].value == 1.0
+    assert ct[2u64].kind is .Fr && ct[2u64].value == 2.0
+    assert ct[3u64].kind is .Auto
+    let rt = styles.row_tracks(sg.grid_row_tracks_id)
+    assert rt.len() == 3u64
+    assert rt[0u64].kind is .Px && rt[0u64].value == 60.0
+    assert rt[2u64].kind is .Px && rt[2u64].value == 40.0
+
+    let sh_st = styles.get(h)
+    assert sh_st.grid_col_start == 1i16 && sh_st.grid_col_end == -1i16
+    let ss_st = styles.get(side)
+    assert ss_st.grid_row_span == 2u16
+    let sm_st = styles.get(main)
+    assert sm_st.grid_col_start == 2i16 && sm_st.grid_col_end == 4i16
+    assert sm_st.grid_row_start == 2i16 && sm_st.grid_row_span == 2u16
+}
+
+test "@layer declaration order: later layer beats earlier layer regardless of specificity" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let btn = doc.create_element("button")
+    doc.set_attr(btn, "id", "cta")
+    doc.set_attr(btn, "class", "btn")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, btn)
+
+    let css = """
+    @layer base, components, utilities;
+    @layer utilities {
+        button { color: #00ff00; padding: 20px; }
+    }
+    @layer base {
+        #cta.btn { color: #ff0000; padding: 4px; }
+    }
+    @layer components {
+        .btn { color: #0000ff; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.layer_order.len() == 3u64
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(btn)
+
+    // Even though #cta.btn in base has much higher specificity, utilities is declared AFTER base & components!
+    assert st.color == crimson.core.Color.rgb(0u8, 255u8, 0u8)
+    assert st.padding_top == 20.0
+}
+
+test "@layer unlayered author rules beat all layered normal rules" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let box = doc.create_element("div")
+    doc.set_attr(box, "id", "hero")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, box)
+
+    let css = """
+    @layer theme {
+        #hero { color: #ff0000; padding: 30px; }
+    }
+    div { color: #00aa55; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(box)
+
+    // Unlayered `div` beats layered `#hero` for normal declarations; non-overridden padding still applies
+    assert st.color == crimson.core.Color.rgb(0u8, 170u8, 85u8)
+    assert st.padding_top == 30.0
+}
+
+test "@layer !important reverses layer order and beats unlayered !important (W3C Cascade 5)" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let box = doc.create_element("div")
+    doc.set_attr(box, "id", "target")
+    doc.set_attr(box, "class", "card")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, box)
+
+    let css = """
+    @layer base, components, utilities;
+    @layer base {
+        div { color: #dc143c !important; }
+    }
+    @layer components {
+        .card { color: #0000ff !important; margin-top: 24px !important; }
+    }
+    @layer utilities {
+        #target { color: #00ff00 !important; margin-top: 8px !important; }
+    }
+    #target { color: #111111 !important; margin-top: 2px !important; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(box)
+
+    // Reversed !important priority: base > components > utilities > unlayered!
+    assert st.color == crimson.core.Color.rgb(220u8, 20u8, 60u8)
+    assert st.margin_top == 24.0
+}
+
+test "@layer anonymous layers and nested sub-layers follow W3C Cascade 5 order" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "box")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let css = """
+    @layer {
+        .box { padding-top: 10px; }
+    }
+    @layer {
+        .box { padding-top: 25px; }
+    }
+    @layer outer {
+        .box { margin-top: 32px; }
+        @layer inner {
+            .box { margin-top: 8px; }
+        }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+
+    // Second anonymous layer beats first; direct rules in `outer` beat `outer.inner`
+    assert st.padding_top == 25.0
+    assert st.margin_top == 32.0
+}
+
+test "CSS Nesting desugars &, pseudo-classes, child combinators, and implicit descendants" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let card = doc.create_element("div")
+    doc.set_attr(card, "class", "card featured")
+    let h2 = doc.create_element("h2")
+    let title = doc.create_element("span")
+    doc.set_attr(title, "class", "title")
+    let sub = doc.create_element("p")
+    doc.set_attr(sub, "class", "sub")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, card)
+    doc.append_child(card, h2)
+    doc.append_child(card, title)
+    doc.append_child(card, sub)
+    doc.hovered_node = card
+
+    let css = """
+    .card {
+        color: #111111;
+        padding: 12px;
+        & h2 { color: #ff0000; }
+        &:hover { background-color: #eeeeee; }
+        &.featured { border: 2px solid #0000ff; }
+        > .title { font-weight: 700; }
+        .sub { margin-top: 18px; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    let cst = styles.get(card)
+    assert cst.color == crimson.core.Color.rgb(17u8, 17u8, 17u8)
+    assert cst.padding_top == 12.0
+    assert cst.bg_color == crimson.core.Color.rgb(238u8, 238u8, 238u8)
+    assert cst.border_top == 2.0
+    assert cst.border_color == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    assert styles.get(h2).color == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert styles.get(title).font_bold
+    assert styles.get(sub).margin_top == 18.0
+}
+
+test "CSS Nesting supports nested @media, @supports, and comma-separated selector lists" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "class", "a")
+    let inner = doc.create_element("span")
+    doc.set_attr(inner, "class", "y")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, a)
+    doc.append_child(a, inner)
+
+    let css = """
+    .a, .b {
+        padding: 8px;
+        @media (min-width: 800px) {
+            padding: 24px;
+            & .x, & .y { color: #00aa00; }
+        }
+        @supports (display: grid) {
+            display: grid;
+        }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+
+    let wide = compute_styles_vp(doc, sheets, 1024.0, 768.0)
+    assert wide.get(a).padding_top == 24.0
+    assert wide.get(a).display is .Grid
+    assert wide.get(inner).color == crimson.core.Color.rgb(0u8, 170u8, 0u8)
+
+    let narrow = compute_styles_vp(doc, sheets, 500.0, 768.0)
+    assert narrow.get(a).padding_top == 8.0
+    assert narrow.get(inner).color != crimson.core.Color.rgb(0u8, 170u8, 0u8)
+}
+
+test "@supports feature queries evaluate properties, not, and, or, and selector()" {
+    assert eval_supports_query("(display: grid)")
+    assert eval_supports_query("(display: flex) and (gap: 12px)")
+    assert eval_supports_query("(color: oklch(0.6 0.2 30))")
+    assert !eval_supports_query("(display: subgrid)")
+    assert !eval_supports_query("(made-up-prop: 123px)")
+    assert eval_supports_query("not (display: subgrid)")
+    assert eval_supports_query("(made-up-prop: 1) or (display: grid)")
+    assert eval_supports_query("((display: grid) and (not (foo: bar)))")
+    assert eval_supports_query("selector(:has(> img))")
+    assert !eval_supports_query("selector(:totally-unknown-pseudo)")
+
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let box = doc.create_element("div")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, box)
+
+    let css = """
+    div { padding: 4px; }
+    @supports (display: grid) and (not (foo-bar: baz)) {
+        div { display: grid; padding: 16px; }
+    }
+    @supports (display: subgrid) {
+        div { padding: 99px; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+    assert styles.get(box).display is .Grid
+    assert styles.get(box).padding_top == 16.0
+}
+
+test "@container size queries evaluate inline-size, named containers, and range syntax" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let wide_c = doc.create_element("div")
+    doc.set_attr(wide_c, "class", "sidebar wide")
+    let wide_child = doc.create_element("p")
+    let narrow_c = doc.create_element("div")
+    doc.set_attr(narrow_c, "class", "sidebar narrow")
+    let narrow_child = doc.create_element("p")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, wide_c)
+    doc.append_child(wide_c, wide_child)
+    doc.append_child(body, narrow_c)
+    doc.append_child(narrow_c, narrow_child)
+
+    let css = """
+    .sidebar { container-type: inline-size; container-name: sidebar; }
+    .wide { width: 600px; }
+    .narrow { width: 250px; }
+    p { font-size: 14px; color: #111111; }
+    @container sidebar (min-width: 400px) {
+        p { font-size: 22px; }
+    }
+    @container (width >= 500px) {
+        p { color: #dc143c; }
+    }
+    @container othername (min-width: 100px) {
+        p { font-size: 99px; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    assert styles.get(wide_child).font_size == 22.0
+    assert styles.get(wide_child).color == crimson.core.Color.rgb(220u8, 20u8, 60u8)
+    assert styles.get(narrow_child).font_size == 14.0
+    assert styles.get(narrow_child).color == crimson.core.Color.rgb(17u8, 17u8, 17u8)
+}
+
+test "@container size vs inline-size height query semantics" {
+    assert eval_container_query("(min-width: 300px)", 400.0, 200.0, .InlineSize)
+    assert !eval_container_query("(min-height: 100px)", 400.0, 200.0, .InlineSize)
+    assert eval_container_query("(min-height: 100px)", 400.0, 200.0, .Size)
+    assert eval_container_query("(width >= 300px) and (height <= 250px)", 400.0, 200.0, .Size)
+}
+
+test "Selectors L4 :has() matches descendants, >, +, ~, lists, and contributes max specificity" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let card1 = doc.create_element("div")
+    doc.set_attr(card1, "class", "card")
+    let img = doc.create_element("img")
+    let badge = doc.create_element("span")
+    doc.set_attr(badge, "class", "badge")
+    let card2 = doc.create_element("div")
+    doc.set_attr(card2, "class", "card")
+    let h2 = doc.create_element("h2")
+    let lead = doc.create_element("p")
+    doc.set_attr(lead, "class", "lead")
+    let alert = doc.create_element("div")
+    doc.set_attr(alert, "class", "alert")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, card1)
+    doc.append_child(card1, img)
+    doc.append_child(card1, badge)
+    doc.append_child(body, card2)
+    doc.append_child(card2, h2)
+    doc.append_child(card2, lead)
+    doc.append_child(card2, alert)
+
+    assert matches_selector(doc, card1, "div:has(img)").is_some()
+    assert matches_selector(doc, card2, "div:has(img)").is_none()
+    assert matches_selector(doc, card1, "div:has(> .badge)").is_some()
+    assert matches_selector(doc, body, "body:has(> .badge)").is_none()
+    assert matches_selector(doc, h2, "h2:has(+ p.lead)").is_some()
+    assert matches_selector(doc, h2, "h2:has(+ .alert)").is_none()
+    assert matches_selector(doc, h2, "h2:has(~ .alert)").is_some()
+    assert matches_selector(doc, card2, "div:not(:has(img))").is_some()
+    assert matches_selector(doc, card1, "div:not(:has(img))").is_none()
+
+    // Specificity of :has(> .badge, #hero) is max((0,1,0), (1,0,0)) = (1,0,0) plus div (0,0,1)
+    let .Some(sp) = matches_selector(doc, card1, "div:has(> .badge, #hero)") else { assert false; return }
+    assert sp.id == 1u32 && sp.class_attr == 0u32 && sp.tag == 1u32
+}
+
+test "Selectors L4 :nth-child(An+B of S) and :nth-last-child(An+B [of S])" {
+    let doc = crimson.dom.Document.new()
+    let ul = doc.create_element("ul")
+    let l1 = doc.create_element("li")
+    doc.set_attr(l1, "class", "hidden")
+    let l2 = doc.create_element("li")
+    doc.set_attr(l2, "class", "vis")
+    let l3 = doc.create_element("li")
+    doc.set_attr(l3, "class", "hidden")
+    let l4 = doc.create_element("li")
+    doc.set_attr(l4, "class", "vis")
+    let l5 = doc.create_element("li")
+    doc.set_attr(l5, "class", "vis")
+
+    doc.append_child(doc.root, ul)
+    doc.append_child(ul, l1)
+    doc.append_child(ul, l2)
+    doc.append_child(ul, l3)
+    doc.append_child(ul, l4)
+    doc.append_child(ul, l5)
+
+    // Among `.vis` siblings: l2 is 1st, l4 is 2nd, l5 is 3rd
+    assert matches_selector(doc, l1, "li:nth-child(1 of .vis)").is_none()
+    assert matches_selector(doc, l2, "li:nth-child(1 of .vis)").is_some()
+    assert matches_selector(doc, l4, "li:nth-child(even of .vis)").is_some()
+    assert matches_selector(doc, l5, "li:nth-child(3 of .vis)").is_some()
+
+    // :nth-last-child without and with `of S`
+    assert matches_selector(doc, l5, "li:nth-last-child(1)").is_some()
+    assert matches_selector(doc, l4, "li:nth-last-child(2)").is_some()
+    assert matches_selector(doc, l4, "li:nth-last-child(2 of .vis)").is_some()
+    assert matches_selector(doc, l2, "li:nth-last-child(3 of .vis)").is_some()
+}
+
+test "Selectors L4 :nth-of-type, :nth-last-of-type, :first-of-type, :last-of-type, :only-of-type" {
+    let doc = crimson.dom.Document.new()
+    let sec = doc.create_element("section")
+    let h2 = doc.create_element("h2")
+    let p1 = doc.create_element("p")
+    let span = doc.create_element("span")
+    let p2 = doc.create_element("p")
+    let p3 = doc.create_element("p")
+
+    doc.append_child(doc.root, sec)
+    doc.append_child(sec, h2)
+    doc.append_child(sec, p1)
+    doc.append_child(sec, span)
+    doc.append_child(sec, p2)
+    doc.append_child(sec, p3)
+
+    assert matches_selector(doc, h2, "h2:only-of-type").is_some()
+    assert matches_selector(doc, p1, "p:only-of-type").is_none()
+    assert matches_selector(doc, p1, "p:first-of-type").is_some()
+    assert matches_selector(doc, p2, "p:first-of-type").is_none()
+    assert matches_selector(doc, p3, "p:last-of-type").is_some()
+    assert matches_selector(doc, p2, "p:nth-of-type(2)").is_some()
+    assert matches_selector(doc, p2, "p:nth-last-of-type(2)").is_some()
+    assert matches_selector(doc, p3, "p:nth-of-type(odd)").is_some()
+}
+
+test "Selectors L4 :checked, :disabled, :enabled, :focus, :focus-within, and :hover" {
+    let doc = crimson.dom.Document.new()
+    let form = doc.create_element("form")
+    let cb = doc.create_element("input")
+    doc.set_attr(cb, "type", "checkbox")
+    doc.set_checked(cb, true)
+    let btn = doc.create_element("button")
+    doc.set_attr(btn, "disabled", "")
+    let txt = doc.create_element("input")
+    doc.set_attr(txt, "type", "text")
+
+    doc.append_child(doc.root, form)
+    doc.append_child(form, cb)
+    doc.append_child(form, btn)
+    doc.append_child(form, txt)
+    doc.focused_node = txt
+    doc.hovered_node = txt
+
+    assert matches_selector(doc, cb, "input:checked").is_some()
+    assert matches_selector(doc, txt, "input:checked").is_none()
+    assert matches_selector(doc, btn, "button:disabled").is_some()
+    assert matches_selector(doc, btn, "button:enabled").is_none()
+    assert matches_selector(doc, txt, "input:enabled").is_some()
+    assert matches_selector(doc, txt, "input:focus").is_some()
+    assert matches_selector(doc, form, "form:focus-within").is_some()
+    assert matches_selector(doc, txt, "input:hover").is_some()
+    // Hover bubbles up to ancestors per CSS standard
+    assert matches_selector(doc, form, "form:hover").is_some()
+}
+
+test "generated content allocates tables independently on first use" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let span = doc.create_element("span")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, span)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(parse_stylesheet("span::before { content: none } span::after { color: red }"))
+    let plain = compute_styles(doc, sheets)
+    assert plain.before_styles.is_empty() && plain.before_contents.is_empty()
+    assert plain.after_styles.is_empty() && plain.after_contents.is_empty()
+    assert plain.before_style(span).is_none() && plain.after_content(span).is_none()
+
+    sheets.push(parse_stylesheet("span::after { content: '' }"))
+    let trailing = compute_styles(doc, sheets)
+    assert trailing.before_styles.is_empty() && trailing.before_contents.is_empty()
+    assert trailing.after_style(body).is_none() && trailing.after_content(body).is_none()
+    assert trailing.after_style(span).is_some()
+    let .Some(empty) = trailing.after_content(span) else { assert false; return }
+    assert empty == ""
+
+    sheets.push(parse_stylesheet("span::after { content: none } span::before { content: 'a' }"))
+    let leading = compute_styles(doc, sheets)
+    assert leading.after_styles.is_empty() && leading.after_contents.is_empty()
+    assert leading.before_style(body).is_none() && leading.before_style(span).is_some()
+    let .Some(label) = leading.before_content(span) else { assert false; return }
+    assert label == "a"
+}
+
+test "::before and ::after pseudo-elements store computed style and content on StyleTable" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let badge = doc.create_element("span")
+    doc.set_attr(badge, "class", "badge")
+    doc.set_attr(badge, "data-count", "7")
+    let plain = doc.create_element("span")
+    doc.set_attr(plain, "class", "plain")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, badge)
+    doc.append_child(body, plain)
+
+    let css = """
+    .badge { color: #222222; font-size: 14px; }
+    .badge::before { content: "["; color: #dc143c; font-weight: 700; }
+    .badge::after { content: " (" attr(data-count) ")"; display: inline-block; padding-left: 4px; }
+    .plain::before { content: none; color: red; }
+    .plain:after { content: ""; display: block; width: 10px; height: 2px; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    let .Some(bc) = styles.before_content(badge) else { assert false; return }
+    assert bc == "["
+    let .Some(bs) = styles.before_style(badge) else { assert false; return }
+    assert bs.color == crimson.core.Color.rgb(220u8, 20u8, 60u8)
+    assert bs.font_bold && bs.font_size == 14.0
+
+    let .Some(ac) = styles.after_content(badge) else { assert false; return }
+    assert ac == " (7)"
+    let .Some(ast) = styles.after_style(badge) else { assert false; return }
+    assert ast.display is .InlineBlock && ast.padding_left == 4.0
+
+    // `content: none` suppresses generation; `content: ""` DOES generate an empty pseudo-element
+    assert styles.before_style(plain).is_none()
+    assert styles.before_content(plain).is_none()
+    let .Some(pac) = styles.after_content(plain) else { assert false; return }
+    assert pac == ""
+    let .Some(pas) = styles.after_style(plain) else { assert false; return }
+    assert pas.display is .Block
+}
+
+test "CSS Color 4: oklch() and oklab() convert accurately into sRGB" {
+    // White & Black
+    let .Some(w1) = parse_color("oklab(1 0 0)") else { assert false; return }
+    assert w1 == crimson.core.Color.rgb(255u8, 255u8, 255u8)
+    let .Some(b1) = parse_color("oklab(0% 0 0)") else { assert false; return }
+    assert b1 == crimson.core.Color.rgb(0u8, 0u8, 0u8)
+
+    // Pure sRGB red (#ff0000) is oklch(0.627955 0.257683 29.2339)
+    let .Some(red_ok) = parse_color("oklch(0.627955 0.257683 29.2339)") else { assert false; return }
+    assert red_ok.r >= 253u8 && red_ok.g <= 2u8 && red_ok.b <= 2u8 && red_ok.a == 255u8
+
+    // Pure sRGB green (#00ff00) is oklch(0.86644 0.294827 142.4953)
+    let .Some(grn_ok) = parse_color("oklch(86.644% 0.294827 142.4953deg / 50%)") else { assert false; return }
+    assert grn_ok.r <= 2u8 && grn_ok.g >= 253u8 && grn_ok.b <= 2u8 && grn_ok.a >= 127u8 && grn_ok.a <= 129u8
+
+    // Pure sRGB blue (#0000ff) is oklch(0.452014 0.313214 264.052)
+    let .Some(blu_ok) = parse_color("oklch(0.452014 0.313214 264.052)") else { assert false; return }
+    assert blu_ok.r <= 2u8 && blu_ok.g <= 2u8 && blu_ok.b >= 253u8
+}
+
+test "CSS Color 4: lab(), lch(), and hwb() convert accurately into sRGB" {
+    let .Some(lab_w) = parse_color("lab(100 0 0)") else { assert false; return }
+    assert lab_w.r >= 254u8 && lab_w.g >= 254u8 && lab_w.b >= 254u8
+    let .Some(lab_b) = parse_color("lab(0 0 0)") else { assert false; return }
+    assert lab_b == crimson.core.Color.rgb(0u8, 0u8, 0u8)
+
+    // CIE Lab sRGB red is approx lab(54.29 80.81 69.89)
+    let .Some(lab_r) = parse_color("lab(54.29 80.81 69.89)") else { assert false; return }
+    assert lab_r.r >= 250u8 && lab_r.g <= 5u8 && lab_r.b <= 5u8
+
+    // LCH with percentage L and C
+    let .Some(lch_r) = parse_color("lch(54.29% 106.84 40.85deg / 0.8)") else { assert false; return }
+    assert lch_r.r >= 250u8 && lch_r.g <= 5u8 && lch_r.b <= 5u8 && lch_r.a >= 203u8 && lch_r.a <= 205u8
+
+    // HWB: pure red, softened green, and W+B>=100% achromatic gray
+    let .Some(hwb_r) = parse_color("hwb(0 0% 0%)") else { assert false; return }
+    assert hwb_r == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    let .Some(hwb_g) = parse_color("hwb(120deg 20% 20%)") else { assert false; return }
+    assert hwb_g.r == 51u8 && hwb_g.g == 204u8 && hwb_g.b == 51u8
+    let .Some(hwb_gray) = parse_color("hwb(180 60% 60%)") else { assert false; return }
+    assert hwb_gray.r >= 127u8 && hwb_gray.r <= 128u8 && hwb_gray.g == hwb_gray.r && hwb_gray.b == hwb_gray.r
+}
+
+test "CSS Color 5: color-mix() in srgb, srgb-linear, oklab, and oklch with percentages and alpha" {
+    // 50/50 sRGB red + blue -> (128, 0, 128)
+    let .Some(m_srgb) = parse_color("color-mix(in srgb, #ff0000, #0000ff)") else { assert false; return }
+    assert m_srgb.r >= 127u8 && m_srgb.r <= 128u8 && m_srgb.g == 0u8 && m_srgb.b >= 127u8 && m_srgb.b <= 128u8
+
+    // Weighted sRGB: 25% white + 75% black -> 64 gray
+    let .Some(m_wt) = parse_color("color-mix(in srgb, #ffffff 25%, #000000)") else { assert false; return }
+    assert m_wt.r >= 63u8 && m_wt.r <= 65u8 && m_wt.g == m_wt.r && m_wt.b == m_wt.r
+
+    // Sub-100% sum scales alpha: 20% red + 30% blue -> sum=50% -> alpha ~= 128
+    let .Some(m_sub) = parse_color("color-mix(in srgb, #ff0000 20%, #0000ff 30%)") else { assert false; return }
+    assert m_sub.a >= 126u8 && m_sub.a <= 129u8
+    assert m_sub.r >= 100u8 && m_sub.r <= 104u8 && m_sub.b >= 151u8 && m_sub.b <= 155u8
+
+    // color-mix in oklch preserves bright chroma between red and blue (magenta/purple, much brighter than sRGB gray)
+    let .Some(m_oklch) = parse_color("color-mix(in oklch, #ff0000, #0000ff)") else { assert false; return }
+    assert m_oklch.r > 140u8 && m_oklch.b > 140u8
+
+    // color-mix in oklch with longer hue goes through green (L=0.54, H=146.7deg -> vivid forest green ~rgb(0, 147, 50))
+    let .Some(m_long) = parse_color("color-mix(in oklch longer hue, #ff0000, #0000ff)") else { assert false; return }
+    assert m_long.g > 135u8 && m_long.g > m_long.r && m_long.g > m_long.b
+}
+
+test "multi-stop linear-gradient and radial-gradient storage on StyleTable" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let lin = doc.create_element("div")
+    doc.set_attr(lin, "style", "background-image: linear-gradient(90deg, #ff0000 0%, #00ff00, #0000ff 100%);")
+    let rad = doc.create_element("div")
+    doc.set_attr(rad, "style", "background-image: radial-gradient(circle, #ffffff, #ffcc00 40%, #000000);")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, lin)
+    doc.append_child(body, rad)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let sl = styles.get(lin)
+    assert sl.grad_horiz && sl.gradient_id > 0u32
+    let .Some(gl) = styles.gradient(sl.gradient_id) else { assert false; return }
+    assert gl.kind is .Linear && gl.angle_deg == 90.0
+    assert gl.stops.len() == 3u64
+    assert gl.stops[0u64].pos_pct == 0.0
+    assert gl.stops[1u64].pos_pct == 50.0
+    assert gl.stops[2u64].pos_pct == 100.0
+
+    let sr = styles.get(rad)
+    let .Some(gr) = styles.gradient(sr.gradient_id) else { assert false; return }
+    assert gr.kind is .Radial && gr.stops.len() == 3u64
+    assert gr.stops[1u64].pos_pct == 40.0
+}
+
+test "modern visual properties: border-style, box-shadow inset, filter, and backdrop-filter" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "border: 2px dotted #334455; box-shadow: inset 1px 3px 8px rgba(0, 0, 0, 0.5); filter: blur(6px) grayscale(50%) brightness(1.25) opacity(80%); backdrop-filter: blur(12px);")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+
+    assert st.border_style is .Dotted
+    assert st.shadow_inset && st.shadow_dx == 1.0 && st.shadow_dy == 3.0 && st.shadow_blur == 8.0
+    assert st.filter_blur_px == 6.0
+    assert st.filter_grayscale == 0.5
+    assert st.filter_brightness == 1.25
+    assert st.filter_opacity >= 0.79 && st.filter_opacity <= 0.81
+    assert st.backdrop_blur_px == 12.0
+}
+
+test "modern UI, table, writing-mode, and direction properties inherit properly" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let tbl = doc.create_element("table")
+    doc.set_attr(tbl, "style", "border-collapse: collapse; cursor: pointer; pointer-events: none; user-select: none; writing-mode: vertical-lr; direction: rtl;")
+    let cell = doc.create_element("td")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, tbl)
+    doc.append_child(tbl, cell)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let cst = styles.get(cell)
+
+    assert cst.border_collapse
+    assert cst.cursor is .Pointer
+    assert cst.pointer_events_none
+    assert cst.user_select_none
+    assert cst.writing_mode is .VerticalLr
+    assert cst.direction is .Rtl
+}
+
+test "modern grid properties: grid-template-areas, grid-area, grid-auto-flow dense, justify-items, align-content" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let g = doc.create_element("div")
+    doc.set_attr(g, "style", "display: grid; grid-template-areas: \"header header\" \"nav main\"; grid-auto-flow: row dense; justify-items: center; align-content: space-between;")
+    let hdr = doc.create_element("div")
+    doc.set_attr(hdr, "style", "grid-area: header;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, g)
+    doc.append_child(g, hdr)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let sg = styles.get(g)
+    assert sg.grid_auto_flow_dense
+    assert sg.justify_items is .Center
+    assert sg.align_content is .SpaceBetween
+    let .Some(tpl) = styles.template_areas(sg.grid_template_areas_id) else { assert false; return }
+    assert tpl.rows.len() == 2u64
+    assert tpl.rows[0u64].len() == 2u64 && tpl.rows[0u64][0u64] == "header"
+    assert tpl.rows[1u64][0u64] == "nav" && tpl.rows[1u64][1u64] == "main"
+
+    let sh = styles.get(hdr)
+    assert styles.interned_name(sh.grid_area_name_id) == "header"
+}
+
+test "transition and animation shorthand declarations parse durations and names" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "transition: opacity 250ms ease-out; animation: fadeSlide 1.5s ease-in-out infinite;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+
+    assert st.transition_duration_ms == 250.0
+    assert st.animation_duration_ms == 1500.0
+    assert styles.interned_name(st.animation_name_id) == "fadeSlide"
+}
+
+test "@layer custom property scoping and Color 4 values inside cascaded rules" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "class", "scoped")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "class", "plain")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, body)
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+
+    let css = """
+    @layer tokens, theme;
+    @layer tokens {
+        :root { --brand: oklch(0.627955 0.257683 29.2339); }
+    }
+    @layer theme {
+        :root { --brand: #0000ff; }
+    }
+    .scoped { --brand: color-mix(in srgb, #ff0000, #0000ff); color: var(--brand); }
+    .plain { color: var(--brand); }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = []
+    sheets.push(move sh)
+    let styles = compute_styles(doc, sheets)
+
+    // `.plain` gets `:root` --brand from `theme` layer (which beats `tokens` layer), unaffected by sibling `.scoped`!
+    assert styles.get(b).color == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    // `.scoped` gets its own color-mix purple
+    let sa = styles.get(a).color
+    assert sa.r >= 127u8 && sa.r <= 128u8 && sa.g == 0u8 && sa.b >= 127u8 && sa.b <= 128u8
+}
+
+test "color-mix() in oklab, srgb-linear, and hsl with achromatic powerless hue handling" {
+    let .Some(m_lab) = parse_color("color-mix(in oklab, #ffffff 50%, #000000 50%)") else { assert false; return }
+    assert m_lab.r > 90u8 && m_lab.r < 110u8 && m_lab.g == m_lab.r && m_lab.b == m_lab.r
+
+    let .Some(m_lin) = parse_color("color-mix(in srgb-linear, #ffffff 50%, #000000 50%)") else { assert false; return }
+    // Linear 0.5 gamma-encodes to ~188 in sRGB!
+    assert m_lin.r >= 186u8 && m_lin.r <= 190u8
+
+    let .Some(m_hsl) = parse_color("color-mix(in hsl, #ff0000, #0000ff)") else { assert false; return }
+    assert m_hsl.r > 200u8 && m_hsl.b > 200u8 && m_hsl.g < 10u8
+
+    // Mixing red with achromatic white in oklch preserves red's hue (pinkish-red, not muddy orange/cyan)
+    let .Some(m_pink) = parse_color("color-mix(in oklch, #ff0000 50%, #ffffff 50%)") else { assert false; return }
+    assert m_pink.r > 230u8 && m_pink.g > 110u8 && m_pink.g < 170u8
+}
+
+test "HTML presentational attrs (<center>, bgcolor, width, cellpadding, hidden) and grid-template/flex-flow shorthands" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let ctr = doc.create_element("center")
+    let tbl = doc.create_element("table")
+    doc.set_attr(tbl, "bgcolor", "#f6f6ef")
+    doc.set_attr(tbl, "width", "85%")
+    doc.set_attr(tbl, "cellpadding", "0")
+    let tr = doc.create_element("tr")
+    let td = doc.create_element("td")
+    let hid = doc.create_element("div")
+    doc.set_attr(hid, "hidden", "")
+    let grid = doc.create_element("div")
+    doc.set_attr(grid, "style", "display: grid; grid-template: min-content 1fr / 12.25rem minmax(0, 1fr);")
+    let flx = doc.create_element("div")
+    doc.set_attr(flx, "style", "display: flex; flex-flow: column wrap;")
+
+    doc.append_child(doc.root, body)
+    doc.append_child(body, ctr)
+    doc.append_child(ctr, tbl)
+    doc.append_child(tbl, tr)
+    doc.append_child(tr, td)
+    doc.append_child(body, hid)
+    doc.append_child(body, grid)
+    doc.append_child(body, flx)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let s_ctr = styles.get(ctr)
+    assert s_ctr.display is .Block && s_ctr.text_align is .Center
+    let s_tbl = styles.get(tbl)
+    assert s_tbl.display is .Table && s_tbl.margin_left_auto && s_tbl.margin_right_auto
+    assert s_tbl.text_align is .Left
+    assert s_tbl.bg_color == crimson.core.Color.rgb(246u8, 246u8, 239u8)
+    assert s_tbl.width is .Percent { v: pct_w } && pct_w == 85.0
+    let s_td = styles.get(td)
+    assert s_td.padding_top == 0.0 && s_td.padding_left == 0.0
+    assert styles.get(hid).display is .None
+
+    let s_grid = styles.get(grid)
+    let ctracks = styles.col_tracks(s_grid.grid_col_tracks_id)
+    let rtracks = styles.row_tracks(s_grid.grid_row_tracks_id)
+    assert rtracks.len() == 2u64 && ctracks.len() == 2u64
+    assert ctracks[0u64].kind is .Px && ctracks[0u64].value == 196.0
+    assert ctracks[1u64].kind is .MinMax && ctracks[1u64].max_is_fr
+
+    let s_flx = styles.get(flx)
+    assert s_flx.flex_direction is .Column && s_flx.flex_wrap
+}
+
+test "Phase 5: inset shorthand (1/2/3/4 values) plus inset-inline and inset-block" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    let e3 = doc.create_element("div")
+    let e4 = doc.create_element("div")
+    let el = doc.create_element("div")
+    doc.set_attr(e1, "style", "inset: 10px;")
+    doc.set_attr(e2, "style", "inset: -1px 0;")
+    doc.set_attr(e3, "style", "inset: 4px 8px 12px;")
+    doc.set_attr(e4, "style", "inset: 1px 2px 3px 4px;")
+    doc.set_attr(el, "style", "inset-inline: 5px 15px; inset-block: 2px 6px;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(body, e3)
+    doc.append_child(body, e4)
+    doc.append_child(body, el)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let s1 = styles.get(e1)
+    assert Length.resolve_px(s1.top, 0.0, 0.0) == 10.0 && Length.resolve_px(s1.right, 0.0, 0.0) == 10.0
+    assert Length.resolve_px(s1.bottom, 0.0, 0.0) == 10.0 && Length.resolve_px(s1.left, 0.0, 0.0) == 10.0
+
+    let s2 = styles.get(e2)
+    assert Length.resolve_px(s2.top, 0.0, 0.0) == -1.0 && Length.resolve_px(s2.bottom, 0.0, 0.0) == -1.0
+    assert Length.resolve_px(s2.right, 0.0, 0.0) == 0.0 && Length.resolve_px(s2.left, 0.0, 0.0) == 0.0
+
+    let s3 = styles.get(e3)
+    assert Length.resolve_px(s3.top, 0.0, 0.0) == 4.0 && Length.resolve_px(s3.right, 0.0, 0.0) == 8.0
+    assert Length.resolve_px(s3.bottom, 0.0, 0.0) == 12.0 && Length.resolve_px(s3.left, 0.0, 0.0) == 8.0
+
+    let s4 = styles.get(e4)
+    assert Length.resolve_px(s4.top, 0.0, 0.0) == 1.0 && Length.resolve_px(s4.right, 0.0, 0.0) == 2.0
+    assert Length.resolve_px(s4.bottom, 0.0, 0.0) == 3.0 && Length.resolve_px(s4.left, 0.0, 0.0) == 4.0
+
+    let sl = styles.get(el)
+    assert Length.resolve_px(sl.left, 0.0, 0.0) == 5.0 && Length.resolve_px(sl.right, 0.0, 0.0) == 15.0
+    assert Length.resolve_px(sl.top, 0.0, 0.0) == 2.0 && Length.resolve_px(sl.bottom, 0.0, 0.0) == 6.0
+}
+
+test "Phase 5: background none and transparent reset UA button fill, gradient, and bg_image_url_id" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let btn1 = doc.create_element("button")
+    let btn2 = doc.create_element("button")
+    let card = doc.create_element("div")
+    doc.set_attr(btn1, "class", "clear-none")
+    doc.set_attr(btn2, "class", "clear-trans")
+    doc.set_attr(card, "class", "reset-all")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, btn1)
+    doc.append_child(body, btn2)
+    doc.append_child(body, card)
+
+    let css = """
+    .clear-none { background: none; }
+    .clear-trans { background: transparent; }
+    .reset-all { background: linear-gradient(90deg, #ff0000, #0000ff); background-image: url("hero.svg"); }
+    .reset-all { background: none; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = [move sh]
+    let styles = compute_styles(doc, sheets)
+
+    let sb1 = styles.get(btn1)
+    assert sb1.bg_color.is_transparent()
+    assert sb1.gradient_id == 0u32 && sb1.bg_image_url_id == 0u32
+
+    let sb2 = styles.get(btn2)
+    assert sb2.bg_color.is_transparent()
+
+    let sc = styles.get(card)
+    assert sc.bg_color.is_transparent()
+    assert sc.grad_start.is_transparent() && sc.grad_end.is_transparent()
+    assert sc.gradient_id == 0u32 && sc.bg_image_url_id == 0u32
+}
+
+test "Phase 5: background-image url(...) parses quoted, unquoted, and data:image/svg+xml URLs" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let d1 = doc.create_element("div")
+    let d2 = doc.create_element("div")
+    let d3 = doc.create_element("div")
+    doc.set_attr(d1, "style", "background-image: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'><rect width='4' height='4'/></svg>\");")
+    doc.set_attr(d2, "style", "background: #112233 url('https://cdn.example.org/bg.png') no-repeat center;")
+    doc.set_attr(d3, "style", "background-image: url(assets/dot.svg); background-image: none;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, d1)
+    doc.append_child(body, d2)
+    doc.append_child(body, d3)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    let s1 = styles.get(d1)
+    assert s1.bg_image_url_id > 0u32
+    assert styles.bg_image_url(s1.bg_image_url_id).starts_with("data:image/svg+xml,<svg")
+
+    let s2 = styles.get(d2)
+    assert s2.bg_color == crimson.core.Color.rgb(17u8, 34u8, 51u8)
+    assert s2.bg_image_url_id > 0u32
+    assert styles.bg_image_url(s2.bg_image_url_id) == "https://cdn.example.org/bg.png"
+
+    let s3 = styles.get(d3)
+    assert s3.bg_image_url_id == 0u32
+    assert styles.bg_image_url(s3.bg_image_url_id) == ""
+}
+
+test "Phase 5: modern CSS units ch, ex, cqi, cqw, cqh, svh, dvh, lvh, svw, dvw, lvw" {
+    let .Some(l_ch) = parse_length_full("10ch", 20.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let v_ch = Length.resolve_px(l_ch, 0.0, 0.0)
+    assert v_ch >= 109.9 && v_ch <= 110.1
+
+    let .Some(l_ex) = parse_length_full("10ex", 20.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l_ex, 0.0, 0.0) == 100.0
+
+    let .Some(l_cqi) = parse_length_full("10cqi", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_cqw) = parse_length_full("20cqw", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_cqh) = parse_length_full("25cqh", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l_cqi, 0.0, 0.0) == 100.0
+    assert Length.resolve_px(l_cqw, 0.0, 0.0) == 200.0
+    assert Length.resolve_px(l_cqh, 0.0, 0.0) == 200.0
+
+    let .Some(l_svh) = parse_length_full("50svh", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_dvh) = parse_length_full("50dvh", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_lvh) = parse_length_full("50lvh", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_svw) = parse_length_full("50svw", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_dvw) = parse_length_full("50dvw", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    let .Some(l_lvw) = parse_length_full("50lvw", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l_svh, 0.0, 0.0) == 400.0
+    assert Length.resolve_px(l_dvh, 0.0, 0.0) == 400.0
+    assert Length.resolve_px(l_lvh, 0.0, 0.0) == 400.0
+    assert Length.resolve_px(l_svw, 0.0, 0.0) == 500.0
+    assert Length.resolve_px(l_dvw, 0.0, 0.0) == 500.0
+    assert Length.resolve_px(l_lvw, 0.0, 0.0) == 500.0
+
+    // Also inside calc()
+    let .Some(l_calc) = parse_length_full("calc(10svw + 5dvh + 2cqi)", 16.0, 16.0, 1000.0, 800.0) else { assert false; return }
+    assert Length.resolve_px(l_calc, 0.0, 0.0) == 160.0
+}
+
+test "Phase 5: calc() and clamp() inside padding, margin, gap, font-size, and line-height" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let stamp = doc.create_element("span")
+    let hero = doc.create_element("section")
+    doc.set_attr(stamp, "style", "font-size: 20px; padding: 0 calc(.5ch - .04em) 0 .5ch;")
+    doc.set_attr(hero, "style", "padding: clamp(56px, 7vw, 120px) 0; margin: calc(1rem + 4px) auto; gap: clamp(8px, 2vw, 24px); font-size: clamp(18px, 3vw, 40px); line-height: calc(1.2em + 4px);")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, stamp)
+    doc.append_child(body, hero)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles_vp(doc, sheets, 1000.0, 800.0)
+
+    let ss = styles.get(stamp)
+    // At 20px: .5ch = 5.5px, .04em = 0.8px -> right = 4.7px, left = 5.5px
+    assert ss.padding_top == 0.0 && ss.padding_bottom == 0.0
+    assert ss.padding_right >= 4.6 && ss.padding_right <= 4.8
+    assert ss.padding_left >= 5.4 && ss.padding_left <= 5.6
+
+    let sh = styles.get(hero)
+    // At vp_w = 1000: 7vw = 70px (clamped in [56, 120]), 2vw = 20px (clamped in [8, 24]), 3vw = 30px
+    assert sh.padding_top == 70.0 && sh.padding_bottom == 70.0 && sh.padding_left == 0.0 && sh.padding_right == 0.0
+    assert sh.margin_top == 20.0 && sh.margin_bottom == 20.0 && sh.margin_left_auto && sh.margin_right_auto
+    assert sh.gap == 20.0
+    assert sh.font_size == 30.0
+    // line-height: 1.2 * 30 + 4 = 40px
+    assert sh.line_height >= 39.9 && sh.line_height <= 40.1
+}
+
+test "Phase 5: currentColor resolves in background-color, border-color, border-*-color, outline-color, text-decoration-color" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "color: #dc143c; background-color: currentColor; border-color: currentColor; border-left-color: currentcolor; outline-color: CurrentColor; text-decoration-color: currentColor;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+    let expected = crimson.core.Color.rgb(220u8, 20u8, 60u8)
+
+    assert st.color == expected
+    assert st.bg_color == expected
+    assert st.border_color == expected
+    assert st.border_top_color == expected
+    assert st.border_left_color == expected
+    assert st.outline_color == expected
+    assert st.text_decoration_color == expected
+}
+
+test "Phase 5: screen-reader-only clip rect(0,0,0,0) and clip-path inset(50%) set sr_clipped" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let sr1 = doc.create_element("span")
+    let sr2 = doc.create_element("span")
+    let sr3 = doc.create_element("span")
+    let vis1 = doc.create_element("span")
+    let vis2 = doc.create_element("span")
+    doc.set_attr(sr1, "style", "clip: rect(0, 0, 0, 0);")
+    doc.set_attr(sr2, "style", "clip: rect(0 0 0 0);")
+    doc.set_attr(sr3, "style", "clip-path: inset(50%);")
+    doc.set_attr(vis1, "style", "clip: rect(0, 100px, 40px, 0);")
+    doc.set_attr(vis2, "style", "clip-path: inset(10%);")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, sr1)
+    doc.append_child(body, sr2)
+    doc.append_child(body, sr3)
+    doc.append_child(body, vis1)
+    doc.append_child(body, vis2)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+
+    assert styles.get(sr1).sr_clipped
+    assert styles.get(sr2).sr_clipped
+    assert styles.get(sr3).sr_clipped
+    assert !styles.get(vis1).sr_clipped
+    assert !styles.get(vis2).sr_clipped
+}
+
+test "Phase 5: text-decoration none clears both underline and strike" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let link = doc.create_element("a")
+    doc.set_attr(link, "class", "clean")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, link)
+
+    let css = """
+    a { text-decoration: underline line-through; }
+    a.clean { text-decoration: none; }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = [move sh]
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(link)
+
+    assert !st.text_underline
+    assert !st.text_strike
+}
+
+test "Phase 5: details and summary UA defaults plus logical margin-inline and padding-inline" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let det = doc.create_element("details")
+    let sum = doc.create_element("summary")
+    doc.set_attr(det, "style", "margin-inline: auto; padding-inline: 12px 24px; padding-block: 4px 8px;")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, det)
+    doc.append_child(det, sum)
+
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    let sd = styles.get(det)
+    let ss = styles.get(sum)
+
+    assert sd.display is .Block
+    assert ss.display is .Block
+    assert sd.margin_left_auto && sd.margin_right_auto
+    assert sd.padding_left == 12.0 && sd.padding_right == 24.0
+    assert sd.padding_top == 4.0 && sd.padding_bottom == 8.0
+}
+
+test "Phase 5: calc() with leading-dot units inside inset and @supports for inset/clip-path" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "probe")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+
+    let css = """
+    @supports (inset: 0) and (clip-path: inset(50%)) {
+        .probe { font-size: 20px; inset: calc(-.5em + 2px) .5ch; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let sheets: Vec<Stylesheet> = [move sh]
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(el)
+
+    let t = Length.resolve_px(st.top, 0.0, 0.0)
+    let r = Length.resolve_px(st.right, 0.0, 0.0)
+    assert t >= -8.1 && t <= -7.9
+    assert r >= 5.4 && r <= 5.6
+}
+
+test "Phase 6: Media Queries L4 'or' combinator, calc() with nested parens, and reversed/double ranges" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "mdn")
+    let range_el = doc.create_element("div")
+    doc.set_attr(range_el, "class", "band")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, el)
+    doc.append_child(body, range_el)
+
+    // MDN exact media query: 1rem*2 + 15rem + 2rem + 31rem = 50rem = 800px
+    let css = """
+    .mdn { z-index: 1; }
+    @media (width <= 769px) or (width < calc(1rem * 2 + 15rem + 2rem + 31rem)) {
+        .mdn { z-index: 2; }
+    }
+    @media (width >= calc((15rem + 2rem) * 2)) and (600px <= width <= 1200px) {
+        .band { z-index: 10; }
+    }
+    @media (480px < width) {
+        .band { order: 7; }
+    }
+    """
+    let sh1 = parse_stylesheet(css)
+    let st_750 = compute_styles_vp(doc, [move sh1], 750.0, 600.0)
+    assert st_750.get(el).z_index == 2
+    assert st_750.get(range_el).z_index == 10
+    assert st_750.get(range_el).order == 7
+
+    let sh2 = parse_stylesheet(css)
+    let st_790 = compute_styles_vp(doc, [move sh2], 790.0, 600.0)
+    // 790 > 769 (first branch false), but 790 < 800 (second 'or' branch true!)
+    assert st_790.get(el).z_index == 2
+    assert st_790.get(range_el).z_index == 10
+
+    let sh3 = parse_stylesheet(css)
+    let st_1280 = compute_styles_vp(doc, [move sh3], 1280.0, 800.0)
+    // At 1280px, both 'or' branches are false -> .mdn stays z-index: 1, and 600 <= 1280 <= 1200 is false
+    assert st_1280.get(el).z_index == 1
+    assert st_1280.get(range_el).z_index == 0
+    assert st_1280.get(range_el).order == 7
+
+    let sh4 = parse_stylesheet(css)
+    let st_400 = compute_styles_vp(doc, [move sh4], 400.0, 800.0)
+    assert st_400.get(el).z_index == 2
+    assert st_400.get(range_el).order == 0
+}
+
+priv fn find_interned_name_id(styles: StyleTable, target: str) -> u32 {
+    for idx in 0..styles.interned_names.len() {
+        if styles.interned_names[idx] == target { return (idx + 1u64).to_u32() }
+    }
+    0u32
+}
+
+test "Phase 6: Named grid lines [name-start]/[name-end] in grid-template-columns/rows and repeat()" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let grid = doc.create_element("div")
+    doc.set_attr(grid, "class", "layout__2-sidebars")
+    let main_el = doc.create_element("main")
+    doc.set_attr(main_el, "class", "layout__content")
+    let col_el = doc.create_element("div")
+    doc.set_attr(col_el, "class", "named-col")
+    let rep_grid = doc.create_element("div")
+    doc.set_attr(rep_grid, "class", "rep")
+    doc.append_child(grid, main_el)
+    doc.append_child(grid, col_el)
+    doc.append_child(doc.root, body)
+    doc.append_child(body, grid)
+    doc.append_child(body, rep_grid)
+
+    let css = """
+    :root {
+        --layout-2-sidebars:
+            [full-start left-sidebar-start] minmax(15rem, 1fr)
+            [left-sidebar-end] 2rem
+            [content-start] minmax(0, 48rem)
+            [content-end] 2rem
+            [right-sidebar-start] minmax(15rem, 1fr)
+            [full-end right-sidebar-end];
+    }
+    .layout__2-sidebars {
+        display: grid;
+        grid-template-columns: var(--layout-2-sidebars);
+        grid-template-rows: [hdr-start] 60px [hdr-end body-start] 1fr [body-end];
+    }
+    .layout__content { grid-area: content; }
+    .named-col { grid-column: left-sidebar-start / content-end; }
+    .rep { display: grid; grid-template-columns: repeat(2, [col-start] 100px [col-end]); }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    let gst = styles.get(grid)
+    let tracks = styles.col_tracks(gst.grid_col_tracks_id)
+    assert tracks.len() == 5u64
+
+    let left_id = find_interned_name_id(styles, "left-sidebar")
+    let content_id = find_interned_name_id(styles, "content")
+    let right_id = find_interned_name_id(styles, "right-sidebar")
+    let full_id = find_interned_name_id(styles, "full")
+    let hdr_id = find_interned_name_id(styles, "hdr")
+    let body_id = find_interned_name_id(styles, "body")
+
+    assert styles.col_named_range(gst.grid_col_tracks_id, left_id) is .Some(rl) && rl.start == 0u16 && rl.end == 1u16
+    assert styles.col_named_range(gst.grid_col_tracks_id, content_id) is .Some(rc) && rc.start == 2u16 && rc.end == 3u16
+    assert styles.col_named_range(gst.grid_col_tracks_id, right_id) is .Some(rr) && rr.start == 4u16 && rr.end == 5u16
+    assert styles.col_named_range(gst.grid_col_tracks_id, full_id) is .Some(rf) && rf.start == 0u16 && rf.end == 5u16
+    assert styles.row_named_range(gst.grid_row_tracks_id, hdr_id) is .Some(rh) && rh.start == 0u16 && rh.end == 1u16
+    assert styles.row_named_range(gst.grid_row_tracks_id, body_id) is .Some(rb) && rb.start == 1u16 && rb.end == 2u16
+
+    let mst = styles.get(main_el)
+    assert mst.grid_area_name_id == content_id
+    let cst = styles.get(col_el)
+    assert cst.grid_col_start_name_id > 0u32 && cst.grid_col_end_name_id > 0u32
+
+    let rst = styles.get(rep_grid)
+    let rtracks = styles.col_tracks(rst.grid_col_tracks_id)
+    assert rtracks.len() == 2u64
+}
+
+test "Phase 6: li { display: inline } clears list_bullet and stray semicolons never break rules" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let ul = doc.create_element("ul")
+    let li1 = doc.create_element("li")
+    let li2 = doc.create_element("li")
+    doc.set_attr(li1, "class", "nav-item")
+    doc.append_child(ul, li1)
+    doc.append_child(ul, li2)
+    doc.append_child(doc.root, body)
+    doc.append_child(body, ul)
+
+    let css = """
+    ;;;
+    ul li.nav-item { display: inline; }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    let s1 = styles.get(li1)
+    let s2 = styles.get(li2)
+    assert s1.display is .Inline
+    assert !s1.list_bullet
+    assert s2.display is .ListItem
+    assert s2.list_bullet
+}
+
+test "Phase 6: Dark-mode UA form controls default to readable dark text while author color wins" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.set_attr(body, "style", "background: #18181b; color: #eeeeee;")
+    let inp = doc.create_element("input")
+    let sel = doc.create_element("select")
+    let ta = doc.create_element("textarea")
+    let btn = doc.create_element("button")
+    let styled_btn = doc.create_element("button")
+    doc.set_attr(styled_btn, "style", "background: #dc2626; color: #ffffff;")
+    doc.append_child(body, inp)
+    doc.append_child(body, sel)
+    doc.append_child(body, ta)
+    doc.append_child(body, btn)
+    doc.append_child(body, styled_btn)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let dark = crimson.core.Color.black()
+    assert styles.get(inp).color == dark
+    assert styles.get(sel).color == dark
+    assert styles.get(ta).color == dark
+    assert styles.get(btn).color == dark
+    assert styles.get(inp).bg_color == crimson.core.Color.white()
+    assert styles.get(styled_btn).color == crimson.core.Color.white()
+}
+
+test "Phase 6: Per-corner border-radius longhands and 2/3/4-value shorthand with slash syntax" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let b2 = doc.create_element("div")
+    let b3 = doc.create_element("div")
+    let b4 = doc.create_element("div")
+    let blong = doc.create_element("div")
+    doc.set_attr(b2, "style", "border-radius: 10px 20px;")
+    doc.set_attr(b3, "style", "border-radius: 4px 8px 12px / 2px 4px 6px;")
+    doc.set_attr(b4, "style", "border-radius: 12px 12px 0 0;")
+    doc.set_attr(blong, "style", "border-radius: 10px; border-top-left-radius: 2px; border-bottom-right-radius: 18px; border-bottom-left-radius: 0;")
+    doc.append_child(body, b2)
+    doc.append_child(body, b3)
+    doc.append_child(body, b4)
+    doc.append_child(body, blong)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let s2 = styles.get(b2)
+    assert s2.border_radius_tl == 10.0 && s2.border_radius_tr == 20.0 && s2.border_radius_br == 10.0 && s2.border_radius_bl == 20.0
+    let s3 = styles.get(b3)
+    assert s3.border_radius_tl == 4.0 && s3.border_radius_tr == 8.0 && s3.border_radius_br == 12.0 && s3.border_radius_bl == 8.0
+    let s4 = styles.get(b4)
+    assert s4.border_radius_tl == 12.0 && s4.border_radius_tr == 12.0 && s4.border_radius_br == 0.0 && s4.border_radius_bl == 0.0
+    let sl = styles.get(blong)
+    assert sl.border_radius_tl == 2.0 && sl.border_radius_tr == 10.0 && sl.border_radius_br == 18.0 && sl.border_radius_bl == 0.0
+    assert sl.border_radius == 18.0
+}
+
+test "Phase 6: object-fit parses fill, contain, cover, none, and scale-down" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let i1 = doc.create_element("img")
+    let i2 = doc.create_element("img")
+    let i3 = doc.create_element("img")
+    let i4 = doc.create_element("img")
+    let i5 = doc.create_element("img")
+    doc.set_attr(i1, "style", "object-fit: fill;")
+    doc.set_attr(i2, "style", "object-fit: contain;")
+    doc.set_attr(i3, "style", "object-fit: cover;")
+    doc.set_attr(i4, "style", "object-fit: none;")
+    doc.set_attr(i5, "style", "object-fit: scale-down;")
+    doc.append_child(body, i1)
+    doc.append_child(body, i2)
+    doc.append_child(body, i3)
+    doc.append_child(body, i4)
+    doc.append_child(body, i5)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(i1).object_fit is .Fill
+    assert styles.get(i2).object_fit is .Contain
+    assert styles.get(i3).object_fit is .Cover
+    assert styles.get(i4).object_fit is .None
+    assert styles.get(i5).object_fit is .ScaleDown
+}
+
+test "Phase 6: background-size, background-repeat, background-position longhands and shorthand" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let d1 = doc.create_element("div")
+    let d2 = doc.create_element("div")
+    let d3 = doc.create_element("div")
+    let d4 = doc.create_element("div")
+    doc.set_attr(d1, "style", "background-size: cover; background-repeat: no-repeat; background-position: center bottom;")
+    doc.set_attr(d2, "style", "background-size: 64px auto; background-repeat: repeat-x; background-position: 12px 24px;")
+    doc.set_attr(d3, "style", "background: #f0f0f0 url('sprite.png') no-repeat right top / contain;")
+    doc.set_attr(d4, "style", "background-size: 50% 25%; background-repeat: repeat-y; background-position-x: 80%; background-position-y: 10px;")
+    doc.append_child(body, d1)
+    doc.append_child(body, d2)
+    doc.append_child(body, d3)
+    doc.append_child(body, d4)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let s1 = styles.get(d1)
+    assert s1.bg_size is .Cover
+    assert s1.bg_repeat is .NoRepeat
+    assert s1.bg_pos_x is .Percent { v } && v == 50.0
+    assert s1.bg_pos_y is .Percent { v } && v == 100.0
+
+    let s2 = styles.get(d2)
+    assert s2.bg_size is .Explicit { w, h } && w is .Px { v: wv } && wv == 64.0 && h.is_auto()
+    assert s2.bg_repeat is .RepeatX
+    assert s2.bg_pos_x is .Px { v } && v == 12.0
+    assert s2.bg_pos_y is .Px { v } && v == 24.0
+
+    let s3 = styles.get(d3)
+    assert s3.bg_size is .Contain
+    assert s3.bg_repeat is .NoRepeat
+    assert s3.bg_pos_x is .Percent { v } && v == 100.0
+    assert s3.bg_pos_y is .Percent { v } && v == 0.0
+
+    let s4 = styles.get(d4)
+    assert s4.bg_size is .Explicit { w, h } && w is .Percent { v: wv } && wv == 50.0 && h is .Percent { v: hv } && hv == 25.0
+    assert s4.bg_repeat is .RepeatY
+    assert s4.bg_pos_x is .Percent { v } && v == 80.0
+    assert s4.bg_pos_y is .Px { v } && v == 10.0
+}
+
+test "Phase 6: accent-color inherits from ancestors and resets with auto" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let form = doc.create_element("form")
+    doc.set_attr(form, "style", "accent-color: #10b981;")
+    let cb1 = doc.create_element("input")
+    doc.set_attr(cb1, "type", "checkbox")
+    let cb2 = doc.create_element("input")
+    doc.set_attr(cb2, "type", "checkbox")
+    doc.set_attr(cb2, "style", "accent-color: auto;")
+    doc.append_child(form, cb1)
+    doc.append_child(form, cb2)
+    doc.append_child(body, form)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let s1 = styles.get(cb1)
+    let s2 = styles.get(cb2)
+    assert s1.has_accent_color && s1.accent_color == crimson.core.Color.rgb(16u8, 185u8, 129u8)
+    assert !s2.has_accent_color
+}
+
+test "Phase 6: text-align: justify parses to TextAlign.Justify" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let p = doc.create_element("p")
+    doc.set_attr(p, "style", "text-align: justify;")
+    doc.append_child(body, p)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(p).text_align is .Justify
+}
+
+test "Phase 6: CSS counters counter-reset, counter-increment, counter-set, and content: counter()" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let list = doc.create_element("div")
+    doc.set_attr(list, "class", "steps")
+    let s1 = doc.create_element("p")
+    let s2 = doc.create_element("p")
+    let s3 = doc.create_element("p")
+    doc.set_attr(s3, "class", "jump")
+    let s4 = doc.create_element("p")
+    doc.set_attr(s4, "class", "jump-inc")
+    doc.append_child(list, s1)
+    doc.append_child(list, s2)
+    doc.append_child(list, s3)
+    doc.append_child(list, s4)
+    doc.append_child(body, list)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    .steps { counter-reset: step; }
+    .steps p { counter-increment: step; }
+    .steps p.jump { counter-set: step 10; counter-increment: none; }
+    .steps p.jump-inc { counter-set: step 20; }
+    .steps p::before { content: "Step " counter(step) ": "; }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    assert styles.before_content(s1) is .Some(c1) && c1 == "Step 1: "
+    assert styles.before_content(s2) is .Some(c2) && c2 == "Step 2: "
+    assert styles.before_content(s3) is .Some(c3) && c3 == "Step 10: "
+    // CSS Lists & Counters L3 §6.2: counter-set runs before counter-increment -> 20 + 1 = 21
+    assert styles.before_content(s4) is .Some(c4) && c4 == "Step 21: "
+}
+
+test "Phase 6: CSS counters nested counters(sec, '.') with scope isolation across siblings" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let ol1 = doc.create_element("ol")
+    let a = doc.create_element("li")
+    let ol_sub = doc.create_element("ol")
+    let a1 = doc.create_element("li")
+    let a2 = doc.create_element("li")
+    let b = doc.create_element("li")
+    doc.append_child(ol_sub, a1)
+    doc.append_child(ol_sub, a2)
+    doc.append_child(a, ol_sub)
+    doc.append_child(ol1, a)
+    doc.append_child(ol1, b)
+    doc.append_child(body, ol1)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    ol { counter-reset: sec; }
+    li { counter-increment: sec; }
+    li::before { content: counters(sec, ".") " "; }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    assert styles.before_content(a) is .Some(ca) && ca == "1 "
+    assert styles.before_content(a1) is .Some(ca1) && ca1 == "1.1 "
+    assert styles.before_content(a2) is .Some(ca2) && ca2 == "1.2 "
+    // Sibling 'b' must see outer 'sec' = 2, NOT leaked inner 'sec'!
+    assert styles.before_content(b) is .Some(cb) && cb == "2 "
+}
+
+test "Phase 6: CSS counters list-style formats (upper-roman, lower-roman, upper-alpha, lower-alpha, decimal-leading-zero)" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let wrap = doc.create_element("div")
+    doc.set_attr(wrap, "class", "fmt")
+    let e1 = doc.create_element("span")
+    let e2 = doc.create_element("span")
+    let e3 = doc.create_element("span")
+    let e4 = doc.create_element("span")
+    let e5 = doc.create_element("span")
+    doc.set_attr(e1, "class", "ur")
+    doc.set_attr(e2, "class", "lr")
+    doc.set_attr(e3, "class", "ua")
+    doc.set_attr(e4, "class", "la")
+    doc.set_attr(e5, "class", "dlz")
+    doc.append_child(wrap, e1)
+    doc.append_child(wrap, e2)
+    doc.append_child(wrap, e3)
+    doc.append_child(wrap, e4)
+    doc.append_child(wrap, e5)
+    doc.append_child(body, wrap)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    .fmt { counter-reset: n 3; }
+    .fmt span { counter-increment: n; }
+    .ur::before { content: counter(n, upper-roman); }
+    .lr::before { content: counter(n, lower-roman); }
+    .ua::before { content: counter(n, upper-alpha); }
+    .la::before { content: counter(n, lower-alpha); }
+    .dlz::before { content: counter(n, decimal-leading-zero); }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    assert styles.before_content(e1) is .Some(c1) && c1 == "IV"
+    assert styles.before_content(e2) is .Some(c2) && c2 == "v"
+    assert styles.before_content(e3) is .Some(c3) && c3 == "F"
+    assert styles.before_content(e4) is .Some(c4) && c4 == "g"
+    assert styles.before_content(e5) is .Some(c5) && c5 == "08"
+}
+
+test "Phase 6: CSS counters evaluate ::after after descendant increments" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let box = doc.create_element("section")
+    doc.set_attr(box, "class", "tally")
+    let p1 = doc.create_element("p")
+    let p2 = doc.create_element("p")
+    let p3 = doc.create_element("p")
+    doc.append_child(box, p1)
+    doc.append_child(box, p2)
+    doc.append_child(box, p3)
+    doc.append_child(body, box)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    .tally { counter-reset: items; }
+    .tally p { counter-increment: items; }
+    .tally::after { content: "Total: " counter(items); }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    assert styles.after_content(box) is .Some(ca) && ca == "Total: 3"
+}
+
+test "Phase 6: @supports recognizes object-fit, accent-color, per-corner border-radius, and background-size" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "ok")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    @supports (object-fit: cover) and (accent-color: #2563eb) and (border-top-left-radius: 8px) and (background-size: contain) {
+        .ok { z-index: 42; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+    assert styles.get(el).z_index == 42
+}
+
+// =========================================================================
+// Phase 7: CSS 3D Transforms, Filters, Backdrop-Filter, Mix-Blend-Mode & Will-Change
+// =========================================================================
+
+priv fn css_approx(a: f32, b: f32, eps: f32) -> bool {
+    let d = a - b
+    let ad = if d < 0.0 { -d } else { d }
+    ad <= eps
+}
+
+test "Phase 7: transform parses translate3d, scale, rotate, and perspective functions" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "transform: perspective(600px) translate3d(12px, -8px, 45px) rotate(45deg) scale(2, 0.5);")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let st = styles.get(el)
+    assert st.transform_tx is .Px { v } && css_approx(v, 12.0, 0.01)
+    assert st.transform_ty is .Px { v } && css_approx(v, -8.0, 0.01)
+    assert css_approx(st.transform_tz, 45.0, 0.01)
+    assert css_approx(st.transform_scale_x, 2.0, 0.001)
+    assert css_approx(st.transform_scale_y, 0.5, 0.001)
+    assert css_approx(st.transform_rotate_deg, 45.0, 0.01)
+    assert css_approx(st.perspective_px, 600.0, 0.01)
+}
+
+test "Phase 7: transform parses translateX/Y/Z, scaleX/Y, rotateZ with rad/turn/grad units" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "style", "transform: translateX(10px) translateY(20px) translateZ(-15px) rotateZ(-0.25turn) scaleX(1.5) scaleY(2.5);")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "style", "transform: rotate(100grad) scale3d(3, 4, 5);")
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let sa = styles.get(a)
+    assert sa.transform_tx is .Px { v } && css_approx(v, 10.0, 0.01)
+    assert sa.transform_ty is .Px { v } && css_approx(v, 20.0, 0.01)
+    assert css_approx(sa.transform_tz, -15.0, 0.01)
+    assert css_approx(sa.transform_rotate_deg, -90.0, 0.01)
+    assert css_approx(sa.transform_scale_x, 1.5, 0.001)
+    assert css_approx(sa.transform_scale_y, 2.5, 0.001)
+
+    let sb = styles.get(b)
+    assert css_approx(sb.transform_rotate_deg, 90.0, 0.01)
+    assert css_approx(sb.transform_scale_x, 3.0, 0.001)
+    assert css_approx(sb.transform_scale_y, 4.0, 0.001)
+}
+
+test "Phase 7: standalone perspective property sets and resets perspective_px" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "class", "p3d")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "class", "p3d flat")
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+    doc.append_child(doc.root, body)
+
+    let sh = parse_stylesheet(".p3d { perspective: 800px; } .flat { perspective: none; }")
+    let styles = compute_styles(doc, [move sh])
+    assert css_approx(styles.get(a).perspective_px, 800.0, 0.01)
+    assert css_approx(styles.get(b).perspective_px, 0.0, 0.01)
+}
+
+test "Phase 7: filter chain parses blur, brightness, contrast, grayscale, invert, saturate, opacity" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "fx")
+    let reset_el = doc.create_element("div")
+    doc.set_attr(reset_el, "class", "fx clear")
+    doc.append_child(body, el)
+    doc.append_child(body, reset_el)
+    doc.append_child(doc.root, body)
+
+    let css = """
+    .fx { filter: blur(4px) brightness(150%) contrast(1.25) grayscale(50%) invert(80%) saturate(200%) opacity(0.75); }
+    .clear { filter: none; }
+    """
+    let sh = parse_stylesheet(css)
+    let styles = compute_styles(doc, [move sh])
+
+    let st = styles.get(el)
+    assert css_approx(st.filter_blur_px, 4.0, 0.01)
+    assert css_approx(st.filter_brightness, 1.5, 0.01)
+    assert css_approx(st.filter_contrast, 1.25, 0.01)
+    assert css_approx(st.filter_grayscale, 0.5, 0.01)
+    assert css_approx(st.filter_invert, 0.8, 0.01)
+    assert css_approx(st.filter_saturate, 2.0, 0.01)
+    assert css_approx(st.filter_opacity, 0.75, 0.01)
+
+    let cl = styles.get(reset_el)
+    assert css_approx(cl.filter_blur_px, 0.0, 0.001)
+    assert css_approx(cl.filter_brightness, 1.0, 0.001)
+    assert css_approx(cl.filter_contrast, 1.0, 0.001)
+    assert css_approx(cl.filter_grayscale, 0.0, 0.001)
+    assert css_approx(cl.filter_invert, 0.0, 0.001)
+    assert css_approx(cl.filter_saturate, 1.0, 0.001)
+}
+
+test "Phase 7: filter empty-argument defaults and clamping" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "filter: grayscale() invert() contrast(-2) saturate(-1);")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let st = styles.get(el)
+    assert css_approx(st.filter_grayscale, 1.0, 0.001)
+    assert css_approx(st.filter_invert, 1.0, 0.001)
+    assert css_approx(st.filter_contrast, 0.0, 0.001)
+    assert css_approx(st.filter_saturate, 0.0, 0.001)
+}
+
+test "Phase 7: backdrop-filter and -webkit-backdrop-filter parse blur and none" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "style", "backdrop-filter: blur(12px);")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "style", "-webkit-backdrop-filter: blur(8px);")
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert css_approx(styles.get(a).backdrop_blur_px, 12.0, 0.01)
+    assert css_approx(styles.get(b).backdrop_blur_px, 8.0, 0.01)
+}
+
+test "Phase 7: mix-blend-mode parses all 6 W3C modes and defaults to Normal" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e0 = doc.create_element("div")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    let e3 = doc.create_element("div")
+    let e4 = doc.create_element("div")
+    let e5 = doc.create_element("div")
+    doc.set_attr(e1, "style", "mix-blend-mode: multiply;")
+    doc.set_attr(e2, "style", "mix-blend-mode: screen;")
+    doc.set_attr(e3, "style", "mix-blend-mode: overlay;")
+    doc.set_attr(e4, "style", "mix-blend-mode: darken;")
+    doc.set_attr(e5, "style", "mix-blend-mode: lighten;")
+    doc.append_child(body, e0)
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(body, e3)
+    doc.append_child(body, e4)
+    doc.append_child(body, e5)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(e0).mix_blend_mode is .Normal
+    assert styles.get(e1).mix_blend_mode is .Multiply
+    assert styles.get(e2).mix_blend_mode is .Screen
+    assert styles.get(e3).mix_blend_mode is .Overlay
+    assert styles.get(e4).mix_blend_mode is .Darken
+    assert styles.get(e5).mix_blend_mode is .Lighten
+}
+
+test "Phase 7: will-change promotes compositor layer for transform, opacity, and filter" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let a = doc.create_element("div")
+    doc.set_attr(a, "style", "will-change: transform, opacity;")
+    let b = doc.create_element("div")
+    doc.set_attr(b, "style", "will-change: filter;")
+    let c = doc.create_element("div")
+    doc.set_attr(c, "style", "will-change: auto;")
+    let d = doc.create_element("div")
+    doc.set_attr(d, "style", "will-change: color;")
+    doc.append_child(body, a)
+    doc.append_child(body, b)
+    doc.append_child(body, c)
+    doc.append_child(body, d)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(a).will_change_layer
+    assert styles.get(b).will_change_layer
+    assert !styles.get(c).will_change_layer
+    assert !styles.get(d).will_change_layer
+}
+
+test "Phase 7: CSS-wide inherit and initial keywords work on Phase 7 FX properties" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("div")
+    doc.set_attr(parent, "style", "mix-blend-mode: screen; will-change: transform; perspective: 700px; filter: contrast(1.5) invert(0.4);")
+    let child_inh = doc.create_element("div")
+    doc.set_attr(child_inh, "style", "mix-blend-mode: inherit; will-change: inherit; perspective: inherit; filter: inherit;")
+    let child_init = doc.create_element("div")
+    doc.set_attr(child_init, "style", "mix-blend-mode: multiply; mix-blend-mode: initial; filter: invert(1); filter: initial;")
+    doc.append_child(parent, child_inh)
+    doc.append_child(parent, child_init)
+    doc.append_child(body, parent)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let ci = styles.get(child_inh)
+    assert ci.mix_blend_mode is .Screen
+    assert ci.will_change_layer
+    assert css_approx(ci.perspective_px, 700.0, 0.01)
+    assert css_approx(ci.filter_contrast, 1.5, 0.01)
+    assert css_approx(ci.filter_invert, 0.4, 0.01)
+
+    let cn = styles.get(child_init)
+    assert cn.mix_blend_mode is .Normal
+    assert css_approx(cn.filter_invert, 0.0, 0.001)
+}
+
+test "Phase 7: @supports recognizes mix-blend-mode, will-change, perspective, and extended filters" {
+    assert eval_supports_query("(mix-blend-mode: multiply)")
+    assert eval_supports_query("(mix-blend-mode: overlay)")
+    assert !eval_supports_query("(mix-blend-mode: bogus-mode)")
+    assert eval_supports_query("(will-change: transform)")
+    assert eval_supports_query("(perspective: 500px)")
+    assert eval_supports_query("(filter: contrast(120%) invert(1) saturate(1.5))")
+    assert eval_supports_query("(-webkit-backdrop-filter: blur(8px))")
+}
+
+test "Phase 7: ComputedStyle default values maintain 100% backwards compatibility" {
+    let st = ComputedStyle {}
+    assert css_approx(st.transform_scale_x, 1.0, 0.0001)
+    assert css_approx(st.transform_scale_y, 1.0, 0.0001)
+    assert css_approx(st.transform_rotate_deg, 0.0, 0.0001)
+    assert css_approx(st.transform_tz, 0.0, 0.0001)
+    assert css_approx(st.perspective_px, 0.0, 0.0001)
+    assert css_approx(st.filter_blur_px, 0.0, 0.0001)
+    assert css_approx(st.filter_brightness, 1.0, 0.0001)
+    assert css_approx(st.filter_contrast, 1.0, 0.0001)
+    assert css_approx(st.filter_grayscale, 0.0, 0.0001)
+    assert css_approx(st.filter_invert, 0.0, 0.0001)
+    assert css_approx(st.filter_saturate, 1.0, 0.0001)
+    assert css_approx(st.backdrop_blur_px, 0.0, 0.0001)
+    assert st.mix_blend_mode is .Normal
+    assert !st.will_change_layer
+}
+
+test "Phase 7: transform: none resets 3D transform fields cleanly" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "moved reset")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let sh = parse_stylesheet(".moved { transform: translate3d(30px, 40px, 50px) rotate(60deg) scale(2); } .reset { transform: none; }")
+    let styles = compute_styles(doc, [move sh])
+    let st = styles.get(el)
+    assert css_approx(st.transform_tz, 0.0, 0.001)
+    assert css_approx(st.transform_rotate_deg, 0.0, 0.001)
+    assert css_approx(st.transform_scale_x, 1.0, 0.001)
+    assert css_approx(st.transform_scale_y, 1.0, 0.001)
+}
+
+// ============================================================================
+// Phase 8B: @keyframes, CSS Animations, BiDi/dir, word-break: keep-all,
+// inline-flex/inline-grid outer display, and min-content/max-content Grid tracks
+// ============================================================================
+
+test "Phase 8: @keyframes parses from, percentage, and to stops in sorted order" {
+    let css = """
+    @keyframes fadeSlide {
+        to { opacity: 1; transform: translateY(0px); }
+        from { opacity: 0; transform: translateY(20px); }
+        50% { opacity: 0.6; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.keyframes.len() == 1u64
+    let kf = sh.keyframes[0u64]
+    assert kf.name == "fadeSlide"
+    assert kf.stops.len() == 3u64
+    assert css_approx(kf.stops[0u64].offset, 0.0, 0.001)
+    assert css_approx(kf.stops[1u64].offset, 0.5, 0.001)
+    assert css_approx(kf.stops[2u64].offset, 1.0, 0.001)
+    assert kf.stops[0u64].decls.len() == 2u64
+    assert kf.stops[0u64].decls[0u64].property == "opacity"
+    assert kf.stops[0u64].decls[0u64].value == "0"
+    assert kf.stops[1u64].decls[0u64].value == "0.6"
+    assert kf.stops[2u64].decls[0u64].value == "1"
+}
+
+test "Phase 8: @keyframes expands comma-separated offsets and merges duplicate stops" {
+    let css = """
+    @keyframes pulse {
+        0%, 100% { opacity: 0.2; }
+        50% { opacity: 1; }
+        100% { transform: scale(1.1); }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.keyframes.len() == 1u64
+    let kf = sh.keyframes[0u64]
+    assert kf.name == "pulse"
+    assert kf.stops.len() == 3u64
+    assert css_approx(kf.stops[0u64].offset, 0.0, 0.001)
+    assert css_approx(kf.stops[1u64].offset, 0.5, 0.001)
+    assert css_approx(kf.stops[2u64].offset, 1.0, 0.001)
+    assert kf.stops[0u64].decls.len() == 1u64
+    assert kf.stops[2u64].decls.len() == 2u64
+    assert kf.stops[2u64].decls[1u64].property == "transform"
+}
+
+test "Phase 8: @-webkit-keyframes and quoted keyframe names parse cleanly" {
+    let css = """
+    @-webkit-keyframes "spin-fast" {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.keyframes.len() == 1u64
+    assert sh.keyframes[0u64].name == "spin-fast"
+    assert sh.keyframes[0u64].stops.len() == 2u64
+    assert sh.keyframes[0u64].stops[1u64].decls[0u64].value == "rotate(360deg)"
+}
+
+test "Phase 8: multiple @keyframes and @keyframes inside @layer/@media parse alongside rules" {
+    let css = """
+    .box { opacity: 0.5; }
+    @layer anims {
+        @keyframes a1 { from { opacity: 0; } to { opacity: 1; } }
+    }
+    @media screen {
+        @keyframes a2 { 0% { color: red; } 100% { color: blue; } }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.rules.len() == 1u64
+    assert sh.keyframes.len() == 2u64
+    assert sh.keyframes[0u64].name == "a1"
+    assert sh.keyframes[1u64].name == "a2"
+}
+
+test "Phase 8: animation-name, animation-duration, and signed animation-delay parse accurately" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "class", "anim")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let sh = parse_stylesheet(".anim { animation-name: slideIn; animation-duration: 1.5s; animation-delay: -250ms; }")
+    let styles = compute_styles(doc, [move sh])
+    let st = styles.get(el)
+    assert styles.interned_name(st.animation_name_id) == "slideIn"
+    assert css_approx(st.animation_duration_ms, 1500.0, 0.01)
+    assert css_approx(st.animation_delay_ms, -250.0, 0.01)
+}
+
+test "Phase 8: animation-timing-function parses keywords, cubic-bezier, and steps" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    let e3 = doc.create_element("div")
+    let e4 = doc.create_element("div")
+    doc.set_attr(e1, "style", "animation-timing-function: ease-in-out;")
+    doc.set_attr(e2, "style", "animation-timing-function: cubic-bezier(0.1, 0.7, 0.9, 1.2);")
+    doc.set_attr(e3, "style", "animation-timing-function: steps(4, start);")
+    doc.set_attr(e4, "style", "animation-timing-function: step-end;")
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(body, e3)
+    doc.append_child(body, e4)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(e1).animation_timing is .EaseInOut
+    match styles.get(e2).animation_timing {
+        .CubicBezier { x1, y1, x2, y2 } => {
+            assert css_approx(x1, 0.1, 0.001)
+            assert css_approx(y1, 0.7, 0.001)
+            assert css_approx(x2, 0.9, 0.001)
+            assert css_approx(y2, 1.2, 0.001)
+        }
+        _ => assert false
+    }
+    match styles.get(e3).animation_timing {
+        .Steps { count, jump_start } => {
+            assert count == 4u32 && jump_start
+        }
+        _ => assert false
+    }
+    match styles.get(e4).animation_timing {
+        .Steps { count, jump_start } => {
+            assert count == 1u32 && !jump_start
+        }
+        _ => assert false
+    }
+}
+
+test "Phase 8: animation-iteration-count, animation-direction, animation-fill-mode, and play-state" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    doc.set_attr(e1, "style", "animation-iteration-count: infinite; animation-direction: alternate-reverse; animation-fill-mode: both; animation-play-state: paused;")
+    doc.set_attr(e2, "style", "animation-iteration-count: 2.5; animation-direction: reverse; animation-fill-mode: forwards; animation-play-state: running;")
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let s1 = styles.get(e1)
+    assert s1.animation_infinite
+    assert s1.animation_direction is .AlternateReverse
+    assert s1.animation_fill_mode is .Both
+    assert s1.animation_play_state is .Paused
+
+    let s2 = styles.get(e2)
+    assert !s2.animation_infinite
+    assert css_approx(s2.animation_iteration_count, 2.5, 0.001)
+    assert s2.animation_direction is .Reverse
+    assert s2.animation_fill_mode is .Forwards
+    assert s2.animation_play_state is .Running
+}
+
+test "Phase 8: animation shorthand parses all sub-properties in CSS Animations L1 order" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let el = doc.create_element("div")
+    doc.set_attr(el, "style", "animation: 300ms ease-out 100ms 3 alternate forwards paused bounceIn;")
+    doc.append_child(body, el)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let st = styles.get(el)
+    assert styles.interned_name(st.animation_name_id) == "bounceIn"
+    assert css_approx(st.animation_duration_ms, 300.0, 0.01)
+    assert css_approx(st.animation_delay_ms, 100.0, 0.01)
+    assert st.animation_timing is .EaseOut
+    assert !st.animation_infinite
+    assert css_approx(st.animation_iteration_count, 3.0, 0.001)
+    assert st.animation_direction is .Alternate
+    assert st.animation_fill_mode is .Forwards
+    assert st.animation_play_state is .Paused
+}
+
+test "Phase 8: animation shorthand with infinite, cubic-bezier, multi-layer comma list, and reset via none" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    doc.set_attr(e1, "style", "animation: spin 2s linear infinite, fade 500ms ease;")
+    doc.set_attr(e2, "style", "animation: spin 2s linear infinite; animation: none;")
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let s1 = styles.get(e1)
+    assert styles.interned_name(s1.animation_name_id) == "spin"
+    assert css_approx(s1.animation_duration_ms, 2000.0, 0.01)
+    assert s1.animation_timing is .Linear
+    assert s1.animation_infinite
+
+    let s2 = styles.get(e2)
+    assert s2.animation_name_id == 0u32
+    assert css_approx(s2.animation_duration_ms, 0.0, 0.001)
+    assert !s2.animation_infinite
+    assert css_approx(s2.animation_iteration_count, 1.0, 0.001)
+}
+
+test "Phase 8: animation properties honor CSS-wide initial and inherit keywords" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("div")
+    doc.set_attr(parent, "style", "animation: slide 400ms ease-in 50ms infinite alternate both;")
+    let child = doc.create_element("div")
+    doc.set_attr(child, "style", "animation: inherit;")
+    let reset = doc.create_element("div")
+    doc.set_attr(reset, "style", "animation: slide 400ms infinite; animation-iteration-count: initial; animation-direction: reverse; animation-direction: initial;")
+    doc.append_child(parent, child)
+    doc.append_child(parent, reset)
+    doc.append_child(body, parent)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let cs = styles.get(child)
+    assert styles.interned_name(cs.animation_name_id) == "slide"
+    assert css_approx(cs.animation_duration_ms, 400.0, 0.01)
+    assert css_approx(cs.animation_delay_ms, 50.0, 0.01)
+    assert cs.animation_infinite
+    assert cs.animation_direction is .Alternate
+    assert cs.animation_fill_mode is .Both
+
+    let rs = styles.get(reset)
+    assert !rs.animation_infinite
+    assert css_approx(rs.animation_iteration_count, 1.0, 0.001)
+    assert rs.animation_direction is .Normal
+}
+
+test "Phase 8: HTML dir attribute sets direction, inherits to descendants, and yields to CSS direction" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let rtl_box = doc.create_element("section")
+    doc.set_attr(rtl_box, "dir", "rtl")
+    let child_p = doc.create_element("p")
+    let override_span = doc.create_element("span")
+    doc.set_attr(override_span, "style", "direction: ltr;")
+    doc.append_child(child_p, override_span)
+    doc.append_child(rtl_box, child_p)
+    doc.append_child(body, rtl_box)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(rtl_box).direction is .Rtl
+    assert styles.get(child_p).direction is .Rtl
+    assert styles.get(override_span).direction is .Ltr
+}
+
+test "Phase 8: CSS direction property inherits and supports initial reset" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let outer = doc.create_element("div")
+    doc.set_attr(outer, "style", "direction: rtl;")
+    let inner = doc.create_element("div")
+    let reset = doc.create_element("div")
+    doc.set_attr(reset, "style", "direction: initial;")
+    doc.append_child(outer, inner)
+    doc.append_child(outer, reset)
+    doc.append_child(body, outer)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(outer).direction is .Rtl
+    assert styles.get(inner).direction is .Rtl
+    assert styles.get(reset).direction is .Ltr
+}
+
+test "Phase 8: word-break keep-all cascades, inherits, and resets cleanly" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("div")
+    doc.set_attr(parent, "style", "word-break: keep-all;")
+    let inh = doc.create_element("p")
+    let brk = doc.create_element("p")
+    doc.set_attr(brk, "style", "word-break: break-all;")
+    let norm = doc.create_element("p")
+    doc.set_attr(norm, "style", "word-break: normal;")
+    doc.append_child(parent, inh)
+    doc.append_child(parent, brk)
+    doc.append_child(parent, norm)
+    doc.append_child(body, parent)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(parent).word_break_keep_all && (styles.get(parent).word_break is .Normal)
+    assert styles.get(inh).word_break_keep_all
+    assert !styles.get(brk).word_break_keep_all && (styles.get(brk).word_break is .BreakAll)
+    assert !styles.get(norm).word_break_keep_all && (styles.get(norm).word_break is .Normal)
+}
+
+test "Phase 8: text-align tracks explicit alignment and logical start/end" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let def_el = doc.create_element("p")
+    let left_el = doc.create_element("p")
+    doc.set_attr(left_el, "style", "text-align: left;")
+    let start_el = doc.create_element("p")
+    doc.set_attr(start_el, "style", "text-align: left; text-align: start;")
+    let end_el = doc.create_element("p")
+    doc.set_attr(end_el, "style", "text-align: end;")
+    doc.append_child(body, def_el)
+    doc.append_child(body, left_el)
+    doc.append_child(body, start_el)
+    doc.append_child(body, end_el)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert !styles.get(def_el).has_explicit_text_align
+    assert styles.get(left_el).has_explicit_text_align && (styles.get(left_el).text_align is .Left)
+    assert !styles.get(start_el).has_explicit_text_align && !styles.get(start_el).text_align_is_end
+    assert styles.get(end_el).has_explicit_text_align && styles.get(end_el).text_align_is_end
+}
+
+test "Phase 8: display inline-flex, inline-grid, inline-table set inline_level flag" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e_if = doc.create_element("div")
+    let e_ig = doc.create_element("div")
+    let e_it = doc.create_element("div")
+    let e_bf = doc.create_element("div")
+    doc.set_attr(e_if, "style", "display: inline-flex;")
+    doc.set_attr(e_ig, "style", "display: inline-grid;")
+    doc.set_attr(e_it, "style", "display: inline-table;")
+    doc.set_attr(e_bf, "style", "display: inline-flex; display: flex;")
+    doc.append_child(body, e_if)
+    doc.append_child(body, e_ig)
+    doc.append_child(body, e_it)
+    doc.append_child(body, e_bf)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert (styles.get(e_if).display is .Flex) && styles.get(e_if).inline_level
+    assert (styles.get(e_ig).display is .Grid) && styles.get(e_ig).inline_level
+    assert (styles.get(e_it).display is .Table) && styles.get(e_it).inline_level
+    assert (styles.get(e_bf).display is .Flex) && !styles.get(e_bf).inline_level
+}
+
+test "Phase 8: grid-template-columns preserves min-content, max-content, auto, and fit-content intrinsic modes" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let grid = doc.create_element("div")
+    doc.set_attr(grid, "style", "display: grid; grid-template-columns: min-content 1fr max-content fit-content(180px) auto;")
+    doc.append_child(body, grid)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let tracks = styles.col_tracks(styles.get(grid).grid_col_tracks_id)
+    assert tracks.len() == 5u64
+    assert (tracks[0u64].kind is .Auto) && (tracks[0u64].intrinsic_mode is .MinContent)
+    assert tracks[1u64].kind is .Fr
+    assert (tracks[2u64].kind is .Auto) && (tracks[2u64].intrinsic_mode is .MaxContent)
+    assert (tracks[3u64].kind is .Auto) && (tracks[3u64].intrinsic_mode is .FitContent) && css_approx(tracks[3u64].max_value, 180.0, 0.01)
+    assert (tracks[4u64].kind is .Auto) && (tracks[4u64].intrinsic_mode is .Auto)
+}
+
+test "Phase 8: grid-template-columns parses minmax(min-content, 1fr) and minmax(max-content, 1fr)" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let grid = doc.create_element("div")
+    doc.set_attr(grid, "style", "display: grid; grid-template-columns: minmax(min-content, 1fr) minmax(max-content, 2fr);")
+    doc.append_child(body, grid)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    let tracks = styles.col_tracks(styles.get(grid).grid_col_tracks_id)
+    assert tracks.len() == 2u64
+    assert (tracks[0u64].kind is .MinMax) && tracks[0u64].max_is_fr && (tracks[0u64].intrinsic_mode is .MinContent)
+    assert (tracks[1u64].kind is .MinMax) && tracks[1u64].max_is_fr && (tracks[1u64].intrinsic_mode is .MaxContent)
+    assert css_approx(tracks[1u64].max_value, 2.0, 0.001)
+}
+
+test "Phase 8: @supports recognizes extended animation properties" {
+    assert eval_supports_query("(animation-delay: 100ms)")
+    assert eval_supports_query("(animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1))")
+    assert eval_supports_query("(animation-iteration-count: infinite)")
+    assert eval_supports_query("(animation-direction: alternate)")
+    assert eval_supports_query("(animation-fill-mode: forwards)")
+    assert eval_supports_query("(animation-play-state: paused)")
+    assert eval_supports_query("(word-break: keep-all)")
+}
+
+test "Phase 8: Stylesheet and ComputedStyle new fields default cleanly for backwards compatibility" {
+    let empty_sh = parse_stylesheet("")
+    assert empty_sh.keyframes.is_empty()
+    let st = ComputedStyle {}
+    assert st.direction is .Ltr
+    assert st.word_break is .Normal
+    assert !st.word_break_keep_all
+    assert !st.has_explicit_text_align
+    assert !st.text_align_is_end
+    assert !st.inline_level
+    assert css_approx(st.animation_delay_ms, 0.0, 0.0001)
+    assert st.animation_timing is .Ease
+    assert css_approx(st.animation_iteration_count, 1.0, 0.0001)
+    assert !st.animation_infinite
+    assert st.animation_direction is .Normal
+    assert st.animation_fill_mode is .None
+    assert st.animation_play_state is .Running
+}
+
+test "Phase 8: @keyframes strips CSS comments and handles decimal percentage stops" {
+    let css = """
+    @keyframes /* comment */ shimmer {
+        /* start */ 0% { opacity: 0.3; }
+        33.5% { opacity: 0.8; background-color: #fff; }
+        100% { opacity: 0.3; }
+    }
+    """
+    let sh = parse_stylesheet(css)
+    assert sh.keyframes.len() == 1u64
+    let kf = sh.keyframes[0u64]
+    assert kf.name == "shimmer"
+    assert kf.stops.len() == 3u64
+    assert css_approx(kf.stops[1u64].offset, 0.335, 0.001)
+    assert kf.stops[1u64].decls.len() == 2u64
+}
+
+test "Phase 8: animation-timing-function handles steps() default jump-end and rejects invalid 0 count" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let e1 = doc.create_element("div")
+    let e2 = doc.create_element("div")
+    doc.set_attr(e1, "style", "animation-timing-function: steps(5);")
+    doc.set_attr(e2, "style", "animation-timing-function: steps(0);")
+    doc.append_child(body, e1)
+    doc.append_child(body, e2)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    match styles.get(e1).animation_timing {
+        .Steps { count, jump_start } => assert count == 5u32 && !jump_start
+        _ => assert false
+    }
+    assert styles.get(e2).animation_timing is .Ease
+}
+
+test "Phase 8: HTML dir attribute is case-insensitive and applies to inline elements" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let sp = doc.create_element("span")
+    doc.set_attr(sp, "dir", "RTL")
+    doc.append_child(body, sp)
+    doc.append_child(doc.root, body)
+
+    let styles = compute_styles(doc, [])
+    assert styles.get(sp).direction is .Rtl
+}
+
+test "custom properties resolve against all winners including later media overrides" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    let elt = doc.create_element("div")
+    doc.append_child(body, elt)
+    doc.set_attr(elt, "style", "--Gap:4px; --gap:8px; padding:var(--Gap) var(--gap); height:var(--size)")
+    let css = """
+    body { --buffer:60px; --size:calc(720 * var(--unit)); --unit:clamp(.5px, (100cqw - 2 * var(--buffer)) / 1320, 1px) }
+    @media (max-width:1000px) { body { --buffer:28px } }
+    div { --buffer:10px }
+    """
+    let sheets: Vec<Stylesheet> = [parse_stylesheet(css)]
+    let st = compute_styles_vp(doc, sheets, 936.0, 700.0).get(elt)
+    assert st.padding_top == 4.0 && st.padding_left == 8.0
+    let h = st.height.resolve_px(0.0, 0.0)
+    assert h > 479.9 && h < 480.1
+    let wide = compute_styles_vp(doc, sheets, 1440.0, 700.0).get(elt)
+    let wide_h = wide.height.resolve_px(0.0, 0.0)
+    assert wide_h > 719.9 && wide_h < 720.1
+}
+
+test "paragraph margins use the computed em and anchor defaults require href" {
+    let doc = crimson.dom.Document.new()
+    let p = doc.create_element("p")
+    doc.set_attr(p, "style", "margin-bottom:3px;font-size:23px;color:red")
+    let anchor = doc.create_element("a")
+    let link = doc.create_element("a")
+    doc.set_attr(link, "href", "")
+    doc.append_child(doc.root, p)
+    doc.append_child(p, anchor)
+    doc.append_child(p, link)
+    let styles = compute_styles(doc, [])
+    assert styles.get(p).margin_top == 23.0 && styles.get(p).margin_bottom == 3.0
+    assert !styles.get(anchor).text_underline && styles.get(anchor).color == styles.get(p).color
+    assert styles.get(link).text_underline
+}
+
+test "unitless line height follows descendant font size while lengths and percentages stay fixed" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.set_attr(body, "style", "font-size:16px;line-height:1.5")
+    doc.append_child(doc.root, body)
+    let h = doc.create_element("h1")
+    doc.append_child(body, h)
+    let div = doc.create_element("div")
+    doc.set_attr(div, "style", "line-height:150%")
+    doc.append_child(body, div)
+    let h2 = doc.create_element("h2")
+    doc.append_child(div, h2)
+    let styles = compute_styles(doc, [])
+    assert styles.get(h).line_height == 48.0
+    assert styles.get(h2).line_height == 24.0
+    assert styles.get(h).margin_top == 32.0 * 0.67
+}
+
+test "generic serif inherits and explicit sans-serif and monospace replace it" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let sans = doc.create_element("div")
+    let serif = doc.create_element("span")
+    let mono = doc.create_element("code")
+    doc.set_attr(sans, "style", "font:16px Arial, sans-serif")
+    doc.set_attr(serif, "style", "font:16px serif")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, sans)
+    doc.append_child(sans, serif)
+    doc.append_child(serif, mono)
+    let styles = compute_styles(doc, [])
+    assert styles.get(body).font_spec().serif
+    assert !styles.get(sans).font_spec().serif
+    assert styles.get(serif).font_spec().serif
+    assert styles.get(mono).font_spec().monospace && !styles.get(mono).font_spec().serif
+}
+
+test "logical inline edges use the final direction and preserve physical overrides" {
+    let doc = crimson.dom.Document.new()
+    let parent = doc.create_element("ol")
+    let child = doc.create_element("li")
+    doc.append_child(doc.root, parent)
+    doc.append_child(parent, child)
+    doc.set_attr(parent, "style", "padding-inline-start:26px; font-size:20px; direction:rtl")
+    doc.set_attr(child, "style", "margin-inline:auto 9px;padding-inline:8px 2px;inset-inline:1px 6px;padding-left:3px")
+    let styles = compute_styles(doc, [])
+    let container = styles.get(parent)
+    let item = styles.get(child)
+    assert container.margin_top == 20.0 && container.padding_left == 0.0 && container.padding_right == 26.0
+    assert item.margin_right_auto && item.margin_left == 9.0
+    assert item.padding_right == 8.0 && item.padding_left == 3.0
+    assert Length.resolve_px(item.left, 0.0, 0.0) == 6.0 && Length.resolve_px(item.right, 0.0, 0.0) == 1.0
+}
+
+test "inline code inherits explicit sizes including 16px and uses the fixed medium default only once" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let code = doc.create_element("code")
+    let child = doc.create_element("kbd")
+    let span = doc.create_element("span")
+    let sample = doc.create_element("samp")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, code)
+    doc.append_child(code, child)
+    doc.append_child(body, span)
+    doc.append_child(span, sample)
+    doc.set_attr(span, "style", "font-size:16px")
+    let styles = compute_styles(doc, [])
+    assert styles.get(code).font_size == 13.0 && styles.get(child).font_size == 13.0
+    assert styles.get(sample).font_mono && styles.get(sample).font_size == 16.0
+}
+
+test "z-index supports signed integers and auto but rejects trailing tokens" {
+    assert supports_declaration("z-index", "auto")
+    assert supports_declaration("z-index", "+1")
+    assert parse_z_index("-0") == .Some(0i32)
+    assert parse_z_index("-999999999999999999999999") == .Some(-2147483648i32)
+    assert parse_z_index("999999999999999999999999") == .Some(2147483647i32)
+    for invalid in ["-", "1.0", "0px", "1 0", "999999999999999999999999px"] {
+        assert !supports_declaration("z-index", invalid)
+    }
+}

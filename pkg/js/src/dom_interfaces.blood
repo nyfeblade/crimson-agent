@@ -1,0 +1,236 @@
+/// Per-window DOM prototypes. Keep the intrinsic handles separate from the
+/// writable globals so replacing a constructor never changes new nodes.
+namespace crimson.js
+
+priv const NAT_DOM_INTERFACE: u32 = 4680u32
+priv const NAT_CREATE_HTML_DOCUMENT: u32 = 4681u32
+priv const NAT_FIRST_CHILD: u32 = 4682u32
+priv const NAT_NEXT_SIBLING: u32 = 4683u32
+priv const NAT_HIDDEN_GET: u32 = 4685u32
+priv const NAT_HIDDEN_SET: u32 = 4686u32
+
+priv fn dom_interface(mut vm: Vm, name: str, parent: crimson.core.ObjId) -> crimson.core.ObjId {
+    let proto = vm.heap.alloc_object_with_proto(false, parent)
+    let ctor = install_constructor(mut vm, name, NAT_DOM_INTERFACE, proto)
+    let label = vm.heap.intern_str(name)
+    vm.heap.set_prop_non_enum(ctor, "name", label)
+    vm.heap.set_sym_prop_non_enum(proto, SYM_TO_STRING_TAG, label)
+    vm.heap.set_prop_non_enum(vm.p9.realm.global, name, .Obj { id: ctor })
+    vm.p9.realm.node_protos.push(proto)
+    proto
+}
+
+priv fn install_dom_interfaces(mut vm: Vm) {
+    if !vm.p9.realm.node_protos.is_empty() { return }
+    let et = vm.event_target_proto_oid
+    let obj = vm.object_proto_oid
+    let html = vm.p9.html_element_proto_oid
+    let node = dom_interface(mut vm, "Node", et)
+    heap_define_accessor_key(mut vm.heap, node, PropKey.from_str("firstChild"), false, .NativeFn { id: NAT_FIRST_CHILD }, true)
+    heap_define_accessor_key(mut vm.heap, node, PropKey.from_str("nextSibling"), false, .NativeFn { id: NAT_NEXT_SIBLING }, true)
+    let element = dom_interface(mut vm, "Element", node)
+    vm.heap.objects[html.index()].proto = element
+    heap_define_accessor_key(mut vm.heap, html, PropKey.from_str("hidden"), false, .NativeFn { id: NAT_HIDDEN_GET }, true)
+    heap_define_accessor_key(mut vm.heap, html, PropKey.from_str("hidden"), true, .NativeFn { id: NAT_HIDDEN_SET }, true)
+    let html_ctor = vm.heap.get_prop(html, "constructor")
+    vm.heap.set_prop_non_enum(vm.p9.realm.global, "HTMLElement", html_ctor)
+    let node_ctor = vm.heap.get_prop(node, "constructor")
+    if node_ctor is .Obj { id } {
+        let constants: Vec<(str, f64)> = [("ELEMENT_NODE", 1.0), ("TEXT_NODE", 3.0), ("COMMENT_NODE", 8.0), ("DOCUMENT_NODE", 9.0), ("DOCUMENT_FRAGMENT_NODE", 11.0)]
+        for pair in constants {
+            let (key, value) = pair
+            vm.heap.set_prop_non_enum(id, key, .Num { v: value })
+            vm.heap.set_prop_non_enum(node, key, .Num { v: value })
+        }
+    }
+    let doc = dom_interface(mut vm, "Document", node)
+    vm.heap.objects[vm.doc_oid.index()].proto = doc
+    install_dom_methods(mut vm, node, element, doc)
+    let implementation = vm.heap.alloc_object_with_proto(false, obj)
+    vm.heap.set_prop_non_enum(implementation, "createHTMLDocument", .NativeFn { id: NAT_CREATE_HTML_DOCUMENT })
+    vm.heap.set_prop_non_enum(vm.doc_oid, "implementation", .Obj { id: implementation })
+    let list = dom_interface(mut vm, "NodeList", obj)
+    vm.heap.set_prop_non_enum(list, "forEach", .NativeFn { id: NAT_ARRAY_FOREACH })
+    vm.heap.set_sym_prop_non_enum(list, SYM_ITERATOR, .NativeFn { id: NAT_ARRAY_ITER })
+    let _ = dom_interface(mut vm, "Text", node)
+    let _ = dom_interface(mut vm, "DocumentFragment", node)
+    let _ = dom_interface(mut vm, "SVGElement", element)
+    let _ = dom_interface(mut vm, "HTMLInputElement", html)
+    let _ = dom_interface(mut vm, "HTMLTableElement", html)
+    let _ = dom_interface(mut vm, "HTMLTableSectionElement", html)
+    let _ = dom_interface(mut vm, "HTMLTableRowElement", html)
+    let _ = dom_interface(mut vm, "HTMLTableCellElement", html)
+    let _ = dom_interface(mut vm, "MathMLElement", element)
+    let _ = dom_interface(mut vm, "Comment", node)
+    let _ = dom_interface(mut vm, "HTMLFormElement", html)
+    let _ = dom_interface(mut vm, "HTMLSelectElement", html)
+    let _ = dom_interface(mut vm, "HTMLAnchorElement", html)
+    let _ = dom_interface(mut vm, "HTMLMediaElement", html)
+    let root = vm.p9.shadow_root_proto_oid
+    let ctor = install_constructor(mut vm, "ShadowRoot", NAT_DOM_INTERFACE, root)
+    vm.heap.set_prop_non_enum(vm.p9.realm.global, "ShadowRoot", .Obj { id: ctor })
+}
+
+priv fn element_prototype(vm: Vm, tag: str) -> crimson.core.ObjId {
+    if vm.p9.realm.node_protos.is_empty() { return vm.p9.html_element_proto_oid }
+    let idx = match tag {
+        "#text" => 4u64
+        "#document-fragment" => 5u64
+        "svg" => 6u64
+        "input" => 7u64
+        "table" => 8u64
+        "thead" | "tbody" | "tfoot" => 9u64
+        "tr" => 10u64
+        "td" | "th" => 11u64
+        "math" => 12u64
+        "#comment" => 13u64
+        "form" => 14u64
+        "select" => 15u64
+        "a" => 16u64
+        "audio" | "video" => 17u64
+        _ => return vm.p9.html_element_proto_oid
+    }
+    vm.p9.realm.node_protos[idx]
+}
+
+// Clone registry-backed nodes without copying user properties or listeners.
+// Preserve the internal key as a distinct identity even when the HTML id repeats.
+priv fn dom_clone_node(mut vm: Vm, src: str, deep: bool, depth: u64) -> JsVal {
+    let .Some(i) = dom_find_node_idx(vm, src) else {
+        vm_throw_error(mut vm, "TypeError", "Expected a DOM node")
+        return .Undefined
+    }
+    if depth > 64u64 || vm.steps >= 2000000u64 || vm.dom_nodes.len() >= 100000u64 {
+        vm_throw_error(mut vm, "RangeError", "Subtree exceeds clone budget")
+        return .Undefined
+    }
+    vm.steps += 1u64
+    let tag = vm.dom_nodes[i].tag.clone()
+    let clone = dom_create_element_handle(mut vm, tag)
+    let dest = dom_effective_id(vm, clone)
+    if dom_find_node_idx(vm, dest) is .Some(j) {
+        vm.dom_nodes[j].html_id = vm.dom_nodes[i].html_id.clone()
+    }
+    if vm.dom_attrs.get_view_str(src) is .Some(attrs) {
+        let entries: Vec<(str, str)> = []
+        for pair in attrs {
+            let (key, value) = pair
+            entries.push((key.clone(), value.clone()))
+        }
+        vm.dom_attrs.insert(dest.clone(), move entries)
+    }
+    let classes = vm_dom_get_classes(vm, src)
+    if !classes.is_empty() { vm.dom_classes.insert(dest.clone(), move classes) }
+    if vm.dom_values.get_view_str(src) is .Some(value) {
+        let copy = value.to_owned()
+        vm.dom_values.insert(dest.clone(), copy)
+    }
+    if tag == "#text" || tag == "#comment" || (deep && vm.dom_nodes[i].children.is_empty()) {
+        if vm.dom_texts.get_view_str(src) is .Some(text) {
+            let copy = text.to_owned()
+            vm.dom_texts.insert(dest.clone(), copy)
+        }
+    }
+    if deep {
+        for j in 0..vm.dom_nodes[i].children.len() {
+            let next = vm.dom_nodes[i].children[j].clone()
+            let .Obj { id } = dom_clone_node(mut vm, next, true, depth + 1u64) else { return .Undefined }
+            let key = dom_effective_id(vm, id)
+            dom_link_child_in_registry(mut vm, dest, key)
+        }
+    }
+    .Obj { id: clone }
+}
+
+priv fn dom_create_html_document(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
+    let markup = "<!DOCTYPE html><html><head>"
+    if !args.is_empty() {
+        let title = vm.heap.val_to_string(args[0u64])
+        markup.push("<title>")
+        markup.push(title.replace("&", "&amp;").replace("<", "&lt;"))
+        markup.push("</title>")
+    }
+    markup.push("</head><body></body></html>")
+    .Obj { id: dom_parse_document(mut vm, markup) }
+}
+
+// ParentNode and ChildNode variadic insertion share the same mutation path.
+// Select the first unaffected sibling before moving any of the arguments.
+priv fn dom_insert_nodes(mut vm: Vm, target: crimson.core.ObjId, method: str, args: Vec<JsVal>) -> JsVal needs { ScriptLayout } {
+    let key = dom_effective_id(vm, target)
+    let .Some(idx) = dom_find_node_idx(vm, key) else { return .Undefined }
+    let in_parent = method != "append" && method != "prepend"
+    let parent = target
+    let pi = idx
+    if in_parent {
+        let pkey = vm.dom_nodes[idx].parent_key.clone()
+        let .Some(p) = dom_find_node_idx(vm, pkey) else { return .Undefined }
+        parent = dom_make_element_handle(mut vm, pkey)
+        pi = p
+    }
+    let keep = false
+    for arg in args {
+        if arg is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
+            if id == target { keep = true }
+            if id == parent || id == vm.doc_oid || is_descendant_of(vm, pi, dom_effective_id(vm, id)) {
+                vm_throw_error(mut vm, "HierarchyRequestError", "Cannot insert ancestor")
+                return .Undefined
+            }
+        }
+    }
+    let before = crimson.core.ObjId.none()
+    if method == "before" && !keep {
+        before = target
+    } else if method != "append" {
+        ScriptLayout.child_data(mut vm, pi)
+        let ready = method == "prepend"
+        for j in 0..vm.dom_nodes[pi].children.len() {
+            let sibling = vm.dom_nodes[pi].children[j].clone()
+            if !ready {
+                ready = sibling == key
+                continue
+            }
+            let moving = for arg in args {
+                if arg is .Obj { id } && dom_effective_id(vm, id) == sibling { break true }
+            } else { false }
+            if !moving { before = dom_make_element_handle(mut vm, sibling); break }
+        }
+    }
+    for arg in args {
+        let child = if arg is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() && vm.heap.objects[id.index()].dom_kind == 1u8 {
+            id
+        } else {
+            let text = vm.heap.val_to_string(arg)
+            let node = dom_create_element_handle(mut vm, "#text")
+            let text_key = dom_effective_id(vm, node)
+            vm.dom_texts.insert(text_key, text)
+            node
+        }
+        let _ = dom_insert_before(mut vm, parent, child, before)
+        if vm.has_exception { return .Undefined }
+    }
+    if method == "replaceWith" && !keep { dom_remove_element_op(mut vm, target) }
+    .Undefined
+}
+
+priv fn dom_hidden_accessor(mut vm: Vm, receiver: JsVal, args: Vec<JsVal>, write: bool, depth: u64) -> JsVal needs { ScriptLayout } {
+    if receiver is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() && vm.heap.objects[id.index()].dom_kind == 1u8 {
+        let key = dom_effective_id(vm, id)
+        if !write {
+            let .Some(value) = vm_dom_get_attr(vm, key, "hidden") else { return .Bool { v: false } }
+            if crimson.core.ascii_lower(value) == "until-found" { return vm.heap.intern_str("until-found") }
+            return .Bool { v: true }
+        }
+        let name = vm.heap.intern_str("hidden")
+        if args.is_empty() || !vm.heap.is_truthy(args[0u64]) {
+            return vm_call_method_on(mut vm, receiver, "removeAttribute", [name], depth + 1u64)
+        }
+        let value = if args[0u64] is .Str { id: s } && crimson.core.ascii_lower(vm.heap.get_str(s)) == "until-found" {
+            "until-found"
+        } else { "" }
+        let v = vm.heap.intern_str(value)
+        return vm_call_method_on(mut vm, receiver, "setAttribute", [name, v], depth + 1u64)
+    }
+    vm_throw_error(mut vm, "TypeError", "Expected an HTML element")
+    .Undefined
+}

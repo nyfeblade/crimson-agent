@@ -1,0 +1,169 @@
+/// Pure request selection. Hosts own all I/O and response policy.
+namespace crimson.engine
+
+pub const IMAGE_LIMIT: u64 = 48u64
+
+/// A request owns its paint key and a small snapshot of its SVG sizing
+/// inputs. Fetch and decode require no reference to the DOM or layout tree.
+pub struct ImageRequest {
+    pub key: str
+    pub url: str
+    priv area: crimson.core.Rect
+    priv background: Option<crimson.css.BackgroundSize>
+    priv tint: crimson.core.Color
+    priv sampling: crimson.paint.SvgSampling
+}
+
+priv fn image_request(box: crimson.layout.LayoutBox, background: bool, key: str, move url: str) -> ImageRequest {
+    ImageRequest {
+        key: key.clone()
+        url: move url
+        area: if background { box.border_rect } else { box.content_rect }
+        background: if background { .Some(box.style.bg_size) } else { .None }
+        tint: box.style.color
+        sampling: if box.style.aspect_ratio > 0.0 && box.style.object_fit is .Fill { .Box }
+            else if box.style.height.is_auto() && !box.style.width.is_auto() { .FromWidth }
+            else if box.style.width.is_auto() && !box.style.height.is_auto() { .FromHeight }
+            else if box.style.width.is_auto() || !(box.style.object_fit is .Fill) { .Cover }
+            else { .Box }
+    }
+}
+
+pub fn ImageRequest.decode_svg(request: ImageRequest, bytes: [u8]) -> Option<crimson.paint.DecodedImage> {
+    if request.background is .Some(size) {
+        return crimson.paint.decode_svg_background(bytes, request.area, size, request.tint)
+    }
+    let w = crimson.core.clamp_f32(request.area.w * 2.0, 16.0, 1024.0).to_u32()
+    let h = crimson.core.clamp_f32(request.area.h * 2.0, 16.0, 1024.0).to_u32()
+    crimson.paint.render_svg_decoded(bytes, w, h, request.tint, request.sampling)
+}
+
+priv struct ImageSchedule {
+    priv attempted: Vec<str> = []
+    priv revision: u64 = 0u64
+    priv left: f32 = -1.0
+    priv right: f32 = 0.0
+    priv above: f32 = -1.0
+    priv below: f32 = 0.0
+    priv pending: bool = false
+}
+
+priv fn network_image(b: crimson.layout.LayoutBox) -> bool {
+    b.tag == "img" && !b.img_src.is_empty() &&
+        !b.img_src.starts_with("crimson-canvas:") && !b.img_src.starts_with("crimson-frame:")
+}
+
+// One viewport of lookahead. A fixed or sticky ancestor can reduce the
+// displacement during a scroll, so these distances are safe lower bounds.
+priv fn near_image(page: Page, rect: crimson.core.Rect, offset: crimson.core.Point, mut plan: ImageSchedule) -> bool {
+    let w = page.viewport_w
+    let h = page.viewport_h
+    let left = rect.x - offset.x
+    let right = rect.right() - offset.x
+    if left > 2.0 * w {
+        plan.right = crimson.core.min_f32(plan.right, page.scroll_x + (left - 2.0 * w))
+        return false
+    }
+    if right < -w {
+        plan.left = crimson.core.max_f32(plan.left, page.scroll_x + (right + w))
+        return false
+    }
+    let top = rect.y - offset.y
+    let bottom = rect.bottom() - offset.y
+    if top > 2.0 * h {
+        plan.below = crimson.core.min_f32(plan.below, page.scroll_y + (top - 2.0 * h))
+        return false
+    }
+    if bottom < -h {
+        plan.above = crimson.core.max_f32(plan.above, page.scroll_y + (bottom + h))
+        return false
+    }
+    true
+}
+
+priv fn schedule_image(
+    base: str, box: crimson.layout.LayoutBox, background: bool, key: str
+    batch: u64, mut plan: ImageSchedule, mut out: Vec<ImageRequest>
+) {
+    if plan.attempted.len() >= IMAGE_LIMIT { return }
+    for previous in plan.attempted {
+        if key == previous { return }
+    }
+    let resolved = resolve_href_against(base, key)
+    if resolved.is_empty() { return }
+    if out.len() >= batch {
+        plan.pending = true
+        return
+    }
+    plan.attempted.push(key.clone())
+    out.push(image_request(box, background, key, move resolved))
+}
+
+priv fn collect_images(
+    page: Page, id: crimson.core.BoxId, scroll: crimson.core.Point, base: str, batch: u64
+    mut plan: ImageSchedule, mut out: Vec<ImageRequest>, depth: u64
+) {
+    if id.is_none() || id.index() >= page.layout.boxes.len() || depth > 256u64 { return }
+    let b = page.layout.boxes[id.index()]
+    let offset = b.viewport_offset(page.layout, scroll)
+    if network_image(b) {
+        let lazy = page.doc.is_valid(b.node) && crimson.core.ascii_lower(page.doc.get_attr(b.node, "loading") ?? "") == "lazy"
+        if !lazy || near_image(page, b.border_rect, offset, mut plan) {
+            schedule_image(base, b, false, b.img_src, batch, mut plan, mut out)
+        }
+    }
+    if !b.bg_img_src.is_empty() {
+        schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+    }
+    for kid in b.children {
+        if plan.pending || plan.attempted.len() >= IMAGE_LIMIT { break }
+        collect_images(page, kid, offset, base, batch, mut plan, mut out, depth + 1u64)
+    }
+}
+
+/// Consume new image requests for the current viewport. Failed or
+/// blocked requests still count toward the shared per-document budget.
+pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT) -> Vec<ImageRequest> {
+    if batch == 0u64 || page.image_schedule.attempted.len() >= IMAGE_LIMIT { return [] }
+    if page.image_schedule.revision == page.layout_revision && !page.image_schedule.pending
+        && page.scroll_x > page.image_schedule.left && page.scroll_x < page.image_schedule.right
+        && page.scroll_y > page.image_schedule.above && page.scroll_y < page.image_schedule.below {
+        return []
+    }
+    let plan = std.mem.replace(mut page.image_schedule, ImageSchedule {})
+    plan.left = -1.0
+    plan.right = 1.0e30
+    plan.above = -1.0
+    plan.below = 1.0e30
+    plan.revision = page.layout_revision
+    plan.pending = false
+    let out: Vec<ImageRequest> = []
+    let base = effective_base_url(page)
+    let key = page.layout.canvas_image
+    if !key.is_empty() && !plan.attempted.contains(key) && plan.attempted.len() < IMAGE_LIMIT {
+        let url = resolve_href_against(base, key)
+        if !url.is_empty() {
+            let st = page.styles.get(page.layout.canvas_node)
+            plan.attempted.push(key.clone())
+            out.push(ImageRequest {
+                key: key.clone(), url: move url, area: page.layout.canvas_rect
+                background: .Some(st.bg_size), tint: st.color, sampling: .Box
+            })
+        }
+    }
+    collect_images(page, page.layout.root, crimson.core.Point.new(page.scroll_x, page.scroll_y), base, batch, mut plan, mut out, 0u64)
+    page.image_schedule = move plan
+    move out
+}
+
+pub fn Page.has_pending_images(page: Page) -> bool {
+    page.image_schedule.pending
+}
+
+/// URL-only interface for embedders that handle their own decoding.
+pub fn Page.take_image_requests(mut page: Page, batch: u64 = IMAGE_LIMIT) -> Vec<(str, str)> {
+    let requests = page.take_image_loads(batch)
+    let out: Vec<(str, str)> = []
+    for request in move requests { out.push((move request.key, move request.url)) }
+    move out
+}

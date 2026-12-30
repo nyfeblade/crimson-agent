@@ -1,0 +1,95 @@
+/// One document per dedicated automation worker. Navigation expires element
+/// handles and remote objects. The same origin policy applies to every API.
+namespace crimson.agent
+
+priv struct ProtocolState {
+    connected: bool = false
+    attached: bool = false
+    runtime: bool = false
+    lifecycle: bool = false
+    discovery: bool = false
+    network: bool = false
+    status: u16 = 0u16
+    generation: u64 = 0u64
+    object_seq: u64 = 0u64
+    context_id: str = ""
+    isolated_name: str = ""
+    elements: Vec<crimson.core.NodeId> = []
+    width: u64 = 1280u64
+    height: u64 = 720u64
+    pdf: str = ""
+    offset: u64 = 0u64
+}
+
+priv fn wire_str(obj: std.json.Cursor, key: str) -> str {
+    if (try { obj.field(key)?.as_str()? }) is .Ok(s) { s } else { "" }
+}
+
+priv fn wire_raw(obj: std.json.Cursor, key: str, fallback: str) -> str {
+    if (try { obj.field(key)?.raw()? }) is .Ok(v) {
+        return std.text.from_utf8_slice(v) ?? fallback.clone()
+    }
+    fallback.clone()
+}
+
+priv fn wire_num(obj: std.json.Cursor, key: str) -> u64 {
+    if (try { obj.field(key)?.as_u64()? }) is .Ok(n) { n } else { 0u64 }
+}
+
+priv fn page_url(b: Browser) -> str {
+    match b.tab { .Live { page } => return page.url.clone(), _ => {} }
+    "about:blank"
+}
+
+priv fn protocol_resize(mut b: Browser, w: u64, h: u64) -> bool {
+    if w < 1u64 || h < 1u64 || w > 4096u64 || h > 4096u64 || w * h > 4194304u64 { return false }
+    b.protocol.width = w
+    b.protocol.height = h
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return true }
+    page.resize(w.to_f32(), h.to_f32())
+    b.tab = .Live { page: move page }
+    true
+}
+
+priv fn protocol_open(mut b: Browser, url: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    let req = Request { op: "open", mode: "live", width: b.protocol.width, height: b.protocol.height }
+    if url == "about:blank" {
+        req.html = .Some("<!doctype html><html><head></head><body></body></html>")
+    } else if url.starts_with("data:text/html,") || url.starts_with("data:text/html;") {
+        let .Some((_, data)) = crimson.net.decode_data_uri(url) else { return .Err("invalid data URL") }
+        let .Ok(html) = (try { std.text.from_utf8_slice(data.view_of())? }) else { return .Err("invalid HTML") }
+        req.html = .Some(html)
+        req.base = url.clone()
+    } else { req.url = url.clone() }
+    b.protocol.generation += 1u64
+    b.protocol.elements.clear()
+    b.protocol.pdf = ""
+    run(mut b, req)
+}
+
+// A page can redefine JSON.stringify. Never insert a page-controlled string
+// into a protocol reply without validating that it is precisely one JSON value.
+priv fn script_json(mut b: Browser, expr: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return .Err("no live document") }
+    let fonts = crimson.font.FontSet.empty()
+    b.last_query = ""
+    b.last_value = ""
+    b.revision += 1u64
+    let output = page.eval_in_session("JSON.stringify((\n$expr\n))", fonts)
+    if output.error is .Some(message) {
+        page.js_errors.clear()
+        b.tab = .Live { page: move page }
+        return .Err(message.clone())
+    }
+    let work = settle(mut b, mut page, "", fonts)
+    b.tab = .Live { page: move page }
+    if work is .Err(msg) { return .Err(msg.clone()) }
+    let value = output.value
+    if value == "undefined" { return .Ok("null") }
+    if value.len() > 4194304u64 || value.contains("\n") || value.contains("\r") { return .Err("invalid script result") }
+    let doc = std.json.Cursor.new(value)
+    if !((try { doc.next_doc()? }) is .Ok(.Some(_))) || !doc.at_end() { return .Err("unserializable script result") }
+    .Ok(move value)
+}

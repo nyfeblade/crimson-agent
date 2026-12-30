@@ -1,0 +1,203 @@
+/// Apply the document's transport and origin policy to each request hop.
+/// The same-origin policy is conservative until CORS preflights are available.
+namespace crimson.net
+
+@derive(Copy, Eq, Show)
+pub enum ResourcePurpose {
+    Script
+    Module
+    Worker
+    Frame
+    NestedFrame
+    Connect
+    Stylesheet
+    Font
+    Image
+    Navigation
+    Form
+}
+
+priv fn is_passive_resource(purpose: ResourcePurpose) -> bool {
+    purpose is .Stylesheet || purpose is .Font || purpose is .Image
+}
+
+priv fn is_top_level_request(purpose: ResourcePurpose) -> bool {
+    purpose is .Navigation || purpose is .Form
+}
+
+/// Top-level links are not subresource requests. Follow transport upgrades
+/// without applying default-src or form-action to ordinary links.
+priv fn prepare_navigation(ctx: SecurityContext, url: str) -> Result<str, str> {
+    let upgraded = match ctx.hsts.upgrade_url(url, 0u64) {
+        .Upgraded(u) | .Unchanged(u) => u
+    }
+    if ctx.csp is .Some(policy) && policy.upgrade_insecure_requests {
+        return .Ok(upgrade_insecure_scheme_url(upgraded))
+    }
+    .Ok(upgraded)
+}
+
+/// A network child enforces its own response policy on every redirect hop.
+pub fn SecurityContext.for_child(origin: str, header: str) -> SecurityContext {
+    let ctx = SecurityContext.new(origin)
+    if !header.is_empty() { ctx.csp = .Some(crimson.sandbox.CspPolicy.parse(header)) }
+    ctx
+}
+
+pub fn SecurityContext.prepare_resource(ctx: SecurityContext, url: str, purpose: ResourcePurpose) -> Result<str, str> {
+    if is_top_level_request(purpose) && !url.starts_with("https://") && !url.starts_with("http://") {
+        return .Err("Only HTTP(S) destinations are permitted")
+    }
+    if purpose is .Script { return ctx.prepare_script(url) }
+    if url.starts_with("file://") {
+        if !ctx.page_url.starts_with("file://") || purpose is .Connect { return .Err("Refused local target") }
+        return .Ok(url.clone())
+    }
+    if !url.starts_with("https://") && !url.starts_with("http://") && !url.starts_with("data:") {
+        return .Err("Unsupported URL scheme")
+    }
+    // Validate before any URL rewriting can discard components of an authority.
+    if !url.starts_with("data:") && is_private_target(url) { return .Err("Blocked private target") }
+    let result = match purpose {
+        .Module => ctx.prepare_request_url(url, .Script)
+        .Frame | .NestedFrame => ctx.prepare_request_url(url, .Iframe)
+        .Worker => ctx.prepare_request_url(url, .Worker)
+        .Connect => ctx.prepare_request_url(url, .Fetch)
+        .Script => ctx.prepare_script(url)
+        .Stylesheet => ctx.prepare_request_url(url, .Stylesheet)
+        .Image => ctx.prepare_request_url(url, .Image)
+        .Font => ctx.prepare_request_url(url, .Font)
+        .Navigation => prepare_navigation(ctx, url)
+        .Form => ctx.prepare_request_url(url, .FormAction)
+    }
+    let target = match result {
+        .Ok(u) => u
+        .Err(reason) => return .Err(reason)
+    }
+    if target.starts_with("data:") {
+        if purpose is .Connect || is_passive_resource(purpose) { return .Ok(target) }
+        return .Err("Opaque subdocument origin")
+    }
+    if is_private_target(target) { return .Err("Blocked private target") }
+    if !(purpose is .Frame) && !is_passive_resource(purpose) && !is_top_level_request(purpose) {
+        let origin = url_origin_key(ctx.page_url)
+        if origin.is_empty() || origin != url_origin_key(target) { return .Err("Cross-origin resource denied") }
+    }
+    .Ok(target)
+}
+
+priv fn permitted_request_header(name: str, value: str) -> bool {
+    if name.is_empty() || name.len() > 256u64 || value.len() > 8192u64 { return false }
+    if name.starts_with("sec-") || name.starts_with("proxy-") { return false }
+    if value.contains("\n") || value.contains("\r") { return false }
+    for key in ["accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
+        "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
+        "origin", "permissions-policy", "referer", "te", "trailer", "transfer-encoding", "upgrade", "via",
+        "x-http-method", "x-http-method-override", "x-method-override"] {
+        if name == key { return false }
+    }
+    true
+}
+
+pub fn SecurityContext.request_resource(
+    ctx: SecurityContext
+    url: str
+    purpose: ResourcePurpose
+    options: RequestOptions
+    mut jar: CookieJar
+) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    let approved = match ctx.prepare_resource(url, purpose) {
+        .Ok(u) => u
+        .Err(why) => return refused_script(url, why)
+    }
+    let .Some((_, method)) = parse_http_method(options.method) else { return refused_script(url, "Unsupported method") }
+    if (is_passive_resource(purpose) || purpose is .Navigation) && method != "GET" {
+        return refused_script(url, "Only GET is supported for this resource")
+    }
+    if purpose is .Form && method != "GET" && method != "POST" {
+        return refused_script(url, "Unsupported form method")
+    }
+    if approved.starts_with("file://") || approved.starts_with("data:") {
+        if method != "GET" { return refused_script(url, "Only GET is supported for this URL") }
+        return fetch(approved)
+    }
+    let safe = RequestOptions {
+        method
+        body: options.body.clone()
+        content_type: options.content_type.clone()
+        timeout_ms: options.timeout_ms
+        max_redirects: if options.max_redirects > 10u32 { 10u32 } else { options.max_redirects }
+    }
+    for h in options.headers {
+        let name = crimson.core.ascii_lower(h.name.trim())
+        if permitted_request_header(name, h.value) {
+            safe.headers.push(HeaderPair { name, value: h.value.clone() })
+        }
+    }
+    fetch_http_with_policy(approved, safe, mut jar, ctx, .Some(purpose))
+}
+
+/// Module scripts default to same-origin credentials. Limit cross-origin
+/// access to simple anonymous HTTPS GETs and check the response before
+/// exposing bytes. Other resource types keep their own origin policies.
+pub fn SecurityContext.fetch_module(
+    ctx: SecurityContext
+    url: str
+    mut jar: CookieJar
+    include_credentials: bool = false
+) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    let origin = url_origin_key(ctx.page_url)
+    if origin == url_origin_key(url) || url.starts_with("file://") {
+        return ctx.request_resource(url, .Module, RequestOptions.default(), mut jar)
+    }
+    if include_credentials || !origin.starts_with("https://") || !url.starts_with("https://") {
+        return refused_script(url, "Unsupported cross-origin module mode")
+    }
+    let target = match ctx.prepare_resource(url, .Script) {
+        .Ok(u) => u
+        .Err(reason) => return refused_script(url, reason)
+    }
+    if !target.starts_with("https://") || is_private_target(target) {
+        return refused_script(url, "Blocked module target")
+    }
+    let options = RequestOptions { block_private: true, max_redirects: 0u32 }
+    options.headers.push(HeaderPair { name: "Origin", value: origin.clone() })
+    let empty = CookieJar.new()
+    let response = fetch_http_with_policy(target, options, mut empty, ctx, .Some(.Module), origin)
+    if response.error.is_none() && !response.is_javascript() {
+        return refused_script(url, "Expected JavaScript module MIME type")
+    }
+    move response
+}
+
+pub fn FetchResponse.is_javascript(resp: FetchResponse) -> bool {
+    let mime = crimson.core.ascii_lower(resp.content_type.trim())
+    if resp.url.starts_with("file://") { return true }
+    for kind in ["text/javascript", "application/javascript", "text/ecmascript", "application/ecmascript", "application/x-javascript"] {
+        if mime == kind || mime.starts_with("$kind;") { return true }
+    }
+    false
+}
+
+/// Only the HTML parser is available for child documents. Never reinterpret
+/// plain text or arbitrary binary bodies as executable markup.
+pub fn FetchResponse.is_html_document(resp: FetchResponse) -> bool {
+    let mime = crimson.core.ascii_lower(resp.content_type.trim())
+    let fields = mime.split(";")
+    !fields.is_empty() && fields[0u64].trim() == "text/html"
+}
+
+pub fn FetchResponse.permits_frame(resp: FetchResponse, ancestor: str) -> bool {
+    let opts = crimson.core.ascii_lower(resp.frame_options.trim())
+    if opts == "deny" { return false }
+    if !opts.is_empty() && (opts != "sameorigin" || url_origin_key(resp.url) != url_origin_key(ancestor)) { return false }
+    if resp.csp_header.is_empty() { return true }
+    let policy = crimson.sandbox.CspPolicy.parse(resp.csp_header)
+    let check = crimson.sandbox.CspCheckRequest {
+        document_url: resp.url.clone()
+        directive: .FrameAncestors
+        target_url: ancestor.clone()
+    }
+    if policy.evaluate(check) is .Block { .. } { return false }
+    true
+}

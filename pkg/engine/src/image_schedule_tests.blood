@@ -1,0 +1,216 @@
+namespace crimson.engine
+
+test "lazy images cross lookahead in either direction without duplicate requests" {
+    let page = Page.load_html("https://example.org/", """
+        <style>body{margin:0}img{display:block;width:40px;height:20px}</style>
+        <img loading=LaZy src=top.png>
+        <div style="height:580px"></div>
+        <img loading=lazy srcset="small.png 1x, large.png 2x">
+        <div style="height:900px"></div>
+    """, [], 320.0, 200.0)
+    assert page.image_requests().len() == 2u64
+    page.scroll_by(1000.0)
+    assert page.take_image_requests().is_empty()
+    page.scroll_by(-179.0)
+    assert page.take_image_requests().is_empty()
+    page.scroll_by(-1.0)
+    let mid = page.take_image_requests()
+    assert mid.len() == 1u64
+    let (key, url) = mid[0u64]
+    assert key == "large.png" && url == "https://example.org/large.png"
+    page.scroll_by(-820.0)
+    let top = page.take_image_requests()
+    assert top.len() == 1u64
+    let (_, first) = top[0u64]
+    assert first == "https://example.org/top.png"
+    page.scroll_by(200.0)
+    assert page.take_image_requests().is_empty()
+    page.resize(360.0, 350.0)
+    assert page.take_image_requests().is_empty()
+}
+
+test "resize, CSSOM and source changes re-evaluate deferred images" {
+    let page = Page.load_html("https://example.org/", """
+        <body style="margin:0"><div id="gap" style="height:600px"></div>
+        <img loading="lazy" id="photo" style="display:block" width="40" height="40" src="one.png">
+        <div style="height:600px"></div><img loading="lazy" src="two.png"></body>
+    """, [], 320.0, 200.0)
+    assert page.take_image_requests().is_empty()
+    page.resize(320.0, 330.0)
+    assert page.take_image_requests().len() == 1u64
+    let fonts = crimson.font.FontSet.empty()
+    let _ = page.eval_in_session("document.getElementById('gap').style.height='0px'", fonts)
+    let next = page.take_image_requests()
+    assert next.len() == 1u64
+    let (key, _) = next[0u64]
+    assert key == "two.png"
+    let _ = page.eval_in_session("document.getElementById('photo').setAttribute('src','new.png')", fonts)
+    let changed = page.take_image_requests()
+    assert changed.len() == 1u64
+    let (new_key, _) = changed[0u64]
+    assert new_key == "new.png"
+}
+
+test "a deferred occurrence cannot suppress an eager image, background or alternate srcset" {
+    let page = Page.load_html("https://example.org/", """
+        <div style="height:800px"></div>
+        <img loading="lazy" src="shared.png">
+        <img loading="lazy" src="bg.png" style="background-image:url(bg.png)">
+        <img loading="eager" src="shared.png">
+        <img loading="invalid" src="default.png">
+        <img src="shared.png" srcset="alt.png 2x">
+        <img src="shared.png">
+    """, [], 320.0, 200.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 4u64
+    let (a, _) = requests[0u64]
+    let (b, _) = requests[1u64]
+    let (c, _) = requests[2u64]
+    let (d, _) = requests[3u64]
+    assert a == "bg.png" && b == "shared.png" && c == "default.png" && d == "alt.png"
+    page.scroll_by(800.0)
+    assert page.take_image_requests().is_empty()
+}
+
+test "fixed ancestors keep lazy images in viewport space when the document scrolls" {
+    let page = Page.load_html("https://example.org/", """
+        <div style="height:2000px"></div>
+        <div style="position:fixed;top:10px;left:10px"><img src="logo.png" loading="lazy"></div>
+        <div style="position:fixed;top:910px;left:10px"><img src="hidden.png" loading="lazy"></div>
+    """, [], 320.0, 200.0)
+    page.scroll_by(900.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 1u64
+    let (key, _) = requests[0u64]
+    assert key == "logo.png"
+}
+
+test "distant lazy images do not spend the page budget and scroll never resets it" {
+    let src = "<body style='margin:0'><div style='height:800px'></div>"
+    for i in 0..60u64 {
+        src.push("<img loading=lazy style='display:block;width:1px;height:1px' src='$i.png'>")
+    }
+    src.push("<img src='hero.png'><div style='height:800px'></div>")
+    let page = Page.load_html("https://example.org/", src, [], 320.0, 200.0)
+    assert page.image_requests().len() == 61u64
+    let initial = page.take_image_requests()
+    assert initial.len() == 1u64
+    let (hero, _) = initial[0u64]
+    assert hero == "hero.png"
+    page.scroll_by(700.0)
+    assert page.take_image_requests(1u64).len() == 1u64 && page.has_pending_images()
+    assert page.take_image_requests().len() == 46u64 && !page.has_pending_images()
+    page.resize(640.0, 480.0)
+    assert page.take_image_requests().is_empty()
+}
+
+test "srcset keeps commas inside URLs and accepts tabs before density descriptors" {
+    let page = Page.load_html("https://example.org/", "<img loading=lazy srcset='small.png, data:image/png;base64,YWJj\t2x'>", [], 320.0, 200.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 1u64
+    let (key, url) = requests[0u64]
+    assert key == "data:image/png;base64,YWJj" && key == url
+}
+
+test "picture uses the first usable preceding source and resizes without fetching fallbacks" {
+    let page = Page.load_html("https://example.org/", """
+        <picture>
+          <source type="image/unknown" srcset="skip.png">
+          <source media="(max-width: 480px)" srcset="mobile.png 1x, mobile2.png 2x">
+          <source type="image/svg+xml" media="(min-width: 900px)" srcset="wide.svg">
+          <img width=32 height=32 src="default.png" srcset="middle.png 2x">
+          <source srcset="late.png">
+        </picture>
+    """, [], 320.0, 160.0)
+    let small = page.take_image_requests()
+    assert small.len() == 1u64 && small[0u64] == ("mobile2.png", "https://example.org/mobile2.png")
+    page.resize(640.0, 160.0)
+    let normal = page.take_image_requests()
+    assert normal.len() == 1u64 && normal[0u64] == ("middle.png", "https://example.org/middle.png")
+    page.resize(1024.0, 160.0)
+    let large = page.take_image_requests()
+    assert large.len() == 1u64 && large[0u64] == ("wide.svg", "https://example.org/wide.svg")
+    page.resize(320.0, 160.0)
+    assert page.take_image_requests().is_empty()
+}
+
+test "image width descriptors use matching sizes, nested CSS math and viewport fallback" {
+    let page = Page.load_html("https://example.org/", """
+        <picture><source sizes="(max-width: 480px) 50vw, min(640px, calc(100vw - 20px))"
+            srcset="big.png 1280w, small.png 320w, mid.png 640w">
+            <img src=unused.png></picture>
+        <img srcset="a.png 640w, b.png 1280w, c.png 2560w">
+        <img sizes="25%, -12px, 180px" srcset="x.png 320w, y.png 480w, z.png 960w">
+    """, [], 320.0, 200.0)
+    let first = page.take_image_requests()
+    assert first.len() == 3u64
+    assert first[0u64] == ("small.png", "https://example.org/small.png")
+    assert first[1u64] == ("a.png", "https://example.org/a.png")
+    assert first[2u64] == ("y.png", "https://example.org/y.png")
+    page.resize(1024.0, 200.0)
+    let next = page.take_image_requests()
+    assert next.len() == 2u64 && next[0u64] == ("big.png", "https://example.org/big.png")
+    assert next[1u64] == ("c.png", "https://example.org/c.png")
+}
+
+test "invalid image candidates fall through without taking request slots" {
+    let page = Page.load_html("https://example.org/", """
+        <picture>
+            <source srcset="bad.png 1q, zero.png 0w">
+            <source srcset="ok.png 1.5x, wrong.png 1x">
+            <img src="unused.png">
+        </picture>
+        <img src="good.png" srcset="a.png -1x, b.png 1.2w, c.png 0w, d.png 1x 2x, e.png ☀">
+        <picture><img src="last.png"><source srcset="after.png"></picture>
+    """, [], 320.0, 200.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 3u64
+    assert requests[0u64] == ("ok.png", "https://example.org/ok.png")
+    assert requests[1u64] == ("good.png", "https://example.org/good.png")
+    assert requests[2u64] == ("last.png", "https://example.org/last.png")
+}
+
+test "lazy auto sizes use the laid out width, eager images use the fallback size and src contributes 1x" {
+    let page = Page.load_html("https://example.org/", """
+        <img loading="lazy" sizes="auto, 300px" style="width:80px" srcset="small.png 160w, large.png 600w">
+        <img sizes="auto, 300px" style="width:80px" srcset="tiny.png 160w, wide.png 600w">
+        <img src="normal.png" srcset="half.png 0.5x">
+    """, [], 480.0, 480.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 3u64
+    assert requests[0u64] == ("small.png", "https://example.org/small.png")
+    assert requests[1u64] == ("wide.png", "https://example.org/wide.png")
+    assert requests[2u64] == ("normal.png", "https://example.org/normal.png")
+}
+
+test "a denser embedded candidate can avoid an external fetch in either source order" {
+    let page = Page.load_html("https://example.org/", """
+        <img srcset="external.png 2x, data:image/png;base64,YWJj 3x, remote.png 4x">
+        <img sizes=100px srcset="data:image/png;base64,ZGVm 400w, external.png 200w">
+        <img srcset="data:image/png;base64,aGk= 1x, sharp.png 2x">
+    """, [], 640.0, 240.0)
+    let requests = page.take_image_requests()
+    assert requests.len() == 3u64
+    assert requests[0u64] == ("data:image/png;base64,YWJj", "data:image/png;base64,YWJj")
+    assert requests[1u64] == ("data:image/png;base64,ZGVm", "data:image/png;base64,ZGVm")
+    assert requests[2u64] == ("sharp.png", "https://example.org/sharp.png")
+}
+
+test "transformed sticky images retain their parent bounds and use the final width" {
+    let page = Page.load_html("https://example.org/", """
+        <body style="margin:0">
+        <section style="height:200px;transform:translateY(30px)">
+          <img loading=lazy sizes=auto srcset="small.png 120w, big.png 600w"
+            style="display:block;position:sticky;top:0;width:60px;height:40px;transform:translateY(10px)">
+        </section>
+    """, [], 480.0, 240.0)
+    let found = false
+    for box in page.layout.boxes {
+        if box.tag != "img" { continue }
+        assert box.img_src == "small.png" && box.has_sticky_bounds
+        assert box.content_rect.y == 40.0
+        assert box.sticky_min_y == 30.0 && box.sticky_max_y == 230.0
+        found = true
+    }
+    assert found
+}

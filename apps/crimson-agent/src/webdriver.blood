@@ -1,0 +1,282 @@
+/// Classic WebDriver routes. The HTTP supervisor leases a worker by session
+/// ID. A reference names a DOM node in this document, never a saved selector.
+namespace crimson.agent
+
+priv fn wd_ok(json: str) -> str {
+    "200 {\"value\":$json}\n"
+}
+
+priv fn wd_error(status: u64, code: str, message: str) -> str {
+    "$status {\"value\":{\"error\":${quote(code)},\"message\":${quote(message)},\"stacktrace\":\"\"}}\n"
+}
+
+// Share element identity between root searches, descendant searches and focus.
+priv fn wd_reference(mut state: ProtocolState, node: crimson.core.NodeId) -> Option<str> {
+    let pos = state.elements.len()
+    for j in 0..pos {
+        if node == state.elements[j] { pos = j; break }
+    }
+    if pos >= 2048u64 { return .None }
+    if pos == state.elements.len() { state.elements.push(node) }
+    .Some("{\"element-6066-11e4-a52e-4f735466cecf\":\"e${state.generation}-$pos\"}")
+}
+
+priv fn wd_one(mut state: ProtocolState, node: crimson.core.NodeId) -> str {
+    let .Some(value) = wd_reference(mut state, node) else {
+        return wd_error(500u64, "unknown error", "Element limit")
+    }
+    wd_ok(value)
+}
+
+priv fn wd_active(mut state: ProtocolState, doc: crimson.dom.Document) -> str {
+    let node = doc.focused_node
+    if covers(doc, node, doc.root) && doc.nodes[node.index()].kind is .Element {
+        return wd_one(mut state, node)
+    }
+    if doc.find_first_tag("body") is .Some(body) { return wd_one(mut state, body) }
+    if doc.find_first_tag("html") is .Some(html) { return wd_one(mut state, html) }
+    wd_error(404u64, "no such element", "Document has no active element")
+}
+
+priv fn wd_find(mut state: ProtocolState, doc: crimson.dom.Document, scope: crimson.core.NodeId, body: std.json.Cursor, many: bool) -> str {
+    let using = wire_str(body, "using")
+    let selector = wire_str(body, "value")
+    if (using != "css selector" && using != "tag name") || selector.is_empty() || selector.len() > 512u64 {
+        return wd_error(400u64, "invalid selector", "Expected a CSS selector or tag name")
+    }
+    if !many {
+        let .Some(node) = doc.query_selector_from(scope, selector) else {
+            return wd_error(404u64, "no such element", selector)
+        }
+        return wd_one(mut state, node)
+    }
+    let nodes = doc.query_selector_all_from(scope, selector)
+    let out = "["
+    for i in 0..nodes.len() {
+        let .Some(value) = wd_reference(mut state, nodes[i]) else {
+            return wd_error(500u64, "unknown error", "Element limit")
+        }
+        if i != 0u64 { out.push(",") }
+        out.push(value)
+    }
+    out.push("]")
+    wd_ok(out)
+}
+
+priv fn wd_stale() -> str {
+    wd_error(404u64, "stale element reference", "Element no longer belongs to this document")
+}
+
+// CSSOM geometry includes inline fragments and excludes provisional boxes.
+// Fixed-position bounds are viewport-relative. WebDriver uses page coordinates.
+priv fn wd_rect(page: crimson.engine.Page, node: crimson.core.NodeId) -> str {
+    let viewport = crimson.core.Point.new(page.scroll_x, page.scroll_y)
+    let view = page.layout.view_geometry(page.doc, page.styles, viewport)
+    let rect = crimson.core.Rect.zero()
+    if view.get(node) is .Some(metrics) {
+        rect = metrics.bounds
+        if metrics.fixed { rect = rect.offset(viewport.x, viewport.y) }
+    }
+    wd_ok("{\"x\":${rect.x},\"y\":${rect.y},\"width\":${rect.w},\"height\":${rect.h}}")
+}
+
+priv fn wd_element(mut page: crimson.engine.Page, mut state: ProtocolState, method: str, path: str, body: std.json.Cursor) -> str {
+    let parts = path.split("/")
+    if parts.len() < 4u64 || parts[1u64] != "element" { return wd_stale() }
+    let key = parts[2u64].split("-")
+    if key.len() != 2u64 || key[0u64] != "e${state.generation}" { return wd_stale() }
+    let i = std.num.parse_u64(key[1u64]) ?? 2048u64
+    if i >= state.elements.len() { return wd_stale() }
+    let node = state.elements[i]
+    if !covers(page.doc, node, page.doc.root) { return wd_stale() }
+    let op = parts[3u64]
+    if parts.len() == 4u64 && method == "POST" && (op == "element" || op == "elements") {
+        return wd_find(mut state, page.doc, node, body, op == "elements")
+    }
+    if parts.len() == 4u64 && method == "GET" && op == "rect" { return wd_rect(page, node) }
+    let password = crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "password"
+    if method == "GET" {
+        if op == "name" { return wd_ok(quote(page.doc.nodes[node.index()].tag)) }
+        if op == "enabled" { return wd_ok(if page.doc.is_disabled(node) { "false" } else { "true" }) }
+        if op == "selected" { return wd_ok(if page.doc.is_checked(node) { "true" } else { "false" }) }
+        if op == "text" { return wd_ok(quote(query_text(page.doc, node, true).trim())) }
+        if op == "displayed" { return wd_ok(if action_rect(page, node).is_some() { "true" } else { "false" }) }
+        if parts.len() == 5u64 && (op == "attribute" || op == "property") {
+            let name = parts[4u64]
+            if name == "value" && password { return wd_ok("null") }
+            if op == "property" && name == "value" { return wd_ok(quote(page.doc.input_value(node))) }
+            if page.doc.get_attr(node, name) is .Some(v) { return wd_ok(quote(v)) }
+            return wd_ok("null")
+        }
+    }
+    if method != "POST" { return wd_error(404u64, "unknown command", path) }
+    let fonts = crimson.font.FontSet.empty()
+    if page.doc.is_disabled(node) { return wd_error(400u64, "invalid element state", "Disabled") }
+    if op == "click" {
+        let .Some(rect) = action_rect(page, node) else { return wd_error(400u64, "element not interactable", "No layout box") }
+        let center = rect.y + rect.h * 0.5 - page.scroll_y
+        if center < 0.0 || center >= page.viewport_h { page.scroll_by_with_fonts(center - page.viewport_h * 0.5, fonts) }
+        let x = rect.x + rect.w * 0.5 - page.scroll_x
+        let y = rect.y + rect.h * 0.5 - page.scroll_y
+        let .Some(hit) = page.layout.viewport_hit(x, y, crimson.core.Point.new(page.scroll_x, page.scroll_y)) else {
+            return wd_error(400u64, "element not interactable", "Outside viewport")
+        }
+        if !covers(page.doc, hit.node, node) { return wd_error(400u64, "element click intercepted", "Obscured") }
+        match page.interact_click(x, y, fonts) {
+            .Navigate { url } => return "navigate $url"
+            .SubmitForm { url: _, method: _, content_type: _, body: _ } => return wd_error(500u64, "unsupported operation", "Form submission disabled")
+            _ => {}
+        }
+        return wd_ok("null")
+    }
+    if op == "value" || op == "clear" {
+        if password { return wd_error(400u64, "invalid element state", "Password fields disabled") }
+        page.doc.set_focused(node)
+        if !page.can_insert_text() { return wd_error(400u64, "element not interactable", "Not editable") }
+        if op == "clear" {
+            let result = page.eval_in_session("document.activeElement.value = ''", fonts)
+            if result.error.is_some() || !page.doc.input_value(node).is_empty() {
+                return wd_error(500u64, "unsupported operation", "Unable to clear")
+            }
+        } else {
+            let text = wire_str(body, "text")
+            let enter = text.ends_with("\u{E007}") || text.ends_with("\u{E006}")
+            let value = if enter { text[0..text.len() - 3u64].clone() } else { text.clone() }
+            if !value.is_empty() && !page.insert_text(value, fonts) { return wd_error(400u64, "invalid element state", "Edit refused") }
+            if enter { let _ = page.dispatch_control_key("Enter", fonts) }
+        }
+        return wd_ok("null")
+    }
+    wd_error(404u64, "unknown command", path)
+}
+
+priv fn wd_navigate(mut b: Browser, url: str) -> str needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    match protocol_open(mut b, url) {
+        .Ok(_) => wd_ok("null")
+        .Err(err) => wd_error(500u64, "unknown error", err)
+    }
+}
+
+priv fn webdriver_reply(mut b: Browser, bytes: [u8]) -> str needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    let cursor = std.json.Cursor.new(bytes)
+    let .Ok(.Some(root)) = (try { cursor.next_doc()? }) else { return wd_error(400u64, "invalid argument", "Invalid JSON") }
+    let method = wire_str(root, "method")
+    let path = wire_str(root, "path")
+    let sid = wire_str(root, "sid")
+    let .Ok(body) = (try { root.field("body")? }) else { return wd_error(400u64, "invalid argument", "Missing body") }
+    if path == "/session" && method == "POST" && !b.protocol.connected {
+        if sid.is_empty() { return wd_error(500u64, "session not created", "Missing session id") }
+        if protocol_open(mut b, "about:blank") is .Err(err) { return wd_error(500u64, "session not created", err) }
+        b.protocol.connected = true
+        b.protocol.context_id = sid.clone()
+        return wd_ok("{\"sessionId\":${quote(sid)},\"capabilities\":{\"browserName\":\"crimson\",\"browserVersion\":\"0.4.5\",\"acceptInsecureCerts\":false,\"setWindowRect\":true,\"pageLoadStrategy\":\"normal\"}}")
+    }
+    let base = "/session/$sid"
+    if !b.protocol.connected || b.protocol.context_id != sid || !(path == base || path.starts_with("$base/")) {
+        return wd_error(404u64, "invalid session id", "Session expired")
+    }
+    let route = path[base.len()..path.len()]
+    if method == "DELETE" && route.is_empty() {
+        b.cookies.clear()
+        b.protocol = ProtocolState {}
+        b.tab = .Empty
+        return wd_ok("null")
+    }
+    if method == "POST" && route == "/url" { return wd_navigate(mut b, wire_str(body, "url")) }
+    if method == "GET" && route == "/url" { return wd_ok(quote(page_url(b))) }
+    if method == "GET" && route == "/window" { return wd_ok("\"crimson-page\"") }
+    if method == "GET" && route == "/window/handles" { return wd_ok("[\"crimson-page\"]") }
+    if route == "/window/rect" && (method == "GET" || method == "POST") {
+        if method == "POST" && !protocol_resize(mut b, wire_num(body, "width"), wire_num(body, "height")) {
+            return wd_error(400u64, "invalid argument", "Viewport size required")
+        }
+        return wd_ok("{\"x\":0,\"y\":0,\"width\":${b.protocol.width},\"height\":${b.protocol.height}}")
+    }
+    if method == "POST" && route == "/execute/sync" {
+        let .Some(args) = wd_args(b, body) else { return wd_stale() }
+        let script = wire_str(body, "script")
+        let expr = "(function(){\n$script\n}).apply(null,$args)"
+        return match script_json(mut b, expr) {
+            .Ok(json) => wd_ok(json)
+            .Err(err) => wd_error(500u64, "javascript error", err)
+        }
+    }
+    if (method == "GET" && route == "/screenshot") || (method == "POST" && route == "/print") {
+        let op = if route == "/print" { "pdf" } else { "screenshot" }
+        let req = Request { op, mode: "live", width: b.protocol.width, height: b.protocol.height }
+        return match run(mut b, req) {
+            .Ok(json) => wd_ok(json)
+            .Err(err) => wd_error(500u64, "unable to capture screen", err)
+        }
+    }
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return wd_error(404u64, "no such window", "No live page") }
+    let reply = if route == "/title" && method == "GET" { wd_ok(quote(page.title)) }
+        else if route == "/source" && method == "GET" { wd_ok(quote(page.doc.serialize_html(page.doc.root))) }
+        else if (route == "/element" || route == "/elements") && method == "POST" {
+            wd_find(mut b.protocol, page.doc, page.doc.root, body, route == "/elements")
+        } else if route == "/element/active" && method == "GET" {
+            wd_active(mut b.protocol, page.doc)
+        } else if route.starts_with("/element/") {
+            wd_element(mut page, mut b.protocol, method, route, body)
+        } else { wd_error(404u64, "unknown command", route) }
+    if method == "POST" && route.starts_with("/element/") &&
+       (route.ends_with("/value") || route.ends_with("/clear") || route.ends_with("/click")) {
+        b.revision += 1u64
+        let work = settle(mut b, mut page, "", crimson.font.FontSet.empty())
+        if work is .Err(err) { return wd_error(500u64, "javascript error", err) }
+    }
+    b.tab = .Live { page: move page }
+    if reply.starts_with("navigate ") { return wd_navigate(mut b, reply[9u64..reply.len()].clone()) }
+    reply
+}
+
+// Resolve WebDriver element arguments in the current DOM only. Index by
+// document order so anonymous nodes and duplicated IDs work as expected.
+priv fn wd_args(b: Browser, body: std.json.Cursor) -> Option<str> {
+    let .Ok(args) = (try { body.field("args")? }) else { return .Some("[]") }
+    let out = "["
+    let count = 0u64
+    loop {
+        let .Ok(next) = (try { args.next_elem()? }) else { return .None }
+        let .Some(arg) = next else { break }
+        if count >= 128u64 { return .None }
+        if count != 0u64 { out.push(",") }
+        let ref = wire_str(arg, "element-6066-11e4-a52e-4f735466cecf")
+        if ref.is_empty() {
+            let .Ok(raw) = (try { arg.raw()? }) else { return .None }
+            let value = std.text.from_utf8_slice(raw) ?? "null"
+            out.push(value)
+        } else {
+            let key = ref.split("-")
+            if key.len() != 2u64 || key[0u64] != "e${b.protocol.generation}" { return .None }
+            let i = std.num.parse_u64(key[1u64]) ?? 2048u64
+            if i >= b.protocol.elements.len() { return .None }
+            let node = b.protocol.elements[i]
+            let .Live { page } = b.tab else { return .None }
+            let current = node
+            let path: Vec<u64> = []
+            while page.doc.is_valid(current) && page.doc.nodes[current.index()].parent != page.doc.root {
+                if path.len() >= 256u64 { return .None }
+                let sibling = page.doc.nodes[current.index()].prev_sibling
+                let pos = 0u64
+                while page.doc.is_valid(sibling) {
+                    if page.doc.nodes[sibling.index()].kind is .Element { pos += 1u64 }
+                    sibling = page.doc.nodes[sibling.index()].prev_sibling
+                }
+                path.push(pos)
+                current = page.doc.nodes[current.index()].parent
+            }
+            if !page.doc.is_valid(current) { return .None }
+            out.push("document.documentElement")
+            let depth = path.len()
+            while depth > 0u64 {
+                depth -= 1u64
+                out.push(".children[${path[depth]}]")
+            }
+        }
+        count += 1u64
+    }
+    out.push("]")
+    .Some(out)
+}

@@ -1,0 +1,308 @@
+/// One private, persistent document per pipe. Replies are emitted before EOF.
+namespace crimson.agent
+
+priv enum Tab {
+    Empty
+    Static { doc: crimson.dom.Document }
+    Live { page: crimson.engine.Page }
+}
+
+priv struct Browser {
+    protocol: ProtocolState = ProtocolState {}
+    channel: str = ""
+    mcp: bool = false
+    started: bool = false
+    ready: bool = false
+    // Opt-in JSONL only. Pop the decoded parser input with its own reply.
+    response_source: Option<str> = .None
+    last_query: str = ""
+    last_value: str = ""
+    tab: Tab = .Empty
+    origin: str = ""
+    policy: crimson.net.SecurityContext = crimson.net.SecurityContext.empty("")
+    live_origin: str = ""
+    // Set only at process launch. Navigation and reset never restore this grant.
+    post_once: str = ""
+    cookies: crimson.net.CookieJar = crimson.net.CookieJar.with_max(64u64)
+    revision: u64 = 0u64
+    now: u64 = 0u64
+}
+
+priv fn requires_live(doc: crimson.dom.Document, op: str) -> bool {
+    for node in doc.nodes {
+        if !(node.kind is .Element) { continue }
+        if node.tag == "script" {
+            let mime = crimson.core.ascii_lower((doc.get_attr(node.id, "type") ?? "").trim())
+            if mime != "application/ld+json" && mime != "application/json" { return true }
+        }
+        if op == "open" && (node.tag == "button" || node.tag == "input" || node.tag == "textarea" ||
+            node.tag == "select" || node.tag == "summary" || doc.has_attribute(node.id, "onclick")) { return true }
+    }
+    false
+}
+
+// The parser retains template contents for source serialization. Static
+// extraction uses a private document and must not index those inert subtrees.
+priv fn exclude_template_contents(mut doc: crimson.dom.Document) {
+    for i in 0..doc.nodes.len() {
+        if doc.nodes[i].tag == "template" && doc.nodes[i].element_namespace is .Html {
+            let id = doc.nodes[i].id
+            doc.clear_children(id)
+        }
+    }
+}
+
+priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+    b.tab = .Empty
+    b.live_origin = ""
+    b.now = 0u64
+    b.protocol.status = 200u16
+    b.revision += 1u64
+    let html = ""
+    let url = "about:blank"
+    let policy = ""
+    if r.html is .Some(raw) {
+        html = raw.clone()
+        if !r.base.is_empty() { url = r.base.clone() }
+    } else {
+        // Ask for a document. A wildcard alone can negotiate Markdown or
+        // JSON, which has no HTML controls, links or structured selectors.
+        let headers: Vec<crimson.net.HeaderPair> = [crimson.net.HeaderPair {
+            name: "Accept"
+            value: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        }]
+        let resp = match get_with_headers(b.origin, r.url, mut b.cookies, move headers) { .Ok(value) => value, .Err(message) => return .Err(message) }
+        if resp.status < 200u16 || resp.status >= 300u16 { return .Err("http_${resp.status}") }
+        url = resp.url.clone()
+        b.protocol.status = resp.status
+        html = resp.body_text()
+        if b.channel == "--with-source" && r.mode == "static" { b.response_source = .Some(html.clone()) }
+        policy = resp.csp_header.clone()
+        b.live_origin = b.origin.clone()
+    }
+    let doc = if r.mode == "head" { crimson.html.parse_head(html) } else { crimson.html.parse(html) }
+    if r.mode == "head" || r.mode == "static" || (r.mode == "auto" && r.op != "snapshot" && !is_render(r.op) && !requires_live(doc, r.op)) {
+        exclude_template_contents(mut doc)
+        doc.base_url = if url == "about:blank" { "" } else { url.clone() }
+        if crimson.html.extract_base_href(doc) is .Some(href) && crimson.core.Url.parse(url) is .Some(base) {
+            if base.resolve(href) is .Some(link) { doc.base_url = link.to_string() }
+        }
+        b.tab = .Static { doc: move doc }
+        return .Ok(())
+    }
+    let source = crimson.engine.PreparedDocument.from_dom(url, move doc)
+    source.set_content_security_policy(policy)
+    b.policy = crimson.net.SecurityContext.for_child(url, policy)
+    let scripts: Vec<str> = []
+    let budget = 8388608u64
+    for script in source.scripts {
+        let .Ok(next) = b.policy.prepare_script(script) else { return .Err("script_denied") }
+        let .Ok(js) = get(b.live_origin, next, mut b.cookies) else { return .Err("script_unavailable") }
+        if js.status < 200u16 || js.status >= 300u16 || !js.is_javascript() { return .Err("script_unavailable") }
+        if js.body.len() > budget { return .Err("script_limit") }
+        budget -= js.body.len()
+        scripts.push(js.body_text())
+    }
+    let sheets = if is_render(r.op) || b.channel == "--cdp" || b.channel == "--webdriver" {
+        appearance(mut b, source)
+    } else { [] }
+    let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32())
+    b.tab = .Live { page: move page }
+    .Ok(())
+}
+
+priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+    let count = 0u64
+    let budget = 8388608u64
+    let immediate = 0u64
+    for _ in 0..80u64 {
+        if !page.js_errors.is_empty() { return .Err("script_error") }
+        if page.has_pending_fetches() {
+            let tasks = page.take_pending_fetches()
+            for task in tasks {
+                count += 1u64
+                if count > 16u64 { return .Err("request_limit") }
+                let .Ok(url) = b.policy.prepare_request_url(task.url, .Fetch) else { return .Err("fetch_denied") }
+                if task.method == "POST" {
+                    if b.post_once.is_empty() || url != b.post_once || !permitted(b.live_origin, url) { return .Err("post_denied") }
+                    if task.body.len() > 262144u64 { return .Err("request_limit") }
+                    b.post_once = ""
+                } else if task.method != "GET" || !task.body.is_empty() { return .Err("unsupported_fetch") }
+                let .Ok(resp) = script_fetch(b.live_origin, url, task, mut b.cookies) else { return .Err("fetch_unavailable") }
+                if resp.body.len() > budget { return .Err("fetch_limit") }
+                budget -= resp.body.len()
+                let ok = resp.status >= 200u16 && resp.status < 300u16
+                let _ = page.resolve_fetch_response(task.id, resp.status, resp.body_text(), ok, resp.url, [], fonts)
+            }
+        } else if immediate < 4u64 && page.js_session.has_due_timers(b.now) {
+            // Ready callbacks can install event handlers on already visible elements.
+            // Bound zero-delay chains without advancing the clock to future timers.
+            immediate += 1u64
+            let _ = page.tick_js_timers(b.now, fonts)
+        } else if wait.is_empty() || page.doc.query_selector(wait).is_some() { return .Ok(()) }
+        else if page.js_session.pending_timer_count() > 0u64 {
+            b.now += 16u64
+            let _ = page.tick_js_timers(b.now, fonts)
+        } else { return .Err("not_ready") }
+    }
+    .Err("not_ready")
+}
+
+priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    if r.op == "reset" {
+        b.cookies.clear()
+        b.live_origin = ""
+        b.tab = .Empty
+        b.revision += 1u64
+        return .Ok("true")
+    }
+    let action = is_action(r.op)
+    if r.revision > 0u64 && r.revision != b.revision { return .Err("stale_revision") }
+    let fonts = crimson.font.FontSet.empty()
+    if r.html.is_some() || !r.url.is_empty() {
+        if load(mut b, r, fonts) is .Err(e) { return .Err(e) }
+    }
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    match move tab {
+        .Empty => .Err("no_document")
+        .Static { doc } => {
+            let result = if action { .Err("live_required") } else { read_doc(doc, r) }
+            b.tab = .Static { doc: move doc }
+            result
+        }
+        .Live { page } => {
+            if action {
+                b.now += 1u64
+                page.js_session.advance_clock(b.now)
+                b.revision += 1u64
+                if apply_action(mut page, r, fonts) is .Err(err) {
+                    b.tab = .Live { page: move page }
+                    return .Err(err)
+                }
+            }
+            let prior = page.doc.revision
+            let status = settle(mut b, mut page, r.wait, fonts)
+            if !action && r.html.is_none() && r.url.is_empty() && page.doc.revision != prior { b.revision += 1u64 }
+            if status is .Err(err) {
+                if err == "not_ready" { b.tab = .Live { page: move page } }
+                return .Err(err.clone())
+            }
+            let result = if r.op == "snapshot" {
+                .Ok(snapshot(page))
+            } else if is_render(r.op) {
+                capture(mut b, mut page, r)
+            } else { read_doc(page.doc, r) }
+            b.tab = .Live { page: move page }
+            result
+        }
+    }
+}
+
+priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    if !validate(r) { return .Err("invalid_request") }
+    // A one-entry memo for immutable reads inside the same revision only.
+    // Never reuse across a load, wait, action or reset, even for the same URL.
+    let remember = r.html.is_none() && r.url.is_empty() && r.wait.is_empty() &&
+        (r.op == "text" || r.op == "extract" || r.op == "markdown")
+    let key = if remember { std.json.encode(r) } else { "" }
+    if remember && key == b.last_query && (r.revision == 0u64 || r.revision == b.revision) {
+        return .Ok(b.last_value.clone())
+    }
+    b.last_query = ""
+    b.last_value = ""
+    let result = execute(mut b, r)
+    if remember && result is .Ok(text) && text.len() <= 65536u64 {
+        b.last_query = key
+        b.last_value = text.clone()
+    }
+    if result is .Ok(data) && data.len() > (if is_render(r.op) { 25165824u64 } else { 4194304u64 }) { return .Err("output_limit") }
+    move result
+}
+
+priv fn envelope(result: Result<str, str>, revision: u64, source: Option<str> = .None) -> str {
+    let extra = if source is .Some(html) { ",\"source\":${quote(html)}" } else { "" }
+    match result {
+        .Ok(json) => "{\"revision\":${revision},\"result\":$json${extra}}"
+        .Err(msg) => "{\"revision\":${revision},\"error\":${quote(msg)}${extra}}"
+    }
+}
+
+priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    if b.channel == "--cdp" { return cdp_reply(mut b, bytes) }
+    if b.channel == "--webdriver" { return webdriver_reply(mut b, bytes) }
+    if b.mcp { return protocol(mut b, bytes) }
+    let .Ok(req) = (try { std.json.decode_bytes<Request>(bytes)? }) else { return "{\"error\":\"invalid_json\"}\n" }
+    if b.channel == "--worker" {
+        let isolated = Browser { origin: b.origin.clone() }
+        let result = run(mut isolated, req)
+        return "${envelope(result, isolated.revision)}\n"
+    }
+    let result = run(mut b, req)
+    let source = std.mem.replace(mut b.response_source, .None)
+    "${envelope(result, b.revision, source)}\n"
+}
+
+priv fn serve(origin: str, channel: str, post_once: str, sandbox: bool) -> u8 needs { Https, std.sys.Fs, http.Client, std.sys.Clock, std.sys.Stdio } {
+    if sandbox && Https.restrict_offline() != 0i32 { return cli_error("offline sandbox unavailable") }
+    let b = Browser { post_once: post_once.clone(), mcp: channel == "mcp", channel: channel.clone(), origin: origin.clone() }
+    let buffer = std.bytes.Bytes.with_capacity(32768u64)
+    let line = std.bytes.Bytes.new()
+    loop {
+        buffer.clear()
+        let .Ok(n) = (try { std.sys.Stdio.read_in(mut buffer)? }) else { return 1u8 }
+        let data = buffer.view_of()
+        let start = 0u64
+        for i in 0..n {
+            if data[i] != 10u8 { continue }
+            if line.len() + i - start > 8388608u64 { return 2u8 }
+            let answer = if line.is_empty() { reply(mut b, data[start..i]) } else {
+                line.push_bytes(data[start..i])
+                reply(mut b, line.view_of())
+            }
+            line.clear()
+            if (try { std.sys.Stdio.write_out(answer)? }).is_err() { return 1u8 }
+            start = i + 1u64
+        }
+        if n == 0u64 {
+            if !line.is_empty() {
+                if (try { std.sys.Stdio.write_out(reply(mut b, line.view_of()))? }).is_err() { return 1u8 }
+            }
+            break
+        }
+        if line.len() + n - start > 8388608u64 { return 2u8 }
+        if start < n { line.push_bytes(data[start..n]) }
+    }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { Https, std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let args = std.os.args()
+        let op = if args.is_empty() { "" } else { args[0u64].clone() }
+        if op == "--help" || op == "help" { write_line(USAGE); return 0u8 }
+        if op == "--version" { write_line("crimson 0.4.5-preview"); return 0u8 }
+        if op == "serve" { return pool_command(args) }
+        let cli = op == "html" || op == "text" || op == "markdown" || op == "links" || op == "extract" || is_render(op)
+        let channel = if op == "--with-source" || op == "mcp" || op == "--worker" || op == "--cdp" || op == "--webdriver" { op.clone() } else { "" }
+        let skip = if channel.is_empty() { 0u64 } else { 1u64 }
+        let origin = ""
+        let post_once = ""
+        let interactive = channel.is_empty() || channel == "mcp"
+        let sandbox = !cli && interactive && args.len() == skip + 1u64 && args[skip] == "--offline-sandbox"
+        if !cli && !sandbox && args.len() > skip {
+            if args.len() < skip + 2u64 || args[skip] != "--origin" || !valid_origin(args[skip + 1u64]) { return cli_error(USAGE) }
+            origin = args[skip + 1u64].clone()
+            if args.len() != skip + 2u64 {
+                if !interactive || args.len() != skip + 4u64 || args[skip + 2u64] != "--allow-post" { return cli_error(USAGE) }
+                let endpoint = args[skip + 3u64]
+                if !permitted(origin, endpoint) || endpoint.contains("#") { return cli_error("expected an exact same-origin POST URL") }
+                post_once = endpoint.clone()
+            }
+        }
+        let local = if cli { args.len() >= 2u64 && args[1u64].starts_with("http://127.0.0.1:") } else { origin.starts_with("http://127.0.0.1:") }
+        let config = http.ClientReactorConfig { allow_http: local, allow_private_ips: local }
+        provide { http.Client.Reactor(config) } {
+            if cli { once(args, op) } else { serve(origin, channel, post_once, sandbox) }
+        }
+    }
+}

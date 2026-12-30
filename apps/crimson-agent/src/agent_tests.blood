@@ -1,0 +1,292 @@
+namespace crimson.agent
+
+test "origin grants require canonical authorities" {
+    assert valid_origin("https://example.org")
+    assert valid_origin("http://127.0.0.1:9021")
+    assert !valid_origin("http://127.0.0.1:80")
+    assert !valid_origin("http://localhost:9021")
+    assert !valid_origin("https://127.0.0.1")
+    assert !valid_origin("file:///etc")
+    assert !valid_origin("https://example.org/other")
+    assert !valid_origin("https://a@example.org")
+}
+
+test "page data cannot expand an origin grant" {
+    let grant = "https://example.org"
+    assert permitted(grant, "https://example.org/news?id=5")
+    assert !permitted("", "https://example.org/")
+    assert !permitted(grant, "https://example.org@other.org/path")
+    assert !permitted(grant, "https://example.org\\other.org/path")
+    assert !permitted(grant, "https://example.org.evil.test/")
+    assert !permitted(grant, "https://example.org/\r\nX:")
+    assert !permitted(grant, "file:///tmp/document")
+}
+
+test "scope each field to its own row and preserve missing cells" {
+    let doc = crimson.html.parse("<ol><li><a href='../a'>A</a><b>1</b></li><li><a href='/b'>B</a></li></ol>")
+    doc.base_url = "https://example.org/p/1"
+    let r = Request { op: "extract", selector: "li", fields: [
+        Column { name: "cost", selector: "b" },
+        Column { name: "source", selector: "a", attr: "href", absolute: true }
+    ] }
+    assert validate(r)
+    let .Ok(data) = read_doc(doc, r) else { assert false; return }
+    assert data == r##"[{"cost":"1","source":"https://example.org/a"},{"cost":null,"source":"https://example.org/b"}]"##
+    r.limit = 1u64
+    assert read_doc(doc, r) is .Err("row_limit")
+}
+
+test "duplicate fields and stale unsafe action shapes are rejected" {
+    let r = Request { op: "extract", selector: "li", fields: [Column { name: "amount" }, Column { name: "amount" }] }
+    assert !validate(r)
+    assert !validate(Request { op: "click", target: "button" })
+    assert !validate(Request { op: "click", target: "button", revision: 1u64, url: "https://example.org" })
+    assert !validate(Request { op: "text", html: .Some("foo"), url: "https://example.org" })
+}
+
+test "simple and complex selectors agree on unique rows" {
+    let doc = crimson.html.parse("<section><h2 id='title'>  A &amp; B </h2><p>1<p>2</section>")
+    for selector in ["h2", "#title", "section > h2", "h2#title"] {
+        let .Ok(data) = read_doc(doc, Request { op: "text", selector: selector.clone() }) else { assert false; return }
+        assert data == "\"A & B\""
+    }
+    assert read_doc(doc, Request { op: "text", selector: "p" }) is .Err("ambiguous")
+    assert read_doc(doc, Request { op: "text", selector: "#missing" }) is .Err("no_match")
+    let ambiguous = crimson.html.parse("<b id='n'>A</b><p id='n'>B</p>")
+    assert read_doc(ambiguous, Request { op: "text", selector: "#n" }) is .Err("ambiguous")
+}
+
+test "head boundary honors raw text, closing tags and an implicit body" {
+    for html in [
+        "<head><title>A &amp; B</title><script>const s='</head>'</script><meta name='key' content='ok'></head><body id='body'>Text</body>",
+        "<title>A &amp; B</title><!-- </head> --><meta name='key' content='ok'><div id='body'>Text</div>"
+    ] {
+        let head = crimson.html.parse_head(html)
+        assert head.title() == "A & B"
+        assert head.query_selector("meta[name=key]").is_some()
+        assert head.find_first_tag("body").is_none()
+        assert head.find_by_id("body").is_none()
+        assert crimson.html.parse(html).find_by_id("body").is_some()
+    }
+}
+
+test "automatic mode distinguishes data from executable markup" {
+    assert !requires_live(crimson.html.parse("<script type=application/ld+json>{}</script>"), "text")
+    assert requires_live(crimson.html.parse("<ScRiPt>document.title='next'</ScRiPt>"), "text")
+    assert requires_live(crimson.html.parse("<input>"), "open")
+    assert !requires_live(crimson.html.parse("<p>Notes</p>"), "open")
+}
+
+test "selectors preserve order and scope through mixed branches and commas" {
+    let doc = crimson.html.parse("<nav><a href='a,b'>One</a><a>Two</a></nav><main><a>Three</a></main>")
+    let rows = doc.query_selector_all("main a, nav > A[href='a,b'], nav :is(a, strong)")
+    assert rows.len() == 3u64
+    assert doc.text_content(rows[0u64]) == "One"
+    assert doc.text_content(rows[1u64]) == "Two"
+    assert doc.text_content(rows[2u64]) == "Three"
+    let .Some(nav) = doc.query_selector("NAV") else {
+        assert false
+        return
+    }
+    assert doc.query_selector_all_from(nav, "a, *[href]").len() == 2u64
+    assert doc.closest(rows[0u64], "main, nav") == .Some(nav)
+    assert doc.query_selector_all("nav > > a, main > a").len() == 1u64
+    assert doc.query_selector_all("a[href], a, main a").len() == 3u64
+}
+
+test "static reads exclude HTML template descendants but can still locate the template" {
+    let doc = crimson.html.parse("<main>A<template><img alt='draft'><template>secret</template></template><img alt='published'>B</main>")
+    exclude_template_contents(mut doc)
+    assert doc.query_selector_all("template").len() == 1u64
+    assert doc.query_selector_all("img[alt]").len() == 1u64
+    assert read_doc(doc, Request { op: "text", selector: "main" }) is .Ok("\"AB\"")
+}
+
+test "readable text separates blocks but keeps inline word parts together" {
+    let doc = crimson.html.parse("<main>A<span>b</span>c<br>D<span hidden>draft</span><p>More</p><script>some()</script></main>")
+    assert read_doc(doc, Request { op: "text", selector: "main", readable: true }) is .Ok("\"Abc D More\"")
+    assert read_doc(doc, Request { op: "text", selector: "main" }) is .Ok("\"AbcDdraftMoresome()\"")
+}
+
+test "flat output preserves the order and nulls of a single field" {
+    let doc = crimson.html.parse("<a href='one'>1</a><a>2</a>")
+    let r = Request { op: "extract", selector: "a", flat: true, fields: [Column { name: "url", attr: "href" }] }
+    assert validate(r)
+    assert read_doc(doc, r) is .Ok("[\"one\",null]")
+    assert !validate(Request { op: "text", selector: "a", flat: true })
+}
+
+test "unnamed click listener cancels submission and requests focus" {
+    let html = """
+    <form><input id="q"><button>Save</button></form><p id="out">Start</p>
+    <script>document.querySelector("button").addEventListener("click", e => {
+      e.preventDefault();
+      document.getElementById("out").textContent = "Stored";
+      document.getElementById("q").focus();
+    })</script>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    let res = apply_action(mut page, Request { op: "click", target: "button", revision: 1u64 }, crimson.font.FontSet.empty())
+    assert res.is_ok()
+    assert page.js_errors.is_empty()
+    assert page.doc.find_by_id("q") == .Some(page.doc.focused_node)
+    assert read_doc(page.doc, Request { op: "text", selector: "#out" }) is .Ok("\"Stored\"")
+}
+
+test "a number fill validates the whole value before replacing the old one" {
+    let fonts = crimson.font.FontSet.empty()
+    let page = crimson.engine.Page.load_html("https://example.org/", "<input id=n type=number value=2>", [], 640.0, 480.0)
+    let .Some(n) = page.doc.find_by_id("n") else {
+        assert false
+        return
+    }
+    for bad in ["1.2.3", "+4", "4.", "1e", "2.0foo", "NaN", "1e999"] {
+        assert apply_action(mut page, Request { op: "fill", target: "#n", revision: 1u64, value: bad.clone() }, fonts).is_err()
+        assert page.doc.input_value(n) == "2"
+    }
+    assert apply_action(mut page, Request { op: "fill", target: "#n", revision: 1u64, value: "-3.5" }, fonts).is_ok()
+    assert page.doc.input_value(n) == "-3.5"
+}
+
+test "select refuses unavailable choices and runs the change handler" {
+    let html = """
+    <select id="select" onchange="document.title=this.value"><option value="a">One</option>
+    <option value="b">Two</option><option disabled value="c">Other</option></select>
+    """
+    let fonts = crimson.font.FontSet.empty()
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    assert apply_action(mut page, Request { op: "select", target: "#select", revision: 1u64, value: "c" }, fonts).is_err()
+    assert apply_action(mut page, Request { op: "select", target: "#select", revision: 1u64, value: "b" }, fonts).is_ok()
+    assert page.title == "b"
+    assert page.doc.title() == "b"
+}
+
+test "delegated keys preserve an unnamed input's value and identity" {
+    let html = """
+    <div><input class="target alpha:b"></div><input class="target"><p id="o"></p>
+    <script>
+      const field=document.getElementsByClassName("target alpha:b")[0];
+      field.marker="found";
+      document.addEventListener("keydown",function(e) {
+        if(e.target===field && e.keyCode===13 && field.hasOwnProperty("marker") &&
+           field.ownerDocument===document && field.nodeType===1 && document.nodeType===9) {
+          document.getElementById("o").textContent=e.target.marker+":"+e.key+":"+e.target.value;
+        }
+      });
+    </script>
+    """
+    let fonts = crimson.font.FontSet.empty()
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    let fill = Request { op: "fill", target: "div input", value: "tea", revision: 1u64 }
+    let key = Request { op: "press", target: "div input", value: "Enter", revision: 2u64 }
+    assert validate(key)
+    assert !validate(Request { op: "press", target: "input", value: "Enter" })
+    assert !validate(Request { op: "press", target: "input", value: "mode", revision: 1u64 })
+    assert apply_action(mut page, fill, fonts).is_ok()
+    assert apply_action(mut page, key, fonts).is_ok()
+    assert page.js_errors.is_empty()
+    assert read_doc(page.doc, key) is .Ok("true")
+    assert read_doc(page.doc, Request { op: "text", selector: "#o" }) is .Ok("\"found:Enter:tea\"")
+}
+
+test "mixed text and element siblings survive initial mounting and later updates" {
+    let fonts = crimson.font.FontSet.empty()
+    let html = """
+    <div id="out"></div><script>
+      const parent=document.getElementById('out');
+      const child=document.createElement('strong');
+      child.textContent='3';
+      parent.appendChild(child);
+      const text=document.createTextNode(' items');
+      parent.appendChild(text);
+      document.title=[text.nodeName,text.nodeType,parent.children.length,parent.childNodes.length].join('/');
+    </script>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "#text/3/1/2"
+    assert read_doc(page.doc, Request { op: "text", selector: "#out" }) is .Ok("\"3 items\"")
+    let changed = page.eval_in_session("text.nodeValue=' left'", fonts)
+    assert changed.error.is_none()
+    assert read_doc(page.doc, Request { op: "text", selector: "#out" }) is .Ok("\"3 left\"")
+}
+
+test "fragment changes notify both registration paths without opening another URL" {
+    let fonts = crimson.font.FontSet.empty()
+    let html = """
+    <p id="page">a</p><script>
+    window.onhashchange=e=>document.getElementById('page').textContent=e.newURL;
+    window.addEventListener('hashchange',e=>document.title=e.oldURL);
+    </script>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/path", html, [], 640.0, 480.0)
+    assert !page.follow_fragment("https://other.example/path#x", fonts)
+    assert !page.follow_fragment("https://example.org/path?q=1#x", fonts)
+    assert page.follow_fragment("https://example.org/path#x", fonts)
+    assert page.js_errors.is_empty()
+    assert page.title == "https://example.org/path"
+    assert read_doc(page.doc, Request { op: "text", selector: "#page" }) is .Ok("\"https://example.org/path#x\"")
+}
+
+test "canceled checkbox activation exposes then restores checked" {
+    let fonts = crimson.font.FontSet.empty()
+    let html = """
+    <input type="checkbox" id="box"><script>
+      document.getElementById("box").addEventListener("click",e=>{
+        document.title=String(e.target.checked);e.preventDefault();
+      });
+    </script>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    assert apply_action(mut page, Request { op: "click", target: "#box", revision: 1u64 }, fonts).is_ok()
+    assert page.title == "true"
+    assert page.eval_in_session("document.getElementById('box').checked", fonts).value == "false"
+}
+
+test "HTTPS headers retain the MIME type and every script policy" {
+    let headers = "HTTP/2 200\r\nContent-Type: application/javascript; charset=utf-8\r\nCONTENT-SECURITY-POLICY: script-src 'self'\r\nContent-Security-Policy: object-src 'none'\r\n\r\n"
+    let jar = crimson.net.CookieJar.new()
+    let .Ok(resp) = response_from_headers("https://example.org/a.js", 200u16, headers, [65u8], mut jar) else { assert false; return }
+    assert resp.is_javascript()
+    assert resp.body_text() == "A"
+    assert resp.csp_header == "script-src 'self', object-src 'none'"
+    assert response_from_headers("", 200u16, "Content-Type: text/html\nContent-Type: text/javascript", [], mut jar) is .Err("invalid_headers")
+    assert response_from_headers("", 200u16, " folded", [], mut jar) is .Err("invalid_headers")
+}
+
+test "output bounds prevent excessive rendering and static image output" {
+    assert validate(Request { op: "screenshot", width: 1920u64, height: 1080u64 })
+    assert !validate(Request { op: "pdf", width: 4096u64, height: 4096u64 })
+    assert !validate(Request { op: "screenshot", mode: "static" })
+}
+
+test "link extraction preserves order and enforces limits" {
+    let doc = crimson.html.parse("<a href='/a'>A</a><a href='/b'>B</a>")
+    doc.base_url = "https://example.org/catalog"
+    let .Ok(v) = read_doc(doc, Request { op: "links" }) else { assert false; return }
+    assert v == r##"[{"text":"A","href":"https://example.org/a"},{"text":"B","href":"https://example.org/b"}]"##
+    assert read_doc(doc, Request { op: "links", limit: 1u64 }) is .Err("row_limit")
+}
+
+test "HTML export cannot recover password attributes" {
+    let doc = crimson.html.parse("<input type=PASSWORD value='example'>")
+    assert read_doc(doc, Request { op: "html" }) is .Err("password_denied")
+}
+
+test "table caption scope survives regenerated IDs without guessing" {
+    let r = Request { op: "extract", tableCaption: "Price  list", selector: "tbody > tr", flat: true,
+        fields: [Column { name: "item", selector: "th" }] }
+    assert validate(r)
+    let body = "<caption> Price <i>list</i> </caption><tbody><tr><th>A</th><td><table><tbody><tr><th>Nested</th></tr></tbody></table></td></tr></tbody></table>"
+    for id in ["first", "second"] {
+        let doc = crimson.html.parse("<table><caption>Other</caption><tr><th>B</th></tr></table><table id='$id'>$body")
+        let .Ok(rows) = read_doc(doc, r) else { assert false; return }
+        assert rows == r##"["A"]"##
+    }
+    assert read_doc(crimson.html.parse("<table>$body<table>$body"), r) is .Err("ambiguous")
+    r.tableCaption = "Price"
+    assert read_doc(crimson.html.parse("<table>$body"), r) is .Err("no_match")
+    r.tableCaption = " "
+    assert !validate(r)
+    assert !validate(Request { op: "open", tableCaption: "Order", html: .Some("<p>") })
+}

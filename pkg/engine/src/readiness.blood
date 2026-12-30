@@ -1,0 +1,53 @@
+namespace crimson.engine
+
+priv fn finish_document(mut page: Page, fonts: crimson.font.FontSet) {
+    let changed = false
+    for state in ["interactive", "complete"] {
+        page.js_session.set_ready_state(state)
+        if page.js_session.has_listener("readystatechange") {
+            if dispatch_js_event(mut page, "document", "readystatechange", fonts) { changed = true }
+        }
+        let event = if state == "interactive" { "DOMContentLoaded" } else { "load" }
+        if state == "interactive" && page.js_session.has_listener(event) {
+            if dispatch_js_event(mut page, "document", event, fonts) { changed = true }
+        }
+        if page.js_session.listens_on_window(event) {
+            let res = page_turn(mut page, fonts, .WindowEvent { event })
+            if apply_eval_result_to_page(mut page, move res) { changed = true }
+        }
+    }
+    if changed { relayout_after_dom_change(mut page, fonts) }
+}
+
+test "parser readiness events precede window load and flush queued mutations" {
+    let page = Page.load_html("https://example.org/", """
+        <div id="out"></div><script>
+        var states=[document.readyState];
+        document.addEventListener('DOMContentLoaded',()=>states.push(document.readyState));
+        window.addEventListener('load',()=>{states.push(document.readyState); document.title=states.join(',')});
+        </script>
+        """, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "loading,interactive,complete"
+}
+
+test "Enter commits one change and honors key cancellation" {
+    let page = Page.load_html("https://example.org/", """
+        <input id="x"><script>
+        document.title="";
+        const x = document.querySelector('input');
+        x.addEventListener('change',()=>document.title+='!');
+        x.addEventListener('keydown',e=>{ if(x.value==='ab')e.preventDefault() });
+        </script>
+        """, [], 640.0, 480.0)
+    let .Some(node) = page.doc.find_by_id("x") else { assert false; return }
+    let fonts = crimson.font.FontSet.empty()
+    page.doc.set_focused(node)
+    assert page.insert_text("a", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "!"
+    assert page.insert_text("b", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "!"
+}

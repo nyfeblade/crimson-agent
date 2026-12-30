@@ -1,0 +1,146 @@
+/// Descendant element paths with optional predicates on attribute names.
+/// Reject other expressions explicitly so a caller can choose another query.
+namespace crimson.js
+
+priv const XPATH_NEW: u32 = 5310u32
+priv const XPATH_COMPILE: u32 = 5311u32
+priv const XPATH_EXEC: u32 = 5312u32
+priv const XPATH_NEXT: u32 = 5313u32
+priv const XPATH_DIRECT: u32 = 5314u32
+
+priv fn install_xpath(mut vm: Vm) {
+    vm.heap.env_define(vm.global_env_id, "XPathEvaluator", .NativeFn { id: XPATH_NEW })
+    vm.heap.set_prop_non_enum(vm.doc_oid, "createExpression", .NativeFn { id: XPATH_COMPILE })
+    vm.heap.set_prop_non_enum(vm.doc_oid, "evaluate", .NativeFn { id: XPATH_DIRECT })
+}
+
+priv struct DescendantPath {
+    priv relative: bool
+    priv tag: str
+    priv prefixes: Vec<str> = []
+}
+
+priv fn path_token(mut rest: str, token: str) -> bool {
+    let text = rest.trim()
+    if !text.starts_with(token) { return false }
+    rest = text[token.len()..text.len()].clone()
+    true
+}
+
+priv fn descendant_path(text: str) -> Option<DescendantPath> {
+    if text.len() > 4096u64 { return .None }
+    let rest = text.trim().clone()
+    let relative = path_token(mut rest, ".")
+    if !path_token(mut rest, "//") { return .None }
+    let end = 0u64
+    while end < rest.len() && is_sel_ident_byte(rest.byte(end)) { end += 1u64 }
+    let tag = if end == 0u64 { "*" } else { rest[0..end].clone() }
+    if !path_token(mut rest, tag) { return .None }
+    let path = DescendantPath { relative, tag }
+    if rest.trim().is_empty() { return .Some(move path) }
+    for token in ["[", "@", "*", "["] {
+        if !path_token(mut rest, token) { return .None }
+    }
+    loop {
+        if path.prefixes.len() >= 32u64 { return .None }
+        for token in ["starts-with", "(", "name", "(", ")", ","] {
+            if !path_token(mut rest, token) { return .None }
+        }
+        let quoted = rest.trim()
+        if quoted.len() < 2u64 { return .None }
+        let quote = quoted.byte(0u64)
+        if quote != 34u8 && quote != 39u8 { return .None }
+        let i = 1u64
+        while i < quoted.len() && quoted.byte(i) != quote { i += 1u64 }
+        if i == quoted.len() { return .None }
+        path.prefixes.push(quoted[1..i].clone())
+        rest = quoted[i + 1u64..quoted.len()].clone()
+        if !path_token(mut rest, ")") { return .None }
+        if !path_token(mut rest, "or") { break }
+    }
+    if !path_token(mut rest, "]") || !path_token(mut rest, "]") || !rest.trim().is_empty() { return .None }
+    .Some(move path)
+}
+
+priv fn path_matches(vm: Vm, i: u64, path: DescendantPath) -> bool {
+    if path.tag != "*" && vm.dom_nodes[i].tag != path.tag { return false }
+    if path.prefixes.is_empty() { return true }
+    if vm.dom_attrs.get_view_str(vm.dom_nodes[i].key) is .Some(attrs) {
+        for pair in attrs {
+            let (name, _) = pair
+            for prefix in path.prefixes {
+                if name.starts_with(prefix) { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn xpath_native(mut vm: Vm, id: u32, recv: JsVal, args: Vec<JsVal>) -> JsVal {
+    if id == XPATH_NEW {
+        let obj = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+        vm.heap.set_prop_non_enum(obj, "createExpression", .NativeFn { id: XPATH_COMPILE })
+        vm.heap.set_prop_non_enum(obj, "evaluate", .NativeFn { id: XPATH_DIRECT })
+        return .Obj { id: obj }
+    }
+    let .Obj { id: receiver } = recv else {
+        vm_throw_error(mut vm, "TypeError", "Missing XPath receiver")
+        return .Undefined
+    }
+    if id == XPATH_NEXT {
+        let .Num { v: n } = vm.heap.get_prop(receiver, "[[cursor]]") else { return .Null }
+        let size = vm.heap.objects[receiver.index()].elements.len()
+        if !(n >= 0.0 && n < size.to_f64()) { return .Null }
+        let value = vm.heap.objects[receiver.index()].elements[n.to_u64()]
+        vm.heap.set_prop(receiver, "[[cursor]]", .Num { v: n + 1.0 })
+        return value
+    }
+    let source: JsVal = if id == XPATH_EXEC { vm.heap.get_prop(receiver, "[[expression]]") }
+        else if !args.is_empty() { args[0u64] } else { JsVal.Undefined }
+    let text = vm.heap.val_to_string(source)
+    let .Some(path) = descendant_path(text) else {
+        vm_throw_error(mut vm, "SyntaxError", "Invalid or unsupported XPath expression")
+        return .Undefined
+    }
+    if id == XPATH_COMPILE {
+        let obj = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+        vm.heap.set_prop_non_enum(obj, "[[expression]]", source)
+        vm.heap.set_prop_non_enum(obj, "evaluate", .NativeFn { id: XPATH_EXEC })
+        return .Obj { id: obj }
+    }
+    let offset = if id == XPATH_EXEC { 0u64 } else { 1u64 }
+    if args.len() <= offset || !(args[offset] is .Obj { id: _ }) {
+        vm_throw_error(mut vm, "TypeError", "Expected XPath context node")
+        return .Undefined
+    }
+    let .Obj { id: context } = args[offset] else { return .Undefined }
+    let kind = if id == XPATH_EXEC { 1u64 } else { 3u64 }
+    let mode = if args.len() > kind { vm.heap.val_to_num(args[kind]) } else { 0.0 }
+    if mode != 0.0 && mode != 4.0 && mode != 5.0 {
+        vm_throw_error(mut vm, "TypeError", "Expected an XPath node iterator")
+        return .Undefined
+    }
+    let scope = if context == vm.doc_oid { "" } else { dom_effective_id(vm, context) }
+    if context != vm.doc_oid && scope.is_empty() {
+        vm_throw_error(mut vm, "TypeError", "Invalid XPath context node")
+        return .Undefined
+    }
+    let obj = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    vm.heap.set_prop_non_enum(obj, "iterateNext", .NativeFn { id: XPATH_NEXT })
+    vm.heap.set_prop_non_enum(obj, "[[cursor]]", .Num { v: 0.0 })
+    vm.heap.set_prop(obj, "resultType", .Num { v: if mode == 5.0 { 5.0 } else { 4.0 } })
+    let saved = vm.temp_roots.len()
+    vm.temp_roots.push(.Obj { id: obj })
+    for i in 0..vm.dom_nodes.len() {
+        if vm.dom_nodes[i].removed || vm.dom_nodes[i].tag.starts_with("#") { continue }
+        if !path_matches(vm, i, path) { continue }
+        if path.relative && !scope.is_empty() {
+            if !is_descendant_of(vm, i, scope) { continue }
+        } else if !vm.dom_nodes[i].attached || vm.dom_nodes[i].in_shadow { continue }
+        let key = vm.dom_nodes[i].key.clone()
+        let handle = dom_make_element_handle(mut vm, key)
+        vm.heap.objects[obj.index()].elements.push(.Obj { id: handle })
+    }
+    vm_truncate_temp_roots(mut vm, saved)
+    .Obj { id: obj }
+}

@@ -1,0 +1,101 @@
+namespace crimson.agent
+
+test "HTTPS accepts separate Set-Cookie fields without exposing HttpOnly or trailers" {
+    let account = Browser {}
+    let second = Browser {}
+    let url = "https://store.example/orders"
+    let headers = "HTTP/2 200\r\nSet-Cookie: cart=4; Path=/; Secure\r\nsEt-CoOkIe: token=alpha; Path=/; HttpOnly; SameSite=Strict\r\n\r\nSet-Cookie: token=trailer; Path=/\r\n"
+    assert response_from_headers(url, 200u16, headers, [], mut account.cookies).is_ok()
+    assert account.cookies.cookie_header_for(url) == "cart=4; token=alpha"
+    assert account.cookies.cookie_header_for_script(url) == "cart=4"
+    assert second.cookies.cookie_header_for(url).is_empty()
+    let bad = "Set-Cookie: token=bad; Path=/\r\n folded\r\n"
+    assert response_from_headers(url, 200u16, bad, [], mut account.cookies).is_err()
+    assert account.cookies.cookie_header_for(url) == "cart=4; token=alpha"
+    let logout = "Set-Cookie: token=; Path=/; Max-Age=0\r\n"
+    assert response_from_headers(url, 200u16, logout, [], mut account.cookies).is_ok()
+    assert account.cookies.cookie_header_for(url) == "cart=4"
+}
+
+test "Fetch credential mode survives Request copies and page URL resolution" {
+    let html = """
+    <script>
+    var r = new Request('/data', {credentials:'omit'});
+    fetch('/data');
+    fetch('/data', {credentials:'omit'});
+    fetch(new Request(r));
+    fetch(r, {credentials:'include'});
+    fetch('/data', {credentials:'invalid'}).catch(function(){});
+    </script>
+    """
+    let page = crimson.engine.Page.load_html("https://store.example/", html, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let tasks = page.take_pending_fetches()
+    assert tasks.len() == 4u64
+    assert !tasks[0u64].omit_credentials
+    assert tasks[1u64].omit_credentials
+    assert tasks[2u64].omit_credentials
+    assert !tasks[3u64].omit_credentials
+}
+
+test "same-origin app metadata excludes credentials and transport headers" {
+    assert script_header_allowed("hx-request", "true")
+    assert script_header_allowed("accept", "text/html")
+    assert script_header_allowed("x-requested-with", "XMLHttpRequest")
+    for name in ["cookie", "authorization", "content-length", "x-http-method-override", "host", "proxy-authorization", "origin", "referer", "hx-name: value"] {
+        assert !script_header_allowed(name, "example")
+    }
+    assert !script_header_allowed("hx-request", "yes\r\nCookie: token=bad")
+}
+
+test "replaceChildren preserves literal text and live handles across agent actions" {
+    let page = crimson.engine.Page.load_html("https://store.example/", """
+        <main id="host"><div>old</div></main>
+        <script>
+        const host = document.getElementById("host");
+        const child = document.createElement("b");
+        child.textContent = "new";
+        const fragment = document.createDocumentFragment();
+        fragment.appendChild(child);
+        host.replaceChildren("<i>", fragment);
+        </script>
+        """, [], 640.0, 480.0)
+    let fonts = crimson.font.FontSet.empty()
+    assert page.js_errors.is_empty()
+    let .Some(root) = page.doc.find_by_id("host") else { assert false; return }
+    assert page.doc.query_selector("i").is_none()
+    assert page.doc.text_content(root) == "<i>new"
+    let next = page.eval_in_session("child.textContent='kept';host.replaceChildren(child)", fonts)
+    assert next.error.is_none()
+    assert page.doc.text_content(root) == "kept"
+    let cycle = page.eval_in_session("host.replaceChildren(host)", fonts)
+    assert cycle.error.is_some()
+    assert page.doc.text_content(root) == "kept"
+    let clear = page.eval_in_session("host.replaceChildren()", fonts)
+    assert clear.error.is_none()
+    assert page.doc.text_content(root).is_empty()
+}
+
+test "same-turn innerHTML selectors bind real child handles without scheduling scripts" {
+    let page = crimson.engine.Page.load_html("https://store.example/", "<main id='slot'></main>", [], 640.0, 480.0)
+    let fonts = crimson.font.FontSet.empty()
+    let edit = page.eval_in_session("""
+        const slot = document.getElementById("slot");
+        slot.innerHTML = "<b>stale</b>";
+        slot.innerHTML = "<p class='old'>A</p><i>B</i><script src='/forbidden.js'></script>";
+        const entry = slot.querySelector("p");
+        entry.setAttribute("class", "selected");
+        document.querySelector("i").textContent = "C";
+        slot.children.length
+        """, fonts)
+    assert edit.error.is_none()
+    assert edit.value == "3"
+    assert page.doc.query_selector("b").is_none()
+    assert page.doc.query_selector("p.selected").is_some()
+    let .Some(node) = page.doc.find_by_id("slot") else { assert false; return }
+    assert page.doc.text_content(node) == "AC"
+    assert page.take_script_tasks().is_empty()
+    let edit_again = page.eval_in_session("entry.textContent = 'first'", fonts)
+    assert edit_again.error.is_none()
+    assert page.doc.text_content(node) == "firstC"
+}

@@ -1,0 +1,2200 @@
+/// Recursive-descent ECMAScript ES2023 parser and bytecode compiler (`crimson.js`).
+/// Supports classes/extends/super, destructuring, spread/rest, default parameters,
+/// optional chaining `?.`, logical assignments (`??=`, `||=`, `&&=`), `in`/`instanceof`/`delete`,
+/// `for..in`/`for..of`, RegExp literals, `async`/`await`, closures, `try`/`catch`/`finally`.
+namespace crimson.js
+
+/// Bytecode instruction set for Crimson's stack VM.
+@derive(Copy, Eq, Show)
+pub enum Op {
+    PushConst { idx: u32 }
+    PushUndef
+    PushNull
+    PushBool { v: bool }
+    Pop
+    Dup
+    LoadVar { name_id: u32 }
+    StoreVar { name_id: u32 }
+    DefineVar { name_id: u32 }
+    Add
+    Sub
+    Mul
+    Div
+    Mod
+    Neg
+    Not
+    Eq
+    Neq
+    Lt
+    Lte
+    Gt
+    Gte
+    Jump { target: u32 }
+    JumpIfFalse { target: u32 }
+    NewObject
+    NewArray { count: u32 }
+    GetProp { name_id: u32 }
+    SetProp { name_id: u32 }
+    GetIndex
+    Call { argc: u32 }
+    CallMethod { name_id: u32, argc: u32 }
+    Return
+    Dup2
+    Swap
+    Rot3
+    Rot4
+    DefineVarHoist { name_id: u32 }
+    StrictEq
+    StrictNeq
+    JumpIfTrue { target: u32 }
+    JumpIfNotNullish { target: u32 }
+    Pow
+    Pos
+    ToNum
+    TypeOf
+    TypeOfVar { name_id: u32 }
+    BitAnd
+    BitOr
+    BitXor
+    BitNot
+    Shl
+    Shr
+    UShr
+    SetIndex
+    MakeClosure { fn_id: u32 }
+    NewCall { argc: u32 }
+    PushScope
+    PushObjectScope
+    WithLoad { name_id: u32, call: bool }
+    WithType { name_id: u32 }
+    WithStore { name_id: u32 }
+    PushLexicalScope { group: u32 }
+    PopScope
+    PushTry { catch_target: u32, finally_target: u32 }
+    PopTry
+    EnterFinally
+    EndFinally
+    Throw
+    NextForIn { done_target: u32 }
+    // Phase 3 ES2023 opcodes
+    InstanceOf
+    InOp
+    DeleteProp { name_id: u32 }
+    DeleteIndex
+    GetForInKeys
+    PrepIter
+    IterToArray
+    ArrayPushElem
+    ArrayPushHole
+    ArraySpreadPush
+    ArraySliceFrom { start: u32 }
+    ObjectSpreadCopy
+    ObjectRest
+    CallSpread
+    CallMethodSpread { name_id: u32 }
+    NewCallSpread
+    CallWithThis { argc: u32 }
+    CallWithThisSpread
+    SuperCall { argc: u32 }
+    SuperCallSpread
+    SetPropNonEnum { name_id: u32 }
+    SetClassExtends
+    EnsureProto
+    NewRegExp { pat_id: u32, flags_id: u32 }
+    Await
+    // Wave 4A ES2025 opcodes
+    Yield
+    YieldStar
+    GetIterator
+    IterStep { done_target: u32 }
+    IterNextVal
+    IterRestToArray
+    IterClose
+    DefineAccessor { name_id: u32, is_setter: bool, enumerable: bool }
+    DefineAccessorKey { is_setter: bool, enumerable: bool }
+    SetPropKeyNonEnum
+    InitPrivateBrand { brand_id: u32 }
+    DefinePrivateField { brand_id: u32, name_id: u32, is_method: bool }
+    DefinePrivateAccessor { brand_id: u32, name_id: u32, is_setter: bool }
+    GetPrivate { brand_id: u32, name_id: u32 }
+    SetPrivate { brand_id: u32, name_id: u32 }
+    HasPrivate { brand_id: u32, name_id: u32 }
+    CallPrivate { brand_id: u32, name_id: u32, argc: u32 }
+    CallPrivateSpread { brand_id: u32, name_id: u32 }
+    ThrowPrivateError { name_id: u32 }
+    ToNumeric
+    AddOne
+    SubOne
+    // Phase 7 fused superops
+    LoadGetProp { var_id: u32, prop_id: u32 }
+    StorePopVar { name_id: u32 }
+    // Linked function-local operands count down from the stack base.
+    LoadLocal { offset: u32 }
+    LoadLocalProp { offset: u32, prop_id: u32 }
+    StoreLocal { offset: u32, keep: bool }
+    TypeOfLocal { offset: u32 }
+    LocalCase { offset: u32, idx: u32, miss: u32 }
+    LocalPair { first: u32, second: u32 }
+    CopyField { dst: u32, src: u32, key: u32 }
+}
+
+pub struct FnChunk {
+    pub name: str
+    pub params: Vec<str>
+    pub rest_param: Option<str> = .None
+    pub code: Vec<Op>
+    pub consts: Vec<JsVal>
+    pub ic_slots: Vec<u32> = []
+    pub is_arrow: bool = false
+    pub uses_arguments: bool = false
+    pub strict: bool = false
+    pub arity: Option<u64> = .None
+    pub declarations: Vec<u32> = []
+    pub var_names: Vec<str> = []
+    // Runtime chunks use session string IDs for parameters and hoisted names.
+    priv local_ids: Vec<u32> = []
+    priv param_count: u64 = 0u64
+    priv recycle_frame: bool = false
+    priv stack_frame: bool = false
+    priv lexical_entry: Vec<u32> = []
+    priv lexical_groups: Vec<Vec<u32>> = []
+    priv lexical_scope_pc: u32 = NO_TARGET
+    pub is_named_expr: bool = false
+    pub is_async: bool = false
+    pub is_generator: bool = false
+    pub is_script: bool = false
+}
+
+priv const NO_TARGET: u32 = 0xFFFF_FFFFu32
+
+priv const BIND_LET: u8 = 0u8
+priv const BIND_VAR: u8 = 1u8
+priv const BIND_ASSIGN: u8 = 2u8
+priv const BIND_LEXICAL: u8 = 3u8
+
+priv struct LoopInfo {
+    label: str = ""
+    labeled_only: bool = false
+    is_switch: bool
+    break_patches: Vec<u32>
+    continue_patches: Vec<u32>
+    break_scope_depth: u64
+    continue_scope_depth: u64
+    try_depth: u64
+    iter_var_id: Option<u32> = .None
+}
+
+@derive(Copy)
+priv struct ClassMethodSpec {
+    name_id: u32
+    key_tmp: Option<u32>
+    fn_id: u32
+    is_static: bool
+    is_getter: bool
+    is_setter: bool
+    is_private: bool
+}
+
+@derive(Copy)
+priv struct ClassFieldSpec {
+    name_id: u32
+    key_tmp: Option<u32>
+    init_fn_id: Option<u32>
+    is_static: bool
+    is_private: bool
+}
+
+priv struct ClassPrivateScope {
+    brand_id: u32
+    static_brand_id: u32
+    inst_names: Vec<str>
+    static_names: Vec<str>
+}
+
+priv struct Compiler {
+    tokens: Vec<TokenRef>
+    lexemes: Vec<str>
+    pos: u64
+    heap: JsHeap
+    chunks: Vec<FnChunk>
+    cur_chunk: u64
+    loops: Vec<LoopInfo>
+    loop_base: u64
+    scope_depth: u64
+    try_depth: u64
+    tmp_counter: u64
+    object_depth: u64 = 0u64
+    next_brand_id: u32 = 1u32
+    priv_scopes: Vec<ClassPrivateScope> = []
+    in_static_method: bool = false
+    in_derived_ctor_fields: bool = false
+    error: Option<str>
+}
+
+priv fn comp_peek(c: Compiler) -> Token {
+    if c.pos < c.tokens.len() {
+        Token {
+            kind: c.tokens[c.pos].kind
+            text: c.lexemes[c.tokens[c.pos].text_id.to_u64()].clone()
+            has_newline_before: c.tokens[c.pos].has_newline_before
+        }
+    } else {
+        Token { kind: .Eof, text: "", has_newline_before: false }
+    }
+}
+
+priv fn comp_peek_kind(c: Compiler) -> TokKind {
+    if c.pos < c.tokens.len() { c.tokens[c.pos].kind } else { .Eof }
+}
+
+priv fn comp_peek_text(c: Compiler) -> str {
+    if c.pos < c.tokens.len() { c.lexemes[c.tokens[c.pos].text_id.to_u64()].clone() } else { "" }
+}
+
+priv fn comp_peek_nl(c: Compiler) -> bool {
+    if c.pos < c.tokens.len() { c.tokens[c.pos].has_newline_before } else { false }
+}
+
+priv fn comp_peek_kind_at(c: Compiler, offset: u64) -> TokKind {
+    let idx = c.pos + offset
+    if idx < c.tokens.len() { c.tokens[idx].kind } else { .Eof }
+}
+
+priv fn comp_peek_text_at(c: Compiler, offset: u64) -> str {
+    let idx = c.pos + offset
+    if idx < c.tokens.len() { c.lexemes[c.tokens[idx].text_id.to_u64()].clone() } else { "" }
+}
+
+priv fn comp_peek_nl_at(c: Compiler, offset: u64) -> bool {
+    let idx = c.pos + offset
+    if idx < c.tokens.len() { c.tokens[idx].has_newline_before } else { false }
+}
+
+priv fn comp_skip(mut c: Compiler) {
+    if c.pos < c.tokens.len() { c.pos += 1u64 }
+}
+
+priv fn comp_advance(mut c: Compiler) -> Token {
+    let t = comp_peek(c)
+    if c.pos < c.tokens.len() { c.pos += 1u64 }
+    t
+}
+
+priv fn comp_cur_pc(c: Compiler) -> u32 {
+    c.chunks[c.cur_chunk].code.len().to_u32()
+}
+
+priv fn comp_emit(mut c: Compiler, op: Op) -> u32 {
+    let idx = c.chunks[c.cur_chunk].code.len().to_u32()
+    if op is .LoadVar { name_id } && c.heap.get_str(name_id) == "arguments" {
+        c.chunks[c.cur_chunk].uses_arguments = true
+    }
+    let next = if c.object_depth == 0u64 { op } else {
+        match op {
+            .LoadVar { name_id } => if c.heap.get_str(name_id) == "this" { op } else { Op.WithLoad { name_id, call: false } }
+            .StoreVar { name_id } => Op.WithStore { name_id }
+            .TypeOfVar { name_id } => Op.WithType { name_id }
+            _ => op
+        }
+    }
+    c.chunks[c.cur_chunk].code.push(next)
+    idx
+}
+
+priv fn comp_patch_jump(mut c: Compiler, at: u32, target: u32) {
+    let idx = at.to_u64()
+    if idx >= c.chunks[c.cur_chunk].code.len() { return }
+    let existing = c.chunks[c.cur_chunk].code[idx]
+    match existing {
+        .Jump { .. } => c.chunks[c.cur_chunk].code[idx] = .Jump { target }
+        .JumpIfFalse { .. } => c.chunks[c.cur_chunk].code[idx] = .JumpIfFalse { target }
+        .JumpIfTrue { .. } => c.chunks[c.cur_chunk].code[idx] = .JumpIfTrue { target }
+        .JumpIfNotNullish { .. } => c.chunks[c.cur_chunk].code[idx] = .JumpIfNotNullish { target }
+        .NextForIn { .. } => c.chunks[c.cur_chunk].code[idx] = .NextForIn { done_target: target }
+        .IterStep { .. } => c.chunks[c.cur_chunk].code[idx] = .IterStep { done_target: target }
+        _ => ()
+    }
+}
+
+priv fn comp_add_const(mut c: Compiler, v: JsVal) -> u32 {
+    let idx = c.chunks[c.cur_chunk].consts.len().to_u32()
+    c.chunks[c.cur_chunk].consts.push(v)
+    idx
+}
+
+priv fn comp_intern_name(mut c: Compiler, name: str) -> u32 {
+    match c.heap.intern_str(name) {
+        .Str { id } => id
+        _ => 0u32
+    }
+}
+
+priv fn comp_fresh_tmp(mut c: Compiler, prefix: str) -> u32 {
+    let n = c.tmp_counter
+    c.tmp_counter += 1u64
+    comp_intern_name(mut c, "__${prefix}_${n}")
+}
+
+priv fn comp_emit_num(mut c: Compiler, v: f64) {
+    let idx = comp_add_const(mut c, .Num { v })
+    let _ = comp_emit(mut c, .PushConst { idx })
+}
+
+priv fn comp_emit_str(mut c: Compiler, s: str) {
+    let sv = c.heap.intern_str(s)
+    let idx = comp_add_const(mut c, sv)
+    let _ = comp_emit(mut c, .PushConst { idx })
+}
+
+/// Find the index of the closing token matching `c.tokens[open_pos]` (`(`, `[`, or `{`).
+priv fn comp_find_matching_close(c: Compiler, open_pos: u64) -> Option<u64> {
+    let n = c.tokens.len()
+    if open_pos >= n { return .None }
+    let depth: u64 = 1u64
+    let i = open_pos + 1u64
+    while i < n && depth > 0u64 {
+        let k = c.tokens[i].kind
+        if k is .LParen || k is .LBracket || k is .LBrace {
+            depth += 1u64
+        } else if k is .RParen || k is .RBracket || k is .RBrace {
+            depth -= 1u64
+            if depth == 0u64 { return .Some(i) }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn compound_op(k: TokKind) -> Option<Op> {
+    match k {
+        .PlusEq => .Some(.Add)
+        .MinusEq => .Some(.Sub)
+        .StarEq => .Some(.Mul)
+        .StarStarEq => .Some(.Pow)
+        .SlashEq => .Some(.Div)
+        .PercentEq => .Some(.Mod)
+        .AmpEq => .Some(.BitAnd)
+        .PipeEq => .Some(.BitOr)
+        .CaretEq => .Some(.BitXor)
+        .ShlEq => .Some(.Shl)
+        .ShrEq => .Some(.Shr)
+        .UShrEq => .Some(.UShr)
+        _ => .None
+    }
+}
+
+priv fn is_logical_assign(k: TokKind) -> bool {
+    k is .QuestionQuestionEq || k is .OrOrEq || k is .AndAndEq
+}
+
+priv fn emit_logical_short_jump(mut c: Compiler, k: TokKind) -> u32 {
+    if k is .QuestionQuestionEq { comp_emit(mut c, .JumpIfNotNullish { target: 0u32 }) }
+    else if k is .OrOrEq { comp_emit(mut c, .JumpIfTrue { target: 0u32 }) }
+    else { comp_emit(mut c, .JumpIfFalse { target: 0u32 }) }
+}
+
+priv fn parse_num_literal(raw: str) -> f64 {
+    let buf = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b != 95u8 { buf.push_byte(b) }
+    }
+    let s = buf.to_str() ?? raw.clone()
+    if s.is_empty() { return 0.0 }
+    if s.len() >= 2u64 && s.byte(0u64) == 48u8 {
+        let p = s.byte(1u64)
+        if p == 120u8 || p == 88u8 {
+            let acc: f64 = 0.0
+            for i in 2..s.len() {
+                acc = acc * 16.0 + crimson.core.hex_val(s.byte(i)).to_f64()
+            }
+            return acc
+        }
+        if p == 98u8 || p == 66u8 {
+            let acc: f64 = 0.0
+            for i in 2..s.len() {
+                let d: f64 = if s.byte(i) == 49u8 { 1.0 } else { 0.0 }
+                acc = acc * 2.0 + d
+            }
+            return acc
+        }
+        if p == 111u8 || p == 79u8 {
+            let acc: f64 = 0.0
+            for i in 2..s.len() {
+                acc = acc * 8.0 + (s.byte(i) - 48u8).to_f64()
+            }
+            return acc
+        }
+    }
+    let normalized = if s.byte(0u64) == 46u8 { "0$s" } else { s }
+    std.num.parse_f64(normalized) ?? 0.0
+}
+
+priv fn compile_program(mut c: Compiler) {
+    c.chunks[c.cur_chunk].strict = comp_peek_kind(c) is .Str && comp_peek_text_at(c, 0u64) == "use strict"
+    comp_parse_program(mut c)
+}
+
+priv fn comp_parse_program(mut c: Compiler) {
+    let emitted_value = false
+    while !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+        emitted_value = comp_parse_stmt(mut c)
+    }
+    if !emitted_value {
+        let _ = comp_emit(mut c, .PushUndef)
+    }
+    let _ = comp_emit(mut c, .Return)
+}
+
+priv fn comp_parse_block_raw(mut c: Compiler) {
+    if comp_peek_kind(c) is .LBrace { comp_skip(mut c) }
+    while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+        let pushed = comp_parse_stmt(mut c)
+        if pushed { let _ = comp_emit(mut c, .Pop) }
+    }
+    if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
+}
+
+/// Record names while parsing the declarations themselves, including patterns.
+/// Replacing the scope entry in place keeps all jump and exception targets stable.
+priv fn comp_record_lexical(mut c: Compiler, name: u32) {
+    let ci = c.cur_chunk
+    let pc = c.chunks[ci].lexical_scope_pc
+    if pc == NO_TARGET {
+        c.chunks[ci].lexical_entry.push(name)
+        return
+    }
+    let pos = pc.to_u64()
+    if pos >= c.chunks[ci].code.len() { return }
+    if c.chunks[ci].code[pos] is .PushLexicalScope { group } {
+        c.chunks[ci].lexical_groups[group.to_u64()].push(name)
+    } else {
+        let group = c.chunks[ci].lexical_groups.len().to_u32()
+        c.chunks[ci].lexical_groups.push([name])
+        c.chunks[ci].code[pos] = .PushLexicalScope { group }
+    }
+}
+
+priv fn comp_begin_lexical_scope(mut c: Compiler) -> u32 {
+    let previous = c.chunks[c.cur_chunk].lexical_scope_pc
+    let entry = comp_emit(mut c, .PushScope)
+    c.chunks[c.cur_chunk].lexical_scope_pc = entry
+    previous
+}
+
+priv fn comp_parse_block_scoped(mut c: Compiler) {
+    let previous = comp_begin_lexical_scope(mut c)
+    c.scope_depth += 1u64
+    comp_parse_block_raw(mut c)
+    let _ = comp_emit(mut c, .PopScope)
+    c.scope_depth -= 1u64
+    c.chunks[c.cur_chunk].lexical_scope_pc = previous
+}
+
+/// Emit variable binding for `nid` consuming top of stack.
+priv fn comp_emit_bind_ident(mut c: Compiler, nid: u32, bind_mode: u8) {
+    if bind_mode == BIND_LEXICAL { comp_record_lexical(mut c, nid) }
+    if bind_mode == BIND_VAR {
+        let _ = comp_emit(mut c, .DefineVarHoist { name_id: nid })
+    } else if bind_mode == BIND_ASSIGN {
+        let _ = comp_emit(mut c, .StoreVar { name_id: nid })
+        let _ = comp_emit(mut c, .Pop)
+    } else {
+        let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+    }
+}
+
+/// Check if an object pattern starting at `brace_pos` has a top-level `...rest` property.
+priv fn comp_obj_pattern_has_rest(c: Compiler, brace_pos: u64) -> bool {
+    let n = c.tokens.len()
+    let i = brace_pos + 1u64
+    let depth: u64 = 1u64
+    while i < n && depth > 0u64 {
+        let k = c.tokens[i].kind
+        if k is .LBrace || k is .LBracket || k is .LParen {
+            depth += 1u64
+        } else if k is .RBrace || k is .RBracket || k is .RParen {
+            depth -= 1u64
+        } else if depth == 1u64 && k is .DotDotDot {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Compile a binding pattern (ident, `[...]`, or `{...}`) with an optional `= defaultExpr`,
+/// consuming the value on top of the stack.
+priv fn comp_compile_binding_pattern_with_default(mut c: Compiler, bind_mode: u8) {
+    let k = comp_peek_kind(c)
+    if k is .LBracket || k is .LBrace {
+        if comp_find_matching_close(c, c.pos) is .Some(close_pos) {
+            if close_pos + 1u64 < c.tokens.len() && c.tokens[close_pos + 1u64].kind is .Eq {
+                let pat_start = c.pos
+                let _ = comp_emit(mut c, .Dup)
+                let _ = comp_emit(mut c, .PushUndef)
+                let _ = comp_emit(mut c, .StrictEq)
+                let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+                let _ = comp_emit(mut c, .Pop)
+                c.pos = close_pos + 2u64
+                comp_parse_assignment(mut c)
+                let after_def = c.pos
+                comp_patch_jump(mut c, jf, comp_cur_pc(c))
+                c.pos = pat_start
+                comp_compile_binding_pattern(mut c, bind_mode)
+                c.pos = after_def
+                return
+            }
+        }
+        comp_compile_binding_pattern(mut c, bind_mode)
+        return
+    }
+    if bind_mode == BIND_ASSIGN && k is .Ident && (comp_peek_kind_at(c, 1u64) is .Dot || comp_peek_kind_at(c, 1u64) is .LBracket) {
+        comp_destructured_member(mut c)
+        return
+    }
+    let vname = comp_advance(mut c).text
+    let nid = comp_intern_name(mut c, vname)
+    comp_binding_default(mut c)
+    comp_emit_bind_ident(mut c, nid, bind_mode)
+}
+
+priv fn comp_binding_default(mut c: Compiler) {
+    if comp_peek_kind(c) is .Eq {
+        comp_skip(mut c)
+        let _ = comp_emit(mut c, .Dup)
+        let _ = comp_emit(mut c, .PushUndef)
+        let _ = comp_emit(mut c, .StrictEq)
+        let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+        let _ = comp_emit(mut c, .Pop)
+        comp_parse_assignment(mut c)
+        comp_patch_jump(mut c, jf, comp_cur_pc(c))
+    }
+}
+
+// Keep the extracted value below the receiver while evaluating a chain.
+// Rotate it on top for the final property store, including computed keys.
+priv fn comp_destructured_member(mut c: Compiler) {
+    comp_parse_primary(mut c)
+    loop {
+        let computed = comp_peek_kind(c) is .LBracket
+        comp_skip(mut c)
+        let prop = 0u32
+        if computed {
+            comp_parse_expr(mut c)
+            if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
+        } else {
+            let name = comp_advance(mut c).text
+            prop = comp_intern_name(mut c, name)
+        }
+        if !(comp_peek_kind(c) is .Dot) && !(comp_peek_kind(c) is .LBracket) {
+            if computed {
+                let _ = comp_emit(mut c, .Rot3)
+                let _ = comp_emit(mut c, .Rot3)
+            } else { let _ = comp_emit(mut c, .Swap) }
+            comp_binding_default(mut c)
+            if computed { let _ = comp_emit(mut c, .SetIndex) }
+            else { let _ = comp_emit(mut c, .SetProp { name_id: prop }) }
+            let _ = comp_emit(mut c, .Pop)
+            return
+        }
+        if computed { let _ = comp_emit(mut c, .GetIndex) }
+        else { let _ = comp_emit(mut c, .GetProp { name_id: prop }) }
+    }
+}
+
+/// Compile a binding pattern (ident, `[...]`, or `{...}`), consuming the value on top of the stack.
+priv fn comp_compile_binding_pattern(mut c: Compiler, bind_mode: u8) {
+    let k = comp_peek_kind(c)
+    if k is .LBracket {
+        comp_skip(mut c) // `[`
+        let _ = comp_emit(mut c, .GetIterator)
+        let iter_tmp = comp_fresh_tmp(mut c, "diter")
+        let _ = comp_emit(mut c, .DefineVar { name_id: iter_tmp })
+        let used_rest = false
+        while !(comp_peek_kind(c) is .RBracket) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+            if comp_peek_kind(c) is .Comma {
+                comp_skip(mut c)
+                let _ = comp_emit(mut c, .LoadVar { name_id: iter_tmp })
+                let _ = comp_emit(mut c, .IterNextVal)
+                let _ = comp_emit(mut c, .Pop)
+                continue
+            }
+            if comp_peek_kind(c) is .DotDotDot {
+                comp_skip(mut c)
+                used_rest = true
+                let _ = comp_emit(mut c, .LoadVar { name_id: iter_tmp })
+                let _ = comp_emit(mut c, .IterRestToArray)
+                comp_compile_binding_pattern(mut c, bind_mode)
+                if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+                break
+            }
+            let _ = comp_emit(mut c, .LoadVar { name_id: iter_tmp })
+            let _ = comp_emit(mut c, .IterNextVal)
+            comp_compile_binding_pattern_with_default(mut c, bind_mode)
+            if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+        }
+        if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
+        if !used_rest {
+            let _ = comp_emit(mut c, .LoadVar { name_id: iter_tmp })
+            let _ = comp_emit(mut c, .IterClose)
+        }
+        return
+    }
+    if k is .LBrace {
+        let has_rest = comp_obj_pattern_has_rest(c, c.pos)
+        comp_skip(mut c) // `{`
+        let obj_tmp = comp_fresh_tmp(mut c, "dobj")
+        let _ = comp_emit(mut c, .DefineVar { name_id: obj_tmp })
+        let excl_tmp = 0u32
+        if has_rest {
+            excl_tmp = comp_fresh_tmp(mut c, "dexcl")
+            let _ = comp_emit(mut c, .NewArray { count: 0u32 })
+            let _ = comp_emit(mut c, .DefineVar { name_id: excl_tmp })
+        }
+        while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+            if comp_peek_kind(c) is .DotDotDot {
+                comp_skip(mut c)
+                let _ = comp_emit(mut c, .LoadVar { name_id: obj_tmp })
+                let _ = comp_emit(mut c, .LoadVar { name_id: excl_tmp })
+                let _ = comp_emit(mut c, .ObjectRest)
+                comp_compile_binding_pattern(mut c, bind_mode)
+                if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+                break
+            }
+            if comp_peek_kind(c) is .LBracket {
+                comp_skip(mut c)
+                let _ = comp_emit(mut c, .LoadVar { name_id: obj_tmp })
+                comp_parse_assignment(mut c)
+                if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
+                if has_rest {
+                    let _ = comp_emit(mut c, .Dup)
+                    let _ = comp_emit(mut c, .LoadVar { name_id: excl_tmp })
+                    let _ = comp_emit(mut c, .Swap)
+                    let _ = comp_emit(mut c, .ArrayPushElem)
+                    let _ = comp_emit(mut c, .Pop)
+                }
+                let _ = comp_emit(mut c, .GetIndex)
+                if comp_peek_kind(c) is .Colon { comp_skip(mut c) }
+                comp_compile_binding_pattern_with_default(mut c, bind_mode)
+            } else {
+                let ktok = comp_advance(mut c)
+                let kname = ktok.text
+                let kid = comp_intern_name(mut c, kname)
+                if has_rest {
+                    let _ = comp_emit(mut c, .LoadVar { name_id: excl_tmp })
+                    comp_emit_str(mut c, kname)
+                    let _ = comp_emit(mut c, .ArrayPushElem)
+                    let _ = comp_emit(mut c, .Pop)
+                }
+                if comp_peek_kind(c) is .Colon {
+                    comp_skip(mut c)
+                    let _ = comp_emit(mut c, .LoadVar { name_id: obj_tmp })
+                    let _ = comp_emit(mut c, .GetProp { name_id: kid })
+                    comp_compile_binding_pattern_with_default(mut c, bind_mode)
+                } else {
+                    let _ = comp_emit(mut c, .LoadVar { name_id: obj_tmp })
+                    let _ = comp_emit(mut c, .GetProp { name_id: kid })
+                    if comp_peek_kind(c) is .Eq {
+                        comp_skip(mut c)
+                        let _ = comp_emit(mut c, .Dup)
+                        let _ = comp_emit(mut c, .PushUndef)
+                        let _ = comp_emit(mut c, .StrictEq)
+                        let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+                        let _ = comp_emit(mut c, .Pop)
+                        comp_parse_assignment(mut c)
+                        comp_patch_jump(mut c, jf, comp_cur_pc(c))
+                    }
+                    comp_emit_bind_ident(mut c, kid, bind_mode)
+                }
+            }
+            if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+        }
+        if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
+        return
+    }
+    let vname = comp_advance(mut c).text
+    let nid = comp_intern_name(mut c, vname)
+    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(vname.clone()) }
+    comp_emit_bind_ident(mut c, nid, bind_mode)
+}
+
+priv struct FnCompileSpec {
+    name: str
+    is_arrow: bool
+    is_named_expr: bool
+    is_async: bool
+    is_generator: bool = false
+    is_static: bool
+    prepend_init_fields: bool = false
+    in_derived_ctor_fields: bool = false
+    single_param: Option<str>
+}
+
+priv fn comp_resolve_private_brand(c: Compiler, name: str) -> Option<u32> {
+    let i = c.priv_scopes.len()
+    while i > 0u64 {
+        i -= 1u64
+        let in_inst = for nm in c.priv_scopes[i].inst_names {
+            if nm == name { break true }
+        } else {
+            false
+        }
+        let in_static = for nm in c.priv_scopes[i].static_names {
+            if nm == name { break true }
+        } else {
+            false
+        }
+        if c.in_static_method {
+            if in_static { return .Some(c.priv_scopes[i].static_brand_id) }
+            if in_inst { return .Some(c.priv_scopes[i].brand_id) }
+        } else {
+            if in_inst { return .Some(c.priv_scopes[i].brand_id) }
+            if in_static { return .Some(c.priv_scopes[i].static_brand_id) }
+        }
+    }
+    .None
+}
+
+priv fn comp_compile_field_init_thunk(mut c: Compiler, is_static: bool) -> u32 {
+    let fn_id = c.chunks.len().to_u32()
+    let parent_chunk = c.cur_chunk
+    let saved_loop_base = c.loop_base
+    let saved_scope = c.scope_depth
+    let saved_try = c.try_depth
+    let saved_static = c.in_static_method
+    let saved_derived = c.in_derived_ctor_fields
+
+    c.chunks.push(FnChunk {
+        name: "<field_init>"
+        params: []
+        rest_param: .None
+        code: []
+        consts: []
+        is_arrow: false
+        is_named_expr: false
+        is_async: false
+        is_generator: false
+    })
+    c.cur_chunk = fn_id.to_u64()
+    c.loop_base = c.loops.len()
+    c.scope_depth = 0u64
+    c.try_depth = 0u64
+    c.in_static_method = is_static
+    c.in_derived_ctor_fields = false
+
+    comp_parse_assignment(mut c)
+    let _ = comp_emit(mut c, .Return)
+
+    c.cur_chunk = parent_chunk
+    c.loop_base = saved_loop_base
+    c.scope_depth = saved_scope
+    c.try_depth = saved_try
+    c.in_static_method = saved_static
+    c.in_derived_ctor_fields = saved_derived
+    fn_id
+}
+
+priv fn comp_compile_function_body(mut c: Compiler, spec: FnCompileSpec) -> u32 {
+    let fn_id = c.chunks.len().to_u32()
+    let parent_chunk = c.cur_chunk
+    let saved_loop_base = c.loop_base
+    let saved_scope = c.scope_depth
+    let saved_try = c.try_depth
+    let saved_static = c.in_static_method
+    let saved_derived = c.in_derived_ctor_fields
+
+    c.chunks.push(FnChunk {
+        name: spec.name.clone()
+        params: []
+        rest_param: .None
+        code: []
+        consts: []
+        is_arrow: spec.is_arrow
+        is_named_expr: spec.is_named_expr
+        is_async: spec.is_async
+        is_generator: spec.is_generator
+    })
+    c.cur_chunk = fn_id.to_u64()
+    c.loop_base = c.loops.len()
+    c.scope_depth = 0u64
+    c.try_depth = 0u64
+    c.in_static_method = spec.is_static
+    c.in_derived_ctor_fields = spec.in_derived_ctor_fields
+
+    if spec.single_param is .Some(pname) {
+        c.chunks[c.cur_chunk].params.push(pname.clone())
+    } else {
+        if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+        let synth_idx: u64 = 0u64
+        while !(comp_peek_kind(c) is .RParen) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+            if comp_peek_kind(c) is .DotDotDot {
+                comp_skip(mut c)
+                if comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace {
+                    let rtmp = "__rest_${synth_idx}"
+                    synth_idx += 1u64
+                    c.chunks[c.cur_chunk].rest_param = .Some(rtmp.clone())
+                    let rid = comp_intern_name(mut c, rtmp)
+                    let _ = comp_emit(mut c, .LoadVar { name_id: rid })
+                    comp_compile_binding_pattern(mut c, BIND_LET)
+                } else {
+                    let rname = comp_advance(mut c).text
+                    c.chunks[c.cur_chunk].rest_param = .Some(rname)
+                }
+                if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+                break
+            }
+            if comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace {
+                let ptmp = "__p_${synth_idx}"
+                synth_idx += 1u64
+                c.chunks[c.cur_chunk].params.push(ptmp.clone())
+                let pid = comp_intern_name(mut c, ptmp)
+                let _ = comp_emit(mut c, .LoadVar { name_id: pid })
+                comp_compile_binding_pattern_with_default(mut c, BIND_LET)
+            } else {
+                let pn = comp_advance(mut c).text
+                c.chunks[c.cur_chunk].params.push(pn.clone())
+                if comp_peek_kind(c) is .Eq {
+                    comp_skip(mut c)
+                    if c.chunks[c.cur_chunk].arity.is_none() {
+                        c.chunks[c.cur_chunk].arity = .Some(c.chunks[c.cur_chunk].params.len() - 1u64)
+                    }
+                    let pid = comp_intern_name(mut c, pn)
+                    let _ = comp_emit(mut c, .LoadVar { name_id: pid })
+                    let _ = comp_emit(mut c, .PushUndef)
+                    let _ = comp_emit(mut c, .StrictEq)
+                    let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+                    comp_parse_assignment(mut c)
+                    let _ = comp_emit(mut c, .StoreVar { name_id: pid })
+                    let _ = comp_emit(mut c, .Pop)
+                    comp_patch_jump(mut c, jf, comp_cur_pc(c))
+                }
+            }
+            if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
+        }
+        if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+    }
+
+    c.chunks[c.cur_chunk].strict = c.chunks[parent_chunk].strict
+        || (comp_peek_kind(c) is .LBrace && comp_peek_kind_at(c, 1u64) is .Str && comp_peek_text_at(c, 1u64) == "use strict")
+    if spec.prepend_init_fields {
+        let init_id = comp_intern_name(mut c, "__init_fields")
+        let this_id = comp_intern_name(mut c, "this")
+        let _ = comp_emit(mut c, .LoadVar { name_id: init_id })
+        let _ = comp_emit(mut c, .LoadVar { name_id: this_id })
+        let _ = comp_emit(mut c, .CallWithThis { argc: 0u32 })
+        let _ = comp_emit(mut c, .Pop)
+    }
+
+    if spec.is_arrow {
+        if comp_peek_kind(c) is .Arrow { comp_skip(mut c) }
+        if comp_peek_kind(c) is .LBrace {
+            comp_parse_block_raw(mut c)
+            let _ = comp_emit(mut c, .PushUndef)
+            let _ = comp_emit(mut c, .Return)
+        } else {
+            comp_parse_assignment(mut c)
+            let _ = comp_emit(mut c, .Return)
+        }
+    } else {
+        comp_parse_block_raw(mut c)
+        let _ = comp_emit(mut c, .PushUndef)
+        let _ = comp_emit(mut c, .Return)
+    }
+
+    if spec.is_arrow && c.chunks[c.cur_chunk].uses_arguments {
+        c.chunks[parent_chunk].uses_arguments = true
+    }
+    c.cur_chunk = parent_chunk
+    c.loop_base = saved_loop_base
+    c.scope_depth = saved_scope
+    c.try_depth = saved_try
+    c.in_static_method = saved_static
+    c.in_derived_ctor_fields = saved_derived
+    fn_id
+}
+
+/// Pre-scan a class body `{ ... }` starting right after `{` to collect all private instance
+/// and static `#field`/`#method` declarations so forward references resolve lexically.
+priv fn comp_prescan_class_privates(c: Compiler, body_start: u64) -> (Vec<str>, Vec<str>) {
+    let inst_names: Vec<str> = []
+    let static_names: Vec<str> = []
+    let n = c.tokens.len()
+    let i = body_start
+    let depth: u64 = 0u64
+    let pending_static = false
+    while i < n {
+        let k = c.tokens[i].kind
+        if depth == 0u64 && k is .RBrace { break }
+        if k is .LBrace || k is .LParen || k is .LBracket {
+            depth += 1u64
+            i += 1u64
+            continue
+        }
+        if k is .RBrace || k is .RParen || k is .RBracket {
+            if depth > 0u64 { depth -= 1u64 }
+            if depth == 0u64 && k is .RBrace { pending_static = false }
+            i += 1u64
+            continue
+        }
+        if depth == 0u64 {
+            if k is .Semi {
+                pending_static = false
+            } else if k is .Ident && c.lexemes[c.tokens[i].text_id.to_u64()] == "static" {
+                let next_k: TokKind = if i + 1u64 < n { c.tokens[i + 1u64].kind } else { .Eof }
+                if !(next_k is .LParen) && !(next_k is .Eq) && !(next_k is .Semi) && !(next_k is .RBrace) {
+                    pending_static = true
+                }
+            } else if k is .PrivateIdent {
+                let prev_is_dot = i > body_start && (c.tokens[i - 1u64].kind is .Dot || c.tokens[i - 1u64].kind is .QuestionDot)
+                let next_is_in = i + 1u64 < n && c.tokens[i + 1u64].kind is .Ident && c.lexemes[c.tokens[i + 1u64].text_id.to_u64()] == "in"
+                if !prev_is_dot && !next_is_in {
+                    let pname = c.lexemes[c.tokens[i].text_id.to_u64()].clone()
+                    if pending_static {
+                        static_names.push(pname)
+                    } else {
+                        inst_names.push(pname)
+                    }
+                    pending_static = false
+                }
+            } else if k is .Ident {
+                let t = c.lexemes[c.tokens[i].text_id.to_u64()].clone()
+                if t != "async" && t != "get" && t != "set" {
+                    pending_static = false
+                }
+            } else if !(k is .Star) {
+                pending_static = false
+            }
+        }
+        i += 1u64
+    }
+    (move inst_names, move static_names)
+}
+
+/// Compile ES2025 `class [Name] [extends Super] { fields, #private, get/set, *gen, methods, static... }`.
+/// When `is_expr == true`, leaves the class constructor on the stack; otherwise binds `Name`.
+priv fn comp_compile_class(mut c: Compiler, is_expr: bool) {
+    comp_skip(mut c) // `class`
+    let cname = ""
+    if comp_peek_kind(c) is .Ident && comp_peek_text(c) != "extends" {
+        cname = comp_advance(mut c).text
+    }
+
+    let _ = comp_emit(mut c, .PushScope)
+    c.scope_depth += 1u64
+
+    let has_super = false
+    let super_ctor_id = comp_intern_name(mut c, "__super_ctor")
+    let super_proto_id = comp_intern_name(mut c, "__super_proto")
+
+    if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "extends" {
+        comp_skip(mut c)
+        has_super = true
+        comp_parse_postfix(mut c)
+        let _ = comp_emit(mut c, .Dup)
+        let _ = comp_emit(mut c, .DefineVar { name_id: super_ctor_id })
+        let _ = comp_emit(mut c, .EnsureProto)
+        let _ = comp_emit(mut c, .DefineVar { name_id: super_proto_id })
+    }
+
+    if comp_peek_kind(c) is .LBrace { comp_skip(mut c) }
+
+    let brand_id = c.next_brand_id
+    let static_brand_id = brand_id + 1u32
+    c.next_brand_id += 2u32
+    let (inst_privs, static_privs) = comp_prescan_class_privates(c, c.pos)
+    let has_inst_privs = !inst_privs.is_empty()
+    let has_static_privs = !static_privs.is_empty()
+    c.priv_scopes.push(ClassPrivateScope {
+        brand_id
+        static_brand_id
+        inst_names: move inst_privs
+        static_names: move static_privs
+    })
+
+    let ctor_pos: Option<u64> = .None
+    let methods: Vec<ClassMethodSpec> = []
+    let fields: Vec<ClassFieldSpec> = []
+
+    while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+        if comp_peek_kind(c) is .Semi {
+            comp_skip(mut c)
+            continue
+        }
+        let is_static = false
+        let is_async = false
+        let is_gen = false
+        let is_getter = false
+        let is_setter = false
+
+        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "static" {
+            let nk = comp_peek_kind_at(c, 1u64)
+            if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
+                is_static = true
+                comp_skip(mut c)
+            }
+        }
+        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "async" && !comp_peek_nl_at(c, 1u64) {
+            let nk = comp_peek_kind_at(c, 1u64)
+            if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
+                is_async = true
+                comp_skip(mut c)
+            }
+        }
+        if comp_peek_kind(c) is .Star {
+            is_gen = true
+            comp_skip(mut c)
+        }
+        if !is_async && !is_gen && comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "get" || comp_peek_text(c) == "set") {
+            let nk = comp_peek_kind_at(c, 1u64)
+            if !(nk is .LParen) && !(nk is .Eq) && !(nk is .Semi) && !(nk is .RBrace) {
+                if comp_advance(mut c).text == "get" { is_getter = true } else { is_setter = true }
+            }
+        }
+
+        let is_private = false
+        let key_tmp: Option<u32> = .None
+        let mname = ""
+
+        if comp_peek_kind(c) is .LBracket {
+            comp_skip(mut c)
+            comp_parse_assignment(mut c)
+            if comp_peek_kind(c) is .RBracket { comp_skip(mut c) }
+            let ktmp = comp_fresh_tmp(mut c, "ckey")
+            let _ = comp_emit(mut c, .DefineVar { name_id: ktmp })
+            key_tmp = .Some(ktmp)
+        } else if comp_peek_kind(c) is .PrivateIdent {
+            is_private = true
+            mname = comp_advance(mut c).text
+        } else {
+            mname = comp_advance(mut c).text
+        }
+
+        if !(comp_peek_kind(c) is .LParen) {
+            // Class field declaration (`x = expr;`, `static y = 20;`, `#secret = 42;`, `[k] = 1;`)
+            let init_fn_id: Option<u32> = if comp_peek_kind(c) is .Eq {
+                comp_skip(mut c)
+                .Some(comp_compile_field_init_thunk(mut c, is_static))
+            } else {
+                .None
+            }
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            fields.push(ClassFieldSpec {
+                name_id: comp_intern_name(mut c, mname)
+                key_tmp
+                init_fn_id
+                is_static
+                is_private
+            })
+            continue
+        }
+
+        if !is_static && !is_private && !is_getter && !is_setter && !is_gen && !is_async && key_tmp.is_none() && mname == "constructor" {
+            // Defer constructor compilation until we know all instance fields & private members!
+            ctor_pos = .Some(c.pos)
+            if comp_find_matching_close(c, c.pos) is .Some(rparen) {
+                c.pos = rparen + 1u64
+                if comp_peek_kind(c) is .LBrace {
+                    if comp_find_matching_close(c, c.pos) is .Some(rbrace) {
+                        c.pos = rbrace + 1u64
+                    }
+                }
+            }
+        } else {
+            let fid = comp_compile_function_body(mut c, FnCompileSpec {
+                name: mname.clone()
+                is_arrow: false
+                is_named_expr: false
+                is_async
+                is_generator: is_gen
+                is_static
+                single_param: .None
+            })
+            methods.push(ClassMethodSpec {
+                name_id: comp_intern_name(mut c, mname)
+                key_tmp
+                fn_id: fid
+                is_static
+                is_getter
+                is_setter
+                is_private
+            })
+        }
+    }
+    if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
+    let after_class_pos = c.pos
+
+    let has_inst_fields = for f in fields {
+        if !f.is_static { break true }
+    } else {
+        false
+    }
+    let has_priv_inst_methods = for m in methods {
+        if !m.is_static && m.is_private { break true }
+    } else {
+        false
+    }
+    let need_inst_init = has_inst_fields || has_priv_inst_methods || has_inst_privs
+    let init_fields_var_id = comp_intern_name(mut c, "__init_fields")
+
+    if need_inst_init {
+        let init_fn_id = c.chunks.len().to_u32()
+        let parent_chunk = c.cur_chunk
+        let saved_loop_base = c.loop_base
+        let saved_scope = c.scope_depth
+        let saved_try = c.try_depth
+        let saved_static = c.in_static_method
+
+        c.chunks.push(FnChunk {
+            name: "<init_fields>"
+            params: []
+            rest_param: .None
+            code: []
+            consts: []
+            is_arrow: false
+            is_named_expr: false
+            is_async: false
+            is_generator: false
+        })
+        c.cur_chunk = init_fn_id.to_u64()
+        c.loop_base = c.loops.len()
+        c.scope_depth = 0u64
+        c.try_depth = 0u64
+        c.in_static_method = false
+
+        let this_id = comp_intern_name(mut c, "this")
+        if has_inst_privs {
+            let _ = comp_emit(mut c, .LoadVar { name_id: this_id })
+            let _ = comp_emit(mut c, .InitPrivateBrand { brand_id })
+        }
+        // Install private instance methods & private accessors on the instance
+        for m in methods {
+            if !m.is_static && m.is_private {
+                let _ = comp_emit(mut c, .LoadVar { name_id: this_id })
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefinePrivateAccessor { brand_id, name_id: m.name_id, is_setter: m.is_setter })
+                } else {
+                    let _ = comp_emit(mut c, .DefinePrivateField { brand_id, name_id: m.name_id, is_method: true })
+                }
+                let _ = comp_emit(mut c, .Pop)
+            }
+        }
+        // Initialize instance fields (public, computed, and private) in declaration order
+        for f in fields {
+            if !f.is_static {
+                let _ = comp_emit(mut c, .LoadVar { name_id: this_id })
+                if f.key_tmp is .Some(ktmp) {
+                    let _ = comp_emit(mut c, .LoadVar { name_id: ktmp })
+                }
+                if f.init_fn_id is .Some(ifid) {
+                    let _ = comp_emit(mut c, .MakeClosure { fn_id: ifid })
+                    let _ = comp_emit(mut c, .LoadVar { name_id: this_id })
+                    let _ = comp_emit(mut c, .CallWithThis { argc: 0u32 })
+                } else {
+                    let _ = comp_emit(mut c, .PushUndef)
+                }
+                if f.is_private {
+                    let _ = comp_emit(mut c, .DefinePrivateField { brand_id, name_id: f.name_id, is_method: false })
+                } else if f.key_tmp.is_some() {
+                    let _ = comp_emit(mut c, .SetIndex)
+                } else {
+                    let _ = comp_emit(mut c, .SetProp { name_id: f.name_id })
+                }
+                let _ = comp_emit(mut c, .Pop)
+            }
+        }
+        let _ = comp_emit(mut c, .PushUndef)
+        let _ = comp_emit(mut c, .Return)
+
+        c.cur_chunk = parent_chunk
+        c.loop_base = saved_loop_base
+        c.scope_depth = saved_scope
+        c.try_depth = saved_try
+        c.in_static_method = saved_static
+
+        let _ = comp_emit(mut c, .MakeClosure { fn_id: init_fn_id })
+        let _ = comp_emit(mut c, .DefineVar { name_id: init_fields_var_id })
+    }
+
+    // Compile explicit or default constructor (while `priv_scopes` is still active!)
+    let final_ctor_id = if ctor_pos is .Some(cpos) {
+        c.pos = cpos
+        let fid = comp_compile_function_body(mut c, FnCompileSpec {
+            name: if cname.is_empty() { "constructor" } else { cname.clone() }
+            is_arrow: false
+            is_named_expr: false
+            is_async: false
+            is_generator: false
+            is_static: false
+            prepend_init_fields: need_inst_init && !has_super
+            in_derived_ctor_fields: need_inst_init && has_super
+            single_param: .None
+        })
+        c.pos = after_class_pos
+        fid
+    } else {
+        let fid = c.chunks.len().to_u32()
+        let code: Vec<Op> = []
+        let rest_opt: Option<str> = .None
+        let this_id = comp_intern_name(mut c, "this")
+        if has_super {
+            let args_id = comp_intern_name(mut c, "__args")
+            rest_opt = .Some("__args")
+            code.push(.LoadVar { name_id: super_ctor_id })
+            code.push(.LoadVar { name_id: this_id })
+            code.push(.LoadVar { name_id: args_id })
+            code.push(.SuperCallSpread)
+            if need_inst_init {
+                code.push(.Dup)
+                code.push(.LoadVar { name_id: init_fields_var_id })
+                code.push(.Swap)
+                code.push(.CallWithThis { argc: 0u32 })
+                code.push(.Pop)
+            }
+            code.push(.Return)
+        } else {
+            if need_inst_init {
+                code.push(.LoadVar { name_id: init_fields_var_id })
+                code.push(.LoadVar { name_id: this_id })
+                code.push(.CallWithThis { argc: 0u32 })
+                code.push(.Pop)
+            }
+            code.push(.PushUndef)
+            code.push(.Return)
+        }
+        c.chunks.push(FnChunk {
+            name: if cname.is_empty() { "constructor" } else { cname.clone() }
+            params: []
+            rest_param: move rest_opt
+            code: move code
+            consts: []
+            is_arrow: false
+            is_named_expr: false
+            is_async: false
+            is_generator: false
+        })
+        fid
+    }
+
+    let _ = c.priv_scopes.pop() ?? ClassPrivateScope { brand_id: 0u32, static_brand_id: 0u32, inst_names: [], static_names: [] }
+
+    let _ = comp_emit(mut c, .MakeClosure { fn_id: final_ctor_id })
+    if has_super {
+        let _ = comp_emit(mut c, .LoadVar { name_id: super_ctor_id })
+        let _ = comp_emit(mut c, .SetClassExtends)
+    }
+
+    if has_static_privs {
+        let _ = comp_emit(mut c, .Dup)
+        let _ = comp_emit(mut c, .InitPrivateBrand { brand_id: static_brand_id })
+    }
+
+    // Attach static methods, static accessors, and private static methods to constructor
+    for m in methods {
+        if m.is_static {
+            let _ = comp_emit(mut c, .Dup)
+            if m.is_private {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefinePrivateAccessor { brand_id: static_brand_id, name_id: m.name_id, is_setter: m.is_setter })
+                } else {
+                    let _ = comp_emit(mut c, .DefinePrivateField { brand_id: static_brand_id, name_id: m.name_id, is_method: true })
+                }
+                let _ = comp_emit(mut c, .Pop)
+            } else if m.key_tmp is .Some(ktmp) {
+                let _ = comp_emit(mut c, .LoadVar { name_id: ktmp })
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefineAccessorKey { is_setter: m.is_setter, enumerable: false })
+                } else {
+                    let _ = comp_emit(mut c, .SetPropKeyNonEnum)
+                }
+                let _ = comp_emit(mut c, .Pop)
+            } else {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefineAccessor { name_id: m.name_id, is_setter: m.is_setter, enumerable: false })
+                } else {
+                    let _ = comp_emit(mut c, .SetPropNonEnum { name_id: m.name_id })
+                }
+                let _ = comp_emit(mut c, .Pop)
+            }
+        }
+    }
+
+    // Attach instance methods & accessors to constructor.prototype
+    let _ = comp_emit(mut c, .Dup)
+    let _ = comp_emit(mut c, .EnsureProto)
+    for m in methods {
+        if !m.is_static && !m.is_private {
+            let _ = comp_emit(mut c, .Dup)
+            if m.key_tmp is .Some(ktmp) {
+                let _ = comp_emit(mut c, .LoadVar { name_id: ktmp })
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefineAccessorKey { is_setter: m.is_setter, enumerable: false })
+                } else {
+                    let _ = comp_emit(mut c, .SetPropKeyNonEnum)
+                }
+                let _ = comp_emit(mut c, .Pop)
+            } else {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: m.fn_id })
+                if m.is_getter || m.is_setter {
+                    let _ = comp_emit(mut c, .DefineAccessor { name_id: m.name_id, is_setter: m.is_setter, enumerable: false })
+                } else {
+                    let _ = comp_emit(mut c, .SetPropNonEnum { name_id: m.name_id })
+                }
+                let _ = comp_emit(mut c, .Pop)
+            }
+        }
+    }
+    let _ = comp_emit(mut c, .Pop)
+
+    // Bind class name inside class scope before running static field initializers so `Foo.x` works!
+    if !cname.is_empty() {
+        let nid = comp_intern_name(mut c, cname)
+        let _ = comp_emit(mut c, .Dup)
+        let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+    }
+
+    // Initialize static fields (public, computed, and private) in declaration order with `this = ctor`
+    for f in fields {
+        if f.is_static {
+            let _ = comp_emit(mut c, .Dup)
+            let ctor_tmp = comp_fresh_tmp(mut c, "sctor")
+            let _ = comp_emit(mut c, .DefineVar { name_id: ctor_tmp })
+            let _ = comp_emit(mut c, .Dup)
+            if f.key_tmp is .Some(ktmp) {
+                let _ = comp_emit(mut c, .LoadVar { name_id: ktmp })
+            }
+            if f.init_fn_id is .Some(ifid) {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id: ifid })
+                let _ = comp_emit(mut c, .LoadVar { name_id: ctor_tmp })
+                let _ = comp_emit(mut c, .CallWithThis { argc: 0u32 })
+            } else {
+                let _ = comp_emit(mut c, .PushUndef)
+            }
+            if f.is_private {
+                let _ = comp_emit(mut c, .DefinePrivateField { brand_id: static_brand_id, name_id: f.name_id, is_method: false })
+            } else if f.key_tmp.is_some() {
+                let _ = comp_emit(mut c, .SetIndex)
+            } else {
+                let _ = comp_emit(mut c, .SetProp { name_id: f.name_id })
+            }
+            let _ = comp_emit(mut c, .Pop)
+        }
+    }
+
+    let _ = comp_emit(mut c, .PopScope)
+    c.scope_depth -= 1u64
+
+    if !is_expr && !cname.is_empty() {
+        let nid = comp_intern_name(mut c, cname)
+        comp_record_lexical(mut c, nid)
+        let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+    }
+}
+
+/// Detect `for..of` (returns 1u8), `for..in` (returns 2u8), or C-style `for` (returns 0u8).
+priv fn comp_detect_for_iter(c: Compiler) -> u8 {
+    let i = c.pos
+    let n = c.tokens.len()
+    if i >= n { return 0u8 }
+    if c.tokens[i].kind is .Ident {
+        let t0 = c.lexemes[c.tokens[i].text_id.to_u64()].clone()
+        if t0 == "let" || t0 == "const" || t0 == "var" {
+            i += 1u64
+            if i >= n { return 0u8 }
+        }
+    }
+    let k = c.tokens[i].kind
+    if k is .LBracket || k is .LBrace {
+        if comp_find_matching_close(c, i) is .Some(close_pos) {
+            i = close_pos + 1u64
+        } else {
+            return 0u8
+        }
+    } else if k is .Ident {
+        i += 1u64
+    } else {
+        return 0u8
+    }
+    if i < n && c.tokens[i].kind is .Ident {
+        if c.lexemes[c.tokens[i].text_id.to_u64()] == "of" { return 1u8 }
+        if c.lexemes[c.tokens[i].text_id.to_u64()] == "in" { return 2u8 }
+    }
+    0u8
+}
+
+priv fn comp_parse_for_stmt(mut c: Compiler, label: str) {
+    comp_skip(mut c) // `for`
+    if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+
+    let iter_kind = comp_detect_for_iter(c)
+    if iter_kind == 1u8 || iter_kind == 2u8 {
+        let is_decl = false
+        let is_var = false
+        if comp_peek_kind(c) is .Ident {
+            let t0 = comp_peek_text(c)
+            if t0 == "let" || t0 == "const" || t0 == "var" {
+                is_decl = true
+                is_var = t0 == "var"
+                comp_skip(mut c)
+            }
+        }
+        let pat_start = c.pos
+        if comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace {
+            if comp_find_matching_close(c, c.pos) is .Some(close_pos) {
+                c.pos = close_pos + 1u64
+            }
+        } else {
+            comp_skip(mut c)
+        }
+        comp_skip(mut c) // `of` or `in`
+        let head = if is_decl && !is_var { comp_emit(mut c, .PushScope) } else { NO_TARGET }
+        comp_parse_expr(mut c)
+        if head != NO_TARGET { let _ = comp_emit(mut c, .PopScope) }
+        if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+        let body_start = c.pos
+
+        if iter_kind == 1u8 {
+            // Lazy ES2025 `[Symbol.iterator]` protocol for `for..of`!
+            let _ = comp_emit(mut c, .GetIterator)
+            let _ = comp_emit(mut c, .PushScope)
+            c.scope_depth += 1u64
+            let outer_scope = c.scope_depth
+            let iter_id = comp_fresh_tmp(mut c, "iter")
+            let _ = comp_emit(mut c, .DefineVar { name_id: iter_id })
+
+            let cond_pc = comp_cur_pc(c)
+            let _ = comp_emit(mut c, .LoadVar { name_id: iter_id })
+            let jdone = comp_emit(mut c, .IterStep { done_target: 0u32 })
+
+            c.loops.push(LoopInfo {
+                label: label.clone()
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: outer_scope
+                continue_scope_depth: outer_scope
+                try_depth: c.try_depth
+                iter_var_id: .Some(iter_id)
+            })
+
+            let parent_entry = comp_begin_lexical_scope(mut c)
+            c.scope_depth += 1u64
+
+            let bind_mode: u8 = if !is_decl { BIND_ASSIGN } else if is_var { BIND_VAR } else { BIND_LEXICAL }
+            c.pos = pat_start
+            comp_compile_binding_pattern(mut c, bind_mode)
+            if head != NO_TARGET {
+                let inner = c.chunks[c.cur_chunk].lexical_scope_pc.to_u64()
+                c.chunks[c.cur_chunk].code[head.to_u64()] = c.chunks[c.cur_chunk].code[inner]
+            }
+            c.chunks[c.cur_chunk].lexical_scope_pc = parent_entry
+            c.pos = body_start
+
+            let pb = comp_parse_stmt(mut c)
+            if pb { let _ = comp_emit(mut c, .Pop) }
+
+            let _ = comp_emit(mut c, .PopScope)
+            c.scope_depth -= 1u64
+            let _ = comp_emit(mut c, .Jump { target: cond_pc })
+
+            let end_pc = comp_cur_pc(c)
+            comp_patch_jump(mut c, jdone, end_pc)
+            let li = c.loops.pop() ?? LoopInfo {
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: outer_scope
+                continue_scope_depth: outer_scope
+                try_depth: c.try_depth
+            }
+            for cp in li.continue_patches { comp_patch_jump(mut c, cp, cond_pc) }
+            for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+
+            let _ = comp_emit(mut c, .PopScope)
+            c.scope_depth -= 1u64
+            return
+        }
+
+        let _ = comp_emit(mut c, .GetForInKeys)
+
+        let _ = comp_emit(mut c, .PushScope)
+        c.scope_depth += 1u64
+        let outer_scope = c.scope_depth
+
+        let iter_id = comp_save_temp(mut c, "keys")
+        let cond_pc = comp_cur_pc(c)
+        let _ = comp_emit(mut c, .LoadVar { name_id: iter_id })
+        let jf = comp_emit(mut c, .NextForIn { done_target: 0u32 })
+
+        c.loops.push(LoopInfo {
+            label: label.clone()
+            is_switch: false
+            break_patches: []
+            continue_patches: []
+            break_scope_depth: outer_scope
+            continue_scope_depth: outer_scope
+            try_depth: c.try_depth
+        })
+
+        let parent_entry = comp_begin_lexical_scope(mut c)
+        c.scope_depth += 1u64
+
+        let bind_mode: u8 = if !is_decl { BIND_ASSIGN } else if is_var { BIND_VAR } else { BIND_LEXICAL }
+        c.pos = pat_start
+        comp_compile_binding_pattern(mut c, bind_mode)
+        if head != NO_TARGET {
+            let inner = c.chunks[c.cur_chunk].lexical_scope_pc.to_u64()
+            c.chunks[c.cur_chunk].code[head.to_u64()] = c.chunks[c.cur_chunk].code[inner]
+        }
+        c.chunks[c.cur_chunk].lexical_scope_pc = parent_entry
+        c.pos = body_start
+
+        let pb = comp_parse_stmt(mut c)
+        if pb { let _ = comp_emit(mut c, .Pop) }
+
+        let _ = comp_emit(mut c, .PopScope)
+        c.scope_depth -= 1u64
+
+        let update_pc = comp_cur_pc(c)
+        let _ = comp_emit(mut c, .Jump { target: cond_pc })
+
+        let end_pc = comp_cur_pc(c)
+        comp_patch_jump(mut c, jf, end_pc)
+        let li = c.loops.pop() ?? LoopInfo {
+            is_switch: false
+            break_patches: []
+            continue_patches: []
+            break_scope_depth: outer_scope
+            continue_scope_depth: outer_scope
+            try_depth: c.try_depth
+        }
+        for cp in li.continue_patches { comp_patch_jump(mut c, cp, update_pc) }
+        for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+
+        let _ = comp_emit(mut c, .PopScope)
+        c.scope_depth -= 1u64
+        return
+    }
+
+    // Standard C-style `for (init; cond; update) body`
+    let previous = comp_begin_lexical_scope(mut c)
+    c.scope_depth += 1u64
+    let outer_scope = c.scope_depth
+    let let_vars: Vec<u32> = []
+
+    if comp_peek_kind(c) is .Semi {
+        comp_skip(mut c)
+    } else if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "let" || comp_peek_text(c) == "const" || comp_peek_text(c) == "var") {
+        let kw = comp_advance(mut c).text
+        let is_var = kw == "var"
+        while true {
+            let vname = comp_advance(mut c).text
+            let nid = comp_intern_name(mut c, vname)
+            if is_var {
+                c.chunks[c.cur_chunk].var_names.push(vname.clone())
+            } else {
+                let_vars.push(nid)
+                comp_record_lexical(mut c, nid)
+            }
+            if comp_peek_kind(c) is .Eq {
+                comp_skip(mut c)
+                comp_parse_assignment(mut c)
+            } else {
+                let _ = comp_emit(mut c, .PushUndef)
+            }
+            if is_var {
+                let _ = comp_emit(mut c, .DefineVarHoist { name_id: nid })
+            } else {
+                let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+            }
+            if comp_peek_kind(c) is .Comma {
+                comp_skip(mut c)
+            } else {
+                break
+            }
+        }
+        if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+    } else {
+        comp_parse_expr(mut c)
+        let _ = comp_emit(mut c, .Pop)
+        if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+    }
+
+    let cond_pc = comp_cur_pc(c)
+    let jf_opt: Option<u32> = .None
+    if !(comp_peek_kind(c) is .Semi) && !(comp_peek_kind(c) is .Eof) {
+        comp_parse_expr(mut c)
+        jf_opt = .Some(comp_emit(mut c, .JumpIfFalse { target: 0u32 }))
+    }
+    if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+
+    let jmp_body = comp_emit(mut c, .Jump { target: 0u32 })
+    let update_pc = comp_cur_pc(c)
+    if !(comp_peek_kind(c) is .RParen) && !(comp_peek_kind(c) is .Eof) {
+        comp_parse_expr(mut c)
+        let _ = comp_emit(mut c, .Pop)
+    }
+    if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+    let _ = comp_emit(mut c, .Jump { target: cond_pc })
+
+    let body_pc = comp_cur_pc(c)
+    comp_patch_jump(mut c, jmp_body, body_pc)
+
+    let has_lex = !let_vars.is_empty()
+    if has_lex {
+        let _ = comp_emit(mut c, .PushScope)
+        c.scope_depth += 1u64
+        for nid in let_vars {
+            let _ = comp_emit(mut c, .LoadVar { name_id: nid })
+            let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+        }
+    }
+
+    c.loops.push(LoopInfo {
+        label: label.clone()
+        is_switch: false
+        break_patches: []
+        continue_patches: []
+        break_scope_depth: outer_scope
+        continue_scope_depth: c.scope_depth
+        try_depth: c.try_depth
+    })
+
+    let pb = comp_parse_stmt(mut c)
+    if pb { let _ = comp_emit(mut c, .Pop) }
+
+    let copyback_pc = comp_cur_pc(c)
+    if has_lex {
+        for nid in let_vars {
+            let _ = comp_emit(mut c, .LoadVar { name_id: nid })
+        }
+        let _ = comp_emit(mut c, .PopScope)
+        c.scope_depth -= 1u64
+        let ri = let_vars.len()
+        while ri > 0u64 {
+            ri -= 1u64
+            let _ = comp_emit(mut c, .StoreVar { name_id: let_vars[ri] })
+            let _ = comp_emit(mut c, .Pop)
+        }
+    }
+    let _ = comp_emit(mut c, .Jump { target: update_pc })
+
+    let end_pc = comp_cur_pc(c)
+    if jf_opt is .Some(jf) { comp_patch_jump(mut c, jf, end_pc) }
+
+    let li = c.loops.pop() ?? LoopInfo {
+        is_switch: false
+        break_patches: []
+        continue_patches: []
+        break_scope_depth: outer_scope
+        continue_scope_depth: outer_scope
+        try_depth: c.try_depth
+    }
+    for cp in li.continue_patches { comp_patch_jump(mut c, cp, copyback_pc) }
+    for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+
+    let _ = comp_emit(mut c, .PopScope)
+    c.scope_depth -= 1u64
+    c.chunks[c.cur_chunk].lexical_scope_pc = previous
+}
+
+// Store a private compiler temporary without colliding with source
+// identifiers or publishing a global binding. A function can keep it
+// in its frame even across nested loops and switches.
+priv fn comp_save_temp(mut c: Compiler, kind: str) -> u32 {
+    let slot = "#${kind}_${c.tmp_counter}"
+    c.tmp_counter += 1u64
+    let id = comp_intern_name(mut c, slot)
+    if c.chunks[c.cur_chunk].is_script {
+        let _ = comp_emit(mut c, .DefineVar { name_id: id })
+    } else {
+        c.chunks[c.cur_chunk].var_names.push(move slot)
+        let _ = comp_emit(mut c, .DefineVarHoist { name_id: id })
+    }
+    id
+}
+
+priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
+    comp_skip(mut c) // `switch`
+    if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+    comp_parse_expr(mut c)
+    if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+    if comp_peek_kind(c) is .LBrace { comp_skip(mut c) }
+
+    let previous = comp_begin_lexical_scope(mut c)
+    c.scope_depth += 1u64
+    let sw_scope = c.scope_depth
+    let sw_id = comp_save_temp(mut c, "switch")
+
+    c.loops.push(LoopInfo {
+        label: label.clone()
+        is_switch: true
+        break_patches: []
+        continue_patches: []
+        break_scope_depth: sw_scope
+        continue_scope_depth: sw_scope
+        try_depth: c.try_depth
+    })
+
+    let prev_test_fail: Option<u32> = .None
+    let prev_fallthrough: Option<u32> = .None
+
+    while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+        if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "case" {
+            comp_skip(mut c)
+            let test_pc = comp_cur_pc(c)
+            if prev_test_fail is .Some(j) { comp_patch_jump(mut c, j, test_pc) }
+            let _ = comp_emit(mut c, .LoadVar { name_id: sw_id })
+            comp_parse_expr(mut c)
+            if comp_peek_kind(c) is .Colon { comp_skip(mut c) }
+            let _ = comp_emit(mut c, .StrictEq)
+            prev_test_fail = .Some(comp_emit(mut c, .JumpIfFalse { target: 0u32 }))
+
+            let body_pc = comp_cur_pc(c)
+            if prev_fallthrough is .Some(j) {
+                comp_patch_jump(mut c, j, body_pc)
+                prev_fallthrough = .None
+            }
+
+            while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+                if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+                    break
+                }
+                let p = comp_parse_stmt(mut c)
+                if p { let _ = comp_emit(mut c, .Pop) }
+            }
+            if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+                prev_fallthrough = .Some(comp_emit(mut c, .Jump { target: 0u32 }))
+            }
+        } else if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "default" {
+            comp_skip(mut c)
+            if comp_peek_kind(c) is .Colon { comp_skip(mut c) }
+            let def_pc = comp_cur_pc(c)
+            if prev_test_fail is .Some(j) {
+                comp_patch_jump(mut c, j, def_pc)
+                prev_test_fail = .None
+            }
+            if prev_fallthrough is .Some(j) {
+                comp_patch_jump(mut c, j, def_pc)
+                prev_fallthrough = .None
+            }
+            while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
+                if comp_peek_kind(c) is .Ident && (comp_peek_text(c) == "case" || comp_peek_text(c) == "default") {
+                    break
+                }
+                let p = comp_parse_stmt(mut c)
+                if p { let _ = comp_emit(mut c, .Pop) }
+            }
+            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "case" {
+                prev_fallthrough = .Some(comp_emit(mut c, .Jump { target: 0u32 }))
+            }
+        } else {
+            comp_skip(mut c)
+        }
+    }
+    if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
+
+    let end_pc = comp_cur_pc(c)
+    if prev_test_fail is .Some(j) { comp_patch_jump(mut c, j, end_pc) }
+    if prev_fallthrough is .Some(j) { comp_patch_jump(mut c, j, end_pc) }
+
+    let li = c.loops.pop() ?? LoopInfo {
+        is_switch: true
+        break_patches: []
+        continue_patches: []
+        break_scope_depth: sw_scope
+        continue_scope_depth: sw_scope
+        try_depth: c.try_depth
+    }
+    for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+
+    let _ = comp_emit(mut c, .PopScope)
+    c.scope_depth -= 1u64
+    c.chunks[c.cur_chunk].lexical_scope_pc = previous
+}
+
+priv fn comp_parse_try_stmt(mut c: Compiler) {
+    comp_skip(mut c) // `try`
+    let push_try_pc = comp_emit(mut c, .PushTry { catch_target: NO_TARGET, finally_target: NO_TARGET })
+    c.try_depth += 1u64
+
+    comp_parse_block_scoped(mut c)
+
+    let has_catch = comp_peek_kind(c) is .Ident && comp_peek_text(c) == "catch"
+    let catch_pc = NO_TARGET
+    let jmp_after_try = 0u32
+
+    if has_catch {
+        jmp_after_try = comp_emit(mut c, .Jump { target: 0u32 })
+        comp_skip(mut c) // `catch`
+        catch_pc = comp_cur_pc(c)
+
+        let catch_var: Option<u32> = .None
+        if comp_peek_kind(c) is .LParen {
+            comp_skip(mut c)
+            if comp_peek_kind(c) is .Ident {
+                catch_var = .Some(comp_intern_name(mut c, comp_advance(mut c).text))
+            }
+            if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+        }
+
+        let previous = comp_begin_lexical_scope(mut c)
+        c.scope_depth += 1u64
+        if catch_var is .Some(cid) {
+            let _ = comp_emit(mut c, .DefineVar { name_id: cid })
+        } else {
+            let _ = comp_emit(mut c, .Pop)
+        }
+        comp_parse_block_raw(mut c)
+        c.chunks[c.cur_chunk].lexical_scope_pc = previous
+        let _ = comp_emit(mut c, .PopScope)
+        c.scope_depth -= 1u64
+    }
+
+    let has_finally = comp_peek_kind(c) is .Ident && comp_peek_text(c) == "finally"
+    if has_finally {
+        comp_skip(mut c) // `finally`
+        let enter_finally_pc = comp_cur_pc(c)
+        if has_catch {
+            comp_patch_jump(mut c, jmp_after_try, enter_finally_pc)
+        }
+        let _ = comp_emit(mut c, .EnterFinally)
+        let finally_pc = comp_cur_pc(c)
+        c.chunks[c.cur_chunk].code[push_try_pc.to_u64()] = .PushTry {
+            catch_target: catch_pc
+            finally_target: finally_pc
+        }
+        comp_parse_block_scoped(mut c)
+        c.try_depth -= 1u64
+        let _ = comp_emit(mut c, .EndFinally)
+    } else {
+        let pop_pc = comp_cur_pc(c)
+        if has_catch {
+            comp_patch_jump(mut c, jmp_after_try, pop_pc)
+        }
+        let _ = comp_emit(mut c, .PopTry)
+        c.chunks[c.cur_chunk].code[push_try_pc.to_u64()] = .PushTry {
+            catch_target: if has_catch { catch_pc } else { NO_TARGET }
+            finally_target: NO_TARGET
+        }
+        c.try_depth -= 1u64
+    }
+}
+
+/// Parse a statement. Returns `true` if the statement left an expression value on the stack.
+priv fn comp_parse_stmt(mut c: Compiler) -> bool {
+    // Resolve labels within the current function. A labeled block can be
+    // broken out of by name but is never an implicit loop or switch.
+    let label = ""
+    if comp_peek_kind(c) is .Ident && comp_peek_kind_at(c, 1u64) is .Colon {
+        label = comp_advance(mut c).text
+        comp_skip(mut c)
+        let kw = comp_peek_text(c)
+        if kw != "while" && kw != "do" && kw != "for" && kw != "switch" {
+            c.loops.push(LoopInfo {
+                label: move label
+                labeled_only: true
+                is_switch: true
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: c.scope_depth
+                continue_scope_depth: c.scope_depth
+                try_depth: c.try_depth
+            })
+            let pushed = comp_parse_stmt(mut c)
+            let end = comp_cur_pc(c)
+            if (try { c.loops.pop()? }) is .Ok(block) {
+                for bp in block.break_patches { comp_patch_jump(mut c, bp, end) }
+            }
+            return pushed
+        }
+    }
+    let tk = comp_peek_kind(c)
+    if tk is .Semi {
+        comp_skip(mut c)
+        return false
+    }
+    if tk is .LBrace {
+        comp_parse_block_scoped(mut c)
+        return false
+    }
+    if tk is .Ident {
+        let kw = comp_peek_text(c)
+        if kw == "let" || kw == "const" || kw == "var" {
+            comp_skip(mut c)
+            let bind_mode: u8 = if kw == "var" { BIND_VAR } else { BIND_LEXICAL }
+            while true {
+                if comp_peek_kind(c) is .LBracket || comp_peek_kind(c) is .LBrace {
+                    let pat_start = c.pos
+                    if comp_find_matching_close(c, c.pos) is .Some(close_pos) {
+                        c.pos = close_pos + 1u64
+                        if comp_peek_kind(c) is .Eq {
+                            comp_skip(mut c)
+                            comp_parse_assignment(mut c)
+                        } else {
+                            let _ = comp_emit(mut c, .PushUndef)
+                        }
+                        let after_rhs = c.pos
+                        c.pos = pat_start
+                        comp_compile_binding_pattern(mut c, bind_mode)
+                        c.pos = after_rhs
+                    } else {
+                        comp_skip(mut c)
+                    }
+                } else {
+                    let vname = comp_advance(mut c).text
+                    let nid = comp_intern_name(mut c, vname)
+                    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(vname.clone()) }
+                    if comp_peek_kind(c) is .Eq {
+                        comp_skip(mut c)
+                        comp_parse_assignment(mut c)
+                        comp_emit_bind_ident(mut c, nid, bind_mode)
+                    } else if bind_mode != BIND_VAR {
+                        let _ = comp_emit(mut c, .PushUndef)
+                        comp_emit_bind_ident(mut c, nid, bind_mode)
+                    }
+                }
+                if comp_peek_kind(c) is .Comma {
+                    comp_skip(mut c)
+                } else {
+                    break
+                }
+            }
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            return false
+        }
+        if kw == "class" {
+            comp_compile_class(mut c, false)
+            return false
+        }
+        if kw == "async" && comp_peek_kind_at(c, 1u64) is .Ident && comp_peek_text_at(c, 1u64) == "function" && !comp_peek_nl_at(c, 1u64) {
+            comp_skip(mut c) // `async`
+            comp_skip(mut c) // `function`
+            let fname = comp_advance(mut c).text
+            let fn_id = comp_compile_function_body(mut c, FnCompileSpec {
+                name: fname.clone()
+                is_arrow: false
+                is_named_expr: false
+                is_async: true
+                is_static: false
+                single_param: .None
+            })
+            if c.scope_depth == 0u64 {
+                c.chunks[c.cur_chunk].declarations.push(fn_id)
+            } else {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id })
+                let nid = comp_intern_name(mut c, fname)
+                let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+            }
+            return false
+        }
+        if kw == "with" {
+            comp_skip(mut c)
+            if c.chunks[c.cur_chunk].strict || !(comp_peek_kind(c) is .LParen) {
+                c.error = .Some("SyntaxError: Invalid with statement")
+                return false
+            }
+            comp_skip(mut c)
+            comp_parse_expr(mut c)
+            if !(comp_peek_kind(c) is .RParen) {
+                c.error = .Some("SyntaxError: Expected ')' after with expression")
+                return false
+            }
+            comp_skip(mut c)
+            let _ = comp_emit(mut c, .PushObjectScope)
+            c.scope_depth += 1u64
+            c.object_depth += 1u64
+            let pushed = comp_parse_stmt(mut c)
+            c.object_depth -= 1u64
+            c.scope_depth -= 1u64
+            let _ = comp_emit(mut c, .PopScope)
+            return pushed
+        }
+        if kw == "if" {
+            comp_skip(mut c)
+            if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+            comp_parse_expr(mut c)
+            if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+            let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+            let p1 = comp_parse_stmt(mut c)
+            if p1 { let _ = comp_emit(mut c, .Pop) }
+            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "else" {
+                comp_skip(mut c)
+                let jmp_end = comp_emit(mut c, .Jump { target: 0u32 })
+                comp_patch_jump(mut c, jf, comp_cur_pc(c))
+                let p2 = comp_parse_stmt(mut c)
+                if p2 { let _ = comp_emit(mut c, .Pop) }
+                comp_patch_jump(mut c, jmp_end, comp_cur_pc(c))
+            } else {
+                comp_patch_jump(mut c, jf, comp_cur_pc(c))
+            }
+            return false
+        }
+        if kw == "while" {
+            comp_skip(mut c)
+            let loop_start = comp_cur_pc(c)
+            if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+            comp_parse_expr(mut c)
+            if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+            let jf = comp_emit(mut c, .JumpIfFalse { target: 0u32 })
+            c.loops.push(LoopInfo {
+                label: label.clone()
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: c.scope_depth
+                continue_scope_depth: c.scope_depth
+                try_depth: c.try_depth
+            })
+            let pb = comp_parse_stmt(mut c)
+            if pb { let _ = comp_emit(mut c, .Pop) }
+            let _ = comp_emit(mut c, .Jump { target: loop_start })
+            let end_pc = comp_cur_pc(c)
+            comp_patch_jump(mut c, jf, end_pc)
+            let li = c.loops.pop() ?? LoopInfo {
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: c.scope_depth
+                continue_scope_depth: c.scope_depth
+                try_depth: c.try_depth
+            }
+            for cp in li.continue_patches { comp_patch_jump(mut c, cp, loop_start) }
+            for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+            return false
+        }
+        if kw == "do" {
+            comp_skip(mut c)
+            let body_pc = comp_cur_pc(c)
+            c.loops.push(LoopInfo {
+                label: label.clone()
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: c.scope_depth
+                continue_scope_depth: c.scope_depth
+                try_depth: c.try_depth
+            })
+            let pb = comp_parse_stmt(mut c)
+            if pb { let _ = comp_emit(mut c, .Pop) }
+            let cond_pc = comp_cur_pc(c)
+            if comp_peek_kind(c) is .Ident && comp_peek_text(c) == "while" { comp_skip(mut c) }
+            if comp_peek_kind(c) is .LParen { comp_skip(mut c) }
+            comp_parse_expr(mut c)
+            if comp_peek_kind(c) is .RParen { comp_skip(mut c) }
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            let _ = comp_emit(mut c, .JumpIfTrue { target: body_pc })
+            let end_pc = comp_cur_pc(c)
+            let li = c.loops.pop() ?? LoopInfo {
+                is_switch: false
+                break_patches: []
+                continue_patches: []
+                break_scope_depth: c.scope_depth
+                continue_scope_depth: c.scope_depth
+                try_depth: c.try_depth
+            }
+            for cp in li.continue_patches { comp_patch_jump(mut c, cp, cond_pc) }
+            for bp in li.break_patches { comp_patch_jump(mut c, bp, end_pc) }
+            return false
+        }
+        if kw == "for" {
+            comp_parse_for_stmt(mut c, label)
+            return false
+        }
+        if kw == "switch" {
+            comp_parse_switch_stmt(mut c, label)
+            return false
+        }
+        if kw == "try" {
+            comp_parse_try_stmt(mut c)
+            return false
+        }
+        if kw == "throw" {
+            comp_skip(mut c)
+            comp_parse_expr(mut c)
+            let _ = comp_emit(mut c, .Throw)
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            return false
+        }
+        if kw == "break" || kw == "continue" {
+            let continuing = kw == "continue"
+            comp_skip(mut c)
+            let target = if !comp_peek_nl(c) && comp_peek_kind(c) is .Ident { comp_advance(mut c).text } else { "" }
+            let idx = c.loops.len()
+            while idx > c.loop_base {
+                idx -= 1u64
+                if continuing && c.loops[idx].is_switch { continue }
+                if target.is_empty() && c.loops[idx].labeled_only { continue }
+                if !target.is_empty() && target != c.loops[idx].label { continue }
+                let first = if continuing { idx + 1u64 } else { idx }
+                let cursor = c.loops.len()
+                while cursor > first {
+                    cursor -= 1u64
+                    if c.loops[cursor].iter_var_id is .Some(it_id) {
+                        let _ = comp_emit(mut c, .LoadVar { name_id: it_id })
+                        let _ = comp_emit(mut c, .IterClose)
+                    }
+                }
+                let scopes = if continuing { c.loops[idx].continue_scope_depth } else { c.loops[idx].break_scope_depth }
+                for _ in 0..(c.scope_depth - scopes) { let _ = comp_emit(mut c, .PopScope) }
+                for _ in 0..(c.try_depth - c.loops[idx].try_depth) { let _ = comp_emit(mut c, .PopTry) }
+                let j = comp_emit(mut c, .Jump { target: 0u32 })
+                if continuing { c.loops[idx].continue_patches.push(j) }
+                else { c.loops[idx].break_patches.push(j) }
+                break
+            }
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            return false
+        }
+        if kw == "return" {
+            comp_skip(mut c)
+            if comp_peek_kind(c) is .Semi || comp_peek_kind(c) is .RBrace || comp_peek_kind(c) is .Eof || comp_peek_nl(c) {
+                let _ = comp_emit(mut c, .PushUndef)
+            } else {
+                comp_parse_expr(mut c)
+            }
+            let _ = comp_emit(mut c, .Return)
+            if comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+            return false
+        }
+        if kw == "function" {
+            comp_skip(mut c)
+            let is_gen = false
+            if comp_peek_kind(c) is .Star {
+                is_gen = true
+                comp_skip(mut c)
+            }
+            let fname = comp_advance(mut c).text
+            let fn_id = comp_compile_function_body(mut c, FnCompileSpec {
+                name: fname.clone()
+                is_arrow: false
+                is_named_expr: false
+                is_async: false
+                is_generator: is_gen
+                is_static: false
+                single_param: .None
+            })
+            if c.scope_depth == 0u64 {
+                c.chunks[c.cur_chunk].declarations.push(fn_id)
+            } else {
+                let _ = comp_emit(mut c, .MakeClosure { fn_id })
+                let nid = comp_intern_name(mut c, fname)
+                let _ = comp_emit(mut c, .DefineVar { name_id: nid })
+            }
+            return false
+        }
+    }
+
+    comp_parse_expr(mut c)
+    while comp_peek_kind(c) is .Semi { comp_skip(mut c) }
+    if !(comp_peek_kind(c) is .Eof) {
+        let _ = comp_emit(mut c, .Pop)
+        return false
+    }
+    true
+}

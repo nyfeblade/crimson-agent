@@ -1,0 +1,223 @@
+/// A flattened CDP connection supports a single live page. Each message
+/// produces zero or more ordered events followed by the command response.
+namespace crimson.agent
+
+priv fn cdp_route(sid: str) -> str {
+    if sid.is_empty() { "" } else { "\"sessionId\":${quote(sid)}," }
+}
+
+priv fn cdp_event(mut out: str, sid: str, method: str, payload: str) {
+    out.push("{${cdp_route(sid)}\"method\":${quote(method)},\"params\":$payload}\u{001e}")
+}
+
+priv fn cdp_info(b: Browser) -> str {
+    let context = if b.protocol.context_id.is_empty() { "default" } else { b.protocol.context_id.clone() }
+    let title = match b.tab { .Live { page } => page.title.clone(), _ => "" }
+    "{\"targetId\":\"page\",\"type\":\"page\",\"title\":${quote(title)},\"url\":${quote(page_url(b))},\"attached\":true,\"canAccessOpener\":false,\"browserContextId\":${quote(context)}}"
+}
+
+priv fn cdp_frame(b: Browser) -> str {
+    let url = page_url(b)
+    let origin = if crimson.core.Url.parse(url) is .Some(u) { u.origin() } else { "" }
+    "{\"id\":\"frame\",\"loaderId\":\"doc-${b.protocol.generation}\",\"url\":${quote(url)},\"securityOrigin\":${quote(origin)},\"mimeType\":\"text/html\"}"
+}
+
+priv fn cdp_context(mut out: str, state: ProtocolState, world: str) {
+    let id = if world.is_empty() { 1u64 } else { 2u64 }
+    let kind = if id == 1u64 { "default" } else { "isolated" }
+    let data = "{\"isDefault\":${id == 1u64},\"type\":\"$kind\",\"frameId\":\"frame\"}"
+    cdp_event(mut out, "session", "Runtime.executionContextCreated", "{\"context\":{\"id\":$id,\"uniqueId\":\"doc-${state.generation}-$id\",\"origin\":\"\",\"name\":${quote(world)},\"auxData\":$data}}")
+}
+
+priv fn cdp_lifecycle(mut out: str, state: ProtocolState) {
+    for name in ["init", "DOMContentLoaded", "load"] {
+        cdp_event(mut out, "session", "Page.lifecycleEvent", "{\"name\":\"$name\",\"frameId\":\"frame\",\"loaderId\":\"doc-${state.generation}\",\"timestamp\":${state.generation}}")
+    }
+}
+
+priv fn cdp_navigate(mut b: Browser, url: str, mut out: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    b.protocol.status = 0u16
+    if protocol_open(mut b, url) is .Err(reason) { return .Err(reason.clone()) }
+    let loader = "doc-${b.protocol.generation}"
+    let frame = cdp_frame(b)
+    let f = "{\"frameId\":\"frame\"}"
+    cdp_event(mut out, "session", "Page.frameStartedLoading", f)
+    let network = b.protocol.network && b.protocol.status > 0u16 && !url.starts_with("data:") && url != "about:blank"
+    let request_id = "\"requestId\":\"$loader\",\"loaderId\":\"$loader\",\"frameId\":\"frame\",\"type\":\"Document\",\"timestamp\":${b.protocol.generation}"
+    if network {
+        let target = quote(url)
+        let request = "{\"url\":$target,\"method\":\"GET\",\"headers\":{}}"
+        let response = "{\"url\":$target,\"status\":${b.protocol.status},\"statusText\":\"\",\"headers\":{},\"mimeType\":\"text/html\"}"
+        cdp_event(mut out, "session", "Network.requestWillBeSent", "{$request_id,\"documentURL\":$target,\"request\":$request,\"initiator\":{\"type\":\"other\"}}")
+        cdp_event(mut out, "session", "Network.responseReceived", "{$request_id,\"response\":$response}")
+    }
+    if b.protocol.runtime { cdp_event(mut out, "session", "Runtime.executionContextsCleared", "{}") }
+    cdp_event(mut out, "session", "Page.frameNavigated", "{\"frame\":$frame,\"type\":\"Navigation\"}")
+    if b.protocol.discovery { cdp_event(mut out, "", "Target.targetInfoChanged", "{\"targetInfo\":${cdp_info(b)}}") }
+    if b.protocol.runtime {
+        cdp_context(mut out, b.protocol, "")
+        if !b.protocol.isolated_name.is_empty() { cdp_context(mut out, b.protocol, b.protocol.isolated_name) }
+    }
+    if network { cdp_event(mut out, "session", "Network.loadingFinished", "{$request_id,\"encodedDataLength\":-1}") }
+    if b.protocol.lifecycle { cdp_lifecycle(mut out, b.protocol) }
+    cdp_event(mut out, "session", "Page.domContentEventFired", "{\"timestamp\":${b.protocol.generation}}")
+    cdp_event(mut out, "session", "Page.loadEventFired", "{\"timestamp\":${b.protocol.generation}}")
+    cdp_event(mut out, "session", "Page.frameStoppedLoading", f)
+    .Ok("{\"frameId\":\"frame\",\"loaderId\":\"$loader\"}")
+}
+
+priv fn cdp_capture(mut b: Browser, p: std.json.Cursor, pdf: bool) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    let format = wire_str(p, "format")
+    if !pdf && !format.is_empty() && format != "png" { return .Err("Only PNG supported") }
+    let req = Request { op: if pdf { "pdf" } else { "screenshot" }, mode: "live", width: b.protocol.width, height: b.protocol.height }
+    let result = run(mut b, req)
+    if result is .Err(err) { return .Err(err.clone()) }
+    let .Ok(data) = move result else { return .Err("Capture failed") }
+    if pdf && wire_str(p, "transferMode") == "ReturnAsStream" {
+        b.protocol.pdf = data[1u64..data.len() - 1u64].clone()
+        b.protocol.offset = 0u64
+        return .Ok("{\"stream\":\"pdf\",\"data\":\"\"}")
+    }
+    .Ok("{\"data\":$data}")
+}
+
+priv fn cdp_dispatch(mut b: Browser, cmd: str, sid: str, p: std.json.Cursor, mut out: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    if !sid.is_empty() && (sid != "session" || !b.protocol.attached) { return .Err("No such session") }
+    let browser = r##"{"type":"browser","targetId":"browser","title":"Crimson","url":"","attached":true,"canAccessOpener":false}"##
+    if cmd == "Browser.getVersion" {
+        return .Ok(r##"{"protocolVersion":"1.3","product":"Crimson/0.4.5","revision":"0.4.5","userAgent":"Crimson Headless/0.4.5","jsVersion":"Crimson"}"##)
+    }
+    if cmd == "Target.getBrowserContexts" {
+        return .Ok(if b.protocol.context_id.is_empty() { "{\"browserContextIds\":[]}" } else { "{\"browserContextIds\":[\"ctx\"]}" })
+    }
+    if cmd == "Target.createBrowserContext" {
+        if !b.protocol.context_id.is_empty() || b.protocol.attached { return .Err("One context per connection") }
+        b.cookies.clear()
+        b.protocol.context_id = "ctx"
+        return .Ok("{\"browserContextId\":\"ctx\"}")
+    }
+    if cmd == "Target.getTargets" {
+        if !b.protocol.attached { return .Ok("{\"targetInfos\":[]}") }
+        return .Ok("{\"targetInfos\":[${cdp_info(b)}]}")
+    }
+    if cmd == "Target.getTargetInfo" {
+        if sid.is_empty() && wire_str(p, "targetId").is_empty() { return .Ok("{\"targetInfo\":$browser}") }
+        return .Ok("{\"targetInfo\":${cdp_info(b)}}")
+    }
+    if cmd == "Target.setDiscoverTargets" {
+        b.protocol.discovery = wire_raw(p, "discover", "false") == "true"
+        if b.protocol.discovery { cdp_event(mut out, "", "Target.targetCreated", "{\"targetInfo\":$browser}") }
+        return .Ok("{}")
+    }
+    if cmd == "Target.createTarget" {
+        if b.protocol.attached { return .Err("One page per connection") }
+        let url = wire_str(p, "url")
+        if protocol_open(mut b, url) is .Err(err) { return .Err(err.clone()) }
+        b.protocol.attached = true
+        let info = cdp_info(b)
+        if b.protocol.discovery { cdp_event(mut out, "", "Target.targetCreated", "{\"targetInfo\":$info}") }
+        cdp_event(mut out, "", "Target.attachedToTarget", "{\"sessionId\":\"session\",\"targetInfo\":$info,\"waitingForDebugger\":false}")
+        return .Ok("{\"targetId\":\"page\"}")
+    }
+    if cmd == "Target.closeTarget" || cmd == "Target.disposeBrowserContext" || cmd == "Page.close" {
+        if b.protocol.attached {
+            cdp_event(mut out, "", "Target.detachedFromTarget", "{\"sessionId\":\"session\",\"targetId\":\"page\"}")
+            if b.protocol.discovery { cdp_event(mut out, "", "Target.targetDestroyed", "{\"targetId\":\"page\"}") }
+        }
+        if cmd == "Target.disposeBrowserContext" { b.cookies.clear() }
+        let context_id = if cmd == "Target.disposeBrowserContext" { "" } else { b.protocol.context_id.clone() }
+        b.protocol = ProtocolState { discovery: b.protocol.discovery, context_id }
+        b.tab = .Empty
+        return .Ok(if cmd == "Target.closeTarget" { "{\"success\":true}" } else { "{}" })
+    }
+    if cmd == "Browser.getWindowForTarget" {
+        return .Ok("{\"windowId\":1,\"bounds\":{\"left\":0,\"top\":0,\"width\":${b.protocol.width},\"height\":${b.protocol.height},\"windowState\":\"normal\"}}")
+    }
+    if cmd == "Page.getLayoutMetrics" {
+        let .Live { page } = b.tab else { return .Err("No page") }
+        let viewport = "{\"offsetX\":0,\"offsetY\":0,\"pageX\":${page.scroll_x},\"pageY\":${page.scroll_y},\"scale\":1,\"clientWidth\":${b.protocol.width},\"clientHeight\":${b.protocol.height}}"
+        let content = "{\"x\":0,\"y\":0,\"width\":${page.layout.content_width},\"height\":${page.layout.content_height}}"
+        return .Ok("{\"layoutViewport\":$viewport,\"visualViewport\":$viewport,\"cssLayoutViewport\":$viewport,\"cssVisualViewport\":$viewport,\"contentSize\":$content,\"cssContentSize\":$content}")
+    }
+    if cmd == "Page.getFrameTree" { return .Ok("{\"frameTree\":{\"frame\":${cdp_frame(b)}}}") }
+    if cmd == "Page.navigate" { return cdp_navigate(mut b, wire_str(p, "url"), mut out) }
+    if cmd == "Page.reload" {
+        let url = page_url(b)
+        return cdp_navigate(mut b, url, mut out)
+    }
+    if cmd == "Page.setLifecycleEventsEnabled" {
+        b.protocol.lifecycle = wire_raw(p, "enabled", "false") == "true"
+        if b.protocol.lifecycle { cdp_lifecycle(mut out, b.protocol) }
+        return .Ok("{}")
+    }
+    if cmd == "Runtime.enable" {
+        b.protocol.runtime = true
+        cdp_context(mut out, b.protocol, "")
+        return .Ok("{}")
+    }
+    if cmd == "Runtime.evaluate" || cmd == "Runtime.callFunctionOn" || cmd == "Runtime.releaseObject" {
+        return cdp_script(mut b, cmd, p)
+    }
+    if cmd == "Page.createIsolatedWorld" {
+        b.protocol.isolated_name = wire_str(p, "worldName")
+        cdp_context(mut out, b.protocol, b.protocol.isolated_name)
+        return .Ok("{\"executionContextId\":2}")
+    }
+    if cmd == "Page.addScriptToEvaluateOnNewDocument" {
+        let source = wire_str(p, "source").trim()
+        if !source.is_empty() && !source.starts_with("//# sourceURL=") { return .Err("Init scripts unsupported") }
+        return .Ok("{\"identifier\":\"empty\"}")
+    }
+    if cmd == "Emulation.setDeviceMetricsOverride" {
+        if !protocol_resize(mut b, wire_num(p,"width"), wire_num(p,"height")) { return .Err("Unsupported dimensions") }
+        return .Ok("{}")
+    }
+    if cmd == "Page.captureScreenshot" || cmd == "Page.printToPDF" { return cdp_capture(mut b, p, cmd == "Page.printToPDF") }
+    if cmd == "IO.read" && wire_str(p, "handle") == "pdf" && !b.protocol.pdf.is_empty() {
+        let offset = b.protocol.offset
+        let end = if offset + 65536u64 < b.protocol.pdf.len() { offset + 65536u64 } else { b.protocol.pdf.len() }
+        b.protocol.offset = end
+        let eof = end == b.protocol.pdf.len()
+        return .Ok("{\"base64Encoded\":true,\"data\":\"${b.protocol.pdf[offset..end]}\",\"eof\":$eof}")
+    }
+    if cmd == "IO.close" && wire_str(p, "handle") == "pdf" { b.protocol.pdf = ""; return .Ok("{}") }
+    // Clients subscribe during initialization even in a headless target. No
+    // download or local file capability is ever granted by this handshake.
+    if cmd == "Browser.setDownloadBehavior" || cmd == "Audits.enable" || cmd == "Performance.enable" || cmd == "Page.setFontFamilies" { return .Ok("{}") }
+    if cmd == "Network.enable" || cmd == "Network.disable" {
+        b.protocol.network = cmd == "Network.enable"
+        return .Ok("{}")
+    }
+    if cmd == "Browser.setWindowBounds" {
+        let .Ok(bounds) = (try { p.field("bounds")? }) else { return .Err("Missing bounds") }
+        if !protocol_resize(mut b, wire_num(bounds, "width"), wire_num(bounds, "height")) { return .Err("Unsupported bounds") }
+        return .Ok("{}")
+    }
+    if cmd == "Page.enable" || cmd == "Log.enable" ||
+       cmd == "Target.setAutoAttach" || cmd == "Runtime.runIfWaitingForDebugger" ||
+       cmd == "Emulation.setFocusEmulationEnabled" || cmd == "Emulation.setEmulatedMedia" ||
+       cmd == "Emulation.setTouchEmulationEnabled" || cmd == "Page.bringToFront" || cmd == "Target.activateTarget" {
+        return .Ok("{}")
+    }
+    .Err("Unknown CDP method $cmd")
+}
+
+priv fn cdp_reply(mut b: Browser, bytes: [u8]) -> str needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+    let input = std.json.Cursor.new(bytes)
+    let .Ok(.Some(root)) = (try { input.next_doc()? }) else { return "{\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}\n" }
+    let key = wire_str(root, "key")
+    if !key.is_empty() { return "${crimson.net.ws_compute_accept_key(key)}\n" }
+    let method = wire_str(root, "method")
+    let id = wire_num(root, "id")
+    let sid = wire_str(root, "sessionId")
+    let raw = wire_raw(root, "params", "{}")
+    let p = std.json.Cursor.new(raw)
+    let events = ""
+    let result = cdp_dispatch(mut b, method, sid, p, mut events)
+    let data = match result {
+        .Ok(json) => "\"result\":$json"
+        .Err(msg) => "\"error\":{\"code\":-32000,\"message\":${quote(msg)}}"
+    }
+    events.push("{${cdp_route(sid)}\"id\":$id,$data}\n")
+    events
+}

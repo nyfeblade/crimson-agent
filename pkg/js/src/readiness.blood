@@ -1,0 +1,46 @@
+/// The host advances the document only when its pending parser scripts have run.
+namespace crimson.js
+
+pub fn JsSession.set_ready_state(mut s: JsSession, state: str) {
+    let v = s.vm.heap.intern_str(state)
+    s.vm.heap.set_prop_non_enum(s.vm.doc_oid, "readyState", v)
+}
+
+pub fn JsSession.listens_on_window(s: JsSession, event: str) -> bool {
+    let win = s.vm.p9.realm.global
+    if win.is_none() || s.vm.p9.realm.closed { return false }
+    let handler = "on$event"
+    if s.vm.heap.is_callable(s.vm.heap.get_prop(win, handler)) { return true }
+    if s.vm.heap.env_get(s.vm.global_env_id, handler) is .Some(cb) && s.vm.heap.is_callable(cb) { return true }
+    let i = 0u64
+    while i + 2u64 < s.vm.heap.objects[win.index()].elements.len() {
+        if s.vm.heap.val_to_string(s.vm.heap.objects[win.index()].elements[i]) == event { return true }
+        i += 3u64
+    }
+    false
+}
+
+priv fn window_event_turn(mut s: JsSession, event: str) -> EvalResult needs { ScriptLayout } {
+    s.vm.logs.clear()
+    s.vm.mutations.clear()
+    s.vm.turn_canvas_batches.clear()
+    s.vm.has_exception = false
+    s.vm.exception_val = .Undefined
+    s.vm.steps = 0u64
+    let before = s.vm.heap.gc_runs
+    let reclaimed = s.vm.heap.gc_reclaimed
+    let win = s.vm.p9.realm.global
+    if !win.is_none() && !s.vm.p9.realm.closed {
+        let ev = idb_make_event(mut s.vm, event, win)
+        let saved = s.vm.temp_roots.len()
+        s.vm.temp_roots.push(.Obj { id: ev })
+        let handler = "on$event"
+        if s.vm.heap.get_prop(win, handler) is .Undefined && s.vm.heap.env_get(s.vm.global_env_id, handler) is .Some(cb) && s.vm.heap.is_callable(cb) {
+            let _ = vm_invoke_val(mut s.vm, cb, .Obj { id: win }, [.Obj { id: ev }], 0u64)
+        }
+        if !s.vm.has_exception { idb_fire_handler_and_event(mut s.vm, win, handler, event, ev, 0u64) }
+        vm_truncate_temp_roots(mut s.vm, saved)
+        if !s.vm.has_exception { vm_drain_microtasks(mut s.vm) }
+    }
+    finish_turn_result(mut s.vm, .Undefined, .None, before, reclaimed)
+}

@@ -1,0 +1,58 @@
+/// Embedding checks run before committing or executing a frame response.
+/// The host still checks each network hop, MIME type and its embedding policy.
+namespace crimson.engine
+
+priv fn frame_policy_allows(
+    slot: FrameSlot
+    directive: crimson.sandbox.CspDirective
+    url: str
+    nonce: str
+) -> bool {
+    if slot.csp.is_empty() { return true }
+    let request = crimson.sandbox.CspCheckRequest {
+        document_url: slot.origin.clone()
+        directive
+        target_url: url.clone()
+        inline_content: url.is_empty()
+        nonce: nonce.clone()
+    }
+    for header in slot.csp.split(",") {
+        let policy = crimson.sandbox.CspPolicy.parse(header)
+        if !(policy.evaluate(request) is .Allow) { return false }
+    }
+    true
+}
+
+priv fn frame_script_allowed(slot: FrameSlot, url: str, nonce: str) -> bool {
+    if slot.restrict_scripts { return false }
+    if !url.is_empty() {
+        let .Some(parsed) = frame_http_url(url) else { return false }
+        if parsed.origin() != slot.origin { return false }
+    }
+    external_script_allowed(slot, url, nonce)
+}
+
+// Fail closed on policy combinations the shared CSP evaluator does not
+// represent. Sandbox flags cascade through all descendant browsing contexts.
+priv fn accept_frame_policy(mut tree: BrowsingContexts, index: u64, final_url: str, header: str) -> bool {
+    if header.is_empty() { return true }
+    if header.len() > FRAME_URL_LIMIT || header.contains(",") { return false }
+    let policy = crimson.sandbox.CspPolicy.parse(header)
+    let ancestor = tree.frames[index].parent
+    while ancestor.raw != 0u64 {
+        let .Some(i) = frame_index(tree, ancestor) else { return false }
+        let request = crimson.sandbox.CspCheckRequest {
+            document_url: final_url.clone()
+            target_url: tree.frames[i].origin.clone()
+            directive: .FrameAncestors
+        }
+        if !(policy.evaluate(request) is .Allow) { return false }
+        ancestor = tree.frames[i].parent
+    }
+    install_script_policy(mut tree.frames[index], header)
+    true
+}
+
+priv fn inherit_frame_policy(parent: FrameSlot, mut slot: FrameSlot) {
+    install_script_policy(mut slot, parent.csp)
+}

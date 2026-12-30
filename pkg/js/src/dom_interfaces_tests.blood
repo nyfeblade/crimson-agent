@@ -1,0 +1,129 @@
+namespace crimson.js
+
+test "window node interfaces retain intrinsic identity and remain absent from workers" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let r = sess.eval("""
+        const input = document.createElement('input');
+        const vec = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        const frag = document.createDocumentFragment();
+        const note = document.createComment('test');
+        frag.appendChild(note);
+        const copy = frag.cloneNode(true);
+        const original = window.HTMLInputElement;
+        window.HTMLInputElement = 4;
+        [input instanceof original, input instanceof HTMLElement, input instanceof Element, input instanceof Node,
+          document instanceof Document, document instanceof Node, vec instanceof SVGElement, vec instanceof HTMLElement,
+          note.nodeType, copy.nodeType, copy.firstChild !== note, copy.firstChild.nodeType,
+          document.querySelectorAll('input') instanceof NodeList, 'onkeydown' in input,
+          document.createElement('input') instanceof original].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "true|true|true|true|true|true|true|false|8|11|true|8|true|true|true"
+    let worker = JsSession.new_dedicated_worker("https://example.test/worker.js")
+    assert worker.eval("typeof Node + ',' + typeof Element").value == "undefined,undefined"
+}
+
+test "delegated key events capture then bubble and respect once and removal by phase" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "outer", tag: "section" },
+        DomNodeSnapshot { id: "inner", parent_id: "outer", tag: "div" },
+        DomNodeSnapshot { id: "field", parent_id: "inner", tag: "input" }
+    ])
+    let setup = sess.eval("""
+        const trace = [], parent = document.getElementById('inner'), field = document.getElementById('field');
+        const record = e => trace.push(e.currentTarget.id + e.eventPhase + ':' + e.target.id);
+        document.getElementById('outer').addEventListener('keydown', record, {capture:true, once:true});
+        parent.addEventListener('keydown', record, true);
+        parent.addEventListener('keydown', record);
+        field.addEventListener('keydown', record);
+        document.addEventListener('keydown', () => trace.push('doc'));
+    """)
+    assert setup.error.is_none()
+    assert sess.dispatch_event("field", "keydown").error.is_none()
+    let result = sess.eval("""
+        parent.removeEventListener('keydown', record, {capture:true});
+        field.dispatchEvent(new Event('keydown', {bubbles:true}));
+        trace.join(',')
+    """)
+    assert result.error.is_none()
+    assert result.value == "outer1:field,inner1:field,field2:field,inner3:field,doc,field2:field,inner3:field,doc"
+}
+
+test "borrowed methods support delegated arrays, promise callbacks and proxy pushes" {
+    let sess = JsSession.new()
+    let r = sess.eval("""
+        const count = Math.clz32;
+        const target = [];
+        let writes = [];
+        let draft = new Proxy(target, {set(o,k,v){writes.push(k);o[k]=v;return true}});
+        const n = draft.push('a');
+        const done = Promise.prototype.then.bind(Promise.resolve(6));
+        let called = 0;
+        done(n => called = n);
+        [count(4), n, target[0], writes.join(','), [1,,3].reduceRight((a,b)=>a*10+b),
+         typeof Object.prototype.hasOwnProperty.toString, Array.prototype.indexOf.call([1,2],2)].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "29|1|a|0,length|31|function|1"
+    assert sess.eval("called").value == "6"
+}
+
+test "fragment events publish the new location through each listener checkpoint" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    sess.set_location("https://example.test/path")
+    let setup = sess.eval("""
+        const events = [];
+        window.addEventListener('popstate', e => {
+            events.push(e.state === null, window.event === e, location.hash);
+            Promise.resolve().then(() => events.push(window.event.type));
+        });
+        window.onhashchange = e => events.push(window.event === e, e.newURL);
+    """)
+    assert setup.error.is_none()
+    provide { ScriptLayout.Current(.None) } {
+        let result = change_fragment_turn(mut sess, "https://example.test/path#two")
+        assert result.error.is_none()
+    }
+    assert sess.eval("events.concat(typeof window.event).join('|')").value ==
+        "true|true|#two|popstate|true|https://example.test/path#two|undefined"
+}
+
+test "variadic node insertion moves siblings and recognizes template comment anchors" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let result = sess.eval("""
+        const wrap = document.createElement('div'), marker = document.createComment('');
+        const a = document.createElement('span'), b = document.createElement('b');
+        wrap.append(marker, b, a);
+        marker.before(a);
+        marker.after(b, 'last');
+        const order = [wrap.firstChild === a, marker.data === '', marker.nextSibling === b,
+          b.nextSibling.nodeValue, wrap.childNodes.length];
+        marker.replaceWith('one', 'two');
+        wrap.prepend(b);
+        order.concat(wrap.firstChild === b, a.nextSibling.nodeValue, wrap.childNodes.length).join('|')
+    """)
+    assert result.error.is_none()
+    assert result.value == "true|true|true|last|4|true|one|5"
+}
+
+test "descriptor enumeration preserves symbols, getters, arrays, and reflected hidden state" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    let r = sess.eval("""
+        const tag = Symbol(), item = { get unread(){throw Error('called')}, [tag]: 42 };
+        const desc = Object.getOwnPropertyDescriptors(item);
+        const el = document.createElement('p');
+        el.hidden = 'until-found';
+        const prior = el.hidden;
+        Object.getOwnPropertyDescriptors(HTMLElement.prototype).hidden.set.call(el, false);
+        const has = Array.prototype.includes;
+        [typeof desc.unread.get, desc[tag].value, Object.getOwnPropertyDescriptors([0,1]).length.value,
+          prior, el.hasAttribute('hidden'), has.call([NaN],NaN), has.call({length:1},undefined)].join('|')
+    """)
+    assert r.error.is_none()
+    assert r.value == "function|42|2|until-found|false|true|true"
+}

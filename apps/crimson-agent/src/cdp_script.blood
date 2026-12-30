@@ -1,0 +1,75 @@
+/// CDP arguments are either validated JSON values or references to objects
+/// in the current page. No JavaScript runtime or profile outside Crimson.
+namespace crimson.agent
+
+priv fn cdp_ref(id: str) -> str {
+    let key = "__crimson_$id"
+    "globalThis[${quote(key)}]"
+}
+
+priv fn cdp_args(p: std.json.Cursor) -> Option<str> {
+    let .Ok(args) = (try { p.field("arguments")? }) else { return .Some("[]") }
+    let result = "["
+    let count = 0u64
+    loop {
+        let .Ok(next) = (try { args.next_elem()? }) else { return .None }
+        let .Some(arg) = next else { break }
+        if count >= 256u64 { return .None }
+        if count > 0u64 { result.push(",") }
+        let ref = wire_str(arg, "objectId")
+        if !ref.is_empty() { result.push(cdp_ref(ref)) }
+        else {
+            if !wire_str(arg,"unserializableValue").is_empty() { return .None }
+            result.push(wire_raw(arg, "value", "undefined"))
+        }
+        count += 1u64
+    }
+    result.push("]")
+    .Some(result)
+}
+
+priv fn cdp_script(mut b: Browser, cmd: str, p: std.json.Cursor) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let id = wire_str(p, "objectId")
+    let receiver = if !id.is_empty() { cdp_ref(id) } else { "globalThis" }
+    if cmd == "Runtime.releaseObject" {
+        if !id.is_empty() { let _ = script_json(mut b, "delete $receiver") }
+        return .Ok("{}")
+    }
+    let expr = if cmd == "Runtime.evaluate" { wire_str(p, "expression") } else {
+        let function = cdp_callable(wire_str(p, "functionDeclaration"))
+        let .Some(args) = cdp_args(p) else { return .Err("Unsupported call argument") }
+        "($function\n).apply($receiver,$args)"
+    }
+    let by_value = wire_raw(p, "returnByValue", "false") == "true"
+    b.protocol.object_seq += 1u64
+    let obj = "o${b.protocol.object_seq}"
+    let retain = if by_value { "" } else { "if(v!==null&&(typeof v==='object'||typeof v==='function')){${cdp_ref(obj)}=v;return {type:typeof v,objectId:'$obj'}}" }
+    let js = "(function(v){if(v!=null&&typeof v.then==='function')throw Error('Async result unsupported');$retain return {type:typeof v,value:v}})(\n$expr\n)"
+    match script_json(mut b, js) {
+        .Err(err) => .Err(err.clone())
+        .Ok(value) => .Ok("{\"result\":$value}")
+    }
+}
+
+// Playwright sends the actual expression as the third literal argument to
+// its evaluation bridge. Crimson has no dynamic eval. Compile that literal
+// with the caller's function and supply a per-call view of the bridge. Keep
+// Playwright's own argument/result codecs and never enable eval on the page.
+priv fn cdp_callable(code: str) -> str {
+    let prefix = "(utilityScript, ...handles) => utilityScript.evaluate("
+    if !code.starts_with(prefix) || !code.ends_with(", handles)") { return code.clone() }
+    let .Ok(start) = (try { code.find("\"")? }) else { return code.clone() }
+    if start < prefix.len() || start > prefix.len() + 24u64 { return code.clone() }
+    let escaped = false
+    for i in start + 1u64..code.len() {
+        let ch = code.byte(i)
+        if escaped { escaped = false; continue }
+        if ch == 92u8 { escaped = true; continue }
+        if ch != 34u8 { continue }
+        let input = std.json.Cursor.new(code[start..i + 1u64])
+        let .Ok(source) = (try { input.as_str()? }) else { break }
+        let read = "function(s){if(s!==${quote(source)})throw Error('Unsupported dynamic eval');return (\n$source\n)}"
+        return "(function(u,...handles){const adapter=Object.create(u);adapter.global=Object.create(globalThis);adapter.global.eval=$read;return ($code)(adapter,...handles)})"
+    }
+    code.clone()
+}

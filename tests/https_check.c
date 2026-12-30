@@ -1,0 +1,131 @@
+// Build with clang -std=c11 -Wall -Wextra -Werror -I source/apps/crimson-agent https_check.c -o https_check
+// The only actual URL is loopback and the public socket filter must reject it.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+static int64_t simulated_ns;
+static int clock_failure;
+static int fake_clock(clockid_t id, struct timespec *now) {
+    assert(id == CLOCK_MONOTONIC);
+    if (clock_failure) return -1;
+    now->tv_sec = 200 + simulated_ns / 1000000000;
+    now->tv_nsec = simulated_ns % 1000000000;
+    return 0;
+}
+#define clock_gettime fake_clock
+#include "https.c"
+#undef clock_gettime
+
+static int calls, closed, no_info, fail_timeout, simulate_send;
+static long reason, bytes, timeout;
+static int64_t elapsed;
+static CURLcode first, second;
+static CURLcode mock_perform(CURL *h) {
+    (void)h;
+    calls++;
+    if (simulate_send) assert(before_request(&closed, NULL, NULL, 0, 0) == CURL_PREREQFUNC_OK);
+    if (calls==1) simulated_ns+=elapsed;
+    return calls==1 ? first : second;
+}
+static CURLcode mock_option(CURL *h, CURLoption key, ...) {
+    (void)h;
+    assert(key == CURLOPT_TIMEOUT_MS);
+    va_list args;
+    va_start(args, key);
+    timeout = va_arg(args, long);
+    va_end(args);
+    return fail_timeout ? CURLE_FAILED_INIT : CURLE_OK;
+}
+static int saw_length, saw_data;
+static CURLcode inspect_post(CURL *h, CURLoption key, ...) {
+    (void)h;
+    va_list args;
+    va_start(args,key);
+    if (key==CURLOPT_POSTFIELDSIZE) { assert(va_arg(args,long)==3); saw_length++; }
+    if (key==CURLOPT_POSTFIELDS) { assert(!memcmp(va_arg(args,const char *),"a\0b",3)); saw_data++; }
+    va_end(args);
+    return CURLE_OK;
+}
+
+static CURLcode mock_info(CURL *h, CURLINFO kind, ...) {
+    (void)h;
+    va_list args;
+    va_start(args,kind);
+    long *value = va_arg(args,long *);
+    if (kind == CURLINFO_OS_ERRNO) *value=reason;
+    else { assert(kind==CURLINFO_REQUEST_SIZE); *value=bytes; }
+    va_end(args);
+    return no_info ? CURLE_UNKNOWN_OPTION : CURLE_OK;
+}
+static void reset(void) {
+    calls=closed=no_info=fail_timeout=simulate_send=clock_failure=0;
+    bytes=timeout=0;
+    reason=ETIMEDOUT;
+    simulated_ns=987654321;
+    elapsed=2345000001;
+    first=CURLE_COULDNT_CONNECT;
+    second=CURLE_OK;
+    clear_reply();
+}
+static void expect_one(void) {
+    assert(perform_get(NULL, &closed)==first);
+    assert(calls==1);
+}
+int main(void) {
+    const char *url="https://127.0.0.1:9443/";
+    uint64_t a=1,b=1;
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-1);
+    assert(easy_perform && easy_setopt && easy_getinfo && !a && !b);
+    easy_perform=mock_perform;
+    easy_setopt=mock_option;
+    easy_getinfo=mock_info;
+    reset();
+    assert(perform_get(NULL,&closed)==CURLE_OK);
+    assert(calls==2 && timeout==1654);
+    reset(); second=CURLE_COULDNT_CONNECT;
+    assert(perform_get(NULL,&closed)==CURLE_COULDNT_CONNECT && calls==2);
+    reset(); second=CURLE_OPERATION_TIMEDOUT;
+    assert(perform_get(NULL,&closed)==CURLE_OPERATION_TIMEDOUT && calls==2);
+    reset(); elapsed=3850000000;
+    assert(perform_get(NULL,&closed)==CURLE_OK && timeout==150);
+    reset(); elapsed=3850000001; expect_one();
+    reset(); elapsed=4000000000; expect_one();
+    reset(); elapsed=3999000000; first=CURLE_OK; simulate_send=1; expect_one();
+    reset(); reason=ECONNREFUSED; expect_one();
+    reset(); reason=0; expect_one();
+    reset(); clock_failure=1; expect_one();
+    reset(); no_info=1; expect_one();
+    reset(); fail_timeout=1; expect_one();
+    reset(); simulate_send=1; expect_one();
+    reset(); bytes=99; expect_one();
+    reset(); reply.failure=-2; expect_one();
+    reset(); write_header("HTTP/2 429\r\n",1,12,NULL); expect_one();
+    reset(); write_body("x",1,1,NULL); expect_one();
+    reset(); struct curl_sockaddr bad={0};
+    bad.addr.sa_family=AF_INET;
+    struct sockaddr_in *v4=(struct sockaddr_in *)&bad.addr;
+    v4->sin_addr.s_addr=htonl(0x7f000001);
+    assert(public_socket(&closed,CURLSOCKTYPE_IPCXN,&bad)==CURL_SOCKET_BAD);
+    expect_one();
+    CURLcode denied[]={CURLE_OK,CURLE_OPERATION_TIMEDOUT,CURLE_SSL_CONNECT_ERROR,
+        CURLE_PEER_FAILED_VERIFICATION,CURLE_COULDNT_RESOLVE_HOST,CURLE_HTTP_RETURNED_ERROR,
+        CURLE_SEND_ERROR,CURLE_RECV_ERROR,CURLE_PARTIAL_FILE,CURLE_GOT_NOTHING};
+    for (size_t i=0;i<sizeof(denied)/sizeof(*denied);i++) {
+        reset(); first=denied[i]; expect_one();
+    }
+    // Use a simulated transient error. A dispatched POST is never replayed.
+    reset();
+    easy_setopt=inspect_post;
+    const uint8_t payload[]={'a',0,'b'};
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,3,&a,&b)==-1);
+    assert(calls==1 && saw_length==1 && saw_data==1);
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,262145,&a,&b)==-2);
+    assert(calls==1);
+    puts("PASS mocked HTTPS POST payload, cap and no reconnect");
+    puts("PASS socket policy, shared 4 s deadline, one reconnect maximum, TLS/DNS/HTTP/partial-response and post-handshake replay guards");
+}

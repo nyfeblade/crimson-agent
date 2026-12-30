@@ -1,0 +1,106 @@
+/// PNG and PDF share the live viewport, including any edits made by the user.
+namespace crimson.agent
+
+priv fn is_render(op: str) -> bool { op == "screenshot" || op == "pdf" }
+
+priv fn pdf_object(mut out: std.bytes.Bytes, mut offsets: Vec<u64>, body: str) {
+    offsets.push(out.len())
+    out.push_str("${offsets.len()} 0 obj\n$body\nendobj\n")
+}
+
+// One raster page. Cross-reference offsets count bytes from the start of the
+// PDF, including the binary image stream. Composite transparent pixels on paper.
+priv fn pdf_page(fb: crimson.paint.Framebuffer) -> Vec<u8> {
+    let w = fb.width.to_u64()
+    let h = fb.height.to_u64()
+    let out = std.bytes.Bytes.with_capacity(2048u64 + w * h * 3u64)
+    let offsets: Vec<u64> = []
+    out.push_str("%PDF-1.4\n%")
+    for _ in 0..4u64 { out.push_byte(255u8) }
+    out.push_str("\n")
+    pdf_object(mut out, mut offsets, "<< /Type /Catalog /Pages 2 0 R >>")
+    pdf_object(mut out, mut offsets, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+    pdf_object(mut out, mut offsets, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 $w $h] /Resources << /XObject << /View 5 0 R >> >> /Contents 4 0 R >>")
+    let op = "q $w 0 0 $h 0 0 cm /View Do Q\n"
+    pdf_object(mut out, mut offsets, "<< /Length ${op.len()} >>\nstream\n${op}endstream")
+    offsets.push(out.len())
+    out.push_str("5 0 obj\n<< /Type /XObject /Subtype /Image /Width $w /Height $h /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length ${w * h * 3u64} >>\nstream\n")
+    for i in 0..w * h {
+        let start = i * 4u64
+        let alpha = fb.rgba[start + 3u64].to_u32()
+        for j in 0..3u64 {
+            let v = fb.rgba[start + j].to_u32()
+            out.push_byte(((v * alpha + 255u32 * (255u32 - alpha) + 127u32) / 255u32).to_u8())
+        }
+    }
+    out.push_str("\nendstream\nendobj\n")
+    let xref = out.len()
+    out.push_str("xref\n0 6\n0000000000 65535 f \n")
+    for n in offsets {
+        let digits = "$n"
+        for _ in digits.len()..10u64 { out.push_byte(48u8) }
+        out.push_str("$digits 00000 n \n")
+    }
+    out.push_str("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n$xref\n%%EOF\n")
+    out.into_vec()
+}
+
+priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request) -> Result<str, str> needs { std.sys.Fs, Https, http.Client, std.sys.Clock } {
+    if r.width < 32u64 || r.height < 32u64 { return .Err("invalid_viewport") }
+    let fonts = capture_fonts()
+    page.resize_with_fonts(r.width.to_f32(), r.height.to_f32(), fonts)
+    viewport_images(mut b, mut page, fonts)
+    let fb = page.render_scaled(1.0, mut fonts, .Hidden)
+    let bytes = if r.op == "pdf" { pdf_page(fb) } else {
+        let .Ok(png) = (try { crimson.paint.encode_png(fb)? }) else { return .Err("png_error") }
+        move png
+    }
+    .Ok(quote(crimson.net.ws_base64_encode(bytes.view_of())))
+}
+
+// Read only known host paths, never a filename supplied by a site.
+// Static reads and scripted tasks incur no font I/O.
+priv fn capture_fonts() -> crimson.font.FontSet needs { std.sys.Fs } {
+    let fonts = crimson.font.FontSet.empty()
+    let regular = if std.os.target() is .MacOs { "/System/Library/Fonts/Supplemental/Arial.ttf" } else { "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" }
+    let bold = if std.os.target() is .MacOs { "/System/Library/Fonts/Supplemental/Arial Bold.ttf" } else { "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" }
+    if (try { std.sys.Fs.read(regular)? }) is .Ok(data) { let _ = fonts.load_owned(.Regular, move data) }
+    if (try { std.sys.Fs.read(bold)? }) is .Ok(data) { let _ = fonts.load_owned(.Bold, move data) }
+    move fonts
+}
+
+priv fn appearance(mut b: Browser, source: crimson.engine.PreparedDocument) -> Vec<str> needs { Https, http.Client, std.sys.Clock } {
+    let css: Vec<str> = []
+    if b.live_origin.is_empty() { return move css }
+    let budget = 8388608u64
+    for href in source.stylesheets {
+        if css.len() >= 96u64 || budget == 0u64 { break }
+        let .Ok(url) = b.policy.prepare_resource(href, .Stylesheet) else { continue }
+        let .Ok(res) = get(b.live_origin, url, mut b.cookies) else { continue }
+        if res.status != 200u16 || res.body.len() > budget { continue }
+        let mime = crimson.core.ascii_lower(res.content_type)
+        if mime != "text/css" && !mime.starts_with("text/css;") { continue }
+        budget -= res.body.len()
+        css.push(res.body_text())
+    }
+    move css
+}
+
+priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) needs { Https, http.Client, std.sys.Clock } {
+    if b.live_origin.is_empty() { return }
+    let budget = 8388608u64
+    let changed = false
+    let pending = page.take_image_loads(16u64)
+    for task in pending {
+        if budget == 0u64 { break }
+        let .Ok(url) = b.policy.prepare_resource(task.url, .Image) else { continue }
+        let .Ok(res) = get(b.live_origin, url, mut b.cookies) else { continue }
+        if res.status != 200u16 || res.body.len() > budget { continue }
+        budget -= res.body.len()
+        let decoded = if crimson.core.ascii_lower(res.content_type).starts_with("image/svg+xml") {
+            task.decode_svg(res.body.view_of())
+        } else { crimson.paint.decode_encoded(res.body.view_of()) }
+        if move decoded is .Some(img) && page.queue_image(task.key, move img) { changed = true }
+    }
+    if changed { page.finish_images(fonts) }
+}

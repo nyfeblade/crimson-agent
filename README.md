@@ -1,0 +1,146 @@
+<p align="center">
+  <img src="brand/banner.png" alt="Crimson Agent" width="100%">
+</p>
+
+<p align="center"><strong>A headless browser in Blood for agents that need answers and actions.</strong></p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
+  <a href="#connect-an-agent">MCP</a> &nbsp; · &nbsp;
+  <a href="#docker">Docker</a> &nbsp; · &nbsp;
+  <a href="docs/MIGRATION.md">From Blood Browser</a> &nbsp; · &nbsp;
+  <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
+</p>
+
+Ask for the price of a product and get a single field back. Keep a page open, fill a form, press Enter and read the result. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
+
+> **Pre-alpha** · Blood and its TLS implementation are unaudited. Use trusted test pages, disposable sessions and isolated environments. Avoid real credentials. Read the [security notice](SECURITY.md) before granting network access.
+
+## Quick start
+
+No compiler, Chromium installation or background service required. Try an offline read with Node 18+ and npx on Apple Silicon or Linux.
+
+```sh
+printf '<h1>Ready</h1>' | npx -y https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-agent.tgz text - --selector h1
+```
+
+For repeated work, install the native CLI once. The [installer](install.sh) selects a build, checks its pinned SHA-256 and writes to `~/.local/bin`. Review the script first.
+
+```sh
+curl -fsSL https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+crimson --version
+```
+
+| Platform | How to run |
+| --- | --- |
+| macOS on Apple Silicon | Native [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-darwin-arm64). Ad hoc signed, without Developer ID or notarization. Gatekeeper may block it. |
+| Linux | Native [x64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-x64) or [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-arm64). Use glibc, libcurl and current CA certificates. |
+| Windows | Use the Linux commands in [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) or use Docker with Linux containers. No native Windows executable yet. |
+| Intel Mac | Use Docker with Linux containers. |
+
+The npx launcher downloads the same executable on first use and checks its hash before every launch. It needs `sh`, `curl` and `shasum` or `sha256sum`. The packages are hosted on GitHub. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) let you verify the release files. They do not authenticate the publisher.
+
+## Get just the data you need
+
+```sh
+printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
+  crimson extract - --selector li --fields '[{"name":"title","selector":"a"},{"name":"price","selector":"b"}]'
+```
+
+```json
+[{"title":"Atlas","price":"$12"},{"title":"Birch","price":null}]
+```
+
+| Task | Command |
+| --- | --- |
+| Read the page as Markdown | `crimson markdown https://example.org/` |
+| Get a heading | `crimson text https://example.org/ --selector h1` |
+| List links with their labels | `crimson links https://example.org/` |
+| Inspect HTML from a pipe | `crimson html - < page.html` |
+| Run scripts on a trusted page | `crimson text - --live --selector main < app.html` |
+| Capture a page | `crimson screenshot - -o page.png < page.html` |
+| Export a PDF | `crimson pdf - -o page.pdf < page.html` |
+
+Reads default to static HTML. Use `--live` when scripts must run. Support for modern JavaScript, CSS and browser APIs is partial. Check critical workflows against a full browser.
+
+## Connect an agent
+
+The built-in MCP server exposes a `browse` tool over standard input and output. Use the line for your client.
+
+```sh
+codex mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.org
+claude mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.org
+```
+
+For clients that accept `mcpServers`, use the full executable path if the client cannot find `crimson`.
+
+```json
+{
+  "mcpServers": {
+    "crimson": {
+      "command": "crimson",
+      "args": ["mcp", "--origin", "https://example.org"]
+    }
+  }
+}
+```
+
+Omit `--origin` for inline HTML only. The launcher grants one exact origin. On macOS, `crimson mcp --offline-sandbox` adds operating-system restrictions for offline documents.
+
+## Keep a page open
+
+A single process reads one JSON object per line. Use the revision from the last reply for each action. A stale revision fails before an edit is applied.
+
+```sh
+crimson <<'JSONL'
+{"op":"snapshot","html":"<input id='q'><button onclick=\"document.querySelector('#out').textContent=document.querySelector('#q').value\">Go</button><p id='out'>Idle</p>"}
+{"op":"fill","target":"#q","value":"Crimson","revision":1}
+{"op":"click","target":"button","selector":"#out","revision":2}
+JSONL
+```
+
+The final reply contains `"result":"Crimson"`. See the [protocol tests](tests/verify.py) for action handles, reset, stale revisions and denied operations.
+
+## Run a worker pool
+
+```sh
+crimson serve --workers 4 --port 9222 --timeout-ms 10000
+```
+
+From another terminal on the same machine, try an independent read.
+
+```sh
+curl -fsS http://127.0.0.1:9222/browse -H 'Content-Type: application/json' \
+  -d '{"op":"text","html":"<p>Ready</p>","mode":"static","selector":"p"}'
+```
+
+Workers recover from crashes and timeouts. The loopback server also offers a subset of CDP and WebDriver. It has **no client authentication**. Keep it private. Worker processes do not provide a security sandbox.
+
+## Docker
+
+Build a Linux container with the precompiled CLI. Docker downloads the matching release and verifies it during the build. No Blood toolchain is involved.
+
+```sh
+docker build -t crimson-agent https://github.com/nyfeblade/crimson-agent.git#v0.4.5-preview
+docker run --rm crimson-agent --version
+```
+
+For offline input, keep stdin open and disable networking.
+
+```sh
+printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text - --selector h1
+```
+
+## Work on the engine
+
+Only contributors need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). On macOS arm64 with Clang and Make installed, run the following from the repository root. Integration checks also need Python 3 and Node.js.
+
+```sh
+make build
+make test
+make integration
+```
+
+Start with the [CLI and protocol adapters](apps/crimson-agent/), the [JavaScript VM](pkg/js/), or the [page engine](pkg/engine/). The repository contains the agent and its transitive engine packages. The desktop host lives in [crimson-browser](https://github.com/nyfeblade/crimson-browser).
+
+[MIT license](LICENSE) · [Third-party notices](notices/THIRD-PARTY-NOTICES.md) · [Security](SECURITY.md)

@@ -1,0 +1,164 @@
+/// Inert HTML parsing for detached trees. No loader or script queue participates
+/// in parsing. A fragment acquires document bindings when its children move.
+namespace crimson.js
+
+priv const NAT_DOM_PARSER: u32 = 5320u32
+priv const NAT_DOM_PARSE_STRING: u32 = 5321u32
+
+priv fn dom_parser_call(mut vm: Vm, id: u32, args: Vec<JsVal>) -> JsVal {
+    if id == NAT_DOM_PARSER {
+        let obj = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+        vm.heap.set_prop_non_enum(obj, "parseFromString", .NativeFn { id: NAT_DOM_PARSE_STRING })
+        return .Obj { id: obj }
+    }
+    if args.len() < 2u64 || vm.heap.val_to_string(args[1u64]) != "text/html" {
+        vm_throw_error(mut vm, "TypeError", "DOMParser requires text/html")
+        return .Undefined
+    }
+    let html = vm.heap.val_to_string(args[0u64])
+    .Obj { id: dom_parse_document(mut vm, html) }
+}
+
+priv fn dom_import_children(
+    mut vm: Vm, doc: crimson.dom.Document, parent: crimson.core.NodeId, owner: str, depth: u64
+) {
+    if depth > 64u64 {
+        vm_throw_error(mut vm, "RangeError", "HTML fragment exceeds nesting limit")
+        return
+    }
+    for node in doc.children(parent) {
+        if vm.has_exception { return }
+        let item = doc.nodes[node.index()]
+        let tag = match item.kind {
+            .Text => "#text"
+            .Comment => "#comment"
+            .Element => item.tag.clone()
+            _ => continue
+        }
+        let obj = dom_create_element_handle(mut vm, tag)
+        let key = dom_effective_id(vm, obj)
+        if tag == "script" && dom_find_node_idx(vm, key) is .Some(i) { vm.dom_nodes[i].inert_script = true }
+        dom_link_child_in_registry(mut vm, owner, key)
+        if !(item.kind is .Element) {
+            vm.dom_texts.insert(key, item.text.clone())
+            continue
+        }
+        for attr in item.attrs {
+            if attr.name == "id" && dom_find_node_idx(vm, key) is .Some(i) {
+                vm.dom_nodes[i].html_id = attr.value.clone()
+                vm.dom_nodes[i].is_temp = false
+                vm.heap.objects[obj.index()].dom_is_temp = false
+            }
+            if attr.name == "class" { vm.dom_classes.insert(key.clone(), parse_class_tokens(attr.value)) }
+            if attr.name == "value" { vm.dom_values.insert(key.clone(), attr.value.clone()) }
+            vm_dom_set_attr(mut vm, key, attr.name, attr.value)
+        }
+        if tag == "template" {
+            let content = dom_template_content(mut vm, obj)
+            let dest = dom_effective_id(vm, content)
+            dom_import_children(mut vm, doc, node, dest, depth + 1u64)
+        } else {
+            dom_import_children(mut vm, doc, node, key, depth + 1u64)
+        }
+    }
+}
+
+priv fn dom_template_content(mut vm: Vm, template: crimson.core.ObjId) -> crimson.core.ObjId {
+    if vm.heap.get_own_prop(template, "[[content]]") is .Some(.Obj { id }) { return id }
+    let fragment = dom_create_element_handle(mut vm, "#document-fragment")
+    vm.heap.set_prop_non_enum(template, "[[content]]", .Obj { id: fragment })
+    fragment
+}
+
+priv fn dom_parse_into(mut vm: Vm, markup: str, tag: str, parent: crimson.core.ObjId) {
+    if markup.len() > 1048576u64 || vm.steps >= 2000000u64 {
+        vm_throw_error(mut vm, "RangeError", "HTML fragment exceeds source budget")
+        return
+    }
+    let doc = if tag == "#document" { crimson.html.parse(markup) } else { crimson.html.parse_fragment(markup, tag) }
+    if vm.dom_nodes.len() + doc.nodes.len() > 32768u64 {
+        vm_throw_error(mut vm, "RangeError", "HTML fragment exceeds node budget")
+        return
+    }
+    vm.steps += doc.nodes.len() * 16u64 + markup.len()
+    let key = dom_effective_id(vm, parent)
+    dom_import_children(mut vm, doc, doc.root, key, 0u64)
+}
+
+priv fn dom_parse_document(mut vm: Vm, markup: str) -> crimson.core.ObjId {
+    let doc = dom_create_element_handle(mut vm, "#document")
+    if vm.p9.realm.node_protos.len() > 2u64 {
+        vm.heap.objects[doc.index()].proto = vm.p9.realm.node_protos[2u64]
+    }
+    dom_parse_into(mut vm, markup, "#document", doc)
+    doc
+}
+
+priv fn dom_parse_fragment(mut vm: Vm, markup: str, tag: str) -> crimson.core.ObjId {
+    let fragment = dom_create_element_handle(mut vm, "#document-fragment")
+    dom_parse_into(mut vm, markup, tag, fragment)
+    fragment
+}
+
+priv fn dom_clear_registry_children(mut vm: Vm, key: str) {
+    let .Some(i) = dom_find_node_idx(vm, key) else { return }
+    if vm.dom_nodes[i].children.is_empty() { return }
+    let nodes = std.mem.replace(mut vm.dom_nodes[i].children, [])
+    for k in nodes { dom_mark_subtree_removed(mut vm, k, 0u64) }
+}
+
+priv fn dom_detached_html(mut vm: Vm, owner: crimson.core.ObjId, markup: str) {
+    let tag = vm.heap.objects[owner.index()].dom_tag.clone()
+    let parent = if tag == "template" { dom_template_content(mut vm, owner) } else { owner }
+    let key = dom_effective_id(vm, parent)
+    dom_clear_registry_children(mut vm, key)
+    let _ = vm.dom_texts.remove(key)
+    if !markup.is_empty() { dom_parse_into(mut vm, markup, tag, parent) }
+}
+
+priv fn dom_descendant_text(vm: Vm, key: str, mut buffer: str, depth: u64) {
+    if depth > 64u64 || buffer.len() >= 1048576u64 { return }
+    let .Some(i) = dom_find_node_idx(vm, key) else { return }
+    if vm.dom_nodes[i].tag == "#comment" { return }
+    if vm.dom_nodes[i].children.is_empty() {
+        if vm.dom_texts.get_view_str(key) is .Some(text) { buffer.push(text) }
+        return
+    }
+    for k in vm.dom_nodes[i].children {
+        dom_descendant_text(vm, k, mut buffer, depth + 1u64)
+    }
+}
+
+/// Markup written by innerHTML normally goes straight to the host parser.
+/// If script reads the tree before commit, parse once here instead and bind
+/// new handles to the same host nodes as subsequent mutations in this turn.
+priv fn dom_materialize_markup(mut vm: Vm) {
+    if vm.pending_markup.is_empty() { return }
+    let writes = std.mem.replace(mut vm.pending_markup, [])
+    for offset in 0..writes.len() {
+        let at = writes[writes.len() - 1u64 - offset]
+        if at >= vm.mutations.len() { continue }
+        let .SetHtmlById { element_id, html } = vm.mutations[at] else { continue }
+        let key = element_id.clone()
+        let .Some(pi) = dom_find_node_idx(vm, key) else { continue }
+        if !vm.dom_nodes[pi].attached || !vm.dom_nodes[pi].children.is_empty() { continue }
+        let .Some(current) = vm.dom_htmls.get_view_str(key) else { continue }
+        if current != html { continue }
+        let markup = html.clone()
+        let tag = vm.dom_nodes[pi].tag.clone()
+        let owner = dom_make_element_handle(mut vm, key)
+        dom_parse_into(mut vm, markup, tag, owner)
+        if vm.has_exception { return }
+        vm.mutations[at] = .SetTextById { element_id: key.clone(), text: "" }
+        for n in 0..vm.dom_nodes[pi].children.len() {
+            let child = vm.dom_nodes[pi].children[n].clone()
+            dom_flush_attached_subtree(mut vm, key, child, 0u64)
+        }
+    }
+}
+
+/// A script parsed from a fragment must not execute when that fragment attaches.
+pub fn JsSession.inert_script(sess: JsSession, key: str) -> bool {
+    let .Some(i) = dom_find_node_idx(sess.vm, key) else { return false }
+    sess.vm.dom_nodes[i].inert_script
+}

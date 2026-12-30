@@ -1,0 +1,109 @@
+/// Actions require the revision returned by the last navigation or edit.
+/// The visible layout is authoritative for picking targets.
+namespace crimson.agent
+
+priv fn refs(page: crimson.engine.Page) -> crimson.extract.AgentSnapshot {
+    crimson.extract.build_agent_snapshot(page.doc, page.layout, page.url, page.title)
+}
+
+priv fn snapshot(page: crimson.engine.Page) -> str {
+    let snap = refs(page)
+    for i in 0..snap.refs.len() {
+        // Keep the action surface compact. Never echo form values in a snapshot.
+        let node = snap.refs[i].node
+        if page.doc.nodes[node.index()].tag == "input" && snap.refs[i].role != "button" &&
+           snap.refs[i].name == (page.doc.get_attr(node, "value") ?? "") { snap.refs[i].name = "" }
+        snap.refs[i].value = ""
+    }
+    quote(snap.to_compact_text())
+}
+
+priv fn action_node(page: crimson.engine.Page, target: str) -> Option<crimson.core.NodeId> {
+    if target.starts_with("@e") {
+        let snap = refs(page)
+        let .Some(item) = snap.find_ref(target) else { return .None }
+        if item.ref_id != target || item.disabled { return .None }
+        return .Some(item.node)
+    }
+    let nodes = page.doc.query_selector_all(target)
+    if nodes.len() != 1u64 { return .None }
+    .Some(nodes[0u64])
+}
+
+priv fn covers(doc: crimson.dom.Document, hit: crimson.core.NodeId, expected: crimson.core.NodeId) -> bool {
+    let node = hit
+    for _ in 0..128u64 {
+        if !doc.is_valid(node) { return false }
+        if node == expected { return true }
+        node = doc.nodes[node.index()].parent
+    }
+    false
+}
+
+// Inline controls can consist entirely of descendant text runs. Use a real
+// painted fragment, then recheck the viewport hit before dispatching.
+priv fn action_rect(page: crimson.engine.Page, node: crimson.core.NodeId) -> Option<crimson.core.Rect> {
+    if page.layout.get_bounding_client_rect(node) is .Some(rect) { return .Some(rect) }
+    for box in page.layout.boxes {
+        for run in box.text_runs {
+            if run.w > 0.0 && run.h > 0.0 && covers(page.doc, run.node, node) {
+                return .Some(crimson.core.Rect.new(run.x, run.y, run.w, run.h))
+            }
+        }
+    }
+    .None
+}
+
+priv fn is_action(op: str) -> bool {
+    op == "fill" || op == "select" || op == "click" || op == "press"
+}
+
+priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> {
+    let .Some(node) = action_node(page, r.target) else { return .Err("target_missing_or_ambiguous") }
+    if page.doc.is_disabled(node) { return .Err("disabled") }
+    if r.op == "press" {
+        if crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) == "password" { return .Err("password_denied") }
+        page.doc.set_focused(node)
+        if !page.dispatch_control_key(r.value, fonts) { return .Err("key_not_handled") }
+        return .Ok(())
+    }
+    if r.op == "select" {
+        if !page.select_value(node, r.value, fonts) { return .Err("selection_refused") }
+        if page.doc.input_value(node) != r.value { return .Err("value_mismatch") }
+        return .Ok(())
+    }
+    if r.op == "fill" {
+        if crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "password" { return .Err("password_denied") }
+        page.doc.set_focused(node)
+        if crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "number" {
+            if !page.fill_number(node, r.value, fonts) { return .Err("number_edit_refused") }
+            if page.doc.input_value(node) != r.value { return .Err("value_mismatch") }
+            return .Ok(())
+        }
+        if !page.can_insert_text() { return .Err("not_editable") }
+        let original = page.doc.input_value(node)
+        page.doc.set_input_value(node, "")
+        if !page.insert_text(r.value, fonts) {
+            page.doc.set_input_value(node, original)
+            return .Err("edit_refused")
+        }
+        if page.doc.input_value(node) != r.value { return .Err("value_mismatch") }
+        return .Ok(())
+    }
+    let .Some(rect) = action_rect(page, node) else { return .Err("no_box") }
+    let center = rect.y + rect.h * 0.5 - page.scroll_y
+    if center < 0.0 || center >= page.viewport_h {
+        page.scroll_by_with_fonts(center - page.viewport_h * 0.5, fonts)
+    }
+    let x = rect.x + rect.w * 0.5 - page.scroll_x
+    let y = rect.y + rect.h * 0.5 - page.scroll_y
+    if x < 0.0 || y < 0.0 || x >= page.viewport_w || y >= page.viewport_h { return .Err("outside_viewport") }
+    let .Some(hit) = page.layout.viewport_hit(x, y, crimson.core.Point.new(page.scroll_x, page.scroll_y)) else { return .Err("no_hit") }
+    if !covers(page.doc, hit.node, node) { return .Err("obscured") }
+    match page.interact_click(x, y, fonts) {
+        .Mutated => .Ok(())
+        .Navigate { url } => if page.follow_fragment(url, fonts) { .Ok(()) } else { .Err("navigation_requires_open") }
+        .SubmitForm { url: _, method: _, content_type: _, body: _ } => .Err("submission_denied")
+        .None => .Err("no_effect")
+    }
+}

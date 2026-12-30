@@ -1,0 +1,1555 @@
+/// Inline Formatting Context (IFC), Float Exclusion Helpers, Inline-Block/Inline-Flex Atomic Boxes,
+/// Live BiDi (UAX #9), Arabic Contextual Shaping, Devanagari Matra Reordering, UAX #14 CJK/Emoji
+/// Line-Breaking, White-Space Modes, `word-break`, `letter-spacing`, `vertical-align`, and
+/// `text-overflow: ellipsis` (`crimson.layout`).
+namespace crimson.layout
+
+priv fn is_ascii_only(s: str) -> bool {
+    let n = s.len()
+    for i in 0..n {
+        if s.byte(i) >= 128u8 { return false }
+    }
+    true
+}
+
+// Both intrinsic sizing and line layout use these ASCII boundaries.
+// The end offset includes a wrapping hyphen but excludes the next space.
+// A minus sign is part of a number unless it follows a letter or digit.
+priv fn ascii_word_end(line: str, start: u64, wrap: bool) -> u64 {
+    let n = line.len()
+    let i = start
+    while i < n {
+        let b = line.byte(i)
+        if b == 32u8 { break }
+        i += 1u64
+        if b == 45u8 && wrap && i < n {
+            let next = line.byte(i)
+            if crimson.core.is_ascii_digit(next) {
+                if i > 1u64 && crimson.core.is_ascii_alnum(line.byte(i - 2u64)) { break }
+            } else {
+                // Reuse the shaper's classes for punctuation and opening quotes.
+                let kind = crimson.shaper.line_break_class(next.to_u32())
+                if kind is .AL || kind is .HY || kind is .OP || kind is .QU || kind is .PO { break }
+            }
+        }
+    }
+    i
+}
+
+priv struct WrapCursor {
+    boundaries: Vec<crimson.shaper.LineBreakOpportunity>
+    index: u64 = 0u64
+    offset: u64 = 0u64
+    wrap: bool
+}
+
+priv fn wrap_cursor(text: str, st: crimson.css.ComputedStyle, wrap: bool) -> WrapCursor {
+    let boundaries: Vec<crimson.shaper.LineBreakOpportunity> = if !is_ascii_only(text) || st.word_break_keep_all {
+        crimson.shaper.find_line_breaks_with_mode(text, shaper_word_break_mode(st))
+    } else { [] }
+    WrapCursor { boundaries: move boundaries, wrap }
+}
+
+// Advance past the separator as well, but keep it out of the measured
+// segment so a space at the end of a line never forces another line.
+priv fn next_word_end(mut cursor: WrapCursor, text: str) -> u64 {
+    if cursor.boundaries.is_empty() {
+        let end = ascii_word_end(text, cursor.offset, cursor.wrap)
+        cursor.offset = if end < text.len() && text.byte(end) == 32u8 { end + 1u64 } else { end }
+        return end
+    }
+    let start = cursor.offset
+    cursor.offset = cursor.boundaries[cursor.index].byte_offset
+    cursor.index += 1u64
+    let end = cursor.offset
+    while end > start && text.byte(end - 1u64) == 32u8 { end -= 1u64 }
+    end
+}
+
+priv fn effective_text_align(st: crimson.css.ComputedStyle) -> crimson.css.TextAlign {
+    if st.has_explicit_text_align {
+        if st.text_align_is_end {
+            if st.direction is .Rtl { .Left } else { .Right }
+        } else {
+            st.text_align
+        }
+    } else if st.direction is .Rtl {
+        .Right
+    } else {
+        st.text_align
+    }
+}
+
+priv fn shaper_word_break_mode(st: crimson.css.ComputedStyle) -> crimson.shaper.WordBreakMode {
+    if st.word_break is .BreakAll { .BreakAll }
+    else if st.word_break_keep_all { .KeepAll }
+    else { .Normal }
+}
+
+priv fn shape_logical_cps_to_visual(cps: [u32], dir: crimson.shaper.TextDirection) -> str {
+    let n = cps.len()
+    if n == 0u64 { return "" }
+    let has_arabic = for c in cps {
+        if crimson.shaper.is_arabic_codepoint(c) { break true }
+    } else {
+        false
+    }
+    let has_devanagari = for c in cps {
+        if crimson.shaper.is_devanagari_codepoint(c) { break true }
+    } else {
+        false
+    }
+
+    let shaped: Vec<u32> = if has_arabic {
+        crimson.shaper.shape_arabic_presentation_forms(cps)
+    } else {
+        let tmp: Vec<u32> = Vec.with_capacity<u32>(n)
+        for c in cps { tmp.push(c) }
+        move tmp
+    }
+    if has_devanagari {
+        let reordered = crimson.shaper.reorder_devanagari(shaped.view_of())
+        let dev: Vec<u32> = Vec.with_capacity<u32>(reordered.len())
+        for rc in reordered { dev.push(rc.codepoint) }
+        shaped = move dev
+    }
+
+    let out = std.bytes.Bytes.with_capacity(shaped.len() * 3u64)
+    if dir is .Rtl {
+        let idx = shaped.len()
+        while idx > 0u64 {
+            idx -= 1u64
+            let cp = crimson.shaper.bidi_mirror_codepoint(shaped[idx])
+            push_utf8_cp(mut out, cp)
+        }
+    } else {
+        for cp in shaped {
+            push_utf8_cp(mut out, cp)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+@derive(Copy)
+priv struct OwnerSpan {
+    owner: u64
+    start_char: u64
+    end_char: u64
+}
+
+priv fn shape_single_fragment_bidi(
+    fonts: crimson.font.FontSet
+    frag: TextFragment
+    base_dir: crimson.shaper.TextDirection
+    ls: f32
+) -> (str, f32) {
+    let bidi = crimson.shaper.bidi_reorder_visual(frag.text, .Some(base_dir))
+    if bidi.runs.is_empty() { return (frag.text.clone(), frag.w) }
+    let all_cps: Vec<u32> = []
+    for cp in frag.text.chars() {
+        all_cps.push(cp + 0u32)
+    }
+    let out = std.bytes.Bytes.with_capacity(frag.text.len() * 2u64)
+    for br in bidi.runs {
+        if br.end_char <= br.start_char { continue }
+        let vis = shape_logical_cps_to_visual(all_cps[br.start_char..br.end_char], br.direction)
+        out.push_str(vis)
+    }
+    let res_txt = out.to_str() ?? frag.text.clone()
+    let res_w = measure_text_ls(fonts, res_txt, frag.font, ls)
+    (res_txt, res_w)
+}
+
+priv fn shape_and_reorder_bidi_line(
+    fonts: crimson.font.FontSet
+    mut runs: Vec<TextFragment>
+    line_start_run: u64
+    line_x: f32
+    container_st: crimson.css.ComputedStyle
+    has_atomics: bool
+) -> f32 {
+    let end_run = runs.len()
+    if end_run <= line_start_run { return 0.0 }
+    let ls = container_st.letter_spacing
+    let base_dir: crimson.shaper.TextDirection = if container_st.direction is .Rtl { .Rtl } else { .Ltr }
+
+    // If atomic inline boxes share this line, shape & BiDi-reorder each text fragment in place
+    if has_atomics {
+        let max_right = line_x
+        for ri in line_start_run..end_run {
+            let needs = (base_dir is .Rtl) || !is_ascii_only(runs[ri].text)
+            if needs {
+                let (vis_t, vis_w) = shape_single_fragment_bidi(fonts, runs[ri], base_dir, ls)
+                runs[ri].text = vis_t
+                runs[ri].w = vis_w
+            }
+            if runs[ri].x + runs[ri].w > max_right {
+                max_right = runs[ri].x + runs[ri].w
+            }
+        }
+        return crimson.core.max_f32(0.0, max_right - line_x)
+    }
+
+    // Snapshot logical fragments on this line and build combined logical character stream
+    let frag_count = end_run - line_start_run
+    let orig_frags: Vec<TextFragment> = Vec.with_capacity<TextFragment>(frag_count)
+    for ri in line_start_run..end_run {
+        let r = runs[ri]
+        orig_frags.push(TextFragment {
+            node: r.node
+            text: r.text.clone()
+            x: r.x
+            y: r.y
+            w: r.w
+            h: r.h
+            color: r.color
+            font: r.font
+            underline: r.underline
+            strike: r.strike
+        })
+    }
+
+    let full_bytes = std.bytes.Bytes.new()
+    let all_cps: Vec<u32> = []
+    let char_owner: Vec<u64> = []
+    let gap_widths: Vec<f32> = []
+    let gap_base = frag_count
+
+    for fi in 0..frag_count {
+        if fi > 0u64 {
+            let prev = orig_frags[fi - 1u64]
+            let gap = orig_frags[fi].x - (prev.x + prev.w)
+            if gap > 0.5 {
+                let gap_owner = gap_base + gap_widths.len()
+                gap_widths.push(gap)
+                full_bytes.push_byte(32u8)
+                all_cps.push(32u32)
+                char_owner.push(gap_owner)
+            }
+        }
+        for cp in orig_frags[fi].text.chars() {
+            let c = cp + 0u32
+            push_utf8_cp(mut full_bytes, c)
+            all_cps.push(c)
+            char_owner.push(fi)
+        }
+    }
+
+    let full_line = full_bytes.to_str() ?? ""
+    if full_line.is_empty() { return 0.0 }
+    let bidi = crimson.shaper.bidi_reorder_visual(full_line, .Some(base_dir))
+    if bidi.runs.is_empty() { return 0.0 }
+
+    let new_runs: Vec<TextFragment> = []
+    let lead_gap = if (base_dir is .Ltr) && frag_count > 0u64 {
+        crimson.core.max_f32(0.0, orig_frags[0u64].x - line_x)
+    } else {
+        0.0
+    }
+    let vis_x = line_x + lead_gap
+
+    for br in bidi.runs {
+        if br.end_char <= br.start_char { continue }
+        // Split this BiDi run into contiguous owner spans
+        let spans: Vec<OwnerSpan> = []
+        let ci = br.start_char
+        while ci < br.end_char {
+            let own = char_owner[ci]
+            let s = ci
+            while ci < br.end_char && char_owner[ci] == own { ci += 1u64 }
+            spans.push(OwnerSpan { owner: own, start_char: s, end_char: ci })
+        }
+
+        // In RTL BiDi runs, owner spans appear right-to-left -> reversed in visual LTR order
+        let sn = spans.len()
+        for step in 0..sn {
+            let sp = if br.direction is .Rtl { spans[sn - 1u64 - step] } else { spans[step] }
+            if sp.owner >= gap_base {
+                let gi = sp.owner - gap_base
+                if gi < gap_widths.len() {
+                    vis_x += gap_widths[gi]
+                }
+                continue
+            }
+            let src = orig_frags[sp.owner]
+            let vis_text = shape_logical_cps_to_visual(all_cps[sp.start_char..sp.end_char], br.direction)
+            if vis_text.is_empty() { continue }
+            let vis_w = measure_text_ls(fonts, vis_text, src.font, ls)
+            new_runs.push(TextFragment {
+                node: src.node
+                text: vis_text
+                x: vis_x
+                y: src.y
+                w: vis_w
+                h: src.h
+                color: src.color
+                font: src.font
+                underline: src.underline
+                strike: src.strike
+            })
+            vis_x += vis_w
+        }
+    }
+
+    runs.truncate(line_start_run)
+    for nr in new_runs {
+        runs.push(TextFragment {
+            node: nr.node
+            text: nr.text.clone()
+            x: nr.x
+            y: nr.y
+            w: nr.w
+            h: nr.h
+            color: nr.color
+            font: nr.font
+            underline: nr.underline
+            strike: nr.strike
+        })
+    }
+    crimson.core.max_f32(0.0, vis_x - line_x)
+}
+
+@derive(Copy, Eq, Show)
+priv struct FloatRect {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    is_left: bool
+}
+
+priv fn float_band_bounds(floats: Vec<FloatRect>, band_top: f32, band_h: f32, container_x: f32, container_w: f32) -> (f32, f32) {
+    let left_x = container_x
+    let right_x = container_x + container_w
+    let band_bot = band_top + crimson.core.max_f32(band_h, 1.0)
+    for f in floats {
+        if f.y < band_bot && (f.y + f.h) > band_top + 0.01 {
+            if f.is_left {
+                let edge = f.x + f.w
+                if edge > left_x { left_x = edge }
+            } else {
+                if f.x < right_x { right_x = f.x }
+            }
+        }
+    }
+    if right_x < left_x { right_x = left_x }
+    (left_x, right_x)
+}
+
+priv fn next_float_drop_y(floats: Vec<FloatRect>, cur_y: f32) -> Option<f32> {
+    let best: Option<f32> = .None
+    for f in floats {
+        let bot = f.y + f.h
+        if f.y <= cur_y + 0.5 && bot > cur_y + 0.5 {
+            if best is .Some(b) {
+                if bot < b { best = .Some(bot) }
+            } else {
+                best = .Some(bot)
+            }
+        }
+    }
+    best
+}
+
+priv fn clear_floats_y(floats: Vec<FloatRect>, cur_y: f32, mode: crimson.css.ClearMode) -> f32 {
+    if mode is .None { return cur_y }
+    let out_y = cur_y
+    for f in floats {
+        let matches = match mode {
+            .Left => f.is_left
+            .Right => !f.is_left
+            .Both => true
+            .None => false
+        }
+        if matches {
+            let bot = f.y + f.h
+            if bot > out_y { out_y = bot }
+        }
+    }
+    out_y
+}
+
+priv fn max_float_bottom(floats: Vec<FloatRect>) -> f32 {
+    let best: f32 = 0.0
+    for f in floats {
+        let bot = f.y + f.h
+        if bot > best { best = bot }
+    }
+    best
+}
+
+priv fn push_utf8_cp(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80u32 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800u32 {
+        out.push_byte((0xC0u32 | (cp >> 6u32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else if cp < 0x10000u32 {
+        out.push_byte((0xE0u32 | (cp >> 12u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    } else {
+        out.push_byte((0xF0u32 | (cp >> 18u32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+        out.push_byte((0x80u32 | (cp & 0x3Fu32)).to_u8())
+    }
+}
+
+priv fn measure_text_ls(fonts: crimson.font.FontSet, s: str, font: crimson.core.FontSpec, ls: f32) -> f32 {
+    let base = fonts.text_width(s, font)
+    if ls == 0.0 || s.is_empty() { return base }
+    let nc: u64 = 0
+    for _ in s.chars() { nc += 1u64 }
+    // Tracking contributes to the advance of the final character too.
+    crimson.core.max_f32(0.0, base + ls * nc.to_f32())
+}
+
+priv fn collapse_spaces_preserve_newlines(s: str) -> str {
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let in_sp = false
+    for i in 0..n {
+        let b = s.byte(i)
+        if b == 13u8 { continue }
+        if b == 10u8 {
+            out.push_byte(10u8)
+            in_sp = true
+        } else if b == 32u8 || b == 9u8 {
+            if !in_sp {
+                out.push_byte(32u8)
+                in_sp = true
+            }
+        } else {
+            out.push_byte(b)
+            in_sp = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+@derive(Copy, Eq, Show)
+priv enum InlineKind {
+    Marker
+    Text
+    LineBreak
+    AtomicBox
+    PseudoBox
+    FloatBox
+    Spacer
+}
+
+priv struct InlineItem {
+    kind: InlineKind
+    node: crimson.core.NodeId
+    text: str
+    style: crimson.css.ComputedStyle
+    pseudo_tag: str = ""
+    spacer_px: f32 = 0.0
+}
+
+priv fn pseudo_needs_box(pst: crimson.css.ComputedStyle) -> bool {
+    if pst.display is .InlineBlock { return true }
+    if !pst.width.is_auto() || !pst.height.is_auto() { return true }
+    if !pst.bg_color.is_transparent() || !pst.grad_start.is_transparent() || !pst.grad_end.is_transparent() { return true }
+    if pst.border_top > 0.0 || pst.border_right > 0.0 || pst.border_bottom > 0.0 || pst.border_left > 0.0 { return true }
+    if pst.padding_top > 0.0 || pst.padding_right > 0.0 || pst.padding_bottom > 0.0 || pst.padding_left > 0.0 { return true }
+    if pst.margin_left != 0.0 || pst.margin_right != 0.0 { return true }
+    false
+}
+
+priv fn pseudo_is_block_level(pst: crimson.css.ComputedStyle) -> bool {
+    match pst.display {
+        .Block => true
+        .Flex => true
+        .Grid => true
+        .Table => true
+        .TableRow => true
+        .TableCell => true
+        .ListItem => true
+        _ => false
+    }
+}
+
+priv fn prepare_pseudo_text(raw: str, pst: crimson.css.ComputedStyle) -> str {
+    let ws_txt = match pst.white_space {
+        .Pre => raw.clone()
+        .PreWrap => raw.clone()
+        .PreLine => collapse_spaces_preserve_newlines(raw)
+        _ => crimson.core.collapse_whitespace(raw)
+    }
+    apply_text_transform(ws_txt, pst.text_transform)
+}
+
+priv fn push_inline_pseudo_item(
+    node_id: crimson.core.NodeId
+    pseudo_tag: str
+    pst: crimson.css.ComputedStyle
+    raw_content: str
+    mut out: Vec<InlineItem>
+) {
+    if pst.display is .None || is_out_of_flow(pst) || !(pst.float_mode is .None) { return }
+    let txt = prepare_pseudo_text(raw_content, pst)
+    if pseudo_needs_box(pst) || pseudo_is_block_level(pst) {
+        out.push(InlineItem {
+            kind: .PseudoBox
+            node: node_id
+            text: raw_content.clone()
+            style: pst
+            pseudo_tag: pseudo_tag.clone()
+        })
+    } else if !txt.is_empty() {
+        out.push(InlineItem {
+            kind: .Text
+            node: node_id
+            text: txt
+            style: pst
+            pseudo_tag: pseudo_tag.clone()
+        })
+    }
+}
+
+@derive(Copy)
+priv struct LineAtomicBox {
+    box_id: crimson.core.BoxId
+    valign: crimson.css.VerticalAlign
+    h: f32
+    above: f32
+}
+
+priv fn last_in_flow_baseline(fonts: crimson.font.FontSet, boxes: Vec<LayoutBox>, bid: crimson.core.BoxId, depth: u64) -> Option<f32> {
+    if bid.is_none() || bid.index() >= boxes.len() || depth > 16u64 { return .None }
+    let b = boxes[bid.index()]
+    let best: Option<f32> = .None
+    for r in b.text_runs {
+        let rb = r.y + run_ascent(fonts, r)
+        if best is .Some(prev) {
+            if rb > prev { best = .Some(rb) }
+        } else {
+            best = .Some(rb)
+        }
+    }
+    for ck in b.children {
+        if ck.is_none() || ck.index() >= boxes.len() { continue }
+        let cst = boxes[ck.index()].style
+        if is_out_of_flow(cst) || !(cst.float_mode is .None) { continue }
+        if last_in_flow_baseline(fonts, boxes, ck, depth + 1u64) is .Some(cb) {
+            if best is .Some(prev) {
+                if cb > prev { best = .Some(cb) }
+            } else {
+                best = .Some(cb)
+            }
+        }
+    }
+    best
+}
+
+/// CSS 2.1 §10.8.1 inline-block / atomic inline box baseline distance from top of margin box.
+/// Replaced elements, `overflow != visible`, and empty inline-blocks use their bottom margin edge;
+/// non-empty `overflow: visible` inline-blocks use the baseline of their last in-flow line box.
+priv fn atomic_box_baseline_above(doc: crimson.dom.Document, fonts: crimson.font.FontSet, boxes: Vec<LayoutBox>, bid: crimson.core.BoxId) -> f32 {
+    if bid.is_none() || bid.index() >= boxes.len() { return 0.0 }
+    let b = boxes[bid.index()]
+    let h = b.margin_rect.h
+    let tag = b.tag
+    // Text controls align to their internal line, including an empty field.
+    if tag == "input" && b.text_runs.is_empty() {
+        let kind = crimson.core.ascii_lower((doc.get_attr(b.node, "type") ?? "").trim())
+        if kind == "checkbox" || kind == "radio" || kind == "color" || kind == "range" { return h }
+    }
+    if tag == "select" || tag == "input" {
+        let font = b.style.font_spec()
+        let (asc, lh) = fonts.line_metrics(font)
+        return b.content_rect.y - b.margin_rect.y + (b.content_rect.h - lh) * 0.5 + asc
+    }
+    let is_replaced = tag == "img" || tag == "svg" || tag == "canvas" || tag == "iframe" || tag == "textarea"
+    if is_replaced || !(b.style.overflow is .Visible) {
+        return h
+    }
+    if last_in_flow_baseline(fonts, boxes, bid, 0u64) is .Some(line_bot) {
+        let rel = line_bot - b.margin_rect.y
+        return crimson.core.clamp_f32(rel, 0.0, h)
+    }
+    h
+}
+
+priv fn is_inline_atomic_tag(tag: str) -> bool {
+    tag == "img" || tag == "svg" || tag == "canvas" || tag == "iframe" || tag == "input" || tag == "textarea" || tag == "button" || tag == "select"
+}
+
+priv fn inline_needs_box(
+    doc: crimson.dom.Document
+    styles: crimson.css.StyleTable
+    node_id: crimson.core.NodeId
+    st: crimson.css.ComputedStyle
+) -> bool {
+    let has_oof_before = if styles.before_style(node_id) is .Some(bst) {
+        !(bst.display is .None) && is_out_of_flow(bst) && styles.before_content(node_id).is_some()
+    } else {
+        false
+    }
+    let has_oof_after = if styles.after_style(node_id) is .Some(ast) {
+        !(ast.display is .None) && is_out_of_flow(ast) && styles.after_content(node_id).is_some()
+    } else {
+        false
+    }
+    if has_oof_before || has_oof_after { return true }
+
+    let has_bg = !st.bg_color.is_transparent()
+        || !st.grad_start.is_transparent()
+        || !st.grad_end.is_transparent()
+        || st.gradient_id > 0u32
+        || st.bg_image_url_id > 0u32
+    let has_border = st.border_top > 0.0 || st.border_right > 0.0 || st.border_bottom > 0.0 || st.border_left > 0.0
+    if !has_bg && !has_border { return false }
+    if st.white_space is .NoWrap { return true }
+    let raw_txt = if doc.has_shadow_roots() { doc.composed_text_content(node_id) } else { doc.text_content(node_id) }
+    let txt = crimson.core.collapse_whitespace(raw_txt).trim()
+    txt.len() <= 48u64
+}
+
+priv fn collect_inline_items(
+    doc: crimson.dom.Document
+    styles: crimson.css.StyleTable
+    node_id: crimson.core.NodeId
+    mut out: Vec<InlineItem>
+    mut abs_out: Vec<crimson.core.NodeId>
+    mut float_out: Vec<crimson.core.NodeId>
+    depth: u64
+) {
+    if !doc.is_valid(node_id) || depth > 128u64 { return }
+    let idx = node_id.index()
+    let st = styles.get(node_id)
+    if st.display is .None { return }
+
+    match doc.nodes[idx].kind {
+        .Text => {
+            let raw_txt = match st.white_space {
+                .Pre => doc.nodes[idx].text.clone()
+                .PreWrap => doc.nodes[idx].text.clone()
+                .PreLine => collapse_spaces_preserve_newlines(doc.nodes[idx].text)
+                _ => crimson.core.collapse_whitespace(doc.nodes[idx].text)
+            }
+            let txt = apply_text_transform(raw_txt, st.text_transform)
+            if !txt.is_empty() {
+                out.push(InlineItem {
+                    kind: .Text
+                    node: node_id
+                    text: txt
+                    style: st
+                })
+            }
+        }
+        .Element => {
+            if is_out_of_flow(st) {
+                abs_out.push(node_id)
+                return
+            }
+            if !(st.float_mode is .None) {
+                out.push(InlineItem {
+                    kind: .FloatBox
+                    node: node_id
+                    text: ""
+                    style: st
+                })
+                return
+            }
+            let tag = doc.nodes[idx].tag
+            if tag == "br" {
+                out.push(InlineItem {
+                    kind: .LineBreak
+                    node: node_id
+                    text: ""
+                    style: st
+                })
+                return
+            }
+            if (st.display is .InlineBlock) || st.inline_level || is_inline_atomic_tag(tag) || ((st.display is .Inline) && inline_needs_box(doc, styles, node_id, st)) {
+                out.push(InlineItem {
+                    kind: .AtomicBox
+                    node: node_id
+                    text: ""
+                    style: st
+                })
+                return
+            }
+            let lead_sp = crimson.core.max_f32(0.0, st.margin_left) + st.padding_left
+            if lead_sp > 0.5 {
+                out.push(InlineItem {
+                    kind: .Spacer
+                    node: node_id
+                    text: ""
+                    style: st
+                    spacer_px: lead_sp
+                })
+            }
+            if styles.before_style(node_id) is .Some(bst) {
+                if styles.before_content(node_id) is .Some(bcont) {
+                    push_inline_pseudo_item(node_id, "::before", bst, bcont, mut out)
+                }
+            }
+            let kids = doc.flat_tree_children(node_id)
+            for k in kids {
+                collect_inline_items(doc, styles, k, mut out, mut abs_out, mut float_out, depth + 1u64)
+            }
+            if styles.after_style(node_id) is .Some(ast) {
+                if styles.after_content(node_id) is .Some(acont) {
+                    push_inline_pseudo_item(node_id, "::after", ast, acont, mut out)
+                }
+            }
+            let trail_sp = crimson.core.max_f32(0.0, st.margin_right) + st.padding_right
+            if trail_sp > 0.5 {
+                out.push(InlineItem {
+                    kind: .Spacer
+                    node: node_id
+                    text: ""
+                    style: st
+                    spacer_px: trail_sp
+                })
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn truncate_line_ellipsis(
+    fonts: crimson.font.FontSet
+    mut runs: Vec<TextFragment>
+    line_start_idx: u64
+    line_x: f32
+    line_max_w: f32
+    letter_spacing: f32
+) -> f32 {
+    let end_idx = runs.len()
+    if end_idx <= line_start_idx { return 0.0 }
+    let ref_font = runs[line_start_idx].font
+    let ell = "..."
+    let ell_w = measure_text_ls(fonts, ell, ref_font, letter_spacing)
+    let limit_x = line_x + crimson.core.max_f32(0.0, line_max_w - ell_w)
+
+    let cut_idx = end_idx
+    for ri in line_start_idx..end_idx {
+        if runs[ri].x + runs[ri].w > limit_x + 0.01 {
+            cut_idx = ri
+            break
+        }
+    }
+    if cut_idx == end_idx {
+        let last = runs[end_idx - 1u64]
+        return (last.x + last.w) - line_x
+    }
+
+    // Truncate run at cut_idx character by character so it fits within limit_x
+    let target = runs[cut_idx]
+    let budget = crimson.core.max_f32(0.0, limit_x - target.x)
+    let kept = std.bytes.Bytes.new()
+    let acc_w: f32 = 0.0
+    for cp in target.text.chars() {
+        let adv = fonts.glyph_advance_px(cp, target.font) + letter_spacing
+        if acc_w + adv > budget + 0.01 {
+            break
+        }
+        push_utf8_cp(mut kept, cp)
+        acc_w += adv
+    }
+    let prefix = (kept.to_str() ?? "").trim()
+    let new_txt = if prefix.is_empty() { ell.clone() } else { "${prefix}${ell}" }
+    let new_w = measure_text_ls(fonts, new_txt, target.font, letter_spacing)
+    runs[cut_idx].text = new_txt
+    runs[cut_idx].w = new_w
+
+    while runs.len() > cut_idx + 1u64 {
+        let popped = try { runs.pop()? }
+        if !(popped is .Ok(_)) { break }
+    }
+    (runs[cut_idx].x + runs[cut_idx].w) - line_x
+}
+
+@derive(Copy, Eq, Show)
+priv enum LineEndKind {
+    SoftWrap
+    HardOrFinal
+}
+
+@derive(Copy)
+priv struct JustifySlot {
+    is_atomic: bool
+    idx: u64
+    x: f32
+    right: f32
+}
+
+priv fn justify_inline_line(
+    mut boxes: Vec<LayoutBox>
+    mut runs: Vec<TextFragment>
+    line_atomics: Vec<LineAtomicBox>
+    line_start_run: u64
+    line_max_w: f32
+    eff_used_w: f32
+) -> f32 {
+    let extra_w = line_max_w - eff_used_w
+    if extra_w <= 0.5 { return eff_used_w }
+    let slots: Vec<JustifySlot> = []
+    let end_run = runs.len()
+    for ri in line_start_run..end_run {
+        slots.push(JustifySlot {
+            is_atomic: false
+            idx: ri
+            x: runs[ri].x
+            right: runs[ri].x + runs[ri].w
+        })
+    }
+    for ai in 0..line_atomics.len() {
+        let bid = line_atomics[ai].box_id
+        if bid.is_some() && bid.index() < boxes.len() {
+            let mr = boxes[bid.index()].margin_rect
+            slots.push(JustifySlot {
+                is_atomic: true
+                idx: ai
+                x: mr.x
+                right: mr.right()
+            })
+        }
+    }
+    let sn = slots.len()
+    if sn < 2u64 { return eff_used_w }
+
+    // Sort slots left-to-right by x
+    for i in 1..sn {
+        let key = slots[i]
+        let j = i
+        while j > 0u64 && slots[j - 1u64].x > key.x {
+            slots[j] = slots[j - 1u64]
+            j -= 1u64
+        }
+        slots[j] = key
+    }
+
+    // Count word gaps between consecutive inline slots
+    let gap_count: u64 = 0u64
+    for i in 1..sn {
+        if slots[i].x > slots[i - 1u64].right + 0.25 {
+            gap_count += 1u64
+        }
+    }
+    if gap_count == 0u64 { return eff_used_w }
+
+    let add_per_gap = extra_w / gap_count.to_f32()
+    let cum_shift: f32 = 0.0
+    for i in 1..sn {
+        if slots[i].x > slots[i - 1u64].right + 0.25 {
+            cum_shift += add_per_gap
+        }
+        if cum_shift > 0.01 {
+            if slots[i].is_atomic {
+                shift_subtree(mut boxes, line_atomics[slots[i].idx].box_id, cum_shift, 0.0)
+            } else {
+                runs[slots[i].idx].x += cum_shift
+            }
+        }
+    }
+    line_max_w
+}
+
+// A line containing baseline-aligned atomic content still has the parent
+// font's strut. Include the descender and split any extra leading evenly.
+priv fn line_strut(st: crimson.css.ComputedStyle, fonts: crimson.font.FontSet) -> (f32, f32) {
+    if st.line_height == 0.0 || st.font_size <= 0.0 { return (0.0, 0.0) }
+    let (ascent, natural) = fonts.line_metrics(st.font_spec())
+    let leading = if st.line_height >= 0.0 { (st.line_height - natural) * 0.5 } else { 0.0 }
+    (ascent + leading, natural - ascent + leading)
+}
+
+// Use the same baseline as text paint when sharing a line with atomic boxes.
+priv fn run_ascent(fonts: crimson.font.FontSet, run: TextFragment) -> f32 {
+    let (ascent, natural) = fonts.line_metrics(run.font)
+    ascent + (run.h - natural) * 0.5
+}
+
+priv fn finalize_inline_line(
+    fonts: crimson.font.FontSet
+    mut boxes: Vec<LayoutBox>
+    mut runs: Vec<TextFragment>
+    mut line_atomics: Vec<LineAtomicBox>
+    line_start_run: u64
+    line_x: f32
+    line_max_w: f32
+    used_w: f32
+    line_h: f32
+    container_st: crimson.css.ComputedStyle
+    end_kind: LineEndKind
+) -> (f32, f32) {
+    let eff_used_w = used_w
+    // Keep the generated marker isolated from text shaping. A marker
+    // must not turn an otherwise ASCII line into a complex script run.
+    let prefix = if line_start_run < runs.len() { runs[line_start_run].marker_advance } else { 0.0 }
+    let start = if prefix > 0.0 { line_start_run + 1u64 } else { line_start_run }
+    let rtl = container_st.direction is .Rtl
+    let needs_complex = rtl || for ri in start..runs.len() {
+        if !is_ascii_only(runs[ri].text) { break true }
+    } else { false }
+    if needs_complex && runs.len() > start {
+        let origin = if rtl { line_x } else { line_x + prefix }
+        let width = shape_and_reorder_bidi_line(fonts, mut runs, start, origin, container_st, !line_atomics.is_empty())
+        if rtl && prefix > 0.0 {
+            runs[line_start_run].x = line_x + width + prefix - runs[line_start_run].w
+        }
+        let shaped_w = prefix + width
+        if line_atomics.is_empty() {
+            eff_used_w = shaped_w
+        } else if shaped_w > eff_used_w {
+            eff_used_w = shaped_w
+        }
+    }
+
+    let want_ellipsis = (container_st.text_overflow is .Ellipsis) && !(container_st.overflow is .Visible)
+    if want_ellipsis && eff_used_w > line_max_w + 0.5 && runs.len() > line_start_run {
+        eff_used_w = truncate_line_ellipsis(fonts, mut runs, line_start_run, line_x, line_max_w, container_st.letter_spacing)
+    }
+
+    // CSS 2.1 §10.8.1 baseline & vertical alignment within line box height
+    let end_run = runs.len()
+    // A line with text has at least the parent font's strut, even when
+    // every glyph comes from a smaller inline descendant.
+    let has_baseline = end_run > line_start_run
+    let (max_above, max_below) = if has_baseline { line_strut(container_st, fonts) } else { (0.0f32, 0.0f32) }
+    for ri in line_start_run..end_run {
+        let rh = runs[ri].h
+        let above = run_ascent(fonts, runs[ri])
+        max_above = crimson.core.max_f32(max_above, above)
+        max_below = crimson.core.max_f32(max_below, rh - above)
+    }
+    // Estimate x-height at half an em until the face supplies an x-height.
+    let half_x_height = container_st.font_size * 0.25
+    let needs_strut = !has_baseline
+    for ab in line_atomics {
+        if ab.valign is .Baseline || ab.valign is .Middle {
+            if needs_strut {
+                let (above, under) = line_strut(container_st, fonts)
+                max_above = crimson.core.max_f32(max_above, above)
+                max_below = crimson.core.max_f32(max_below, under)
+                needs_strut = false
+            }
+            let above = if ab.valign is .Middle { ab.h * 0.5 + half_x_height } else { ab.above }
+            let below = crimson.core.max_f32(0.0, ab.h - above)
+            if above > max_above { max_above = above }
+            if below > max_below { max_below = below }
+            has_baseline = true
+        }
+    }
+    let final_line_h = if has_baseline {
+        crimson.core.max_f32(line_h, max_above + max_below)
+    } else {
+        line_h
+    }
+    let baseline_y = if has_baseline {
+        max_above + crimson.core.max_f32(0.0, final_line_h - (max_above + max_below))
+    } else {
+        final_line_h
+    }
+    if final_line_h > 0.0 {
+        for ab in line_atomics {
+            if ab.box_id.is_none() || ab.box_id.index() >= boxes.len() { continue }
+            let dy: f32 = match ab.valign {
+                .Top => 0.0
+                .TextTop => 0.0
+                .Super => 0.0
+                .Middle => crimson.core.max_f32(0.0, baseline_y - half_x_height - ab.h * 0.5)
+                .Sub => crimson.core.max_f32(0.0, final_line_h - ab.h) + 2.0
+                .Baseline => crimson.core.max_f32(0.0, baseline_y - ab.above)
+                _ => crimson.core.max_f32(0.0, final_line_h - ab.h)
+            }
+            if dy > 0.01 || dy < -0.01 {
+                shift_subtree(mut boxes, ab.box_id, 0.0, dy)
+            }
+        }
+        for ri in line_start_run..end_run {
+            let dy = baseline_y - run_ascent(fonts, runs[ri])
+            if dy > 0.01 {
+                runs[ri].y += dy
+            }
+        }
+    }
+
+    // Horizontal text-align across both text fragments and atomic inline boxes
+    // (RTL blocks default to right-aligned unless overridden by explicit `text-align`)
+    let eff_align = effective_text_align(container_st)
+    if eff_used_w < line_max_w {
+        if eff_align is .Justify {
+            if end_kind is .SoftWrap {
+                eff_used_w = justify_inline_line(mut boxes, mut runs, line_atomics, line_start_run, line_max_w, eff_used_w)
+            }
+        } else {
+            let shift: f32 = match eff_align {
+                .Left => 0.0
+                .Center => (line_max_w - eff_used_w) * 0.5
+                .Right => line_max_w - eff_used_w
+                .Justify => 0.0
+            }
+            if shift > 0.01 {
+                for ri in line_start_run..end_run {
+                    runs[ri].x += shift
+                }
+                for ab in line_atomics {
+                    shift_subtree(mut boxes, ab.box_id, shift, 0.0)
+                }
+            }
+        }
+    }
+
+    line_atomics.clear()
+    (eff_used_w, final_line_h)
+}
+
+priv fn split_word_prefix(fonts: crimson.font.FontSet, word: str, font: crimson.core.FontSpec, ls: f32, budget_w: f32, force_one: bool) -> (str, str, f32) {
+    let head = std.bytes.Bytes.new()
+    let tail = std.bytes.Bytes.new()
+    let acc_w: f32 = 0.0
+    let count: u64 = 0
+    let in_tail = false
+    for cp in word.chars() {
+        if in_tail {
+            push_utf8_cp(mut tail, cp)
+            continue
+        }
+        let adv = fonts.glyph_advance_px(cp, font) + ls
+        if count > 0u64 && acc_w + adv > budget_w + 0.01 {
+            in_tail = true
+            push_utf8_cp(mut tail, cp)
+        } else if count == 0u64 && !force_one && adv > budget_w + 0.01 {
+            in_tail = true
+            push_utf8_cp(mut tail, cp)
+        } else {
+            push_utf8_cp(mut head, cp)
+            acc_w += adv
+            count += 1u64
+        }
+    }
+    (head.to_str() ?? "", tail.to_str() ?? "", acc_w)
+}
+
+priv fn tokenize_pre_wrap_line(seg: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = seg.len()
+    let i: u64 = 0
+    while i < n {
+        let start = i
+        let is_sp = seg.byte(i) == 32u8 || seg.byte(i) == 9u8
+        while i < n && (seg.byte(i) == 32u8 || seg.byte(i) == 9u8) == is_sp {
+            i += 1u64
+        }
+        out.push(seg[start..i].clone())
+    }
+    out
+}
+
+priv fn emit_text_chunk(
+    mut runs: Vec<TextFragment>
+    line_start_idx: u64
+    node: crimson.core.NodeId
+    text: str, start: u64, end: u64
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    st: crimson.css.ComputedStyle
+    font: crimson.core.FontSpec
+    coalesce_space: bool
+    space_w: f32
+) {
+    if runs.len() > line_start_idx {
+        let last_idx = runs.len() - 1u64
+        let prev = runs[last_idx]
+        let expected_x = prev.x + prev.w + (if coalesce_space { space_w } else { 0.0 })
+        let dx = x - expected_x
+        if prev.node == node && prev.y == y && prev.font == font && prev.color == st.color
+            && prev.underline == st.text_underline && prev.strike == st.text_strike
+            && dx > -0.2 && dx < 0.2
+        {
+            if coalesce_space {
+                runs[last_idx].text.push(" ")
+                runs[last_idx].w += space_w
+            }
+            runs[last_idx].text.push(text[start..end])
+            runs[last_idx].w += w
+            return
+        }
+    }
+    runs.push(TextFragment {
+        node
+        text: text[start..end].clone()
+        x
+        y
+        w
+        h
+        color: st.color
+        font
+        underline: st.text_underline
+        strike: st.text_strike
+    })
+}
+
+priv struct InlineFlowResult {
+    height: f32
+    max_w: f32
+    atomic_children: Vec<crimson.core.BoxId>
+    float_children: Vec<crimson.core.BoxId>
+}
+
+/// Lay out a sequence of inline items (text runs, line breaks, inline-block/inline-flex atomic boxes,
+/// and inline-flow floats) inside `[container_x, container_x + container_w]` starting at `start_y`,
+/// respecting and updating active `floats`.
+priv fn layout_inline_items(
+    doc: crimson.dom.Document
+    styles: crimson.css.StyleTable
+    fonts: crimson.font.FontSet
+    mut boxes: Vec<LayoutBox>
+    items: Vec<InlineItem>
+    mut floats: Vec<FloatRect>
+    container_x: f32
+    start_y: f32
+    container_w: f32
+    avail_h: f32
+    container_st: crimson.css.ComputedStyle
+    child_ctx: LayoutCtx
+    depth: u64
+    mut runs: Vec<TextFragment>
+) -> InlineFlowResult {
+    let base_lh = if container_st.line_height >= 0.0 {
+        container_st.line_height
+    } else {
+        fonts.line_height_px(container_st.font_spec())
+    }
+    let cur_y = start_y
+    let (line_x, line_right) = float_band_bounds(floats, cur_y, base_lh, container_x, container_w)
+    let line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+    let cur_x = line_x
+    let line_h: f32 = 0.0
+    let max_line_w: f32 = 0.0
+    let line_start_idx = runs.len()
+    let line_atomics: Vec<LineAtomicBox> = []
+    let all_atomics: Vec<crimson.core.BoxId> = []
+    let all_floats: Vec<crimson.core.BoxId> = []
+    let any_content = false
+
+    for item in items {
+        let font = item.style.font_spec()
+        let ls = item.style.letter_spacing
+        let lh = if item.style.line_height >= 0.0 {
+            item.style.line_height
+        } else {
+            fonts.line_height_px(font)
+        }
+
+        if item.kind is .Spacer {
+            cur_x += item.spacer_px
+            continue
+        }
+
+        if item.kind is .LineBreak {
+            let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
+            if used_w > max_line_w { max_line_w = used_w }
+            cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+            if !(item.style.clear_mode is .None) {
+                let cleared = clear_floats_y(floats, cur_y, item.style.clear_mode)
+                if cleared > cur_y { cur_y = cleared }
+            }
+            let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+            line_x = nx
+            line_right = nr
+            line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+            cur_x = line_x
+            line_h = 0.0
+            line_start_idx = runs.len()
+            any_content = true
+            continue
+        }
+
+        if item.kind is .FloatBox {
+            let kst = item.style
+            let is_left = kst.float_mode is .Left
+            let shrink = kst.width.is_auto()
+            let empty_fl: Vec<FloatRect> = []
+            let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, container_x, cur_y, container_w, avail_h, shrink, child_ctx, LayoutOverrides {}, mut empty_fl, depth + 1u64)
+            if kb.is_none() { continue }
+            let fw = boxes[kb.index()].margin_rect.w
+            let fh = boxes[kb.index()].margin_rect.h
+            let cleared_y = clear_floats_y(floats, cur_y, kst.clear_mode)
+            let rem_line_w = crimson.core.max_f32(0.0, line_right - cur_x)
+
+            if cleared_y <= cur_y + 0.5 && fw <= rem_line_w + 0.5 {
+                let target_x = if is_left {
+                    if cur_x > line_x {
+                        for ri in line_start_idx..runs.len() {
+                            runs[ri].x += fw
+                        }
+                        for ab in line_atomics {
+                            shift_subtree(mut boxes, ab.box_id, fw, 0.0)
+                        }
+                        cur_x += fw
+                    } else {
+                        cur_x = line_x + fw
+                    }
+                    let tx = line_x
+                    line_x += fw
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    tx
+                } else {
+                    let tx = crimson.core.max_f32(cur_x, line_right - fw)
+                    line_right = tx
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    tx
+                }
+                let dx = target_x - boxes[kb.index()].margin_rect.x
+                let dy = cur_y - boxes[kb.index()].margin_rect.y
+                shift_subtree(mut boxes, kb, dx, dy)
+                let mr = boxes[kb.index()].margin_rect
+                floats.push(FloatRect { x: mr.x, y: mr.y, w: mr.w, h: mr.h, is_left })
+                all_floats.push(kb)
+                if fw > max_line_w { max_line_w = fw }
+            } else {
+                let drop_base_y = if cur_x > line_x { cur_y + (if line_h > 0.0 { line_h } else { base_lh }) } else { cur_y }
+                let fy = crimson.core.max_f32(cleared_y, drop_base_y)
+                let (avail_l, avail_r) = float_band_bounds(floats, fy, fh, container_x, container_w)
+                let guard: u64 = 0u64
+                while (avail_r - avail_l) < fw - 0.5 && (avail_l > container_x + 0.5 || avail_r < container_x + container_w - 0.5) && guard < 32u64 {
+                    let .Some(next_y) = next_float_drop_y(floats, fy) else { break }
+                    fy = next_y
+                    let (nl, nr) = float_band_bounds(floats, fy, fh, container_x, container_w)
+                    avail_l = nl
+                    avail_r = nr
+                    guard += 1u64
+                }
+                let target_x = if is_left { avail_l } else { crimson.core.max_f32(avail_l, avail_r - fw) }
+                let dx = target_x - boxes[kb.index()].margin_rect.x
+                let dy = fy - boxes[kb.index()].margin_rect.y
+                shift_subtree(mut boxes, kb, dx, dy)
+                let mr = boxes[kb.index()].margin_rect
+                floats.push(FloatRect { x: mr.x, y: mr.y, w: mr.w, h: mr.h, is_left })
+                all_floats.push(kb)
+                if fw > max_line_w { max_line_w = fw }
+                if cur_x == line_x && fy <= cur_y + 0.5 {
+                    let (nx, nr) = float_band_bounds(floats, cur_y, if line_h > 0.0 { line_h } else { base_lh }, container_x, container_w)
+                    line_x = nx
+                    line_right = nr
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    cur_x = line_x
+                }
+            }
+            continue
+        }
+
+        if item.kind is .AtomicBox || item.kind is .PseudoBox {
+            let kst = item.style
+            let shrink = kst.width.is_auto() || (kst.display is .Inline) || kst.inline_level
+            let empty_floats: Vec<FloatRect> = []
+            let kb = if item.kind is .PseudoBox {
+                let p_shrink = if shrink { ShrinkMode.ShrinkToFit } else { ShrinkMode.Fill }
+                layout_pseudo_box(doc, styles, fonts, mut boxes, item.node, item.pseudo_tag, kst, item.text, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, p_shrink, child_ctx, LayoutOverrides {}, depth + 1u64)
+            } else {
+                layout_node_with_floats(doc, styles, fonts, mut boxes, item.node, cur_x, cur_y, crimson.core.max_f32(1.0, container_w), avail_h, shrink, child_ctx, LayoutOverrides {}, mut empty_floats, depth + 1u64)
+            }
+            if kb.is_none() { continue }
+            let bw = boxes[kb.index()].margin_rect.w
+            let bh = boxes[kb.index()].margin_rect.h
+
+            // Non-replaced inline decoration paints outside the line box.
+            let decoration = kst.display is .Inline && !is_inline_atomic_tag(boxes[kb.index()].tag)
+            let inset = if decoration { boxes[kb.index()].content_rect.y - boxes[kb.index()].margin_rect.y } else { 0.0 }
+            if decoration { bh = boxes[kb.index()].content_rect.h }
+
+            // Wrap onto next line if exceeding remaining line width (unless outer container is white-space: nowrap)
+            if !(container_st.white_space is .NoWrap) && cur_x > line_x && cur_x + bw > line_right + 0.5 {
+                let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .SoftWrap)
+                if used_w > max_line_w { max_line_w = used_w }
+                cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                let (nx, nr) = float_band_bounds(floats, cur_y, bh, container_x, container_w)
+                line_x = nx
+                line_right = nr
+                line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                cur_x = line_x
+                line_h = 0.0
+                line_start_idx = runs.len()
+            }
+            // If floats squeeze this line too narrowly to fit the atomic box, drop below float
+            let drop_guard: u64 = 0
+            while cur_x == line_x && bw > line_max_w + 0.5 && (line_x > container_x + 0.5 || line_right < container_x + container_w - 0.5) && drop_guard < 16u64 {
+                let .Some(next_y) = next_float_drop_y(floats, cur_y) else { break }
+                cur_y = next_y
+                let (nx, nr) = float_band_bounds(floats, cur_y, bh, container_x, container_w)
+                line_x = nx
+                line_right = nr
+                line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                cur_x = line_x
+                drop_guard += 1u64
+            }
+
+            let rel_dx: f32 = if kst.position is .Relative && !kst.left.is_auto() { kst.left.resolve_px(container_w, 0.0) } else { 0.0 }
+            let rel_dy: f32 = if kst.position is .Relative && !kst.top.is_auto() { kst.top.resolve_px(avail_h, 0.0) } else { 0.0 }
+            let dx = (cur_x + rel_dx) - boxes[kb.index()].margin_rect.x
+            let dy = (cur_y + rel_dy - inset) - boxes[kb.index()].margin_rect.y
+            shift_subtree(mut boxes, kb, dx, dy)
+            let ab_above = atomic_box_baseline_above(doc, fonts, boxes, kb) - inset
+            cur_x += bw
+            if bh > line_h { line_h = bh }
+            line_atomics.push(LineAtomicBox { box_id: kb, valign: kst.vertical_align, h: bh, above: ab_above })
+            all_atomics.push(kb)
+            any_content = true
+            continue
+        }
+
+        if item.kind is .Marker {
+            let mw = marker_advance(fonts, item.style, item.text)
+            runs.push(TextFragment {
+                node: item.node
+                text: item.text.clone()
+                x: cur_x
+                y: cur_y
+                marker_advance: mw
+                w: if item.style.symbolic_marker() { mw - font.size_px - 1.0 } else { mw }
+                h: lh
+                color: item.style.color
+                font
+                underline: false
+                strike: false
+            })
+            cur_x += mw
+            if lh > line_h { line_h = lh }
+            any_content = true
+            continue
+        }
+
+        // white-space: pre (preserve all spaces & newlines, never auto-wrap)
+        if item.style.white_space is .Pre {
+            let lines = item.text.split("\n")
+            let ln_count = lines.len()
+            for li in 0..ln_count {
+                let seg = lines[li]
+                if !seg.is_empty() {
+                    let mw = measure_text_ls(fonts, seg, font, ls)
+                    runs.push(TextFragment {
+                        node: item.node
+                        text: seg.clone()
+                        x: cur_x
+                        y: cur_y
+                        w: mw
+                        h: lh
+                        color: item.style.color
+                        font
+                        underline: item.style.text_underline
+                        strike: item.style.text_strike
+                    })
+                    cur_x += mw
+                    if lh > line_h { line_h = lh }
+                    any_content = true
+                }
+                if li + 1u64 < ln_count {
+                    let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
+                    if used_w > max_line_w { max_line_w = used_w }
+                    cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                    let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                    line_x = nx
+                    line_right = nr
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    cur_x = line_x
+                    line_h = 0.0
+                    line_start_idx = runs.len()
+                    any_content = true
+                }
+            }
+            continue
+        }
+
+        // white-space: pre-wrap (preserve all spaces & newlines, AND wrap lines when exceeding line_right)
+        if item.style.white_space is .PreWrap {
+            let lines = item.text.split("\n")
+            let ln_count = lines.len()
+            for li in 0..ln_count {
+                let seg = lines[li]
+                let toks = tokenize_pre_wrap_line(seg)
+                for tok in toks {
+                    let tw = measure_text_ls(fonts, tok, font, ls)
+                    let is_spaces = !tok.is_empty() && (tok.byte(0u64) == 32u8 || tok.byte(0u64) == 9u8)
+                    if !is_spaces && cur_x > line_x && cur_x + tw > line_right + 0.5 {
+                        let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .SoftWrap)
+                        if used_w > max_line_w { max_line_w = used_w }
+                        cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                        let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                        line_x = nx
+                        line_right = nr
+                        line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                        cur_x = line_x
+                        line_h = 0.0
+                        line_start_idx = runs.len()
+                    }
+                    emit_text_chunk(mut runs, line_start_idx, item.node, tok, 0u64, tok.len(), cur_x, cur_y, tw, lh, item.style, font, false, 0.0)
+                    cur_x += tw
+                    if lh > line_h { line_h = lh }
+                    any_content = true
+                }
+                if li + 1u64 < ln_count {
+                    let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
+                    if used_w > max_line_w { max_line_w = used_w }
+                    cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                    let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                    line_x = nx
+                    line_right = nr
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    cur_x = line_x
+                    line_h = 0.0
+                    line_start_idx = runs.len()
+                    any_content = true
+                }
+            }
+            continue
+        }
+
+        // Normal, NoWrap, and PreLine word-wrapping flow
+        let space_w = fonts.glyph_advance_px(32u32, font) + ls
+        let no_wrap = (item.style.white_space is .NoWrap) || (container_st.white_space is .NoWrap)
+        // Normal whitespace has already been collapsed. Borrow that run
+        // directly instead of allocating a one-line vector for every node.
+        let pre_line = item.style.white_space is .PreLine
+        let nl_lines: Vec<str> = if pre_line { item.text.split("\n") } else { [] }
+        let nlc = if pre_line { nl_lines.len() } else { 1u64 }
+        for nli in 0..nlc {
+            let line_txt = if pre_line { nl_lines[nli] } else { item.text }
+            let cursor = wrap_cursor(line_txt, item.style, !no_wrap)
+            while cursor.offset < line_txt.len() {
+                let start = cursor.offset
+                let end = next_word_end(mut cursor, line_txt)
+                if end == start {
+                    if start == 0u64 && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
+                        let prev_ends_space = runs.len() > line_start_idx && runs[runs.len() - 1u64].text.ends_with(" ")
+                        if !prev_ends_space { cur_x += space_w }
+                    }
+                    continue
+                }
+                // Leading whitespace was consumed above. A break after a hyphen adds no gap.
+                let need_leading_space = start > 1u64 && line_txt.byte(start - 1u64) == 32u8 && cur_x > line_x
+                let word_w = measure_text_ls(fonts, line_txt[start..end], font, ls)
+                let prefix_w: f32 = if need_leading_space { space_w } else { 0.0 }
+
+                // Allow half a 1/64 px layout unit for fractional rounding.
+                if !no_wrap && cur_x > line_x && cur_x + prefix_w + word_w > line_right + 1.0 / 128.0 {
+                    if item.style.word_break is .BreakAll {
+                        let rem_w = line_right - (cur_x + prefix_w)
+                        if rem_w > fonts.glyph_advance_px(109u32, font) {
+                            let (head, tail, hw) = split_word_prefix(fonts, line_txt[start..end], font, ls, rem_w, false)
+                            if !head.is_empty() {
+                                cur_x += prefix_w
+                                emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item.style, font, prefix_w > 0.0, space_w)
+                                cur_x += hw
+                                if lh > line_h { line_h = lh }
+                                any_content = true
+                                start = end - tail.len()
+                                word_w = measure_text_ls(fonts, tail, font, ls)
+                                prefix_w = 0.0
+                            }
+                        }
+                    }
+                    if start < end {
+                        let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .SoftWrap)
+                        if used_w > max_line_w { max_line_w = used_w }
+                        cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                        let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                        line_x = nx
+                        line_right = nr
+                        line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                        cur_x = line_x
+                        line_h = 0.0
+                        line_start_idx = runs.len()
+                        prefix_w = 0.0
+                    }
+                }
+
+                // If floats squeeze the start of the line narrower than the word, drop below float
+                let drop_guard: u64 = 0
+                while !no_wrap && cur_x == line_x && word_w > line_max_w + 0.5 && (line_x > container_x + 0.5 || line_right < container_x + container_w - 0.5) && drop_guard < 16u64 {
+                    let .Some(next_y) = next_float_drop_y(floats, cur_y) else { break }
+                    cur_y = next_y
+                    let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                    line_x = nx
+                    line_right = nr
+                    line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                    cur_x = line_x
+                    drop_guard += 1u64
+                }
+
+                // Handle mid-word breaks when word_break is BreakAll or BreakWord and word exceeds line_max_w
+                if !no_wrap && start < end && ((item.style.word_break is .BreakAll) || (item.style.word_break is .BreakWord)) && word_w > line_max_w + 0.5 && line_max_w > 1.0 {
+                    let rem = line_txt[start..end].clone()
+                    let break_guard: u64 = 0
+                    while !rem.is_empty() && break_guard < 256u64 {
+                        let rem_w = measure_text_ls(fonts, rem, font, ls)
+                        if cur_x + rem_w <= line_right + 0.5 {
+                            emit_text_chunk(mut runs, line_start_idx, item.node, rem, 0u64, rem.len(), cur_x, cur_y, rem_w, lh, item.style, font, false, space_w)
+                            cur_x += rem_w
+                            if lh > line_h { line_h = lh }
+                            any_content = true
+                            break
+                        }
+                        let (head, tail, hw) = split_word_prefix(fonts, rem, font, ls, crimson.core.max_f32(1.0, line_right - cur_x), cur_x == line_x)
+                        if !head.is_empty() {
+                            emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item.style, font, false, space_w)
+                            cur_x += hw
+                            if lh > line_h { line_h = lh }
+                            any_content = true
+                        }
+                        if tail.is_empty() { break }
+                        let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .SoftWrap)
+                        if used_w > max_line_w { max_line_w = used_w }
+                        cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                        let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                        line_x = nx
+                        line_right = nr
+                        line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                        cur_x = line_x
+                        line_h = 0.0
+                        line_start_idx = runs.len()
+                        rem = tail
+                        break_guard += 1u64
+                    }
+                    continue
+                }
+
+                if start < end {
+                    cur_x += prefix_w
+                    let allow_coalesce = prefix_w > 0.0 && !(effective_text_align(container_st) is .Justify)
+                    emit_text_chunk(mut runs, line_start_idx, item.node, line_txt, start, end, cur_x, cur_y, word_w, lh, item.style, font, allow_coalesce, space_w)
+                    cur_x += word_w
+                    if lh > line_h { line_h = lh }
+                    any_content = true
+                }
+            }
+            if nli + 1u64 < nlc {
+                let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
+                if used_w > max_line_w { max_line_w = used_w }
+                cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
+                let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
+                line_x = nx
+                line_right = nr
+                line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
+                cur_x = line_x
+                line_h = 0.0
+                line_start_idx = runs.len()
+                any_content = true
+            }
+        }
+        // Preserve trailing space for subsequent inline sibling (e.g. `hello <a href>world</a>`),
+        // without double-counting whitespace-only text nodes already spaced in the word loop above.
+        if !(item.style.white_space is .PreLine) && item.text.ends_with(" ") && !item.text.trim().is_empty() && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
+            cur_x += space_w
+        }
+    }
+
+    let (final_w, final_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
+    if final_w > max_line_w { max_line_w = final_w }
+    let total_h = if any_content { (cur_y - start_y) + final_lh } else { 0.0 }
+    InlineFlowResult {
+        height: total_h
+        max_w: max_line_w
+        atomic_children: move all_atomics
+        float_children: move all_floats
+    }
+}

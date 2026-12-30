@@ -1,0 +1,1415 @@
+/// Network, file, and data URL fetcher (`crimson.net`) with bounded in-memory LRU ResourceCache,
+/// `Cache-Control` (`no-store`/`no-cache`/`max-age`/`must-revalidate`) & `Last-Modified`/`ETag` 304
+/// conditional caching, gzip/deflate/zstd/brotli decoding, RFC 6265bis CookieJar integration,
+/// POST submission, safe download-to-file, and hardened SSRF protection.
+namespace crimson.net
+
+/// Parsed HTTP `Cache-Control` directives (RFC 9111 §5.2).
+@derive(Copy, Eq, Show)
+pub struct CacheControl {
+    pub no_store: bool = false
+    pub no_cache: bool = false
+    pub must_revalidate: bool = false
+    pub is_public: bool = false
+    pub is_private: bool = false
+    pub max_age: Option<u64> = .None
+    pub s_maxage: Option<u64> = .None
+}
+
+pub fn CacheControl.default() -> CacheControl {
+    CacheControl {}
+}
+
+/// Returns `true` if a response with these directives may be stored in `ResourceCache`.
+pub fn CacheControl.allows_storage(cc: CacheControl) -> bool {
+    !cc.no_store
+}
+
+/// Returns `true` if a cached response must be revalidated before reuse (`no-cache` or `max-age=0`).
+pub fn CacheControl.requires_revalidation(cc: CacheControl) -> bool {
+    cc.no_cache || cc.max_age == .Some(0u64)
+}
+
+priv fn cc_strip_quotes(s: str) -> str {
+    let t = s.trim()
+    if t.len() >= 2u64 && t.byte(0u64) == 34u8 && t.byte(t.len() - 1u64) == 34u8 {
+        return t[1..t.len() - 1u64].clone()
+    }
+    t
+}
+
+/// Parse an HTTP `Cache-Control` header value into typed directives.
+pub fn parse_cache_control(header: str) -> CacheControl {
+    let cc = CacheControl.default()
+    for part in header.split(",") {
+        let t = part.trim()
+        if t.is_empty() { continue }
+        let (dk, dv) = if find_byte_in(t, 61u8) is .Some(eq) {
+            (crimson.core.ascii_lower(t[0..eq].trim()), cc_strip_quotes(t[eq + 1..t.len()].trim()))
+        } else {
+            (crimson.core.ascii_lower(t), "")
+        }
+        if dk == "no-store" {
+            cc.no_store = true
+        } else if dk == "no-cache" {
+            cc.no_cache = true
+        } else if dk == "must-revalidate" {
+            cc.must_revalidate = true
+        } else if dk == "public" {
+            cc.is_public = true
+        } else if dk == "private" {
+            cc.is_private = true
+        } else if dk == "max-age" {
+            let parsed: Option<u64> = try { std.num.parse_u64(dv)? }
+            if parsed is .Some(secs) {
+                cc.max_age = .Some(secs)
+            }
+        } else if dk == "s-maxage" {
+            let parsed: Option<u64> = try { std.num.parse_u64(dv)? }
+            if parsed is .Some(secs) {
+                cc.s_maxage = .Some(secs)
+            }
+        }
+    }
+    cc
+}
+
+pub struct FetchResponse {
+    pub url: str
+    pub status: u16
+    pub content_type: str
+    pub body: Vec<u8>
+    pub error: Option<str>
+    pub from_cache: bool = false
+    pub etag: str = ""
+    pub not_modified: bool = false
+    pub last_modified: str = ""
+    pub cache_control: str = ""
+    pub csp_header: str = ""
+    pub frame_options: str = ""
+    pub hsts_header: str = ""
+    pub coop_header: str = ""
+    pub coep_header: str = ""
+    pub corp_header: str = ""
+}
+
+pub fn FetchResponse.body_text(resp: FetchResponse) -> str {
+    std.text.from_utf8_slice(resp.body.view_of()) ?? ""
+}
+
+pub fn FetchResponse.clone_resp(resp: FetchResponse) -> FetchResponse {
+    FetchResponse {
+        url: resp.url.clone()
+        status: resp.status
+        content_type: resp.content_type.clone()
+        body: resp.body.clone()
+        error: if resp.error is .Some(e) { .Some(e.clone()) } else { .None }
+        from_cache: resp.from_cache
+        etag: resp.etag.clone()
+        not_modified: resp.not_modified
+        last_modified: resp.last_modified.clone()
+        cache_control: resp.cache_control.clone()
+        frame_options: resp.frame_options.clone()
+        csp_header: resp.csp_header.clone()
+        hsts_header: resp.hsts_header.clone()
+        coop_header: resp.coop_header.clone()
+        coep_header: resp.coep_header.clone()
+        corp_header: resp.corp_header.clone()
+    }
+}
+
+@derive(Eq, Show)
+pub struct HeaderPair {
+    pub name: str
+    pub value: str
+}
+
+/// Configurable HTTP request options: custom headers, POST body, conditional `If-None-Match` ETag
+/// and `If-Modified-Since` Last-Modified, redirect ceiling, and SSRF enforcement.
+pub struct RequestOptions {
+    pub timeout_ms: u64 = 0u64
+    pub method: str = "GET"
+    pub headers: Vec<HeaderPair> = []
+    pub body: Vec<u8> = []
+    pub content_type: str = ""
+    pub if_none_match: str = ""
+    pub if_modified_since: str = ""
+    pub max_redirects: u32 = 10u32
+    pub block_private: bool = true
+}
+
+pub fn RequestOptions.default() -> RequestOptions {
+    RequestOptions {}
+}
+
+pub fn RequestOptions.post_form(body: str) -> RequestOptions {
+    RequestOptions {
+        method: "POST"
+        body: std.bytes.of_str(body)
+        content_type: "application/x-www-form-urlencoded"
+    }
+}
+
+pub fn RequestOptions.post_json(body: str) -> RequestOptions {
+    RequestOptions {
+        method: "POST"
+        body: std.bytes.of_str(body)
+        content_type: "application/json"
+    }
+}
+
+priv struct CacheEntry {
+    key: str
+    resp: FetchResponse
+    bytes_len: u64
+    stamp: u64
+}
+
+/// Bounded in-memory LRU cache for HTTP documents, stylesheets, scripts, and decoded asset bytes.
+/// Keeps Back/Forward navigation and repeated subresources sub-millisecond with strict RAM ceiling.
+pub struct ResourceCache {
+    entries: Vec<CacheEntry>
+    index: Map<str, u64>
+    total_bytes: u64
+    max_bytes: u64
+    max_entries: u64
+    clock: u64
+    pub hits: u64
+    pub misses: u64
+}
+
+pub fn ResourceCache.new(max_bytes: u64, max_entries: u64) -> ResourceCache {
+    ResourceCache {
+        entries: []
+        index: Map.new<str, u64>()
+        total_bytes: 0u64
+        max_bytes: if max_bytes == 0u64 { 32u64 * 1024u64 * 1024u64 } else { max_bytes }
+        max_entries: if max_entries == 0u64 { 256u64 } else { max_entries }
+        clock: 0u64
+        hits: 0u64
+        misses: 0u64
+    }
+}
+
+pub fn ResourceCache.default() -> ResourceCache {
+    ResourceCache.new(32u64 * 1024u64 * 1024u64, 256u64)
+}
+
+pub fn ResourceCache.get(mut cache: ResourceCache, url: str) -> Option<FetchResponse> {
+    if cache.index.lookup(url) is .Some(idx) {
+        if idx < cache.entries.len() && cache.entries[idx].key == url {
+            cache.clock += 1u64
+            cache.entries[idx].stamp = cache.clock
+            cache.hits += 1u64
+            let copy = cache.entries[idx].resp.clone_resp()
+            copy.from_cache = true
+            copy.not_modified = false
+            return .Some(move copy)
+        }
+    }
+    cache.misses += 1u64
+    .None
+}
+
+/// Return the stored ETag for `url` if cached and non-empty (without altering hit/miss counters).
+pub fn ResourceCache.get_etag(cache: ResourceCache, url: str) -> Option<str> {
+    if cache.index.lookup(url) is .Some(idx) {
+        if idx < cache.entries.len() && cache.entries[idx].key == url {
+            let et = cache.entries[idx].resp.etag
+            if !et.is_empty() {
+                return .Some(et.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Return the stored `Last-Modified` validator for `url` if cached and non-empty.
+pub fn ResourceCache.get_last_modified(cache: ResourceCache, url: str) -> Option<str> {
+    if cache.index.lookup(url) is .Some(idx) {
+        if idx < cache.entries.len() && cache.entries[idx].key == url {
+            let lm = cache.entries[idx].resp.last_modified
+            if !lm.is_empty() {
+                return .Some(lm.clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Return the parsed `Cache-Control` directives for a cached `url` (or default if uncached).
+pub fn ResourceCache.get_cache_control(cache: ResourceCache, url: str) -> CacheControl {
+    if cache.index.lookup(url) is .Some(idx) {
+        if idx < cache.entries.len() && cache.entries[idx].key == url {
+            return parse_cache_control(cache.entries[idx].resp.cache_control)
+        }
+    }
+    CacheControl.default()
+}
+
+priv fn evict_lru(mut cache: ResourceCache) {
+    if cache.entries.is_empty() { return }
+    let victim: u64 = 0u64
+    let oldest = cache.entries[0u64].stamp
+    let n = cache.entries.len()
+    for i in 1..n {
+        if cache.entries[i].stamp < oldest {
+            oldest = cache.entries[i].stamp
+            victim = i
+        }
+    }
+    let removed_bytes = cache.entries[victim].bytes_len
+    let removed_key = cache.entries[victim].key.clone()
+    let _ = cache.index.remove(removed_key)
+    if cache.total_bytes >= removed_bytes {
+        cache.total_bytes -= removed_bytes
+    } else {
+        cache.total_bytes = 0u64
+    }
+    let last_idx = n - 1u64
+    let last = try { cache.entries.pop()? } catch { std.NotFound { .. } => return }
+    if victim != last_idx {
+        cache.index.insert(last.key.clone(), victim)
+        cache.entries[victim] = move last
+    }
+}
+
+priv fn cache_accepts(cache: ResourceCache, resp: FetchResponse) -> bool {
+    resp.error.is_none() && resp.status >= 200u16 && resp.status < 400u16 &&
+        resp.body.len() <= cache.max_bytes / 2u64 && parse_cache_control(resp.cache_control).allows_storage()
+}
+
+pub fn ResourceCache.put(mut cache: ResourceCache, url: str, resp: FetchResponse) {
+    if cache_accepts(cache, resp) { insert_response(mut cache, url, resp.clone_resp()) }
+}
+
+priv fn insert_response(mut cache: ResourceCache, url: str, move resp: FetchResponse) {
+    let blen = resp.body.len()
+    cache.clock += 1u64
+    if cache.index.lookup(url) is .Some(existing) {
+        if existing < cache.entries.len() {
+            let old_len = cache.entries[existing].bytes_len
+            if cache.total_bytes >= old_len { cache.total_bytes -= old_len } else { cache.total_bytes = 0u64 }
+            cache.entries[existing] = CacheEntry {
+                key: url.clone()
+                resp: move resp
+                bytes_len: blen
+                stamp: cache.clock
+            }
+            cache.total_bytes += blen
+            while cache.total_bytes > cache.max_bytes { evict_lru(mut cache) }
+            return
+        }
+    }
+    while !cache.entries.is_empty() && (cache.entries.len() >= cache.max_entries || cache.total_bytes + blen > cache.max_bytes) {
+        evict_lru(mut cache)
+    }
+    let slot = cache.entries.len()
+    cache.entries.push(CacheEntry {
+        key: url.clone()
+        resp: move resp
+        bytes_len: blen
+        stamp: cache.clock
+    })
+    cache.index.insert(url.clone(), slot)
+    cache.total_bytes += blen
+}
+
+pub fn ResourceCache.clear(mut cache: ResourceCache) {
+    cache.entries.clear()
+    cache.index = Map.new<str, u64>()
+    cache.total_bytes = 0u64
+}
+
+// ============================================================================
+// Hardened SSRF Guard (IPv4 obfuscations, IPv6, schemes, private hostnames)
+// ============================================================================
+
+priv fn is_private_ipv4_u32(ip: u32) -> bool {
+    let b0 = (ip >> 24u32) & 0xFFu32
+    let b1 = (ip >> 16u32) & 0xFFu32
+    let b2 = (ip >> 8u32) & 0xFFu32
+    if b0 == 0u32 { return true }                          // 0.0.0.0/8 ("this" network)
+    if b0 == 10u32 { return true }                         // 10.0.0.0/8 (RFC 1918)
+    if b0 == 100u32 && b1 >= 64u32 && b1 <= 127u32 { return true } // 100.64.0.0/10 (CGNAT RFC 6598)
+    if b0 == 127u32 { return true }                        // 127.0.0.0/8 (loopback)
+    if b0 == 169u32 && b1 == 254u32 { return true }        // 169.254.0.0/16 (link-local / cloud metadata)
+    if b0 == 172u32 && b1 >= 16u32 && b1 <= 31u32 { return true }  // 172.16.0.0/12 (RFC 1918)
+    if b0 == 192u32 && b1 == 0u32 && b2 == 0u32 { return true }    // 192.0.0.0/24 (IETF protocol)
+    if b0 == 192u32 && b1 == 0u32 && b2 == 2u32 { return true }    // TEST-NET-1
+    if b0 == 192u32 && b1 == 88u32 && b2 == 99u32 { return true }  // deprecated relay anycast
+    if b0 == 198u32 && b1 == 51u32 && b2 == 100u32 { return true } // TEST-NET-2
+    if b0 == 203u32 && b1 == 0u32 && b2 == 113u32 { return true }  // TEST-NET-3
+    if b0 == 192u32 && b1 == 168u32 { return true }        // 192.168.0.0/16 (RFC 1918)
+    if b0 == 198u32 && (b1 == 18u32 || b1 == 19u32) { return true } // 198.18.0.0/15 (benchmarking)
+    if b0 >= 224u32 { return true }                        // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+    false
+}
+
+priv fn parse_ipv4_number(part: str) -> Option<u64> {
+    let n = part.len()
+    if n == 0u64 { return .None }
+    // Hexadecimal: 0x... / 0X...
+    if n >= 2u64 && part.byte(0u64) == 48u8 && (part.byte(1u64) == 120u8 || part.byte(1u64) == 88u8) {
+        if n == 2u64 { return .None }
+        let acc: u64 = 0u64
+        for i in 2..n {
+            let b = part.byte(i)
+            if !crimson.core.is_ascii_hex(b) { return .None }
+            acc = acc * 16u64 + crimson.core.hex_val(b).to_u64()
+            if acc > 0xFFFFFFFFu64 { return .None }
+        }
+        return .Some(acc)
+    }
+    // Octal: leading 0 with >1 digit
+    if n > 1u64 && part.byte(0u64) == 48u8 {
+        let acc: u64 = 0u64
+        for i in 1..n {
+            let b = part.byte(i)
+            if b < 48u8 || b > 55u8 { return .None }
+            acc = acc * 8u64 + (b - 48u8).to_u64()
+            if acc > 0xFFFFFFFFu64 { return .None }
+        }
+        return .Some(acc)
+    }
+    // Decimal
+    let acc: u64 = 0u64
+    for i in 0..n {
+        let b = part.byte(i)
+        if !crimson.core.is_ascii_digit(b) { return .None }
+        acc = acc * 10u64 + (b - 48u8).to_u64()
+        if acc > 0xFFFFFFFFu64 { return .None }
+    }
+    .Some(acc)
+}
+
+/// Parse standard and obfuscated IPv4 literals (`127.0.0.1`, `0177.0.0.1`, `0x7f000001`,
+/// `2130706433`, `127.1`, `127.0.1`).
+priv fn parse_ipv4_obfuscated(host: str) -> Option<u32> {
+    if host.is_empty() { return .None }
+    let parts = host.split(".")
+    let cnt = parts.len()
+    if cnt == 0u64 || cnt > 4u64 { return .None }
+    let vals: Vec<u64> = []
+    for p in parts {
+        let .Some(v) = parse_ipv4_number(p) else { return .None }
+        vals.push(v)
+    }
+    if cnt == 1u64 {
+        return .Some(vals[0u64].to_u32())
+    }
+    if cnt == 2u64 {
+        if vals[0u64] > 0xFFu64 || vals[1u64] > 0xFFFFFFu64 { return .None }
+        return .Some(((vals[0u64] << 24u64) | vals[1u64]).to_u32())
+    }
+    if cnt == 3u64 {
+        if vals[0u64] > 0xFFu64 || vals[1u64] > 0xFFu64 || vals[2u64] > 0xFFFFu64 { return .None }
+        return .Some(((vals[0u64] << 24u64) | (vals[1u64] << 16u64) | vals[2u64]).to_u32())
+    }
+    if vals[0u64] > 0xFFu64 || vals[1u64] > 0xFFu64 || vals[2u64] > 0xFFu64 || vals[3u64] > 0xFFu64 {
+        return .None
+    }
+    .Some(((vals[0u64] << 24u64) | (vals[1u64] << 16u64) | (vals[2u64] << 8u64) | vals[3u64]).to_u32())
+}
+
+priv fn parse_strict_dotted_ipv4(s: str) -> Option<u32> {
+    let parts = s.split(".")
+    if parts.len() != 4u64 { return .None }
+    let acc: u32 = 0u32
+    for p in parts {
+        if p.is_empty() || p.len() > 3u64 { return .None }
+        let oct: u64 = 0u64
+        for i in 0..p.len() {
+            let b = p.byte(i)
+            if !crimson.core.is_ascii_digit(b) { return .None }
+            oct = oct * 10u64 + (b - 48u8).to_u64()
+        }
+        if oct > 255u64 { return .None }
+        acc = (acc << 8u32) | oct.to_u32()
+    }
+    .Some(acc)
+}
+
+priv fn parse_hex_u16(s: str) -> Option<u16> {
+    if s.is_empty() || s.len() > 4u64 { return .None }
+    let acc: u32 = 0u32
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !crimson.core.is_ascii_hex(b) { return .None }
+        acc = (acc << 4u32) | crimson.core.hex_val(b).to_u32()
+    }
+    .Some(acc.to_u16())
+}
+
+priv fn parse_ipv6_groups(raw: str) -> Option<[u16; 8]> {
+    // Strip optional zone id (`%eth0` / `%25eth0`)
+    let clean = if find_byte_in(raw, 37u8) is .Some(zi) { raw[0..zi].clone() } else { raw.clone() }
+    if clean.is_empty() { return .None }
+
+    let out: [u16; 8] = [0u16; 8]
+    let target_groups: u64 = 8u64
+    let v6_part = clean
+
+    // Handle embedded IPv4 tail (e.g. `::ffff:127.0.0.1`)
+    if v6_part.contains(".") {
+        let last_colon: Option<u64> = .None
+        for i in 0..v6_part.len() {
+            if v6_part.byte(i) == 58u8 { last_colon = .Some(i) }
+        }
+        let .Some(lc) = last_colon else { return .None }
+        let tail = v6_part[lc + 1..v6_part.len()].clone()
+        let .Some(v4) = parse_strict_dotted_ipv4(tail) else { return .None }
+        out[6u64] = ((v4 >> 16u32) & 0xFFFFu32).to_u16()
+        out[7u64] = (v4 & 0xFFFFu32).to_u16()
+        target_groups = 6u64
+        // Keep trailing `::` intact when the prefix ends with `::` (like `::127.0.0.1`)
+        if lc > 0u64 && v6_part.byte(lc - 1u64) == 58u8 {
+            v6_part = v6_part[0..lc + 1].clone()
+        } else {
+            v6_part = v6_part[0..lc].clone()
+        }
+    }
+
+    // Locate optional `::` compression
+    let dbl_pos = try { v6_part.find("::")? }
+    if dbl_pos is .Ok(dp) {
+        let left_s = v6_part[0..dp].clone()
+        let right_s = v6_part[dp + 2..v6_part.len()].clone()
+        // Cannot contain a second `::`
+        if right_s.contains("::") { return .None }
+        let left_vals: Vec<u16> = []
+        if !left_s.is_empty() {
+            let lparts = left_s.split(":")
+            for p in lparts {
+                let .Some(v) = parse_hex_u16(p) else { return .None }
+                left_vals.push(v)
+            }
+        }
+        let right_vals: Vec<u16> = []
+        if !right_s.is_empty() {
+            let rparts = right_s.split(":")
+            for p in rparts {
+                let .Some(v) = parse_hex_u16(p) else { return .None }
+                right_vals.push(v)
+            }
+        }
+        if left_vals.len() + right_vals.len() >= target_groups { return .None }
+        for i in 0..left_vals.len() {
+            out[i] = left_vals[i]
+        }
+        let r_start = target_groups - right_vals.len()
+        for i in 0..right_vals.len() {
+            out[r_start + i] = right_vals[i]
+        }
+        return .Some(out)
+    }
+
+    let parts = v6_part.split(":")
+    if parts.len() != target_groups { return .None }
+    for i in 0..target_groups {
+        let .Some(v) = parse_hex_u16(parts[i]) else { return .None }
+        out[i] = v
+    }
+    .Some(out)
+}
+
+priv fn is_private_ipv6(g: [u16; 8]) -> bool {
+    let all_zero_first_5 = g[0u64] == 0u16 && g[1u64] == 0u16 && g[2u64] == 0u16
+        && g[3u64] == 0u16 && g[4u64] == 0u16
+    // ::/128 (unspecified) and ::1/128 (loopback)
+    if all_zero_first_5 && g[5u64] == 0u16 && g[6u64] == 0u16 && (g[7u64] == 0u16 || g[7u64] == 1u16) {
+        return true
+    }
+    // ::ffff:0:0/96 (IPv4-mapped IPv6)
+    if all_zero_first_5 && g[5u64] == 0xFFFFu16 {
+        let v4 = (g[6u64].to_u32() << 16u32) | g[7u64].to_u32()
+        return is_private_ipv4_u32(v4)
+    }
+    // ::/96 (deprecated IPv4-compatible IPv6)
+    if all_zero_first_5 && g[5u64] == 0u16 {
+        let v4 = (g[6u64].to_u32() << 16u32) | g[7u64].to_u32()
+        return is_private_ipv4_u32(v4)
+    }
+    // 64:ff9b::/96 (NAT64 well-known prefix)
+    if g[0u64] == 0x0064u16 && g[1u64] == 0xFF9Bu16 && g[2u64] == 0u16
+        && g[3u64] == 0u16 && g[4u64] == 0u16 && g[5u64] == 0u16
+    {
+        let v4 = (g[6u64].to_u32() << 16u32) | g[7u64].to_u32()
+        return is_private_ipv4_u32(v4)
+    }
+    // Limit other literals to global unicast, excluding special-purpose,
+    // documentation and deprecated transition ranges.
+    if (g[0u64] & 0xE000u16) != 0x2000u16 { return true }
+    if g[0u64] == 0x2001u16 && (g[1u64] < 0x0200u16 || g[1u64] == 0x0DB8u16) { return true }
+    if g[0u64] == 0x2002u16 { return true }
+    g[0u64] == 0x3FFFu16 && g[1u64] < 0x1000u16
+}
+
+priv fn is_all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !crimson.core.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn valid_target_port(s: str) -> bool {
+    if s.len() > 5u64 || !is_all_digits(s) { return false }
+    let port = 0u32
+    for i in 0..s.len() { port = port * 10u32 + (s.byte(i) - 48u8).to_u32() }
+    port > 0u32 && port <= 65535u32
+}
+
+priv fn count_colons(s: str) -> u64 {
+    let c: u64 = 0u64
+    for i in 0..s.len() {
+        if s.byte(i) == 58u8 { c += 1u64 }
+    }
+    c
+}
+
+/// Returns `true` if `raw_url` targets a private/loopback/link-local/metadata host, uses a
+/// non-HTTP(S) scheme (`file://`, `gopher://`, `ftp://`, ...), uses IPv4/IPv6 obfuscations
+/// (`[::1]`, `::ffff:127.0.0.1`, `fe80::`, `fc00::`, `0x7f000001`, `2130706433`, `0177.0.0.1`),
+/// or is malformed. Fails closed on malformed input.
+pub fn is_private_target(raw_url: str) -> bool {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() { return true }
+
+    // Reject ASCII control characters or embedded whitespace
+    for i in 0..trimmed.len() {
+        let b = trimmed.byte(i)
+        if b <= 32u8 || b == 127u8 { return true }
+    }
+    if trimmed.starts_with("/") || trimmed.contains("\\") { return true }
+
+    let rest = trimmed.clone()
+    let scheme_sep = try { trimmed.find("://")? }
+    if scheme_sep is .Ok(sep_idx) {
+        let scheme = crimson.core.ascii_lower(trimmed[0..sep_idx].clone())
+        if scheme != "http" && scheme != "https" {
+            return true
+        }
+        rest = trimmed[sep_idx + 3..trimmed.len()].clone()
+    } else if !trimmed.starts_with("[") && count_colons(trimmed) == 1u64 {
+        // Distinguish non-http opaque schemes (`file:/etc/passwd`, `javascript:...`, `data:...`, `gopher:...`)
+        // from bare `host:port` (where the suffix before `/` is strictly digits).
+        if find_byte_in(trimmed, 58u8) is .Some(ci) {
+            let prefix = trimmed[0..ci].clone()
+            let after_c = trimmed[ci + 1..trimmed.len()].clone()
+            let port_cand = if find_byte_in(after_c, 47u8) is .Some(si) {
+                after_c[0..si].clone()
+            } else {
+                after_c
+            }
+            if !is_all_digits(port_cand) && !prefix.is_empty() && crimson.core.is_ascii_alpha(prefix.byte(0u64)) {
+                return true
+            }
+        }
+    }
+
+    // Extract authority up to `/`, `?`, `#`, or `\`
+    let auth_end = rest.len()
+    for i in 0..rest.len() {
+        let b = rest.byte(i)
+        if b == 47u8 || b == 63u8 || b == 35u8 || b == 92u8 {
+            auth_end = i
+            break
+        }
+    }
+    let authority = rest[0..auth_end].clone()
+    if authority.is_empty() { return true }
+
+    // Do not pass ambiguous or encoded authorities to another URL parser.
+    if authority.contains("@") || authority.contains("%") { return true }
+    let lower_hp = crimson.core.ascii_lower(authority)
+
+    // Bracketed IPv6 literal: `[::1]`, `[::1]:8080`, `[::ffff:127.0.0.1]`, `[fe80::1]`
+    if lower_hp.starts_with("[") {
+        let .Some(close_br) = find_byte_in(lower_hp, 93u8) else { return true }
+        let suffix = lower_hp[close_br + 1..lower_hp.len()]
+        if !suffix.is_empty() && (!suffix.starts_with(":") || !valid_target_port(suffix[1..suffix.len()])) { return true }
+        let ip6_str = lower_hp[1..close_br].clone()
+        let .Some(groups) = parse_ipv6_groups(ip6_str) else { return true }
+        return is_private_ipv6(groups)
+    }
+
+    // Bare unbracketed IPv6 literal: `::1`, `fe80::1`, `fc00::1`, `::ffff:127.0.0.1`
+    if count_colons(lower_hp) >= 2u64 {
+        let .Some(groups) = parse_ipv6_groups(lower_hp) else { return true }
+        return is_private_ipv6(groups)
+    }
+
+    if lower_hp.contains("[") || lower_hp.contains("]") { return true }
+
+    // Strip optional `:port`
+    let raw_host = if find_byte_in(lower_hp, 58u8) is .Some(ci) {
+        if !valid_target_port(lower_hp[ci + 1..lower_hp.len()]) { return true }
+        lower_hp[0..ci].clone()
+    } else {
+        lower_hp
+    }
+
+    let host = strip_trailing_dots(raw_host)
+    if host.is_empty() { return true }
+
+    // Block private / local / internal / cloud metadata hostnames
+    if !host.contains(".") || host.ends_with(".localhost")
+        || host.ends_with(".lan") || host.ends_with(".home") || host == "home.arpa"
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".localdomain") || host.ends_with(".home.arpa")
+    {
+        return true
+    }
+
+    // Block standard & obfuscated IPv4 (decimal integer, hex, octal, shorthand)
+    if parse_ipv4_obfuscated(host) is .Some(ip4) {
+        return is_private_ipv4_u32(ip4)
+    }
+
+    false
+}
+
+// ============================================================================
+// HTTP Execution, Decoding, Redirect-Safe Fetch, Options & Conditional ETag
+// ============================================================================
+
+priv fn decode_body(move raw: Vec<u8>, content_encoding: str) -> Vec<u8> {
+    decode_content_encoding(content_encoding, move raw)
+}
+
+priv fn parse_data_url(raw_url: str) -> FetchResponse {
+    if decode_data_uri(raw_url) is .Some((mime, bytes)) {
+        return FetchResponse {
+            url: raw_url.clone()
+            status: 200u16
+            content_type: mime
+            body: move bytes
+            error: .None
+        }
+    }
+    FetchResponse {
+        url: raw_url.clone()
+        status: 400u16
+        content_type: "text/plain"
+        body: []
+        error: .Some("Malformed data: URL")
+    }
+}
+
+priv fn parse_http_method(m: str) -> Option<(http.Method, str)> {
+    let low = crimson.core.ascii_lower(m.trim())
+    if low == "get" { .Some((http.Method.Get, "GET")) }
+    else if low == "post" { .Some((http.Method.Post, "POST")) }
+    else if low == "put" { .Some((http.Method.Put, "PUT")) }
+    else if low == "delete" { .Some((http.Method.Delete, "DELETE")) }
+    else if low == "patch" { .Some((http.Method.Patch, "PATCH")) }
+    else if low == "head" { .Some((http.Method.Head, "HEAD")) }
+    else if low == "options" { .Some((http.Method.Options, "OPTIONS")) }
+    else { .None }
+}
+
+priv fn method_from_str(m: str) -> http.Method {
+    if parse_http_method(m) is .Some((parsed, _)) {
+        return parsed
+    }
+    http.Method.Get
+}
+
+priv fn normalize_method_name(m: str) -> str {
+    if parse_http_method(m) is .Some((_, canonical)) {
+        return canonical
+    }
+    crimson.core.ascii_lower(m.trim())
+}
+
+priv fn method_may_send_content_type(method: http.Method) -> bool {
+    method == http.Method.Post
+        || method == http.Method.Put
+        || method == http.Method.Patch
+        || method == http.Method.Delete
+}
+
+/// Outcome of applying RFC 9110 §15.4 redirect semantics to an in-flight HTTP request.
+@derive(Eq, Show)
+pub struct RedirectTransition {
+    pub method: str
+    pub body: str
+    pub content_type: str
+    pub body_cleared: bool
+}
+
+/// Pure RFC 9110 §15.4 redirect method/body transition rules:
+/// - `301` / `302`: rewrites `POST` -> `GET` and clears `body` and `content_type`; preserves other methods.
+/// - `303`: rewrites any non-`GET`/non-`HEAD` method to `GET` and clears `body` and `content_type`
+///   (preserving `HEAD` as `HEAD` with cleared body/`content_type`).
+/// - `307` / `308`: preserves original HTTP method, `body`, and `content_type` verbatim.
+pub fn apply_redirect_semantics(
+    status: u16
+    method: str
+    body: str
+    content_type: str
+) -> RedirectTransition {
+    let canonical = normalize_method_name(method)
+    if status == 303u16 {
+        let next_method = if canonical == "HEAD" { "HEAD" } else { "GET" }
+        return RedirectTransition {
+            method: next_method
+            body: ""
+            content_type: ""
+            body_cleared: true
+        }
+    }
+    if (status == 301u16 || status == 302u16) && canonical == "POST" {
+        return RedirectTransition {
+            method: "GET"
+            body: ""
+            content_type: ""
+            body_cleared: true
+        }
+    }
+    RedirectTransition {
+        method: canonical
+        body: body.clone()
+        content_type: content_type.clone()
+        body_cleared: false
+    }
+}
+
+priv fn url_scheme_lower(u: str) -> str {
+    let sep = try { u.find("://")? }
+    if sep is .Ok(idx) {
+        return crimson.core.ascii_lower(u[0..idx].clone())
+    }
+    ""
+}
+
+priv fn url_origin_key(raw_url: str) -> str {
+    if crimson.core.Url.parse(raw_url) is .Some(u) {
+        return crimson.core.Url.origin(u)
+    }
+    ""
+}
+
+priv fn resolve_redirect_url(cur_url: str, location: str) -> str {
+    let loc = location.trim()
+    if loc.is_empty() { return "" }
+    // Keep absolute URLs with explicit schemes intact (preserves IPv6 literals for SSRF checks)
+    let has_scheme = try { loc.find("://")? }
+    if has_scheme is .Ok(_) { return loc }
+    let low = crimson.core.ascii_lower(loc)
+    if low.starts_with("file:") || low.starts_with("gopher:") || low.starts_with("ftp:")
+        || low.starts_with("javascript:") || low.starts_with("data:")
+    {
+        return loc
+    }
+    if loc.starts_with("//") {
+        let sc = url_scheme_lower(cur_url)
+        let eff_sc = if sc == "http" || sc == "https" { sc } else { "https" }
+        return "$eff_sc:$loc"
+    }
+    if crimson.core.Url.parse(cur_url) is .Some(base) {
+        if crimson.core.Url.resolve(base, loc) is .Some(resolved) {
+            return crimson.core.Url.to_string(resolved)
+        }
+    }
+    loc
+}
+
+priv fn try_add_header(move req: http.ClientRequest, name: str, value: str) -> http.ClientRequest {
+    let r2 = http.ClientRequest {
+        method: req.method
+        url: req.url.clone()
+        headers: req.headers.clone()
+        body: req.body.clone()
+        timeout: req.timeout
+        max_response_bytes: req.max_response_bytes
+    }
+    try {
+        req.with_header(name, value)?
+    } catch {
+        http.InvalidHeader.EmptyName
+        | http.InvalidHeader.BadNameByte { .. }
+        | http.InvalidHeader.BadValueByte { .. }
+        | http.InvalidHeader.EmptyBearerToken => r2
+    }
+}
+
+priv fn is_redirect_status(status: u16) -> bool {
+    status == 301u16 || status == 302u16 || status == 303u16 || status == 307u16 || status == 308u16
+}
+
+priv struct HopMeta {
+    timeout_ms: u64 = 0u64
+    content_type: str
+    if_none_match: str
+    if_modified_since: str
+    cookie_hdr: str
+    cross_origin: bool
+    drop_body_headers: bool
+}
+
+priv fn build_hop_request(
+    method: http.Method
+    url: str
+    headers: [HeaderPair]
+    body_bytes: [u8]
+    meta: HopMeta
+) -> http.ClientRequest {
+    let total = if meta.timeout_ms > 0u64 && meta.timeout_ms < 30000u64 { meta.timeout_ms } else { 30000u64 }
+    let req = http.ClientRequest.new(method, url)
+        .with_timeout(http.ClientTimeout { connect_ms: 10000u64, headers_ms: 15000u64, total_ms: total, idle_ms: 15000u64 })
+        .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
+
+    req = try_add_header(move req, "User-Agent", "Mozilla/5.0 (compatible; Crimson/0.3; Blood)")
+    let custom_accept = for i in 0..headers.len() {
+        if crimson.core.ascii_lower(headers[i].name) == "accept" { break true }
+    } else { false }
+    if !custom_accept { req = try_add_header(move req, "Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8") }
+    req = try_add_header(move req, "Accept-Encoding", "gzip, deflate, br")
+
+    let has_custom_cookie = false
+    let has_custom_ct = false
+    for i in 0..headers.len() {
+        let hname = headers[i].name
+        let low = crimson.core.ascii_lower(hname.trim())
+        if meta.cross_origin && (low == "authorization" || low == "proxy-authorization" || low == "cookie") {
+            continue
+        }
+        if meta.drop_body_headers && (low == "content-type" || low == "content-length") {
+            continue
+        }
+        if low == "cookie" { has_custom_cookie = true }
+        if low == "content-type" { has_custom_ct = true }
+        req = try_add_header(move req, hname, headers[i].value)
+    }
+
+    let allow_ct = !body_bytes.is_empty() || method_may_send_content_type(method)
+    if !meta.drop_body_headers && !has_custom_ct && !meta.content_type.is_empty() && allow_ct {
+        req = try_add_header(move req, "Content-Type", meta.content_type)
+    }
+    if !meta.if_none_match.is_empty() {
+        req = try_add_header(move req, "If-None-Match", meta.if_none_match)
+    }
+    if !meta.if_modified_since.is_empty() {
+        req = try_add_header(move req, "If-Modified-Since", meta.if_modified_since)
+    }
+    if !has_custom_cookie && !meta.cookie_hdr.is_empty() {
+        req = try_add_header(move req, "Cookie", meta.cookie_hdr)
+    }
+    if !body_bytes.is_empty() {
+        let owned: Vec<u8> = Vec.with_capacity<u8>(body_bytes.len())
+        owned.push_bytes(body_bytes)
+        req = req.with_bytes_body(move owned)
+    }
+    req
+}
+
+/// Execute an HTTP/HTTPS request with full options (method, custom headers, POST body, ETag
+/// `If-None-Match`, RFC 6265 `CookieJar`, and per-hop SSRF redirect validation).
+pub fn fetch_with_options(
+    raw_url: str
+    options: RequestOptions
+    mut jar: CookieJar
+) -> FetchResponse needs { http.Client } {
+    fetch_http_with_policy(raw_url, options, mut jar, SecurityContext.empty(""), .None)
+}
+
+priv fn fetch_http_with_policy(
+    raw_url: str
+    options: RequestOptions
+    mut jar: CookieJar
+    policy: SecurityContext
+    resource: Option<ResourcePurpose>
+    anonymous_origin: str = ""
+) -> FetchResponse needs { http.Client } {
+    let trimmed = raw_url.trim()
+    if options.block_private && is_private_target(trimmed) {
+        return FetchResponse {
+            url: trimmed
+            status: 403u16
+            content_type: "text/plain"
+            body: []
+            error: .Some("Blocked private/SSRF target: $trimmed")
+        }
+    }
+
+    let init_scheme = url_scheme_lower(trimmed)
+    let cur_url = if init_scheme == "http" || init_scheme == "https" {
+        trimmed
+    } else {
+        "https://$trimmed"
+    }
+    let start_origin = url_origin_key(cur_url)
+    let cur_method = method_from_str(options.method)
+    let send_body = !options.body.is_empty()
+    let cur_content_type = options.content_type.clone()
+    let drop_body_headers = false
+    let hops: u32 = 0u32
+    let source_url = if resource.is_some() { policy.page_url } else { cur_url }
+    let source_site = crimson.sandbox.SiteKey.from_url(source_url, .RegistrableSite)
+    let crossed_site = false
+
+    loop {
+        let cross_origin = hops > 0u32 && url_origin_key(cur_url) != start_origin
+        // A cross-site hop taints the remainder of the chain, even if a later
+        // redirect returns to the initiating site.
+        let target_site = crimson.sandbox.SiteKey.from_url(cur_url, .RegistrableSite)
+        if !source_site.is_same_site(target_site) { crossed_site = true }
+        let top_level = if resource is .Some(purpose) { is_top_level_request(purpose) } else { false }
+        let cookie_hdr = jar.cookie_header_for_context(cur_url, CookieRequestContext {
+            is_cross_site: crossed_site
+            is_top_level_get: top_level && cur_method == http.Method.Get
+        })
+        let empty_body: Vec<u8> = []
+        let body_view = if send_body { options.body.view_of() } else { empty_body.view_of() }
+        let inm = if hops == 0u32 { options.if_none_match } else { "" }
+        let ims = if hops == 0u32 { options.if_modified_since } else { "" }
+
+        let req = build_hop_request(
+            cur_method
+            cur_url
+            options.headers.view_of()
+            body_view
+            HopMeta {
+                timeout_ms: options.timeout_ms
+                content_type: cur_content_type.clone()
+                if_none_match: inm.clone()
+                if_modified_since: ims.clone()
+                cookie_hdr
+                cross_origin
+                drop_body_headers
+            }
+        )
+
+        let res = try { http.Client.execute(req)? }
+        match move res {
+            .Err(err) => return FetchResponse {
+                url: cur_url
+                status: 0u16
+                content_type: "text/plain"
+                body: []
+                error: .Some("HTTP error: $err")
+            }
+            .Ok(resp) => {
+                if !anonymous_origin.is_empty() {
+                    // A combined or repeated ACAO field never qualifies.
+                    let origins = resp.headers.get_all("access-control-allow-origin")
+                    if origins.len() != 1u64 || (origins[0u64] != "*" && origins[0u64] != anonymous_origin) {
+                        return refused_script(cur_url, "Module response failed the CORS check")
+                    }
+                    if is_redirect_status(resp.status) {
+                        return refused_script(cur_url, "Cross-origin module redirects are unsupported")
+                    }
+                } else {
+                    for sc in resp.headers.get_all("set-cookie") {
+                        jar.store_set_cookie(cur_url, sc)
+                    }
+                }
+
+                let etag = resp.headers.get("etag") ?? ""
+                let last_modified = resp.headers.get("last-modified") ?? ""
+                let cache_control = resp.headers.get("cache-control") ?? ""
+                let frame_options = resp.headers.get("x-frame-options") ?? ""
+                let csp_header = resp.headers.get("content-security-policy") ?? ""
+                let hsts_header = resp.headers.get("strict-transport-security") ?? ""
+                let coop_header = resp.headers.get("cross-origin-opener-policy") ?? ""
+                let coep_header = resp.headers.get("cross-origin-embedder-policy") ?? ""
+                let corp_header = resp.headers.get("cross-origin-resource-policy") ?? ""
+                let ct = resp.headers.get("content-type") ?? "text/html"
+
+                if is_redirect_status(resp.status) {
+                    let .Some(loc) = resp.headers.get("location") else {
+                        let enc = resp.headers.get("content-encoding") ?? ""
+                        let decoded = decode_body(move resp.body, enc)
+                        return FetchResponse {
+                            url: cur_url
+                            status: resp.status
+                            content_type: ct
+                            body: move decoded
+                            error: .None
+                            etag
+                            last_modified
+                            cache_control
+                            csp_header
+                            hsts_header
+                            coop_header
+                            coep_header
+                            corp_header
+                        }
+                    }
+                    if hops >= options.max_redirects {
+                        return FetchResponse {
+                            url: cur_url
+                            status: resp.status
+                            content_type: "text/plain"
+                            body: []
+                            error: .Some("Too many redirects (max ${options.max_redirects})")
+                        }
+                    }
+                    let next_url = resolve_redirect_url(cur_url, loc)
+                    if resource is .Some(purpose) {
+                        if !next_url.starts_with("https://") && !next_url.starts_with("http://") {
+                            return refused_script(next_url, "Invalid resource redirect scheme")
+                        }
+                        next_url = match policy.prepare_resource(next_url, purpose) {
+                            .Ok(approved) => approved
+                            .Err(reason) => return refused_script(next_url, reason)
+                        }
+                    }
+                    if options.block_private && is_private_target(next_url) {
+                        return FetchResponse {
+                            url: next_url
+                            status: 403u16
+                            content_type: "text/plain"
+                            body: []
+                            error: .Some("Blocked redirect to private/SSRF target: $next_url")
+                        }
+                    }
+                    if options.block_private && url_scheme_lower(cur_url) == "https" && url_scheme_lower(next_url) == "http" {
+                        return FetchResponse {
+                            url: next_url
+                            status: 403u16
+                            content_type: "text/plain"
+                            body: []
+                            error: .Some("Blocked HTTPS-to-HTTP redirect downgrade: $next_url")
+                        }
+                    }
+                    // RFC 9110 §15.4 redirect semantics:
+                    // - 303: rewrite any non-GET/HEAD method to GET and clear body & Content-Type
+                    // - 301/302: rewrite POST to GET and clear body & Content-Type
+                    // - 307/308: preserve original method, body, and Content-Type
+                    if resp.status == 303u16 {
+                        if cur_method != http.Method.Head {
+                            cur_method = http.Method.Get
+                        }
+                        send_body = false
+                        cur_content_type = ""
+                        drop_body_headers = true
+                    } else if (resp.status == 301u16 || resp.status == 302u16) && cur_method == http.Method.Post {
+                        cur_method = http.Method.Get
+                        send_body = false
+                        cur_content_type = ""
+                        drop_body_headers = true
+                    }
+                    cur_url = next_url
+                    hops += 1u32
+                    continue
+                }
+
+                if resp.status == 304u16 {
+                    return FetchResponse {
+                        url: if resp.url.is_empty() { cur_url } else { resp.url }
+                        status: 304u16
+                        content_type: ct
+                        body: []
+                        error: .None
+                        etag
+                        not_modified: true
+                        last_modified
+                        cache_control
+                        csp_header
+                        hsts_header
+                        coop_header
+                        coep_header
+                        corp_header
+                    }
+                }
+
+                let enc = resp.headers.get("content-encoding") ?? ""
+                let decoded = decode_body(move resp.body, enc)
+                return FetchResponse {
+                    url: if resp.url.is_empty() { cur_url } else { resp.url }
+                    status: resp.status
+                    content_type: ct
+                    body: move decoded
+                    error: .None
+                    etag
+                    last_modified
+                    cache_control
+                    frame_options
+                    csp_header
+                    hsts_header
+                    coop_header
+                    coep_header
+                    corp_header
+                }
+            }
+        }
+    }
+}
+
+/// Typed HTTP request payload pairing body text with its MIME `Content-Type`.
+@derive(Eq, Show)
+pub struct RequestBody {
+    pub data: str = ""
+    pub content_type: str = ""
+}
+
+pub fn RequestBody.empty() -> RequestBody {
+    RequestBody {}
+}
+
+pub fn RequestBody.new(data: str, content_type: str) -> RequestBody {
+    RequestBody { data: data.clone(), content_type: content_type.clone() }
+}
+
+/// Execute an HTTP/HTTPS request using any standard HTTP method (`GET`, `POST`, `PUT`, `DELETE`,
+/// `PATCH`, `HEAD`, `OPTIONS`), typed `payload` (`data` + `content_type`), RFC 6265bis `CookieJar`
+/// transmission & `Set-Cookie` persistence on every hop, per-hop SSRF & HTTPS-downgrade guards,
+/// RFC 9110 redirect semantics (`301`/`302`/`303` vs `307`/`308`), and automatic decompression.
+pub fn fetch_method(
+    method: str
+    url: str
+    payload: RequestBody
+    mut jar: CookieJar
+) -> Result<FetchResponse, str> needs { http.Client } {
+    let .Some((_, canonical_method)) = parse_http_method(method) else {
+        return .Err("Unsupported HTTP method: $method")
+    }
+    let body_bytes: Vec<u8> = if payload.data.is_empty() { [] } else { std.bytes.of_str(payload.data) }
+    let opts = RequestOptions {
+        method: canonical_method
+        body: move body_bytes
+        content_type: payload.content_type.clone()
+        max_redirects: 10u32
+        block_private: true
+    }
+    let resp = fetch_with_options(url, opts, mut jar)
+    if resp.error is .Some(err) {
+        return .Err(err.clone())
+    }
+    .Ok(move resp)
+}
+
+/// Execute an HTTP/HTTPS `POST` request with `body` and `content_type` using an ephemeral
+/// `CookieJar`, enforcing SSRF validation, RFC 9110 redirects, and automatic decompression.
+pub fn post_url(
+    url: str
+    body: str
+    content_type: str
+) -> Result<FetchResponse, str> needs { http.Client } {
+    let jar = CookieJar.new()
+    fetch_method("POST", url, RequestBody.new(body, content_type), mut jar)
+}
+
+/// Encode `fields` as `application/x-www-form-urlencoded` and submit via HTTP/HTTPS `POST`
+/// with full SSRF validation, RFC 9110 redirects, and `CookieJar` persistence across hops.
+pub fn post_form(
+    url: str
+    fields: Vec<FormField>
+    mut jar: CookieJar
+) -> Result<FetchResponse, str> needs { http.Client } {
+    let encoded = encode_form_urlencoded(fields)
+    fetch_method("POST", url, RequestBody.new(encoded, "application/x-www-form-urlencoded"), mut jar)
+}
+
+/// Safe HTTP/HTTPS fetch that validates BOTH the initial URL and EVERY redirect target
+/// with `is_private_target` BEFORE sending any request (prevents open-redirect SSRF bypasses).
+pub fn fetch_safe(raw_url: str, max_redirects: u32) -> FetchResponse needs { http.Client } {
+    let jar = CookieJar.new()
+    let opts = RequestOptions { max_redirects, block_private: true }
+    fetch_with_options(raw_url, opts, mut jar)
+}
+
+/// Fetch `raw_url` with conditional ETag (`If-None-Match`) and `Last-Modified` (`If-Modified-Since`)
+/// validation backed by `cache` and `jar`. Respects `Cache-Control: no-store`. On `304`, returns
+/// the cached body with `from_cache = true` and `not_modified = true` while updating LRU stamp.
+pub fn fetch_cached_conditional(
+    raw_url: str
+    mut cache: ResourceCache
+    mut jar: CookieJar
+) -> FetchResponse needs { http.Client } {
+    let etag = cache.get_etag(raw_url) ?? ""
+    let last_mod = cache.get_last_modified(raw_url) ?? ""
+    let opts = RequestOptions {
+        if_none_match: etag
+        if_modified_since: last_mod
+        block_private: true
+    }
+    let resp = fetch_with_options(raw_url, opts, mut jar)
+    if resp.status == 304u16 {
+        if cache.get(raw_url) is .Some(cached) {
+            cached.not_modified = true
+            if !resp.etag.is_empty() {
+                cached.etag = resp.etag
+            }
+            if !resp.last_modified.is_empty() {
+                cached.last_modified = resp.last_modified
+            }
+            if !resp.cache_control.is_empty() {
+                cached.cache_control = resp.cache_control
+            }
+            if !resp.csp_header.is_empty() {
+                cached.csp_header = resp.csp_header
+            }
+            if !resp.hsts_header.is_empty() {
+                cached.hsts_header = resp.hsts_header
+            }
+            if !resp.coop_header.is_empty() {
+                cached.coop_header = resp.coop_header
+            }
+            if !resp.coep_header.is_empty() {
+                cached.coep_header = resp.coep_header
+            }
+            if !resp.corp_header.is_empty() {
+                cached.corp_header = resp.corp_header
+            }
+            return cached
+        }
+        return resp
+    }
+    if resp.error.is_none() && resp.status >= 200u16 && resp.status < 400u16 {
+        cache.put(raw_url, resp)
+        if resp.url != raw_url {
+            cache.put(resp.url, resp)
+        }
+    }
+    resp
+}
+
+/// Safely fetch `raw_url` (with SSRF + redirect guards) and write the decoded response body to `dest_path`.
+pub fn fetch_to_file(
+    raw_url: str
+    dest_path: str
+    max_redirects: u32
+) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    let resp = fetch_safe(raw_url, max_redirects)
+    if resp.error.is_some() || resp.status < 200u16 || resp.status >= 300u16 {
+        return resp
+    }
+    let wr = try { std.sys.Fs.write(dest_path, resp.body)? }
+    if wr is .Err(io_err) {
+        resp.error = .Some("Failed to write download to ${dest_path}: $io_err")
+    }
+    resp
+}
+
+/// Fetch `raw_url` (supports `http://`, `https://`, `//` protocol-relative, `file://`, and `data:`)
+/// using `http.Client` and `std.sys.Fs`. `data:` URIs decode in-process with zero network I/O.
+pub fn fetch(raw_url: str) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    let trimmed = raw_url.trim()
+    if has_data_scheme(trimmed) {
+        return parse_data_url(trimmed)
+    }
+    if trimmed.starts_with("file://") || (trimmed.starts_with("/") && !trimmed.starts_with("//")) {
+        let path = if trimmed.starts_with("file://") { trimmed[7..trimmed.len()].clone() } else { trimmed.clone() }
+        let read_res = try { std.sys.Fs.read(path)? }
+        match move read_res {
+            .Ok(bytes) => return FetchResponse {
+                url: "file://$path"
+                status: 200u16
+                content_type: "text/html"
+                body: move bytes
+                error: .None
+            }
+            .Err(e) => return FetchResponse {
+                url: trimmed
+                status: 404u16
+                content_type: "text/plain"
+                body: []
+                error: .Some("Failed to read file $path: $e")
+            }
+        }
+    }
+
+    let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.clone()
+    } else if trimmed.starts_with("//") {
+        "https:$trimmed"
+    } else {
+        "https://$trimmed"
+    }
+
+    let base_req = http.ClientRequest.get(normalized)
+        .with_timeout(http.ClientTimeout { connect_ms: 10000u64, headers_ms: 15000u64, total_ms: 30000u64, idle_ms: 15000u64 })
+        .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
+    let req = try {
+        base_req
+            .with_header("User-Agent", "Mozilla/5.0 (compatible; Crimson/0.3; Blood)")?
+            .with_header("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")?
+            .with_header("Accept-Encoding", "gzip, deflate, br")?
+    } catch {
+        http.InvalidHeader.EmptyName
+        | http.InvalidHeader.BadNameByte { .. }
+        | http.InvalidHeader.BadValueByte { .. }
+        | http.InvalidHeader.EmptyBearerToken => http.ClientRequest.get(normalized)
+            .with_timeout(http.ClientTimeout { connect_ms: 10000u64, headers_ms: 15000u64, total_ms: 30000u64, idle_ms: 15000u64 })
+            .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
+    }
+
+    let res = try { http.execute_with_redirects(req, http.RedirectConfig {})? }
+    match move res {
+        .Ok(resp) => {
+            let ct = resp.headers.get("content-type") ?? "text/html"
+            let enc = resp.headers.get("content-encoding") ?? ""
+            let etag = resp.headers.get("etag") ?? ""
+            let last_modified = resp.headers.get("last-modified") ?? ""
+            let cache_control = resp.headers.get("cache-control") ?? ""
+            let csp_header = resp.headers.get("content-security-policy") ?? ""
+            let hsts_header = resp.headers.get("strict-transport-security") ?? ""
+            let coop_header = resp.headers.get("cross-origin-opener-policy") ?? ""
+            let coep_header = resp.headers.get("cross-origin-embedder-policy") ?? ""
+            let corp_header = resp.headers.get("cross-origin-resource-policy") ?? ""
+            let decoded = decode_body(move resp.body, enc)
+            FetchResponse {
+                url: resp.url
+                status: resp.status
+                content_type: ct
+                body: move decoded
+                error: .None
+                etag
+                last_modified
+                cache_control
+                csp_header
+                hsts_header
+                coop_header
+                coep_header
+                corp_header
+            }
+        }
+        .Err(err) => FetchResponse {
+            url: normalized
+            status: 0u16
+            content_type: "text/plain"
+            body: []
+            error: .Some("HTTP error: $err")
+        }
+    }
+}
+
+/// Convenience alias for `fetch` supporting `http://`, `https://`, `file://`, and `data:` URIs.
+pub fn fetch_url(raw_url: str) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    fetch(raw_url)
+}
+
+/// Fetch `raw_url` through `cache` (returning cached hits immediately without network I/O
+/// unless cached directives require revalidation; `Cache-Control: no-store` is never stored).
+pub fn fetch_cached(raw_url: str, mut cache: ResourceCache) -> FetchResponse needs { std.sys.Fs, http.Client } {
+    if !cache.get_cache_control(raw_url).requires_revalidation() {
+        if cache.get(raw_url) is .Some(hit) {
+            return hit
+        }
+    }
+    let resp = fetch(raw_url)
+    if resp.error.is_none() && resp.status >= 200u16 && resp.status < 400u16 {
+        cache.put(raw_url, resp)
+        if resp.url != raw_url {
+            cache.put(resp.url, resp)
+        }
+    }
+    resp
+}
+
+/// Merge responses completed while the main cache was in transit, applying
+/// the normal response policy and byte and entry limits without copying bodies.
+pub fn ResourceCache.absorb(mut cache: ResourceCache, move recent: ResourceCache) {
+    cache.hits += recent.hits
+    cache.misses += recent.misses
+    for entry in move recent.entries {
+        if cache_accepts(cache, entry.resp) {
+            insert_response(mut cache, entry.key, move entry.resp)
+        }
+    }
+}

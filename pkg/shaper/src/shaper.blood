@@ -1,0 +1,900 @@
+/// Unicode BiDi run segmentation, UAX #14 line breaking, OpenType GSUB ligatures & GPOS/kern shaping (`crimson.shaper`).
+namespace crimson.shaper
+
+@derive(Copy, Eq, Show)
+pub enum TextDirection {
+    Ltr
+    Rtl
+}
+
+@derive(Copy, Eq, Show)
+pub struct ShapedGlyph {
+    pub codepoint: u32
+    pub x_offset: f32
+    pub x_advance: f32
+    pub cluster_byte: u64
+    pub glyph_id: u16 = 0u16
+}
+
+pub struct ShapedRun {
+    pub direction: TextDirection
+    pub glyphs: Vec<ShapedGlyph>
+    pub total_advance: f32
+}
+
+/// Look up OpenType `GPOS` Format 1 / Format 2 horizontal pair kerning in CSS pixels.
+pub fn gpos_kern_px(face: crimson.font.FontFace, left_gid: u16, right_gid: u16, size_px: f32) -> f32 {
+    let ku = face.gpos_kern_units(left_gid, right_gid)
+    if ku == 0i16 { return 0.0 }
+    ku.to_f32() * face.scale_for_px(size_px)
+}
+
+/// Look up an OpenType `GSUB` Lookup Type 4 ligature matching a prefix of `gids`.
+/// Returns `.Some((ligature_gid, consumed_count))` when a ligature matches.
+pub fn gsub_ligature_match(face: crimson.font.FontFace, gids: [u16]) -> Option<(u16, u64)> {
+    face.gsub_ligature_gid(gids)
+}
+
+/// Match common Latin typographic ligature sequences (`ffi`, `ffl`, `fi`, `fl`) starting at `idx`.
+/// Returns `.Some((unicode_ligature_cp, consumed_count))` if matched.
+priv fn match_common_latin_ligature(cps: [u32], idx: u64) -> Option<(u32, u64)> {
+    let n = cps.len()
+    if idx + 1u64 >= n || cps[idx] != 102u32 { return .None } // must start with 'f'
+    if idx + 2u64 < n && cps[idx + 1u64] == 102u32 {
+        if cps[idx + 2u64] == 105u32 { return .Some((0xFB03u32, 3u64)) } // ffi
+        if cps[idx + 2u64] == 108u32 { return .Some((0xFB04u32, 3u64)) } // ffl
+    }
+    if cps[idx + 1u64] == 105u32 { return .Some((0xFB01u32, 2u64)) } // fi
+    if cps[idx + 1u64] == 108u32 { return .Some((0xFB02u32, 2u64)) } // fl
+    .None
+}
+
+priv fn shape_with_face(
+    face: crimson.font.FontFace
+    cps: [u32]
+    byte_offs: [u64]
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    dir: TextDirection
+) -> ShapedRun {
+    let n = cps.len()
+    let raw_gids: Vec<u16> = Vec.with_capacity<u16>(n)
+    for i in 0..n {
+        raw_gids.push(face.glyph_id(cps[i]))
+    }
+    let scale = face.scale_for_px(spec.size_px)
+    let glyphs: Vec<ShapedGlyph> = []
+    let total: f32 = 0.0
+    let prev_gid: u16 = 0u16
+    let has_prev = false
+    let i: u64 = 0u64
+
+    while i < n {
+        let cluster_byte = byte_offs[i]
+        let out_cp = cps[i]
+        let out_gid = raw_gids[i]
+        let consumed: u64 = 1u64
+        let is_ligature = false
+
+        // 1. OpenType GSUB Lookup Type 4 ligature substitution
+        if face.gsub_len >= 10u64 && i + 1u64 < n {
+            if face.gsub_ligature_gid(raw_gids[i..n]) is .Some((lgid, cnt)) {
+                out_gid = lgid
+                consumed = cnt
+                is_ligature = true
+                if match_common_latin_ligature(cps, i) is .Some((lcp, lcnt)) {
+                    if lcnt == cnt { out_cp = lcp }
+                }
+            }
+        }
+        // 2. Fallback common Latin ligature (`ffi`, `ffl`, `fi`, `fl`) when mapped in face `cmap`
+        if !is_ligature && i + 1u64 < n {
+            if match_common_latin_ligature(cps, i) is .Some((lcp, lcnt)) {
+                let lgid = face.glyph_id(lcp)
+                if lgid != 0u16 {
+                    out_cp = lcp
+                    out_gid = lgid
+                    consumed = lcnt
+                    is_ligature = true
+                }
+            }
+        }
+
+        let kern: f32 = if has_prev && out_gid != 0u16 && prev_gid != 0u16 {
+            let ku = face.kern_units(prev_gid, out_gid)
+            if ku != 0i16 { ku.to_f32() * scale } else { 0.0 }
+        } else {
+            0.0
+        }
+
+        let base_adv: f32 = if is_ligature {
+            face.advance_px_for_gid(out_gid, spec.size_px)
+        } else {
+            fonts.glyph_advance_px(out_cp, spec)
+        }
+        let adv = base_adv + kern
+        glyphs.push(ShapedGlyph {
+            codepoint: out_cp
+            x_offset: total + kern
+            x_advance: adv
+            cluster_byte
+            glyph_id: out_gid
+        })
+        total += adv
+        prev_gid = out_gid
+        has_prev = true
+        i += consumed
+    }
+
+    ShapedRun { direction: dir, glyphs: move glyphs, total_advance: total }
+}
+
+/// Shape `text` into positioned `ShapedGlyph` entries honoring TrueType `kern` / OpenType `GPOS`
+/// pair kerning and OpenType `GSUB` Lookup Type 4 / common Latin ligatures (`fi`, `fl`, `ffi`, `ffl`).
+pub fn shape_run(text: str, fonts: crimson.font.FontSet, spec: crimson.core.FontSpec) -> ShapedRun {
+    let dir = detect_direction(text)
+    let cps: Vec<u32> = []
+    let byte_offs: Vec<u64> = []
+    let boff: u64 = 0u64
+    for cp in text.chars() {
+        let c: u32 = cp + 0u32
+        cps.push(c)
+        byte_offs.push(boff)
+        boff += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+    }
+
+    if spec.monospace && fonts.mono is .Some(f) {
+        return shape_with_face(f, cps.view_of(), byte_offs.view_of(), fonts, spec, dir)
+    }
+    if spec.bold && fonts.bold is .Some(f) {
+        return shape_with_face(f, cps.view_of(), byte_offs.view_of(), fonts, spec, dir)
+    }
+    if spec.italic && fonts.italic is .Some(f) {
+        return shape_with_face(f, cps.view_of(), byte_offs.view_of(), fonts, spec, dir)
+    }
+    if fonts.regular is .Some(f) {
+        return shape_with_face(f, cps.view_of(), byte_offs.view_of(), fonts, spec, dir)
+    }
+    if fonts.fallback is .Some(f) {
+        return shape_with_face(f, cps.view_of(), byte_offs.view_of(), fonts, spec, dir)
+    }
+
+    // Portable fallback shaping when no font face is loaded
+    let glyphs: Vec<ShapedGlyph> = []
+    let total: f32 = 0.0
+    let n = cps.len()
+    for i in 0..n {
+        let c = cps[i]
+        let adv = fonts.glyph_advance_px(c, spec)
+        glyphs.push(ShapedGlyph {
+            codepoint: c
+            x_offset: total
+            x_advance: adv
+            cluster_byte: byte_offs[i]
+            glyph_id: 0u16
+        })
+        total += adv
+    }
+    ShapedRun { direction: dir, glyphs: move glyphs, total_advance: total }
+}
+
+/// Shape mixed bidirectional `text` into visually ordered `ShapedRun`s using UAX #9 BiDi
+/// segmentation & L2 reordering (reversing glyphs and mirroring brackets inside RTL runs).
+pub fn shape_bidi_runs(
+    text: str
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    base_dir: Option<TextDirection>
+) -> Vec<ShapedRun> {
+    let vruns = bidi_visual_runs(text, base_dir)
+    let all_cps: Vec<u32> = []
+    let all_bytes: Vec<u64> = []
+    let boff: u64 = 0u64
+    for cp in text.chars() {
+        let c: u32 = cp + 0u32
+        all_cps.push(c)
+        all_bytes.push(boff)
+        boff += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+    }
+
+    let out: Vec<ShapedRun> = Vec.with_capacity<ShapedRun>(vruns.len())
+    for br in vruns {
+        let slice_cps: Vec<u32> = []
+        let slice_bytes: Vec<u64> = []
+        if br.direction == .Rtl {
+            // Visual order for RTL run: iterate logical characters in reverse & mirror paired brackets (L4)
+            let idx = br.end_char
+            while idx > br.start_char {
+                idx -= 1u64
+                slice_cps.push(bidi_mirror_codepoint(all_cps[idx]))
+                slice_bytes.push(all_bytes[idx])
+            }
+        } else {
+            for idx in br.start_char..br.end_char {
+                slice_cps.push(all_cps[idx])
+                slice_bytes.push(all_bytes[idx])
+            }
+        }
+
+        let shaped: ShapedRun = if spec.monospace && fonts.mono is .Some(f) {
+            shape_with_face(f, slice_cps.view_of(), slice_bytes.view_of(), fonts, spec, br.direction)
+        } else if spec.bold && fonts.bold is .Some(f) {
+            shape_with_face(f, slice_cps.view_of(), slice_bytes.view_of(), fonts, spec, br.direction)
+        } else if spec.italic && fonts.italic is .Some(f) {
+            shape_with_face(f, slice_cps.view_of(), slice_bytes.view_of(), fonts, spec, br.direction)
+        } else if fonts.regular is .Some(f) {
+            shape_with_face(f, slice_cps.view_of(), slice_bytes.view_of(), fonts, spec, br.direction)
+        } else if fonts.fallback is .Some(f) {
+            shape_with_face(f, slice_cps.view_of(), slice_bytes.view_of(), fonts, spec, br.direction)
+        } else {
+            let gs: Vec<ShapedGlyph> = []
+            let tot: f32 = 0.0
+            for j in 0..slice_cps.len() {
+                let c = slice_cps[j]
+                let adv = fonts.glyph_advance_px(c, spec)
+                gs.push(ShapedGlyph { codepoint: c, x_offset: tot, x_advance: adv, cluster_byte: slice_bytes[j], glyph_id: 0u16 })
+                tot += adv
+            }
+            ShapedRun { direction: br.direction, glyphs: move gs, total_advance: tot }
+        }
+        out.push(move shaped)
+    }
+    out
+}
+
+// ============================================================================
+// Unified Complex Text Shaping Pipeline (`shape_paragraph_complex`)
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum ScriptRunKind {
+    Common
+    Latin
+    Arabic
+    Hebrew
+    Devanagari
+    Cjk
+    Emoji
+}
+
+pub struct ComplexShapedGlyph {
+    pub codepoint: u32
+    pub glyph_id: u16
+    pub x_offset: f32
+    pub y_offset: f32
+    pub x_advance: f32
+    pub y_advance: f32
+    pub cluster_byte: u64
+    pub is_color_glyph: bool
+    pub color_layers: Vec<crimson.font.ColorGlyphLayer>
+}
+
+pub struct ComplexShapedRun {
+    pub direction: TextDirection
+    pub script: ScriptRunKind
+    pub bidi_level: u8
+    pub start_byte: u64
+    pub end_byte: u64
+    pub glyphs: Vec<ComplexShapedGlyph>
+    pub total_advance: f32
+}
+
+pub struct ComplexShapedParagraph {
+    pub base_direction: TextDirection
+    pub bidi: BidiVisualLayout
+    pub runs: Vec<ComplexShapedRun>
+    pub line_breaks: Vec<LineBreakOpportunity>
+    pub total_advance: f32
+}
+
+/// Classify a Unicode scalar value into its high-level shaping script run kind.
+pub fn detect_script(cp: u32) -> ScriptRunKind {
+    if is_arabic_codepoint(cp) { return .Arabic }
+    if (cp >= 0x0590u32 && cp <= 0x05FFu32) || (cp >= 0xFB1Du32 && cp <= 0xFB4Fu32) { return .Hebrew }
+    if is_devanagari_codepoint(cp) { return .Devanagari }
+    if (cp >= 0x1F1E6u32 && cp <= 0x1FAFFu32) || (cp >= 0x2600u32 && cp <= 0x27BFu32) { return .Emoji }
+    if (cp >= 0x2E80u32 && cp <= 0x2FFFu32)
+        || (cp >= 0x3040u32 && cp <= 0x30FFu32)
+        || (cp >= 0x31F0u32 && cp <= 0x4DBFu32)
+        || (cp >= 0x4E00u32 && cp <= 0x9FFFu32)
+        || (cp >= 0xAC00u32 && cp <= 0xD7AFu32)
+        || (cp >= 0x1100u32 && cp <= 0x11FFu32)
+        || (cp >= 0xF900u32 && cp <= 0xFAFFu32)
+        || (cp >= 0x20000u32 && cp <= 0x2FA1Fu32) {
+        return .Cjk
+    }
+    if (cp >= 65u32 && cp <= 90u32)
+        || (cp >= 97u32 && cp <= 122u32)
+        || (cp >= 0x00C0u32 && cp <= 0x02FFu32)
+        || (cp >= 0x0370u32 && cp <= 0x058Fu32)
+        || (cp >= 0x1E00u32 && cp <= 0x1EFFu32) {
+        return .Latin
+    }
+    .Common
+}
+
+@derive(Copy, Eq, Show)
+priv struct ScriptSlice {
+    start: u64
+    end: u64
+    script: ScriptRunKind
+}
+
+priv fn split_script_runs(cps: [u32], start: u64, end: u64) -> Vec<ScriptSlice> {
+    if start >= end { return [] }
+    let len = end - start
+    let scripts: Vec<ScriptRunKind> = Vec.with_capacity<ScriptRunKind>(len)
+    for i in start..end {
+        scripts.push(detect_script(cps[i]))
+    }
+
+    // Resolve Common characters by inheriting preceding non-Common script (or next non-Common)
+    let cur_script = ScriptRunKind.Common
+    for i in 0..len {
+        if scripts[i] != .Common {
+            cur_script = scripts[i]
+        } else if cur_script != .Common {
+            scripts[i] = cur_script
+        }
+    }
+    // Backfill leading Common characters from first non-Common script (default Latin)
+    let first_non_common = for i in 0..len {
+        if scripts[i] != .Common { break scripts[i] }
+    } else {
+        ScriptRunKind.Latin
+    }
+    for i in 0..len {
+        if scripts[i] == .Common {
+            scripts[i] = first_non_common
+        } else {
+            break
+        }
+    }
+
+    let out: Vec<ScriptSlice> = []
+    let i: u64 = 0u64
+    while i < len {
+        let sc = scripts[i]
+        let s = i
+        while i < len && scripts[i] == sc { i += 1u64 }
+        out.push(ScriptSlice { start: start + s, end: start + i, script: sc })
+    }
+    out
+}
+
+priv fn gsub_has_arabic_features(gsub: crimson.font.GsubTable) -> bool {
+    gsub.has_feature(crimson.font.OT_TAG_INIT)
+        || gsub.has_feature(crimson.font.OT_TAG_MEDI)
+        || gsub.has_feature(crimson.font.OT_TAG_FINA)
+        || gsub.has_feature(crimson.font.OT_TAG_ISOL)
+}
+
+@derive(Copy, Eq, Show)
+priv struct StagedGlyph {
+    cp: u32
+    gid: u16
+    cluster_byte: u64
+    x_adv_px: f32
+    y_adv_px: f32
+    rel_x_px: f32
+    rel_y_px: f32
+    attached_base: i32
+}
+
+priv fn finalize_complex_run(
+    mut staged: Vec<StagedGlyph>
+    direction: TextDirection
+    script: ScriptRunKind
+    bidi_level: u8
+    start_byte: u64
+    end_byte: u64
+    colr: Option<crimson.font.ColrTable>
+    cpal: Option<crimson.font.CpalTable>
+) -> ComplexShapedRun {
+    let n = staged.len()
+
+    // Reverse glyphs for visual LTR painting inside RTL runs while remapping mark-attachment base indices
+    if direction == .Rtl && n > 1u64 {
+        let rev: Vec<StagedGlyph> = Vec.with_capacity<StagedGlyph>(n)
+        let ri = n
+        while ri > 0u64 {
+            ri -= 1u64
+            let sg = staged[ri]
+            let new_base = if sg.attached_base >= 0 {
+                (n.to_i64() - 1 - sg.attached_base.to_i64()).to_i32()
+            } else {
+                -1
+            }
+            rev.push(StagedGlyph {
+                cp: sg.cp
+                gid: sg.gid
+                cluster_byte: sg.cluster_byte
+                x_adv_px: sg.x_adv_px
+                y_adv_px: sg.y_adv_px
+                rel_x_px: sg.rel_x_px
+                rel_y_px: sg.rel_y_px
+                attached_base: new_base
+            })
+        }
+        staged = move rev
+    }
+
+    // First pass: accumulate pen positions along visual run
+    let pen_x: Vec<f32> = Vec.with_capacity<f32>(n)
+    let cursor: f32 = 0.0
+    for sg in staged {
+        pen_x.push(cursor)
+        cursor += sg.x_adv_px
+    }
+
+    // Second pass: resolve anchor-attached mark offsets and COLR/CPAL color layer annotations
+    let glyphs: Vec<ComplexShapedGlyph> = Vec.with_capacity<ComplexShapedGlyph>(n)
+    for k in 0..n {
+        let sg = staged[k]
+        let base_origin_x = if sg.attached_base >= 0 && sg.attached_base.to_u64() < n {
+            pen_x[sg.attached_base.to_u64()]
+        } else {
+            pen_x[k]
+        }
+        let layers: Vec<crimson.font.ColorGlyphLayer> = if colr is .Some(ct) && cpal is .Some(cp) && sg.gid != 0u16 {
+            crimson.font.lookup_color_layers(ct, cp, 0u16, sg.gid)
+        } else {
+            []
+        }
+        let is_col = !layers.is_empty()
+        glyphs.push(ComplexShapedGlyph {
+            codepoint: sg.cp
+            glyph_id: sg.gid
+            x_offset: base_origin_x + sg.rel_x_px
+            y_offset: sg.rel_y_px
+            x_advance: sg.x_adv_px
+            y_advance: sg.y_adv_px
+            cluster_byte: sg.cluster_byte
+            is_color_glyph: is_col
+            color_layers: move layers
+        })
+    }
+
+    ComplexShapedRun {
+        direction
+        script
+        bidi_level
+        start_byte
+        end_byte
+        glyphs: move glyphs
+        total_advance: cursor
+    }
+}
+
+priv fn shape_script_slice_with_face(
+    face: crimson.font.FontFace
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    all_cps: [u32]
+    all_bytes: [u64]
+    sl: ScriptSlice
+    direction: TextDirection
+    bidi_level: u8
+    gsub_opt: Option<crimson.font.GsubTable>
+    gpos_opt: Option<crimson.font.GposTable>
+    colr_opt: Option<crimson.font.ColrTable>
+    cpal_opt: Option<crimson.font.CpalTable>
+) -> ComplexShapedRun {
+    let run_len = sl.end - sl.start
+    let slice_cps: Vec<u32> = Vec.with_capacity<u32>(run_len)
+    let slice_bytes: Vec<u64> = Vec.with_capacity<u64>(run_len)
+    for idx in sl.start..sl.end {
+        let c = if direction == .Rtl { bidi_mirror_codepoint(all_cps[idx]) } else { all_cps[idx] }
+        slice_cps.push(c)
+        slice_bytes.push(all_bytes[idx])
+    }
+
+    let work_cps: Vec<u32> = []
+    let work_gids: Vec<u16> = []
+    let work_bytes: Vec<u64> = []
+
+    if sl.script == .Arabic {
+        let use_ot_arabic = if gsub_opt is .Some(gt) { gsub_has_arabic_features(gt) } else { false }
+        if use_ot_arabic && gsub_opt is .Some(gt) {
+            let forms = compute_arabic_forms(slice_cps.view_of())
+            let raw_gids: Vec<u16> = Vec.with_capacity<u16>(run_len)
+            let per_feats: Vec<u32> = Vec.with_capacity<u32>(run_len)
+            for k in 0..run_len {
+                raw_gids.push(face.glyph_id(slice_cps[k]))
+                per_feats.push(arabic_form_feature_tag(forms[k]))
+            }
+            let global_feats: Vec<u32> = [crimson.font.OT_TAG_RLIG, crimson.font.OT_TAG_LIGA, crimson.font.OT_TAG_CLIG]
+            let shaped_gids = crimson.font.apply_gsub_lookups_per_glyph(
+                gt,
+                raw_gids.view_of(),
+                per_feats.view_of(),
+                global_feats.view_of()
+            )
+            for k in 0..shaped_gids.len() {
+                let ci = if k < run_len { k } else { run_len - 1u64 }
+                work_cps.push(slice_cps[ci])
+                work_gids.push(shaped_gids[k])
+                work_bytes.push(slice_bytes[ci])
+            }
+        } else {
+            let analyzed = analyze_arabic_run(slice_cps.view_of())
+            for ch in analyzed {
+                let pgid = face.glyph_id(ch.presentation_cp)
+                if pgid != 0u16 {
+                    work_cps.push(ch.presentation_cp)
+                    work_gids.push(pgid)
+                } else {
+                    work_cps.push(ch.presentation_cp)
+                    work_gids.push(face.glyph_id(ch.codepoint))
+                }
+                work_bytes.push(slice_bytes[ch.source_index])
+            }
+        }
+    } else if sl.script == .Devanagari {
+        let reordered = reorder_devanagari(slice_cps.view_of())
+        let raw_gids: Vec<u16> = Vec.with_capacity<u16>(reordered.len())
+        for rc in reordered {
+            raw_gids.push(face.glyph_id(rc.codepoint))
+        }
+        let final_gids = if gsub_opt is .Some(gt) && !gt.features.is_empty() {
+            let feats: Vec<u32> = [crimson.font.OT_TAG_RLIG, crimson.font.OT_TAG_LIGA, crimson.font.OT_TAG_CLIG]
+            crimson.font.apply_gsub_lookups(gt, raw_gids.view_of(), feats.view_of())
+        } else {
+            move raw_gids
+        }
+        let rn = reordered.len()
+        for k in 0..final_gids.len() {
+            let ri = if k < rn { k } else { rn - 1u64 }
+            work_cps.push(reordered[ri].codepoint)
+            work_gids.push(final_gids[k])
+            work_bytes.push(slice_bytes[reordered[ri].source_index])
+        }
+    } else {
+        // Latin / Hebrew / CJK / Emoji / Common
+        let raw_gids: Vec<u16> = Vec.with_capacity<u16>(run_len)
+        for c in slice_cps { raw_gids.push(face.glyph_id(c)) }
+        let applied_ot = false
+        if gsub_opt is .Some(gt) && !gt.features.is_empty() {
+            let feats: Vec<u32> = [crimson.font.OT_TAG_LIGA, crimson.font.OT_TAG_CLIG]
+            let out_gids = crimson.font.apply_gsub_lookups(gt, raw_gids.view_of(), feats.view_of())
+            for k in 0..out_gids.len() {
+                let ci = if k < run_len { k } else { run_len - 1u64 }
+                work_cps.push(slice_cps[ci])
+                work_gids.push(out_gids[k])
+                work_bytes.push(slice_bytes[ci])
+            }
+            applied_ot = true
+        }
+        if !applied_ot {
+            let i: u64 = 0u64
+            while i < run_len {
+                let out_cp = slice_cps[i]
+                let out_gid = raw_gids[i]
+                let consumed: u64 = 1u64
+                if face.gsub_len >= 10u64 && i + 1u64 < run_len {
+                    if face.gsub_ligature_gid(raw_gids[i..run_len]) is .Some((lgid, cnt)) {
+                        out_gid = lgid
+                        consumed = cnt
+                        if match_common_latin_ligature(slice_cps.view_of(), i) is .Some((lcp, lcnt)) {
+                            if lcnt == cnt { out_cp = lcp }
+                        }
+                    }
+                }
+                if consumed == 1u64 && i + 1u64 < run_len {
+                    if match_common_latin_ligature(slice_cps.view_of(), i) is .Some((lcp, lcnt)) {
+                        let lgid = face.glyph_id(lcp)
+                        if lgid != 0u16 {
+                            out_cp = lcp
+                            out_gid = lgid
+                            consumed = lcnt
+                        }
+                    }
+                }
+                work_cps.push(out_cp)
+                work_gids.push(out_gid)
+                work_bytes.push(slice_bytes[i])
+                i += consumed
+            }
+        }
+    }
+
+    // Apply OpenType GPOS positioning (SinglePos, PairPos Format 1/2, Mark-to-Base Type 4)
+    let gn = work_gids.len()
+    let pos_glyphs: Vec<crimson.font.PositionedGlyph> = Vec.with_capacity<crimson.font.PositionedGlyph>(gn)
+    for g in work_gids {
+        pos_glyphs.push(crimson.font.PositionedGlyph { glyph_id: g })
+    }
+    if gpos_opt is .Some(gp) {
+        crimson.font.apply_gpos_lookups(gp, mut pos_glyphs)
+    }
+
+    let scale = face.scale_for_px(spec.size_px)
+    let staged: Vec<StagedGlyph> = Vec.with_capacity<StagedGlyph>(gn)
+    for k in 0..gn {
+        let gid = work_gids[k]
+        let cp = work_cps[k]
+        let pg = pos_glyphs[k]
+        let base_adv = if gid != 0u16 {
+            face.advance_px_for_gid(gid, spec.size_px)
+        } else {
+            fonts.glyph_advance_px(cp, spec)
+        }
+        // Fallback TrueType `kern` when GPOS is absent
+        let kern_delta: f32 = if gpos_opt.is_none() && face.kern_num_pairs > 0u64 && k + 1u64 < gn && gid != 0u16 && work_gids[k + 1u64] != 0u16 {
+            face.kern_units(gid, work_gids[k + 1u64]).to_f32() * scale
+        } else {
+            0.0
+        }
+        let x_adv = base_adv + pg.x_advance_delta.to_f32() * scale + kern_delta
+        let y_adv = pg.y_advance_delta.to_f32() * scale
+        staged.push(StagedGlyph {
+            cp
+            gid
+            cluster_byte: work_bytes[k]
+            x_adv_px: x_adv
+            y_adv_px: y_adv
+            rel_x_px: pg.x_offset.to_f32() * scale
+            rel_y_px: pg.y_offset.to_f32() * scale
+            attached_base: pg.attached_base_index
+        })
+    }
+
+    let start_b = all_bytes[sl.start]
+    let end_b = if sl.end < all_bytes.len() { all_bytes[sl.end] } else { all_bytes[all_bytes.len() - 1u64] }
+    finalize_complex_run(mut staged, direction, sl.script, bidi_level, start_b, end_b, colr_opt, cpal_opt)
+}
+
+priv fn shape_script_slice_portable(
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    all_cps: [u32]
+    all_bytes: [u64]
+    sl: ScriptSlice
+    direction: TextDirection
+    bidi_level: u8
+) -> ComplexShapedRun {
+    let run_len = sl.end - sl.start
+    let slice_cps: Vec<u32> = Vec.with_capacity<u32>(run_len)
+    let slice_bytes: Vec<u64> = Vec.with_capacity<u64>(run_len)
+    for idx in sl.start..sl.end {
+        let c = if direction == .Rtl { bidi_mirror_codepoint(all_cps[idx]) } else { all_cps[idx] }
+        slice_cps.push(c)
+        slice_bytes.push(all_bytes[idx])
+    }
+
+    let staged: Vec<StagedGlyph> = []
+    if sl.script == .Arabic {
+        let analyzed = analyze_arabic_run(slice_cps.view_of())
+        for ch in analyzed {
+            let adv = fonts.glyph_advance_px(ch.presentation_cp, spec)
+            staged.push(StagedGlyph {
+                cp: ch.presentation_cp
+                gid: 0u16
+                cluster_byte: slice_bytes[ch.source_index]
+                x_adv_px: adv
+                y_adv_px: 0.0
+                rel_x_px: 0.0
+                rel_y_px: 0.0
+                attached_base: -1
+            })
+        }
+    } else if sl.script == .Devanagari {
+        let reordered = reorder_devanagari(slice_cps.view_of())
+        for rc in reordered {
+            let adv = fonts.glyph_advance_px(rc.codepoint, spec)
+            staged.push(StagedGlyph {
+                cp: rc.codepoint
+                gid: 0u16
+                cluster_byte: slice_bytes[rc.source_index]
+                x_adv_px: adv
+                y_adv_px: 0.0
+                rel_x_px: 0.0
+                rel_y_px: 0.0
+                attached_base: -1
+            })
+        }
+    } else {
+        for k in 0..run_len {
+            let c = slice_cps[k]
+            let adv = fonts.glyph_advance_px(c, spec)
+            staged.push(StagedGlyph {
+                cp: c
+                gid: 0u16
+                cluster_byte: slice_bytes[k]
+                x_adv_px: adv
+                y_adv_px: 0.0
+                rel_x_px: 0.0
+                rel_y_px: 0.0
+                attached_base: -1
+            })
+        }
+    }
+
+    let start_b = all_bytes[sl.start]
+    let end_b = if sl.end < all_bytes.len() { all_bytes[sl.end] } else { all_bytes[all_bytes.len() - 1u64] }
+    finalize_complex_run(mut staged, direction, sl.script, bidi_level, start_b, end_b, .None, .None)
+}
+
+priv fn shape_paragraph_with_face(
+    face: crimson.font.FontFace
+    text: str
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    base_dir: Option<TextDirection>
+    word_break: WordBreakMode
+) -> ComplexShapedParagraph {
+    let bidi = bidi_reorder_visual(text, base_dir)
+    let line_breaks = find_line_breaks_with_mode(text, word_break)
+
+    let all_cps: Vec<u32> = []
+    let all_bytes: Vec<u64> = []
+    let boff: u64 = 0u64
+    for cp in text.chars() {
+        let c: u32 = cp + 0u32
+        all_cps.push(c)
+        all_bytes.push(boff)
+        boff += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+    }
+    all_bytes.push(boff)
+
+    let gsub_opt = face.parse_gsub()
+    let gpos_opt = face.parse_gpos()
+    let colr_opt = face.parse_colr()
+    let cpal_opt = face.parse_cpal()
+
+    let runs: Vec<ComplexShapedRun> = []
+    let total_adv: f32 = 0.0
+
+    for br in bidi.runs {
+        let slices = split_script_runs(all_cps.view_of(), br.start_char, br.end_char)
+        if br.direction == .Rtl {
+            // Within an RTL BiDi run, script sub-runs appear in right-to-left visual order
+            let si = slices.len()
+            while si > 0u64 {
+                si -= 1u64
+                let r = shape_script_slice_with_face(
+                    face,
+                    fonts,
+                    spec,
+                    all_cps.view_of(),
+                    all_bytes.view_of(),
+                    slices[si],
+                    br.direction,
+                    br.level,
+                    gsub_opt,
+                    gpos_opt,
+                    colr_opt,
+                    cpal_opt
+                )
+                total_adv += r.total_advance
+                runs.push(move r)
+            }
+        } else {
+            for sl in slices {
+                let r = shape_script_slice_with_face(
+                    face,
+                    fonts,
+                    spec,
+                    all_cps.view_of(),
+                    all_bytes.view_of(),
+                    sl,
+                    br.direction,
+                    br.level,
+                    gsub_opt,
+                    gpos_opt,
+                    colr_opt,
+                    cpal_opt
+                )
+                total_adv += r.total_advance
+                runs.push(move r)
+            }
+        }
+    }
+
+    ComplexShapedParagraph {
+        base_direction: bidi.base_direction
+        bidi: move bidi
+        runs: move runs
+        line_breaks: move line_breaks
+        total_advance: total_adv
+    }
+}
+
+/// Unified complex-text paragraph shaper combining:
+/// 1. UAX #9 BiDi (isolates, paired brackets N0, L2 visual run reordering & index maps),
+/// 2. Script/Arabic/Devanagari run splitting & contextual/syllable shaping,
+/// 3. OpenType `GSUB` (Types 1-4) & `GPOS` (Single, Pair Format 1/2, Mark-to-Base Type 4),
+/// 4. OpenType `COLR`/`CPAL` Color Emoji layer annotation, and
+/// 5. UAX #14 CJK/Kinsoku/Emoji/Hangul line-break opportunities.
+pub fn shape_paragraph_complex(
+    text: str
+    fonts: crimson.font.FontSet
+    spec: crimson.core.FontSpec
+    base_dir: Option<TextDirection>
+    word_break: WordBreakMode
+) -> ComplexShapedParagraph {
+    if spec.monospace && fonts.mono is .Some(f) {
+        return shape_paragraph_with_face(f, text, fonts, spec, base_dir, word_break)
+    }
+    if spec.bold && fonts.bold is .Some(f) {
+        return shape_paragraph_with_face(f, text, fonts, spec, base_dir, word_break)
+    }
+    if spec.italic && fonts.italic is .Some(f) {
+        return shape_paragraph_with_face(f, text, fonts, spec, base_dir, word_break)
+    }
+    if fonts.regular is .Some(f) {
+        return shape_paragraph_with_face(f, text, fonts, spec, base_dir, word_break)
+    }
+    if fonts.fallback is .Some(f) {
+        return shape_paragraph_with_face(f, text, fonts, spec, base_dir, word_break)
+    }
+
+    // Portable no-font complex shaping path
+    let bidi = bidi_reorder_visual(text, base_dir)
+    let line_breaks = find_line_breaks_with_mode(text, word_break)
+    let all_cps: Vec<u32> = []
+    let all_bytes: Vec<u64> = []
+    let boff: u64 = 0u64
+    for cp in text.chars() {
+        let c: u32 = cp + 0u32
+        all_cps.push(c)
+        all_bytes.push(boff)
+        boff += if c < 0x80u32 { 1u64 } else if c < 0x800u32 { 2u64 } else if c < 0x10000u32 { 3u64 } else { 4u64 }
+    }
+    all_bytes.push(boff)
+
+    let runs: Vec<ComplexShapedRun> = []
+    let total_adv: f32 = 0.0
+    for br in bidi.runs {
+        let slices = split_script_runs(all_cps.view_of(), br.start_char, br.end_char)
+        if br.direction == .Rtl {
+            let si = slices.len()
+            while si > 0u64 {
+                si -= 1u64
+                let r = shape_script_slice_portable(
+                    fonts,
+                    spec,
+                    all_cps.view_of(),
+                    all_bytes.view_of(),
+                    slices[si],
+                    br.direction,
+                    br.level
+                )
+                total_adv += r.total_advance
+                runs.push(move r)
+            }
+        } else {
+            for sl in slices {
+                let r = shape_script_slice_portable(
+                    fonts,
+                    spec,
+                    all_cps.view_of(),
+                    all_bytes.view_of(),
+                    sl,
+                    br.direction,
+                    br.level
+                )
+                total_adv += r.total_advance
+                runs.push(move r)
+            }
+        }
+    }
+
+    ComplexShapedParagraph {
+        base_direction: bidi.base_direction
+        bidi: move bidi
+        runs: move runs
+        line_breaks: move line_breaks
+        total_advance: total_adv
+    }
+}
+
+test "shaper detects LTR/RTL direction and produces monotonic glyph advances" {
+    let fonts = crimson.font.FontSet.empty()
+    let run = shape_run("Crimson", fonts, crimson.core.FontSpec.default())
+    assert run.direction == .Ltr
+    assert run.glyphs.len() == 7u64
+    assert run.total_advance > 30.0
+    assert is_rtl_codepoint(0x0627u32)
+    assert !is_rtl_codepoint(65u32)
+}

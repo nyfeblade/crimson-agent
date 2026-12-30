@@ -1,0 +1,322 @@
+/// WHATWG HTML5 Tree Builder, Quirks-Mode Detector, and Fragment Parser (`crimson.html`).
+/// Implements all 23 WHATWG insertion modes, foster parenting inside tables (§13.2.6.1),
+/// full Adoption Agency Algorithm with spec outer(8)/inner(3) bounds and Noah's Ark AFE (§13.2.6.4.7),
+/// `<template>` insertion mode isolation, `<select>`/`<colgroup>`/`<caption>`/`<frameset>`/`<noscript>`,
+/// SVG & MathML foreign content integration points, case adjustment tables, and HTML breakout tags.
+namespace crimson.html
+
+/// Document rendering compatibility mode determined from DOCTYPE per WHATWG §13.2.6.4.1.
+@derive(Copy, Eq, Show)
+pub enum QuirksMode {
+    NoQuirks
+    LimitedQuirks
+    Quirks
+}
+
+/// Full HTML5 parse result including DOM document, quirks mode, and parse error count.
+pub struct ParseOutput {
+    pub doc: crimson.dom.Document
+    pub quirks_mode: QuirksMode
+    pub parse_errors: u64
+}
+
+@derive(Copy, Eq, Show)
+priv enum HtmlNs {
+    Html
+    Svg
+    Math
+}
+
+@derive(Copy, Eq, Show)
+priv enum ScopeKind {
+    Standard
+    Button
+    ListItem
+    Table
+    Select
+}
+
+@derive(Copy, Eq, Show)
+priv enum Mode {
+    Initial
+    BeforeHtml
+    BeforeHead
+    InHead
+    InHeadNoscript
+    AfterHead
+    InBody
+    Text
+    InTable
+    InTableText
+    InCaption
+    InColumnGroup
+    InTableBody
+    InRow
+    InCell
+    InSelect
+    InSelectInTable
+    InTemplate
+    AfterBody
+    InFrameset
+    AfterFrameset
+    AfterAfterBody
+    AfterAfterFrameset
+}
+
+@derive(Copy, Eq, Show)
+priv enum ImpliedMode {
+    Standard
+    Thorough
+}
+
+@derive(Copy, Eq, Show)
+priv enum StackPush {
+    Push
+    Void
+}
+
+@derive(Copy, Eq, Show)
+priv enum ScriptFlag {
+    Disabled
+    Enabled
+}
+
+@derive(Copy, Eq, Show)
+priv struct OpenEntry {
+    id: crimson.core.NodeId
+    ns: HtmlNs
+}
+
+@derive(Copy, Eq, Show)
+priv enum AfeEntry {
+    Marker
+    Element(crimson.core.NodeId)
+}
+
+priv struct FragmentCtx {
+    tag: str
+    ns: HtmlNs
+}
+
+@derive(Copy, Eq, Show)
+priv enum StepOutcome {
+    Done
+    ReprocessSame
+    ReprocessTextSuffix(u64)
+}
+
+
+// =========================================================================
+// Tree Builder State & Low-Level Stack / AFE Operations
+// =========================================================================
+
+priv struct TreeBuilder {
+    tok: Tokenizer
+    doc: crimson.dom.Document
+    mode: Mode
+    original_mode: Mode
+    template_modes: Vec<Mode>
+    open_stack: Vec<OpenEntry>
+    afe: Vec<AfeEntry>
+    head_element: crimson.core.NodeId
+    form_element: crimson.core.NodeId
+    quirks_mode: QuirksMode
+    frameset_ok: bool
+    foster_parenting: bool
+    ignore_next_lf: bool
+    scripting: ScriptFlag
+    pending_table_text: str
+    parse_errors: u64
+    fragment_ctx: Option<FragmentCtx>
+    stop_parsing: bool
+}
+
+priv fn tb_new(html_src: str, move frag: Option<FragmentCtx>) -> TreeBuilder {
+    TreeBuilder {
+        tok: tokenizer_new(html_src)
+        doc: crimson.dom.Document.new()
+        mode: .Initial
+        original_mode: .Initial
+        template_modes: []
+        open_stack: []
+        afe: []
+        head_element: crimson.core.NodeId.none()
+        form_element: crimson.core.NodeId.none()
+        quirks_mode: .NoQuirks
+        frameset_ok: true
+        foster_parenting: false
+        ignore_next_lf: false
+        scripting: .Disabled
+        pending_table_text: ""
+        parse_errors: 0u64
+        fragment_ctx: frag
+        stop_parsing: false
+    }
+}
+
+// =========================================================================
+// Main Token Dispatch & Tree Builder Execution Loop
+// =========================================================================
+
+priv fn tb_process_html(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
+    match tb.mode {
+        .Initial => tb_mode_initial(mut tb, tok)
+        .BeforeHtml => tb_mode_before_html(mut tb, tok)
+        .BeforeHead => tb_mode_before_head(mut tb, tok)
+        .InHead => tb_mode_in_head(mut tb, tok)
+        .InHeadNoscript => tb_mode_in_head_noscript(mut tb, tok)
+        .AfterHead => tb_mode_after_head(mut tb, tok)
+        .InBody => tb_mode_in_body(mut tb, tok)
+        .Text => tb_mode_text(mut tb, tok)
+        .InTable => tb_mode_in_table(mut tb, tok)
+        .InTableText => tb_mode_in_table_text(mut tb, tok)
+        .InCaption => tb_mode_in_caption(mut tb, tok)
+        .InColumnGroup => tb_mode_in_column_group(mut tb, tok)
+        .InTableBody => tb_mode_in_table_body(mut tb, tok)
+        .InRow => tb_mode_in_row(mut tb, tok)
+        .InCell => tb_mode_in_cell(mut tb, tok)
+        .InSelect => tb_mode_in_select(mut tb, tok)
+        .InSelectInTable => tb_mode_in_select_in_table(mut tb, tok)
+        .InTemplate => tb_mode_in_template(mut tb, tok)
+        .AfterBody => tb_mode_after_body(mut tb, tok)
+        .InFrameset => tb_mode_in_frameset(mut tb, tok)
+        .AfterFrameset => tb_mode_after_frameset(mut tb, tok)
+        .AfterAfterBody => tb_mode_after_after_body(mut tb, tok)
+        .AfterAfterFrameset => tb_mode_after_after_frameset(mut tb, tok)
+    }
+}
+
+priv fn tb_dispatch_token(mut tb: TreeBuilder, move tok: Token, head_only: bool) {
+    let cur = tok
+    if tb.ignore_next_lf {
+        tb.ignore_next_lf = false
+        if cur is .Text(s) {
+            if !s.is_empty() && s.byte(0u64) == 10u8 {
+                if s.len() == 1u64 {
+                    return
+                }
+                cur = Token.Text(s[1..s.len()].clone())
+            }
+        }
+    }
+
+    let steps: u64 = 0u64
+    while steps < 32u64 {
+        steps += 1u64
+        let outcome = if tb_should_use_foreign_rules(tb, cur) {
+            tb_process_foreign(mut tb, cur)
+        } else {
+            tb_process_html(mut tb, cur)
+        }
+        // An implicit </head> can reprocess this same token in the body.
+        if head_only && tb.mode is .AfterHead && tb.template_modes.is_empty() {
+            tb.stop_parsing = true
+            return
+        }
+        match outcome {
+            .Done => return
+            .ReprocessSame => ()
+            .ReprocessTextSuffix(offset) => {
+                if cur is .Text(s) {
+                    cur = Token.Text(s[offset..s.len()].clone())
+                } else {
+                    return
+                }
+            }
+        }
+    }
+}
+
+priv fn tb_run(mut tb: TreeBuilder, head_only: bool = false) {
+    while !tb.stop_parsing {
+        let cdata = tb_cdata_mode(tb)
+        let tok = tokenizer_next_token(mut tb.tok, cdata)
+        let is_eof = tok is .Eof
+        tb_dispatch_token(mut tb, move tok, head_only)
+        if is_eof {
+            break
+        }
+    }
+}
+
+// =========================================================================
+// Public Entrypoints
+// =========================================================================
+
+/// Parse through the HTML head with the ordinary tree builder, preserving
+/// raw text, entities, comments and template rules. Stop before processing
+/// body contents. This API explicitly makes no claim about later mutations.
+pub fn parse_head(html_src: str) -> crimson.dom.Document {
+    let tb = tb_new(html_src, move .None)
+    tb_run(mut tb, true)
+    move tb.doc
+}
+
+/// Parse an HTML5 document string into a `ParseOutput` containing the DOM `Document`,
+/// detected `QuirksMode`, and parse error count.
+pub fn parse_with_meta(html_src: str) -> ParseOutput {
+    let tb = tb_new(html_src, move .None)
+    // Estimate the initial node arena from a bounded sample. Growth remains
+    // dynamic for malformed inputs and for dense sections later in the page.
+    if html_src.len() >= 16384u64 {
+        let starts = 0u64
+        let step = html_src.len() / 8192u64
+        for i in 0..8192u64 { if html_src.byte(i * step) == 60u8 { starts += 1u64 } }
+        let estimate = starts * html_src.len() / 8192u64
+        tb.doc.nodes.reserve(if estimate > 32768u64 { 32768u64 } else { estimate })
+    }
+    tb_run(mut tb)
+    let total_errors = tb.parse_errors + tb.tok.parse_errors
+    ParseOutput {
+        doc: move tb.doc
+        quirks_mode: tb.quirks_mode
+        parse_errors: total_errors
+    }
+}
+
+/// Parse an HTML5 document string into an arena-backed `crimson.dom.Document`.
+pub fn parse(html_src: str) -> crimson.dom.Document {
+    let out = parse_with_meta(html_src)
+    out.doc
+}
+
+/// Parse an HTML5 fragment string in the context of `context_tag` per WHATWG §13.4
+/// (e.g. `"div"`, `"table"`, `"tr"`, `"tbody"`, `"td"`, `"select"`, `"colgroup"`, `"template"`, `"svg"`, `"math"`, `"textarea"`).
+/// Parsed fragment nodes are attached directly as children of the returned `Document.root`.
+pub fn parse_fragment(html: str, context_tag: str) -> crimson.dom.Document {
+    let ctx = crimson.core.ascii_lower(context_tag.trim())
+    let ctx_ns = if ctx == "svg" {
+        HtmlNs.Svg
+    } else if ctx == "math" {
+        HtmlNs.Math
+    } else {
+        HtmlNs.Html
+    }
+    let tb = tb_new(html, move .Some(FragmentCtx { tag: ctx.clone(), ns: ctx_ns }))
+    // WHATWG §13.4 step 4: initial tokenizer state for context element
+    if ctx == "title" || ctx == "textarea" {
+        tokenizer_switch_raw(mut tb.tok, .Rcdata, "")
+    } else if ctx == "style" || ctx == "xmp" || ctx == "iframe" || ctx == "noembed" || ctx == "noframes" {
+        tokenizer_switch_raw(mut tb.tok, .Rawtext, "")
+    } else if ctx == "script" {
+        tokenizer_switch_raw(mut tb.tok, .ScriptData, "")
+    } else if ctx == "plaintext" {
+        tokenizer_switch_raw(mut tb.tok, .Plaintext, "")
+    }
+
+    // Create detached dummy root `html` element per WHATWG §13.4 step 5-7
+    let dummy_html = tb.doc.create_element("html")
+    tb.open_stack.push(OpenEntry { id: dummy_html, ns: .Html })
+    if ctx == "template" {
+        tb.template_modes.push(.InTemplate)
+    }
+    tb_reset_insertion_mode(mut tb)
+    tb_run(mut tb)
+
+    // Attach children of dummy `html` root directly onto `doc.root`
+    let kids = tb.doc.children(dummy_html)
+    for kid in kids {
+        tb.doc.append_child(tb.doc.root, kid)
+    }
+    tb.doc
+}

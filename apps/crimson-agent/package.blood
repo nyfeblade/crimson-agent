@@ -1,0 +1,25 @@
+Package {
+    name: "crimson.agent"
+    version: "0.4.5"
+    ffi: Ffi {
+        symbols: ["crimson_restrict_offline", "crimson_https_start", "crimson_https_copy", "crimson_serve"]
+        macos: Link { c_sources: ["https.c", "pool.c"] }
+        linux: Link { c_sources: ["https.c", "pool.c"] }
+    }
+    src: "src"
+    entry: "crimson.agent.main"
+    deps: [
+        Dep { name: "crimson.core" }
+        Dep { name: "crimson.font" }
+        Dep { name: "crimson.dom" }
+        Dep { name: "crimson.html" }
+        Dep { name: "crimson.layout" }
+        Dep { name: "crimson.paint" }
+        Dep { name: "crimson.js" }
+        Dep { name: "crimson.extract" }
+        Dep { name: "crimson.engine" }
+        Dep { name: "crimson.net", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "crimson.sandbox" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,110 @@
+/// Both scripted dispatch and browser input use the same event path.
+/// Snapshot keys up front. A listener can move its element during a callback.
+namespace crimson.js
+
+priv fn dom_capture_option(heap: JsHeap, args: Vec<JsVal>) -> bool {
+    if args.len() < 3u64 { return false }
+    if args[2u64] is .Obj { id } { return heap.is_truthy(heap.get_prop(id, "capture")) }
+    heap.is_truthy(args[2u64])
+}
+
+priv fn dom_listener_phase(
+    mut vm: Vm, key: str, event: crimson.core.ObjId, name: str, capture: bool, at_target: bool, depth: u64
+) -> JsVal needs { ScriptLayout } {
+    let queue: Vec<u64> = []
+    for entry in vm.event_listeners {
+        if entry.capture == capture && entry.event_type == name && entry.target_id == key {
+            queue.push(entry.serial)
+        }
+    }
+    if queue.is_empty() { return .Undefined }
+    let current = if key == "document" { vm.doc_oid } else { dom_make_element_handle(mut vm, key) }
+    let phase: f64 = if at_target { 2.0 } else if capture { 1.0 } else { 3.0 }
+    let target = JsVal.Obj { id: current }
+    let value = JsVal.Obj { id: event }
+    vm.heap.set_prop(event, "currentTarget", target)
+    vm.heap.set_prop(event, "eventPhase", .Num { v: phase })
+    let result: JsVal = .Undefined
+    for serial in queue {
+        let live: Option<(JsVal, bool)> = for listener in vm.event_listeners {
+            if listener.serial == serial { break .Some((listener.callback, listener.once)) }
+        } else { .None }
+        if live is .Some(entry) {
+            let (cb, once) = entry
+            let saved = vm.temp_roots.len()
+            vm.temp_roots.push(cb)
+            if once { remove_listener_serial(mut vm, serial) }
+            if vm.heap.is_callable(cb) {
+                result = vm_invoke_val(mut vm, cb, target, [value], depth + 1u64)
+            } else {
+                et_invoke_listener(mut vm, cb, target, value, depth + 1u64)
+            }
+            vm_truncate_temp_roots(mut vm, saved)
+            if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stoppedImmediate")) { break }
+        }
+    }
+    result
+}
+
+priv fn dom_dispatch_path(
+    mut vm: Vm, key: str, event: crimson.core.ObjId, name: str, bubbles: bool, depth: u64
+) -> JsVal needs { ScriptLayout } {
+    let path: Vec<str> = []
+    let target = if key.is_empty() { "document" } else { key.clone() }
+    if target != "document" {
+        let at = dom_find_node_idx(vm, target)
+        let attached = !vm.has_seeded_tree
+        for _ in 0..512u64 {
+            let .Some(i) = at else { break }
+            attached = vm.dom_nodes[i].attached && !vm.dom_nodes[i].removed
+            let parent = vm.dom_nodes[i].parent_key.clone()
+            if parent.is_empty() || parent == "document" || parent == target { break }
+            at = dom_find_node_idx(vm, parent)
+            path.push(parent)
+        }
+        if attached { path.push("document") }
+    }
+    let remaining = path.len()
+    while remaining > 0u64 {
+        remaining -= 1u64
+        let _ = dom_listener_phase(mut vm, path[remaining], event, name, true, false, depth)
+        if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { return .Undefined }
+    }
+    let result = dom_listener_phase(mut vm, target, event, name, true, true, depth)
+    if !vm.has_exception && !vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) {
+        result = dom_listener_phase(mut vm, target, event, name, false, true, depth)
+    }
+    if bubbles {
+        vm.temp_roots.push(result)
+        for parent in path {
+            if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { break }
+            let _ = dom_listener_phase(mut vm, parent, event, name, false, false, depth)
+        }
+        let _ = vm.temp_roots.pop() ?? .Undefined
+    }
+    result
+}
+
+// A host-dispatched window event includes the microtask checkpoint after its
+// callbacks. Restore the outer event before processing another notification.
+priv fn deliver_window_event(mut vm: Vm, id: crimson.core.ObjId, handler: str) needs { ScriptLayout } {
+    let window = vm.global_oid
+    let event = JsVal.Obj { id }
+    let prior = vm.heap.get_prop(window, "event")
+    let saved = vm.temp_roots.len()
+    vm.temp_roots.push(prior)
+    vm.temp_roots.push(event)
+    vm.heap.set_prop_non_enum(window, "event", event)
+    let _ = et_dispatch_event_on(mut vm, window, [event], 0u64)
+    let cb = vm.heap.get_prop(window, handler)
+    if !vm.has_exception && vm.heap.is_callable(cb) &&
+       !vm.heap.is_truthy(vm.heap.get_prop(id, "__stoppedImmediate")) {
+        let global = JsVal.Obj { id: window }
+        vm.heap.set_prop(id, "currentTarget", global)
+        let _ = vm_invoke_val(mut vm, cb, global, [event], 0u64)
+        vm.heap.set_prop(id, "currentTarget", .Null)
+    }
+    if !vm.has_exception { vm_drain_microtasks(mut vm) }
+    vm.heap.set_prop_non_enum(window, "event", prior)
+    vm_truncate_temp_roots(mut vm, saved)
+}

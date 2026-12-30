@@ -1,0 +1,35 @@
+namespace crimson.engine
+
+test "DOM methods remain callable when referenced through a prototype" {
+    let page = Page.load_html("https://example.org/", """
+        <main id="page"><p><span id="target"></span></p></main>
+        <script>
+        const el = document.getElementById("target");
+        const find = Element.prototype.querySelectorAll;
+        const container = el.closest('main');
+        const ok = find.call(container, "span").length === 1 &&
+            el.matches("span#target") && document.contains(el) &&
+            container.contains(el) && !el.contains(container) &&
+            el.getRootNode() === document;
+        if(ok) document.title='found';
+        </script>
+        """, [], 600.0, 400.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "found"
+}
+
+test "adjacent fragments insert in order and retain sibling identity" {
+    let page = Page.load_html("https://example.org/", """
+        <section id="box"><b id="x">x</b></section>
+        <script>
+        const x = document.getElementById("x");
+        x.insertAdjacentHTML("beforebegin", "<i>a</i>");
+        x.insertAdjacentHTML("afterend", "<i>b</i>");
+        x.insertAdjacentHTML("afterbegin", "<span>1</span>");
+        x.insertAdjacentHTML("beforeend", "<span>2</span>");
+        </script>
+        """, [], 600.0, 400.0)
+    assert page.js_errors.is_empty()
+    let .Some(parent) = page.doc.query_selector("section") else { assert false; return }
+    assert page.doc.text_content(parent) == "a1x2b"
+}

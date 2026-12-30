@@ -1,0 +1,1889 @@
+/// Pure-Blood JS value representation, arena heap, prototype chains, lexical environment chains,
+/// Symbols, BigInt interning, property descriptors, private `#fields`, Generators, Proxies,
+/// WeakMap/WeakSet ephemerons, ArrayBuffer/TypedArray/DataView, and mark-and-sweep GC (zero unsafe).
+namespace crimson.js
+
+pub const OBJ_PLAIN: u8 = 0u8
+pub const OBJ_FN: u8 = 1u8
+pub const OBJ_NATIVE_FN: u8 = 2u8
+pub const OBJ_BOUND_FN: u8 = 3u8
+pub const OBJ_MAP: u8 = 4u8
+pub const OBJ_SET: u8 = 5u8
+pub const OBJ_REGEXP: u8 = 6u8
+pub const OBJ_PROMISE: u8 = 7u8
+pub const OBJ_ERROR: u8 = 8u8
+pub const OBJ_GENERATOR: u8 = 9u8
+pub const OBJ_PROXY: u8 = 10u8
+pub const OBJ_WEAKMAP: u8 = 11u8
+pub const OBJ_WEAKSET: u8 = 12u8
+pub const OBJ_ARRAY_BUFFER: u8 = 13u8
+pub const OBJ_TYPED_ARRAY: u8 = 14u8
+pub const OBJ_DATA_VIEW: u8 = 15u8
+pub const OBJ_ITERATOR: u8 = 16u8
+pub const OBJ_URL: u8 = 17u8
+pub const OBJ_URL_SEARCH_PARAMS: u8 = 18u8
+pub const OBJ_CANVAS_CTX2D: u8 = 19u8
+pub const OBJ_DATE: u8 = 20u8
+pub const OBJ_INTL_NUMFMT: u8 = 21u8
+pub const OBJ_HEADERS: u8 = 22u8
+pub const OBJ_FORM_DATA: u8 = 23u8
+pub const OBJ_TEXT_ENCODER: u8 = 24u8
+pub const OBJ_TEXT_DECODER: u8 = 25u8
+pub const OBJ_MUTATION_OBSERVER: u8 = 26u8
+pub const OBJ_ABORT_SIGNAL: u8 = 27u8
+pub const OBJ_ABORT_CONTROLLER: u8 = 28u8
+pub const OBJ_REQUEST: u8 = 29u8
+pub const OBJ_RESPONSE: u8 = 30u8
+pub const OBJ_EVENT: u8 = 31u8
+pub const OBJ_EVENT_TARGET: u8 = 32u8
+pub const OBJ_WASM_MODULE: u8 = 33u8
+pub const OBJ_WASM_INSTANCE: u8 = 34u8
+pub const OBJ_WASM_MEMORY: u8 = 35u8
+pub const OBJ_WASM_GLOBAL: u8 = 36u8
+pub const OBJ_WASM_TABLE: u8 = 37u8
+pub const OBJ_SHADOW_ROOT: u8 = 38u8
+pub const OBJ_IDB_DATABASE: u8 = 39u8
+pub const OBJ_IDB_TRANSACTION: u8 = 40u8
+pub const OBJ_IDB_OBJECT_STORE: u8 = 41u8
+pub const OBJ_IDB_REQUEST: u8 = 42u8
+pub const OBJ_WEBSOCKET: u8 = 43u8
+pub const OBJ_ITER_HELPER: u8 = 44u8
+priv const OBJ_COMPUTED_STYLE: u8 = 88u8
+priv const OBJ_XHR: u8 = 89u8
+
+pub const PROMISE_PENDING: u8 = 0u8
+pub const PROMISE_FULFILLED: u8 = 1u8
+pub const PROMISE_REJECTED: u8 = 2u8
+
+pub const GEN_SUSPENDED_START: u8 = 0u8
+pub const GEN_SUSPENDED_YIELD: u8 = 1u8
+pub const GEN_EXECUTING: u8 = 2u8
+pub const GEN_COMPLETED: u8 = 3u8
+
+pub const ITER_ARRAY: u8 = 0u8
+pub const ITER_STR: u8 = 1u8
+pub const ITER_MAP: u8 = 2u8
+pub const ITER_SET: u8 = 3u8
+pub const ITER_TYPED_ARRAY: u8 = 4u8
+pub const ITER_URL_SEARCH_PARAMS: u8 = 5u8
+
+pub const SYM_ITERATOR: u32 = 0u32
+pub const SYM_TO_STRING_TAG: u32 = 1u32
+pub const SYM_HAS_INSTANCE: u32 = 2u32
+pub const SYM_TO_PRIMITIVE: u32 = 3u32
+priv const SYM_SPECIES: u32 = 4u32
+priv const SYM_UNSCOPABLES: u32 = 5u32
+
+@derive(Copy, Eq, Show)
+pub enum JsVal {
+    Undefined
+    Null
+    Bool { v: bool }
+    Num { v: f64 }
+    Str { id: u32 }
+    Symbol { id: u32 }
+    BigInt { id: u32 }
+    Obj { id: crimson.core.ObjId }
+    Func { id: u32 }
+    Closure { fn_id: u32, env_id: u32 }
+    NativeFn { id: u32 }
+}
+
+pub struct PropKey {
+    pub name: str
+    pub is_sym: bool
+    pub sym_id: u32
+}
+
+pub fn PropKey.from_str(name: str) -> PropKey {
+    PropKey { name: name.clone(), is_sym: false, sym_id: 0u32 }
+}
+
+pub fn PropKey.from_sym(sym_id: u32) -> PropKey {
+    PropKey { name: "", is_sym: true, sym_id }
+}
+
+pub fn PropKey.from_val(heap: JsHeap, v: JsVal) -> PropKey {
+    match v {
+        .Symbol { id } => PropKey { name: "", is_sym: true, sym_id: id }
+        _ => PropKey { name: heap.val_to_string(v), is_sym: false, sym_id: 0u32 }
+    }
+}
+
+pub fn PropKey.to_js_val(k: PropKey, mut heap: JsHeap) -> JsVal {
+    if k.is_sym {
+        .Symbol { id: k.sym_id }
+    } else {
+        heap.intern_str(k.name)
+    }
+}
+
+pub fn PropEntry.matches_key(p: PropEntry, k: PropKey) -> bool {
+    if p.is_symbol != k.is_sym { return false }
+    if k.is_sym { p.sym_id == k.sym_id } else { p.key == k.name }
+}
+
+pub struct PropEntry {
+    pub key: str
+    pub val: JsVal
+    pub getter: JsVal = .Undefined
+    pub setter: JsVal = .Undefined
+    pub sym_id: u32 = 0u32
+    pub enumerable: bool = true
+    pub writable: bool = true
+    pub configurable: bool = true
+    pub is_accessor: bool = false
+    pub is_symbol: bool = false
+}
+
+pub struct PrivateEntry {
+    pub brand_id: u32
+    pub key: str
+    pub val: JsVal
+    pub is_method: bool = false
+    pub is_accessor: bool = false
+    pub getter: JsVal = .Undefined
+    pub setter: JsVal = .Undefined
+}
+
+@derive(Copy)
+pub struct TryFrame {
+    pub catch_target: u32
+    pub finally_target: u32
+    pub stack_len: u64
+    pub env_id: u32
+    pub in_finally: bool
+    pub pending_throw: bool
+    pub pending_throw_val: JsVal
+    pub pending_return: bool
+    pub pending_return_val: JsVal
+}
+
+/// Suspended execution state for an ES2025 Generator (`function*`).
+pub struct GeneratorState {
+    pub alive: bool
+    pub state: u8
+    pub chunk_id: u64
+    pub pc: u64
+    pub fn_env: u32
+    pub cur_env: u32
+    pub saved_stack: Vec<JsVal>
+    pub saved_tries: Vec<TryFrame>
+    pub delegating: bool
+    pub delegated_iter: JsVal
+}
+
+/// Reaction attached to a `Promise` (for `.then`, `.catch`, `.finally`, `Promise.all`, or `await`).
+@derive(Copy)
+pub struct PromiseReaction {
+    pub on_fulfilled: JsVal
+    pub on_rejected: JsVal
+    pub child_promise: crimson.core.ObjId
+    pub async_frame_id: u32 = 0u32
+    pub is_finally: bool = false
+    pub finally_fn: JsVal = .Undefined
+    pub all_state_obj: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub all_index: u32 = 0u32
+}
+
+/// Heap-allocated JS object, array, function, Map, Set, WeakMap, WeakSet, RegExp, Promise,
+/// Generator, Proxy, ArrayBuffer, TypedArray, DataView, Iterator, or DOM handle/proxy.
+/// `dom_kind`: 0 = normal JS object/array, 1 = DOM element, 2 = classList proxy, 3 = style proxy.
+pub struct JsObject {
+    // Group the common lookup fields, keeping flags together to avoid
+    // word-alignment gaps in every slot in the object arena.
+    pub proto: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub shape_id: ShapeId = ShapeId { raw: 0u32 }
+    priv indexed_keys: u32 = 0u32
+    pub obj_kind: u8 = 0u8
+    pub dom_kind: u8 = 0u8
+    pub alive: bool
+    pub is_array: bool
+    priv property_bits: u64 = 0u64
+    pub props: Vec<PropEntry>
+    priv property_chain: Vec<u32> = []
+    pub elements: Vec<JsVal>
+    // A missing bit means a present element, including explicit undefined.
+    priv array_holes: Vec<bool> = []
+    pub extensible: bool = true
+    pub sealed: bool = false
+    pub frozen: bool = false
+    pub dom_attached: bool = false
+    pub dom_is_temp: bool = false
+    pub proxy_revoked: bool = false
+    priv view_tracking: bool = false
+    pub iter_done: bool = false
+    pub promise_state: u8 = 0u8
+    pub ta_kind: u8 = 0u8
+    pub iter_kind: u8 = 0u8
+    pub fn_id: u32 = 0u32
+    pub env_id: u32 = 0u32
+    pub gen_id: u32 = 0u32
+    pub aux_id: u32 = 0u32
+    pub dom_id: str
+    pub dom_tag: str = ""
+    pub owner_oid: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub url_parent: crimson.core.ObjId = crimson.core.ObjId.none()
+    priv boxed_primitive: JsVal = .Undefined
+    pub priv_brands: Vec<u32> = []
+    pub priv_fields: Vec<PrivateEntry> = []
+    pub bound_target: JsVal = .Undefined
+    pub bound_this: JsVal = .Undefined
+    pub bound_args: Vec<JsVal> = []
+    pub map_keys: Vec<JsVal> = []
+    pub map_vals: Vec<JsVal> = []
+    pub re_pattern: str = ""
+    pub re_flags: str = ""
+    pub promise_val: JsVal = .Undefined
+    pub promise_reactions: Vec<PromiseReaction> = []
+    pub proxy_target: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub proxy_handler: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub buf_oid: crimson.core.ObjId = crimson.core.ObjId.none()
+    pub buf_data: Vec<u8> = []
+    priv buf_maximum: Option<u64> = .None
+    pub view_byte_offset: u64 = 0u64
+    pub view_byte_length: u64 = 0u64
+    pub iter_target: JsVal = .Undefined
+    pub iter_index: u64 = 0u64
+    pub num_data: f64 = 0.0
+    priv xhr: Vec<XhrData> = []
+}
+
+priv fn make_blank_object(is_array: bool, proto: crimson.core.ObjId) -> JsObject {
+    JsObject {
+        alive: true
+        is_array
+        proto
+        shape_id: ShapeId.root()
+        props: []
+        elements: []
+        obj_kind: OBJ_PLAIN
+        extensible: true
+        sealed: false
+        frozen: false
+        priv_brands: []
+        priv_fields: []
+        fn_id: 0u32
+        env_id: 0u32
+        bound_target: .Undefined
+        bound_this: .Undefined
+        bound_args: []
+        map_keys: []
+        map_vals: []
+        re_pattern: ""
+        re_flags: ""
+        promise_state: PROMISE_PENDING
+        promise_val: .Undefined
+        promise_reactions: []
+        gen_id: 0u32
+        proxy_target: crimson.core.ObjId.none()
+        proxy_handler: crimson.core.ObjId.none()
+        proxy_revoked: false
+        buf_data: []
+        buf_oid: crimson.core.ObjId.none()
+        view_byte_offset: 0u64
+        view_byte_length: 0u64
+        ta_kind: 0u8
+        iter_kind: 0u8
+        iter_target: .Undefined
+        iter_index: 0u64
+        iter_done: false
+        dom_id: ""
+        dom_kind: 0u8
+        dom_tag: ""
+        dom_attached: false
+        dom_is_temp: false
+        url_parent: crimson.core.ObjId.none()
+        owner_oid: crimson.core.ObjId.none()
+        num_data: 0.0
+        aux_id: 0u32
+    }
+}
+
+/// Lexical slots never need object-property descriptors or a copy of the name.
+/// Bytecode and the session share one append-only string table.
+@derive(Copy)
+pub struct EnvBinding {
+    pub name: u32
+    priv pending_initialization: bool
+    pub val: JsVal
+}
+
+/// Heap-allocated lexical scope frame forming parent-linked closure chains.
+/// `parent == 0` denotes the root environment; `parent >= 1` indexes `envs[parent - 1]`.
+pub struct EnvObj {
+    pub alive: bool
+    pub parent: u32
+    pub bindings: Vec<EnvBinding>
+    priv names: u64 = 0u64
+}
+
+/// Arena heap managing interned strings, Symbols, BigInts, JS objects, Generators,
+/// and closure environments via integer handles with pure-Blood mark-and-sweep GC.
+pub struct JsHeap {
+    pub strings: Vec<str>
+    pub str_intern: Map<str, u32>
+    pub symbols: Vec<Option<str>>
+    pub sym_registry: Map<str, u32>
+    pub sym_reg_keys: Vec<Option<str>>
+    pub bigints: Vec<BigIntVal>
+    pub bigint_intern: Map<str, u32>
+    pub shapes: ShapeTable
+    pub objects: Vec<JsObject>
+    pub free_list: Vec<u32>
+    pub envs: Vec<EnvObj>
+    pub env_free_list: Vec<u32>
+    pub generators: Vec<GeneratorState>
+    pub gen_free_list: Vec<u32>
+    pub allocs_since_gc: u64
+    // Bound the number of allocations between collections even for large live sets.
+    pub gc_threshold: u64
+    pub gc_runs: u64
+    pub gc_reclaimed: u64
+}
+
+pub fn JsHeap.new() -> JsHeap {
+    let symbols: Vec<Option<str>> = [
+        .Some("Symbol.iterator")
+        .Some("Symbol.toStringTag")
+        .Some("Symbol.hasInstance")
+        .Some("Symbol.toPrimitive")
+        .Some("Symbol.species")
+        .Some("Symbol.unscopables")
+    ]
+    let sym_reg_keys: Vec<Option<str>> = [.None, .None, .None, .None, .None, .None]
+    JsHeap {
+        strings: []
+        str_intern: Map.new<str, u32>()
+        symbols: move symbols
+        sym_registry: Map.new<str, u32>()
+        sym_reg_keys: move sym_reg_keys
+        bigints: []
+        bigint_intern: Map.new<str, u32>()
+        shapes: ShapeTable.new()
+        objects: []
+        free_list: []
+        envs: []
+        env_free_list: []
+        generators: []
+        gen_free_list: []
+        allocs_since_gc: 0u64
+        gc_threshold: 896u64
+        gc_runs: 0u64
+        gc_reclaimed: 0u64
+    }
+}
+
+/// O(1) string interning backed by `str_intern: Map<str, u32>`.
+pub fn JsHeap.intern_str(mut heap: JsHeap, s: str) -> JsVal {
+    if heap.str_intern.get_view_str(s) is .Some(id) {
+        return .Str { id: id.to_owned() }
+    }
+    let idx = heap.strings.len().to_u32()
+    heap.strings.push(s.clone())
+    heap.str_intern.insert(s.clone(), idx)
+    .Str { id: idx }
+}
+
+pub fn JsHeap.get_str(heap: JsHeap, id: u32) -> str {
+    let idx = id.to_u64()
+    if idx < heap.strings.len() { heap.strings[idx].clone() } else { "" }
+}
+
+/// Allocate a brand-new unique `Symbol` value (even if description matches another symbol).
+pub fn JsHeap.alloc_symbol(mut heap: JsHeap, desc: Option<str>) -> JsVal {
+    let id = heap.symbols.len().to_u32()
+    let d_owned: Option<str> = if desc is .Some(ds) { .Some(ds.clone()) } else { .None }
+    heap.symbols.push(move d_owned)
+    heap.sym_reg_keys.push(.None)
+    .Symbol { id }
+}
+
+/// Global symbol registry lookup/creation (`Symbol.for(key)`).
+pub fn JsHeap.symbol_for(mut heap: JsHeap, key: str) -> JsVal {
+    if heap.sym_registry.get_view_str(key) is .Some(id) {
+        return .Symbol { id: id.to_owned() }
+    }
+    let id = heap.symbols.len().to_u32()
+    heap.symbols.push(.Some(key.clone()))
+    heap.sym_reg_keys.push(.Some(key.clone()))
+    heap.sym_registry.insert(key.clone(), id)
+    .Symbol { id }
+}
+
+pub fn JsHeap.symbol_key_for(heap: JsHeap, id: u32) -> Option<str> {
+    let idx = id.to_u64()
+    if idx < heap.sym_reg_keys.len() {
+        if heap.sym_reg_keys[idx] is .Some(k) { return .Some(k.clone()) }
+    }
+    .None
+}
+
+pub fn JsHeap.symbol_desc(heap: JsHeap, id: u32) -> Option<str> {
+    let idx = id.to_u64()
+    if idx < heap.symbols.len() {
+        if heap.symbols[idx] is .Some(d) { return .Some(d.clone()) }
+    }
+    .None
+}
+
+/// Canonical BigInt interning so equal BigInt values always share the same `id` for O(1) `===`.
+pub fn JsHeap.intern_bigint(mut heap: JsHeap, val: BigIntVal) -> JsVal {
+    let key = bigint_to_string(val, 10u32)
+    if heap.bigint_intern.get_view_str(key) is .Some(id) {
+        return .BigInt { id: id.to_owned() }
+    }
+    let id = heap.bigints.len().to_u32()
+    heap.bigints.push(BigIntVal.clone_val(val))
+    heap.bigint_intern.insert(key, id)
+    .BigInt { id }
+}
+
+pub fn JsHeap.get_bigint(heap: JsHeap, id: u32) -> BigIntVal {
+    let idx = id.to_u64()
+    if idx < heap.bigints.len() {
+        BigIntVal.clone_val(heap.bigints[idx])
+    } else {
+        BigIntVal.zero()
+    }
+}
+
+pub fn JsHeap.alloc_object_with_proto(
+    mut heap: JsHeap
+    is_array: bool
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    heap.allocs_since_gc += 1u64
+    if !heap.free_list.is_empty() {
+        let slot = (heap.free_list.pop() ?? 0u32).to_u64()
+        // Sweep releases the old payload and leaves a blank slot.
+        heap.objects[slot].alive = true
+        heap.objects[slot].is_array = is_array
+        heap.objects[slot].proto = proto
+        return crimson.core.ObjId.from_index(slot)
+    }
+    let idx = heap.objects.len()
+    heap.objects.push(make_blank_object(is_array, proto))
+    crimson.core.ObjId.from_index(idx)
+}
+
+pub fn JsHeap.alloc_object(mut heap: JsHeap, is_array: bool) -> crimson.core.ObjId {
+    heap.alloc_object_with_proto(is_array, crimson.core.ObjId.none())
+}
+
+pub fn JsHeap.alloc_fn_object(
+    mut heap: JsHeap
+    fn_id: u32
+    env_id: u32
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_FN
+    heap.objects[idx].fn_id = fn_id
+    heap.objects[idx].env_id = env_id
+    oid
+}
+
+pub fn JsHeap.alloc_native_fn_object(
+    mut heap: JsHeap
+    native_id: u32
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_NATIVE_FN
+    heap.objects[idx].fn_id = native_id
+    oid
+}
+
+pub fn JsHeap.alloc_bound_fn_object(
+    mut heap: JsHeap
+    target: JsVal
+    this_val: JsVal
+    bound_args: Vec<JsVal>
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_BOUND_FN
+    heap.objects[idx].bound_target = target
+    heap.objects[idx].bound_this = this_val
+    heap.objects[idx].bound_args = bound_args.clone()
+    oid
+}
+
+pub fn JsHeap.alloc_map_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    heap.objects[oid.index()].obj_kind = OBJ_MAP
+    oid
+}
+
+pub fn JsHeap.alloc_set_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    heap.objects[oid.index()].obj_kind = OBJ_SET
+    oid
+}
+
+pub fn JsHeap.alloc_weakmap_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    heap.objects[oid.index()].obj_kind = OBJ_WEAKMAP
+    oid
+}
+
+pub fn JsHeap.alloc_weakset_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    heap.objects[oid.index()].obj_kind = OBJ_WEAKSET
+    oid
+}
+
+pub fn JsHeap.alloc_proxy_object(
+    mut heap: JsHeap
+    target: crimson.core.ObjId
+    handler: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, crimson.core.ObjId.none())
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_PROXY
+    heap.objects[idx].proxy_target = target
+    heap.objects[idx].proxy_handler = handler
+    oid
+}
+
+pub fn JsHeap.alloc_generator_object(
+    mut heap: JsHeap
+    chunk_id: u64
+    fn_env: u32
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let gs = GeneratorState {
+        alive: true
+        state: GEN_SUSPENDED_START
+        chunk_id
+        pc: 0u64
+        fn_env
+        cur_env: fn_env
+        saved_stack: []
+        saved_tries: []
+        delegating: false
+        delegated_iter: .Undefined
+    }
+    let gid: u32 = if !heap.gen_free_list.is_empty() {
+        let slot = (heap.gen_free_list.pop() ?? 0u32).to_u64()
+        heap.generators[slot] = move gs
+        (slot + 1u64).to_u32()
+    } else {
+        let slot = heap.generators.len()
+        heap.generators.push(move gs)
+        (slot + 1u64).to_u32()
+    }
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_GENERATOR
+    heap.objects[idx].gen_id = gid
+    oid
+}
+
+pub fn JsHeap.alloc_iterator_object(
+    mut heap: JsHeap
+    iter_kind: u8
+    target: JsVal
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_ITERATOR
+    heap.objects[idx].iter_kind = iter_kind
+    heap.objects[idx].iter_target = target
+    heap.objects[idx].iter_index = 0u64
+    heap.objects[idx].iter_done = false
+    oid
+}
+
+pub fn JsHeap.alloc_regexp_object(
+    mut heap: JsHeap
+    pattern: str
+    flags: str
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_REGEXP
+    heap.objects[idx].re_pattern = pattern.clone()
+    heap.objects[idx].re_flags = flags.clone()
+    let has_g = str_contains_byte(flags, 103u8)
+    let has_i = str_contains_byte(flags, 105u8)
+    let has_m = str_contains_byte(flags, 109u8)
+    let has_s = str_contains_byte(flags, 115u8)
+    let src_val = heap.intern_str(if pattern.is_empty() { "(?:)" } else { pattern })
+    let flg_val = heap.intern_str(flags)
+    heap.set_prop_non_enum(oid, "source", src_val)
+    heap.set_prop_non_enum(oid, "flags", flg_val)
+    heap.set_prop_non_enum(oid, "global", .Bool { v: has_g })
+    heap.set_prop_non_enum(oid, "ignoreCase", .Bool { v: has_i })
+    heap.set_prop_non_enum(oid, "multiline", .Bool { v: has_m })
+    heap.set_prop_non_enum(oid, "dotAll", .Bool { v: has_s })
+    heap.set_prop_non_enum(oid, "lastIndex", .Num { v: 0.0 })
+    oid
+}
+
+pub fn JsHeap.alloc_promise_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_PROMISE
+    heap.objects[idx].promise_state = PROMISE_PENDING
+    oid
+}
+
+pub fn JsHeap.alloc_url_object(mut heap: JsHeap, proto: crimson.core.ObjId) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    heap.objects[oid.index()].obj_kind = OBJ_URL
+    oid
+}
+
+pub fn JsHeap.alloc_url_search_params_object(
+    mut heap: JsHeap
+    proto: crimson.core.ObjId
+    url_parent: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_URL_SEARCH_PARAMS
+    heap.objects[idx].url_parent = url_parent
+    oid
+}
+
+pub fn JsHeap.alloc_canvas_ctx_object(
+    mut heap: JsHeap
+    owner_oid: crimson.core.ObjId
+    state_id: u32
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_CANVAS_CTX2D
+    heap.objects[idx].owner_oid = owner_oid
+    heap.objects[idx].aux_id = state_id
+    oid
+}
+
+pub fn JsHeap.alloc_date_object(
+    mut heap: JsHeap
+    ms: f64
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_DATE
+    heap.objects[idx].num_data = ms
+    oid
+}
+
+pub fn JsHeap.alloc_intl_numfmt_object(
+    mut heap: JsHeap
+    cfg_id: u32
+    proto: crimson.core.ObjId
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object_with_proto(false, proto)
+    let idx = oid.index()
+    heap.objects[idx].obj_kind = OBJ_INTL_NUMFMT
+    heap.objects[idx].aux_id = cfg_id
+    oid
+}
+
+priv fn str_contains_byte(s: str, needle: u8) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == needle { return true }
+    }
+    false
+}
+
+pub fn JsHeap.alloc_dom_object(
+    mut heap: JsHeap
+    dom_id: str
+    dom_kind: u8
+    dom_tag: str
+    attached: bool
+) -> crimson.core.ObjId {
+    let oid = heap.alloc_object(false)
+    let idx = oid.index()
+    heap.objects[idx].dom_id = dom_id.clone()
+    heap.objects[idx].dom_kind = dom_kind
+    heap.objects[idx].dom_tag = dom_tag.clone()
+    heap.objects[idx].dom_attached = attached
+    oid
+}
+
+priv fn recycle_env(mut heap: JsHeap, i: u64) {
+    heap.envs[i].names = 0u64
+    heap.envs[i].alive = false
+    heap.envs[i].parent = 0u32
+    if heap.envs[i].bindings.len() > 32u64 {
+        heap.envs[i].bindings = []
+    } else {
+        heap.envs[i].bindings.clear()
+    }
+    heap.env_free_list.push(i.to_u32())
+}
+
+/// Allocate a lexical environment frame in `heap.envs` (returns 1-based handle `env_id`).
+pub fn JsHeap.alloc_env(mut heap: JsHeap, parent: u32) -> u32 {
+    heap.allocs_since_gc += 1u64
+    if !heap.env_free_list.is_empty() {
+        let slot = (heap.env_free_list.pop() ?? 0u32).to_u64()
+        // Sweeping already cleared the bindings. Reuse space for short-lived frames.
+        heap.envs[slot].alive = true
+        heap.envs[slot].parent = parent
+        return (slot + 1u64).to_u32()
+    }
+    let idx = heap.envs.len()
+    heap.envs.push(EnvObj {
+        alive: true
+        parent
+        bindings: []
+    })
+    (idx + 1u64).to_u32()
+}
+
+// Bindings stay ordered by interned ID. Numeric-loop plans cannot introduce
+// new names into a live frame, so their slot indices remain stable.
+priv fn binding_index(frame: EnvObj, name: u32) -> u64 {
+    let lo = 0u64
+    let hi = frame.bindings.len()
+    while lo < hi {
+        let mid = (lo + hi) >> 1u64
+        let id = frame.bindings[mid].name
+        if id == name { return mid }
+        if id < name { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn bind_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal, pending: bool, preserve: bool = false) {
+    if env_id == 0u32 || env_id.to_u64() > heap.envs.len() { return }
+    let idx = (env_id - 1u32).to_u64()
+    let i = binding_index(heap.envs[idx], name)
+    heap.envs[idx].names |= 1u64 << (name.to_u64() & 63u64)
+    let binding = EnvBinding { name, val, pending_initialization: pending }
+    if i == heap.envs[idx].bindings.len() {
+        heap.envs[idx].bindings.push(binding)
+    } else if heap.envs[idx].bindings[i].name == name {
+        if !preserve { heap.envs[idx].bindings[i] = binding }
+    } else {
+        let inserted = try { heap.envs[idx].bindings.insert_copy(i, binding)? }
+        assert inserted.is_ok()
+    }
+}
+
+/// Bind or update a variable in the immediate scope.
+pub fn JsHeap.env_define(mut heap: JsHeap, env_id: u32, name: str, val: JsVal) {
+    if heap.intern_str(name) is .Str { id } {
+        bind_id(mut heap, env_id, id, val, false)
+    }
+}
+
+priv fn resolve_slot(heap: JsHeap, env_id: u32, name: u32, hint: u64 = 0xFFFFFFFFu64) -> Option<(u64, u64)> {
+    let current = env_id
+    // Skip empty and irrelevant frames. A bit hit always requires a full ID match.
+    let bit = 1u64 << (name.to_u64() & 63u64)
+    for _ in 0..256 {
+        if current == 0u32 { return .None }
+        let idx = (current - 1u32).to_u64()
+        if idx >= heap.envs.len() { return .None }
+        if (heap.envs[idx].names & bit) != 0u64 {
+            if hint < heap.envs[idx].bindings.len() && heap.envs[idx].bindings[hint].name == name {
+                return .Some((idx, hint))
+            }
+            let i = binding_index(heap.envs[idx], name)
+            if i < heap.envs[idx].bindings.len() && heap.envs[idx].bindings[i].name == name {
+                return .Some((idx, i))
+            }
+        }
+        current = heap.envs[idx].parent
+    }
+    .None
+}
+
+pub fn JsHeap.env_get(heap: JsHeap, env_id: u32, name: str) -> Option<JsVal> {
+    let .Some(id) = heap.str_intern.get_view_str(name) else { return .None }
+    let .Some((idx, i)) = resolve_slot(heap, env_id, id.to_owned()) else { return .None }
+    if heap.envs[idx].bindings[i].pending_initialization { return .None }
+    .Some(heap.envs[idx].bindings[i].val)
+}
+
+priv fn assign_id(mut heap: JsHeap, env_id: u32, name: u32, val: JsVal) -> bool {
+    let .Some((idx, i)) = resolve_slot(heap, env_id, name) else { return false }
+    if heap.envs[idx].bindings[i].pending_initialization { return false }
+    heap.envs[idx].bindings[i].val = val
+    true
+}
+
+pub fn JsHeap.env_set(mut heap: JsHeap, env_id: u32, name: str, val: JsVal) -> bool {
+    let .Some(id) = heap.str_intern.get_view_str(name) else { return false }
+    let key = id.to_owned()
+    assign_id(mut heap, env_id, key, val)
+}
+
+priv fn env_pending(heap: JsHeap, env_id: u32, name: u32) -> bool {
+    let .Some((idx, i)) = resolve_slot(heap, env_id, name) else { return false }
+    heap.envs[idx].bindings[i].pending_initialization
+}
+
+/// Returns true if the target appears anywhere in the prototype chain (inclusive).
+pub fn JsHeap.is_in_proto_chain(
+    heap: JsHeap
+    start: crimson.core.ObjId
+    target: crimson.core.ObjId
+) -> bool {
+    if start.is_none() || target.is_none() { return false }
+    let cur = start
+    let guard: u64 = 0u64
+    while cur.is_some() && guard < 64u64 {
+        if cur == target { return true }
+        let idx = cur.index()
+        if idx >= heap.objects.len() { return false }
+        cur = heap.objects[idx].proto
+        guard += 1u64
+    }
+    false
+}
+
+/// Sets `oid`'s prototype to `new_proto`, rejecting cycles and non-extensible objects.
+pub fn JsHeap.set_proto_checked(
+    mut heap: JsHeap
+    oid: crimson.core.ObjId
+    new_proto: crimson.core.ObjId
+) -> bool {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return false }
+    if heap.objects[oid.index()].proto == new_proto { return true }
+    if !heap.objects[oid.index()].extensible { return false }
+    if new_proto.is_some() {
+        if new_proto.index() >= heap.objects.len() { return false }
+        if heap.is_in_proto_chain(new_proto, oid) { return false }
+    }
+    heap.objects[oid.index()].proto = new_proto
+    true
+}
+
+pub fn JsHeap.object_shape(heap: JsHeap, oid: crimson.core.ObjId) -> ShapeId {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return ShapeId.root() }
+    heap.objects[oid.index()].shape_id
+}
+
+priv fn heap_is_fast_shape_obj(heap: JsHeap, idx: u64) -> bool {
+    heap.objects[idx].obj_kind == OBJ_PLAIN
+        && !heap.objects[idx].is_array
+        && heap.objects[idx].dom_kind == 0u8
+        && heap.objects[idx].dom_id.is_empty()
+}
+
+// Large property tables often have a saturated presence mask. Index
+// their dense order by bucket without duplicating keys or descriptors.
+// The first 128 slots are one-based chain heads. Each entry thereafter
+// links to the previous property with the same hash bucket.
+priv fn key_bucket(name: str) -> u64 {
+    let hash = name.len()
+    for i in 0..name.len() {
+        hash = (hash * 31u64 + name.byte(i).to_u64()) & 127u64
+    }
+    hash
+}
+
+priv fn add_chain(mut chain: Vec<u32>, key: str) {
+    let bucket = key_bucket(key)
+    let head = chain[bucket]
+    chain.push(head)
+    chain[bucket] = (chain.len() - 128u64).to_u32()
+}
+
+priv fn heap_record_prop_add(mut heap: JsHeap, idx: u64, key: str) {
+    // Only a complete index may rule out a lookup. Native properties,
+    // symbols and accessors can be appended outside this path.
+    if heap.objects[idx].indexed_keys.to_u64() == heap.objects[idx].props.len() {
+        let n = heap.objects[idx].props.len()
+        if n == 48u64 {
+            let chain = Vec.filled<u32>(128u64, 0u32)
+            for j in 0..n { add_chain(mut chain, heap.objects[idx].props[j].key) }
+            heap.objects[idx].property_chain = move chain
+        }
+        if n >= 48u64 { add_chain(mut heap.objects[idx].property_chain, key) }
+        heap.objects[idx].property_bits |= property_bit(key)
+        heap.objects[idx].indexed_keys += 1u32
+    }
+    if !heap_is_fast_shape_obj(heap, idx) { return }
+    let cur = heap.objects[idx].shape_id
+    if heap.shapes.is_dictionary(cur) { return }
+    if heap.objects[idx].props.len().to_u32() == heap.shapes.property_count(cur) {
+        heap.objects[idx].shape_id = heap.shapes.transition_add(cur, key)
+    } else {
+        heap.objects[idx].shape_id = heap.shapes.transition_delete(cur)
+    }
+}
+
+priv fn heap_record_prop_dictionary(mut heap: JsHeap, idx: u64) {
+    heap.objects[idx].shape_id = heap.shapes.transition_delete(heap.objects[idx].shape_id)
+}
+
+pub fn JsHeap.find_own_prop_idx(heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> Option<u64> {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return .None }
+    let idx = oid.index()
+    if !k.is_sym { return named_slot(heap, idx, k.name) }
+    if heap.objects[idx].props.len() != heap.objects[idx].indexed_keys.to_u64() {
+        for i in 0..heap.objects[idx].props.len() {
+            if heap.objects[idx].props[i].matches_key(k) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+// An interned string can be borrowed for the whole lookup. Construct an
+// owning PropKey only when a hook can call back into the VM.
+priv fn named_slot(heap: JsHeap, idx: u64, name: str) -> Option<u64> {
+    let pn = heap.objects[idx].props.len()
+    if pn == 0u64 { return .None }
+    if pn == heap.objects[idx].indexed_keys.to_u64() &&
+        (heap.objects[idx].property_bits & property_bit(name)) == 0u64 { return .None }
+    if pn >= 49u64 && pn == heap.objects[idx].indexed_keys.to_u64() &&
+        heap.objects[idx].property_chain.len() == pn + 128u64 {
+        let ref_id = heap.objects[idx].property_chain[key_bucket(name)]
+        while ref_id != 0u32 {
+            let slot = ref_id.to_u64() - 1u64
+            if heap.objects[idx].props[slot].key == name { return .Some(slot) }
+            ref_id = heap.objects[idx].property_chain[128u64 + slot]
+        }
+        return .None
+    }
+    // A matching dense shape describes every own key, including its absence.
+    let shape = heap.objects[idx].shape_id
+    if pn >= 8u64 && pn == heap.shapes.property_count(shape).to_u64() {
+        if heap.shapes.lookup_slot(shape, name) is .Some(slot) { return .Some(slot.to_u64()) }
+        return .None
+    }
+    for i in 0..pn {
+        if !heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key == name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn JsHeap.set_sym_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, sym_id: u32, val: JsVal) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    let idx = oid.index()
+    let k = PropKey.from_sym(sym_id)
+    if heap.find_own_prop_idx(oid, k) is .Some(pi) {
+        heap.objects[idx].props[pi].val = val
+        heap.objects[idx].props[pi].enumerable = false
+        heap.objects[idx].props[pi].is_accessor = false
+        heap.objects[idx].props[pi].getter = .Undefined
+        heap.objects[idx].props[pi].setter = .Undefined
+        return
+    }
+    heap_record_prop_dictionary(mut heap, idx)
+    heap.objects[idx].props.push(PropEntry {
+        key: ""
+        val
+        enumerable: false
+        writable: true
+        configurable: true
+        is_symbol: true
+        sym_id
+    })
+}
+
+pub fn JsHeap.set_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, key: str, val: JsVal) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    let idx = oid.index()
+    let pn = heap.objects[idx].props.len()
+    for i in 0..pn {
+        if !heap.objects[idx].props[i].is_symbol && heap.objects[idx].props[i].key == key {
+            heap.objects[idx].props[i].val = val
+            heap.objects[idx].props[i].enumerable = false
+            heap.objects[idx].props[i].is_accessor = false
+            heap.objects[idx].props[i].getter = .Undefined
+            heap.objects[idx].props[i].setter = .Undefined
+            return
+        }
+    }
+    heap_record_prop_add(mut heap, idx, key)
+    heap.objects[idx].props.push(PropEntry { key: key.clone(), val, enumerable: false })
+}
+
+priv fn heap_define_accessor_key(
+    mut heap: JsHeap
+    oid: crimson.core.ObjId
+    k: PropKey
+    is_setter: bool
+    fn_val: JsVal
+    enumerable: bool
+) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    let idx = oid.index()
+    heap_record_prop_dictionary(mut heap, idx)
+    if heap.find_own_prop_idx(oid, k) is .Some(pi) {
+        heap.objects[idx].props[pi].is_accessor = true
+        heap.objects[idx].props[pi].val = .Undefined
+        heap.objects[idx].props[pi].enumerable = enumerable
+        if is_setter {
+            heap.objects[idx].props[pi].setter = fn_val
+        } else {
+            heap.objects[idx].props[pi].getter = fn_val
+        }
+        return
+    }
+    heap.objects[idx].props.push(PropEntry {
+        key: if k.is_sym { "" } else { k.name.clone() }
+        val: .Undefined
+        enumerable
+        writable: false
+        configurable: true
+        is_accessor: true
+        getter: if is_setter { .Undefined } else { fn_val }
+        setter: if is_setter { fn_val } else { .Undefined }
+        is_symbol: k.is_sym
+        sym_id: k.sym_id
+    })
+}
+
+pub fn JsHeap.set_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: PropKey, val: JsVal) -> bool {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return false }
+    let idx = oid.index()
+    if !k.is_sym && heap.objects[idx].is_array && k.name == "length" {
+        if heap.objects[idx].frozen { return false }
+        let new_len_f = heap.val_to_num(val)
+        if !std.f64.is_nan(new_len_f) && new_len_f >= 0.0 && new_len_f <= ARRAY_INDEX_LIMIT.to_f64() {
+            let new_len = new_len_f.to_u64()
+            let cur_len = heap.objects[idx].elements.len()
+            if new_len < cur_len {
+                while heap.objects[idx].elements.len() > new_len {
+                    let i = heap.objects[idx].elements.len() - 1u64
+                    if !heap.objects[idx].props.is_empty() && !heap.delete_own_prop_key(oid, PropKey.from_str("$i")) {
+                        return false
+                    }
+                    let _ = array_pop_element(mut heap.objects[idx])
+                }
+            } else {
+                while heap.objects[idx].elements.len() < new_len {
+                    array_push_hole(mut heap.objects[idx])
+                }
+            }
+        }
+        return true
+    }
+    if heap.find_own_prop_idx(oid, k) is .Some(pi) {
+        if heap.objects[idx].props[pi].is_accessor || !heap.objects[idx].props[pi].writable || heap.objects[idx].frozen {
+            return false
+        }
+        heap.objects[idx].props[pi].val = val
+        return true
+    }
+    if !heap.objects[idx].extensible || heap.objects[idx].sealed || heap.objects[idx].frozen {
+        return false
+    }
+    append_data_property(mut heap, idx, k, val)
+    true
+}
+
+// The caller has checked descriptors, extensibility and key absence.
+priv fn append_data_property(mut heap: JsHeap, idx: u64, k: PropKey, val: JsVal) {
+    if k.is_sym {
+        heap_record_prop_dictionary(mut heap, idx)
+    } else {
+        heap_record_prop_add(mut heap, idx, k.name)
+    }
+    heap.objects[idx].props.push(PropEntry {
+        key: if k.is_sym { "" } else { k.name.clone() }
+        val
+        enumerable: true
+        writable: true
+        configurable: true
+        is_symbol: k.is_sym
+        sym_id: k.sym_id
+    })
+}
+
+pub fn JsHeap.set_prop(mut heap: JsHeap, oid: crimson.core.ObjId, key: str, val: JsVal) {
+    let _ = heap.set_prop_key(oid, PropKey.from_str(key), val)
+}
+
+pub fn JsHeap.get_own_prop_key(heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> Option<JsVal> {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return .None }
+    let idx = oid.index()
+    if !k.is_sym {
+        if heap.objects[idx].is_array && k.name == "length" {
+            return .Some(.Num { v: heap.objects[idx].elements.len().to_f64() })
+        }
+        let kind = heap.objects[idx].obj_kind
+        if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" {
+            return .Some(.Num { v: heap.objects[idx].map_keys.len().to_f64() })
+        }
+        if kind == OBJ_ARRAY_BUFFER && k.name == "byteLength" {
+            return .Some(.Num { v: heap.objects[idx].buf_data.len().to_f64() })
+        }
+        if kind == OBJ_TYPED_ARRAY {
+            if k.name == "length" { return .Some(.Num { v: ta_length(heap, oid).to_f64() }) }
+            if k.name == "byteLength" { return .Some(.Num { v: view_byte_size(heap, idx).to_f64() }) }
+            if k.name == "byteOffset" { return .Some(.Num { v: view_offset(heap, idx).to_f64() }) }
+            if k.name == "buffer" { return .Some(.Obj { id: heap.objects[idx].buf_oid }) }
+            if k.name == "BYTES_PER_ELEMENT" { return .Some(.Num { v: ta_bpe(heap.objects[idx].ta_kind).to_f64() }) }
+        }
+        if kind == OBJ_DATA_VIEW {
+            if k.name == "byteLength" { return .Some(.Num { v: view_byte_size(heap, idx).to_f64() }) }
+            if k.name == "byteOffset" { return .Some(.Num { v: view_offset(heap, idx).to_f64() }) }
+            if k.name == "buffer" { return .Some(.Obj { id: heap.objects[idx].buf_oid }) }
+        }
+    }
+    if heap.find_own_prop_idx(oid, k) is .Some(pi) {
+        return .Some(heap.objects[idx].props[pi].val)
+    }
+    .None
+}
+
+pub fn JsHeap.get_own_prop(heap: JsHeap, oid: crimson.core.ObjId, key: str) -> Option<JsVal> {
+    heap.get_own_prop_key(oid, PropKey.from_str(key))
+}
+
+pub fn JsHeap.has_own_prop_key(heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> bool {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return false }
+    let idx = oid.index()
+    if !k.is_sym {
+        if heap.objects[idx].is_array {
+            if k.name == "length" { return true }
+            let kf = parse_js_num_str(k.name)
+            if !std.f64.is_nan(kf) && kf >= 0.0 && std.f64.trunc(kf) == kf {
+                let ki = kf.to_u64()
+                if "$ki" == k.name && array_has_element(heap.objects[idx], ki) { return true }
+            }
+        }
+        if heap.objects[idx].obj_kind == OBJ_TYPED_ARRAY {
+            let kf = parse_js_num_str(k.name)
+            if !std.f64.is_nan(kf) && kf >= 0.0 && std.f64.trunc(kf) == kf {
+                let ki = kf.to_u64()
+                if "$ki" == k.name && ki < ta_length(heap, oid) { return true }
+            }
+        }
+    }
+    heap.find_own_prop_idx(oid, k).is_some()
+}
+
+pub fn JsHeap.has_own_prop(heap: JsHeap, oid: crimson.core.ObjId, key: str) -> bool {
+    heap.has_own_prop_key(oid, PropKey.from_str(key))
+}
+
+/// Walks `oid` and its prototype chain (cycle-guarded) to test property existence (`in`).
+pub fn JsHeap.has_prop_in_chain_key(heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> bool {
+    let cur = oid
+    let guard: u64 = 0u64
+    while cur.is_some() && guard < 64u64 {
+        let idx = cur.index()
+        if idx >= heap.objects.len() { return false }
+        if heap.has_own_prop_key(cur, k) { return true }
+        if !k.is_sym {
+            let kind = heap.objects[idx].obj_kind
+            if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" { return true }
+            if kind == OBJ_ARRAY_BUFFER && (k.name == "byteLength" || k.name == "resizable" || k.name == "maxByteLength") { return true }
+            if kind == OBJ_TYPED_ARRAY && (k.name == "length" || k.name == "byteLength" || k.name == "byteOffset" || k.name == "buffer" || k.name == "BYTES_PER_ELEMENT") { return true }
+            if kind == OBJ_DATA_VIEW && (k.name == "byteLength" || k.name == "byteOffset" || k.name == "buffer") { return true }
+        }
+        cur = heap.objects[idx].proto
+        guard += 1u64
+    }
+    false
+}
+
+pub fn JsHeap.has_prop_in_chain(heap: JsHeap, oid: crimson.core.ObjId, key: str) -> bool {
+    heap.has_prop_in_chain_key(oid, PropKey.from_str(key))
+}
+
+/// Walks `oid` and its prototype chain (cycle-guarded) to look up property `k` (raw value without invoking getters).
+pub fn JsHeap.get_prop_key(heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> JsVal {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return .Undefined }
+    if !k.is_sym && k.name == "__proto__" {
+        if heap.get_own_prop_key(oid, k) is .Some(v) { return v }
+        let p = heap.objects[oid.index()].proto
+        return if p.is_some() { .Obj { id: p } } else { .Null }
+    }
+    let cur = oid
+    let guard: u64 = 0u64
+    while cur.is_some() && guard < 64u64 {
+        let idx = cur.index()
+        if idx >= heap.objects.len() { return .Undefined }
+        if heap.get_own_prop_key(cur, k) is .Some(v) {
+            return v
+        }
+        cur = heap.objects[idx].proto
+        guard += 1u64
+    }
+    .Undefined
+}
+
+pub fn JsHeap.get_prop(heap: JsHeap, oid: crimson.core.ObjId, key: str) -> JsVal {
+    heap.get_prop_key(oid, PropKey.from_str(key))
+}
+
+/// Removes own property `k` from `oid` respecting `configurable` (returns `false` if non-configurable).
+pub fn JsHeap.delete_own_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: PropKey) -> bool {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return true }
+    let idx = oid.index()
+    if !k.is_sym && heap.objects[idx].is_array && k.name == "length" { return false }
+    let found_idx = heap.find_own_prop_idx(oid, k)
+    if found_idx is .Some(rem) {
+        if !heap.objects[idx].props[rem].configurable || heap.objects[idx].sealed || heap.objects[idx].frozen {
+            return false
+        }
+        let pn = heap.objects[idx].props.len()
+        let next: Vec<PropEntry> = []
+        for i in 0..pn {
+            if i != rem {
+                let p = heap.objects[idx].props[i]
+                next.push(PropEntry {
+                    key: p.key.clone()
+                    val: p.val
+                    enumerable: p.enumerable
+                    writable: p.writable
+                    configurable: p.configurable
+                    is_accessor: p.is_accessor
+                    getter: p.getter
+                    setter: p.setter
+                    is_symbol: p.is_symbol
+                    sym_id: p.sym_id
+                })
+            }
+        }
+        heap.objects[idx].props = move next
+        heap.objects[idx].indexed_keys = 0u32
+        heap.objects[idx].property_chain = []
+        heap_record_prop_dictionary(mut heap, idx)
+    }
+    true
+}
+
+pub fn JsHeap.delete_own_prop(mut heap: JsHeap, oid: crimson.core.ObjId, key: str) -> bool {
+    heap.delete_own_prop_key(oid, PropKey.from_str(key))
+}
+
+pub fn JsHeap.has_priv_brand(heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32) -> bool {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return false }
+    for b in heap.objects[oid.index()].priv_brands {
+        if b == brand_id { return true }
+    }
+    false
+}
+
+pub fn JsHeap.add_priv_brand(mut heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    if !heap.has_priv_brand(oid, brand_id) {
+        heap.objects[oid.index()].priv_brands.push(brand_id)
+    }
+}
+
+pub fn JsHeap.find_priv_idx(heap: JsHeap, oid: crimson.core.ObjId, brand_id: u32, key: str) -> Option<u64> {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return .None }
+    let idx = oid.index()
+    let pn = heap.objects[idx].priv_fields.len()
+    for i in 0..pn {
+        if heap.objects[idx].priv_fields[i].brand_id == brand_id && heap.objects[idx].priv_fields[i].key == key {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+pub fn JsHeap.define_priv_field(
+    mut heap: JsHeap
+    oid: crimson.core.ObjId
+    brand_id: u32
+    key: str
+    val: JsVal
+    is_method: bool
+) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    heap.add_priv_brand(oid, brand_id)
+    let idx = oid.index()
+    if heap.find_priv_idx(oid, brand_id, key) is .Some(pi) {
+        heap.objects[idx].priv_fields[pi].val = val
+        heap.objects[idx].priv_fields[pi].is_method = is_method
+        return
+    }
+    heap.objects[idx].priv_fields.push(PrivateEntry {
+        brand_id
+        key: key.clone()
+        val
+        is_method
+    })
+}
+
+pub fn JsHeap.define_priv_accessor(
+    mut heap: JsHeap
+    oid: crimson.core.ObjId
+    brand_id: u32
+    key: str
+    is_setter: bool
+    fn_val: JsVal
+) {
+    if oid.is_none() || oid.index() >= heap.objects.len() { return }
+    heap.add_priv_brand(oid, brand_id)
+    let idx = oid.index()
+    if heap.find_priv_idx(oid, brand_id, key) is .Some(pi) {
+        heap.objects[idx].priv_fields[pi].is_accessor = true
+        if is_setter {
+            heap.objects[idx].priv_fields[pi].setter = fn_val
+        } else {
+            heap.objects[idx].priv_fields[pi].getter = fn_val
+        }
+        return
+    }
+    heap.objects[idx].priv_fields.push(PrivateEntry {
+        brand_id
+        key: key.clone()
+        val: .Undefined
+        is_method: false
+        is_accessor: true
+        getter: if is_setter { .Undefined } else { fn_val }
+        setter: if is_setter { fn_val } else { .Undefined }
+    })
+}
+
+pub fn JsHeap.is_callable(heap: JsHeap, val: JsVal) -> bool {
+    match val {
+        .Func { .. } | .Closure { .. } | .NativeFn { .. } => true
+        .Obj { id } => {
+            let cur = id
+            let guard: u64 = 0u64
+            while cur.is_some() && cur.index() < heap.objects.len() && guard < 32u64 {
+                let oi = cur.index()
+                let k = heap.objects[oi].obj_kind
+                if k == OBJ_FN || k == OBJ_NATIVE_FN || k == OBJ_BOUND_FN { return true }
+                if k == OBJ_PROXY {
+                    if heap.objects[oi].proxy_revoked { return false }
+                    cur = heap.objects[oi].proxy_target
+                    guard += 1u64
+                } else {
+                    return false
+                }
+            }
+            false
+        }
+        _ => false
+    }
+}
+
+priv fn parse_js_num_str(raw: str) -> f64 {
+    let s = raw.trim()
+    if s.is_empty() { return 0.0 }
+    if s == "Infinity" || s == "+Infinity" { return std.f64.INFINITY }
+    if s == "-Infinity" { return std.f64.NEG_INFINITY }
+    if s == "NaN" { return std.f64.NAN }
+    if s.len() >= 2u64 && s.byte(0u64) == 48u8 && (s.byte(1u64) == 120u8 || s.byte(1u64) == 88u8) {
+        if s.len() == 2u64 { return std.f64.NAN }
+        let acc: f64 = 0.0
+        for i in 2..s.len() {
+            let b = s.byte(i)
+            if !crimson.core.is_ascii_hex(b) { return std.f64.NAN }
+            acc = acc * 16.0 + crimson.core.hex_val(b).to_f64()
+        }
+        return acc
+    }
+    let target = if s.byte(0u64) == 43u8 { s[1..s.len()].clone() } else { s.clone() }
+    if target.is_empty() { return std.f64.NAN }
+    std.num.parse_f64(target) ?? std.f64.NAN
+}
+
+pub fn JsHeap.val_to_num(heap: JsHeap, val: JsVal) -> f64 {
+    match val {
+        .Undefined => std.f64.NAN
+        .Null => 0.0
+        .Bool { v } => if v { 1.0 } else { 0.0 }
+        .Num { v } => v
+        .Str { id } => parse_js_num_str(heap.get_str(id))
+        .Symbol { .. } => std.f64.NAN
+        .BigInt { id } => bigint_to_f64(heap.get_bigint(id))
+        .Obj { id } => {
+            if id.is_some() && id.index() < heap.objects.len() && heap.objects[id.index()].is_array {
+                let en = heap.objects[id.index()].elements.len()
+                if en == 0u64 { return 0.0 }
+                if en == 1u64 { return heap.val_to_num(heap.objects[id.index()].elements[0u64]) }
+            }
+            std.f64.NAN
+        }
+        .Func { .. } | .Closure { .. } | .NativeFn { .. } => std.f64.NAN
+    }
+}
+
+priv fn val_to_string_depth(heap: JsHeap, val: JsVal, depth: u64) -> str {
+    if depth > 16u64 { return "" }
+    match val {
+        .Undefined => "undefined"
+        .Null => "null"
+        .Bool { v } => if v { "true" } else { "false" }
+        .Num { v } => {
+            if std.f64.is_nan(v) { return "NaN" }
+            if std.f64.is_infinite(v) {
+                return if v < 0.0 { "-Infinity" } else { "Infinity" }
+            }
+            if v == 0.0 { return "0" }
+            if v >= -9007199254740992.0 && v <= 9007199254740992.0 {
+                let i = v.to_i64()
+                if i.to_f64() == v { return "$i" }
+            }
+            "$v"
+        }
+        .Str { id } => heap.get_str(id)
+        .Symbol { id } => {
+            if heap.symbol_desc(id) is .Some(d) {
+                "Symbol($d)"
+            } else {
+                "Symbol()"
+            }
+        }
+        .BigInt { id } => bigint_to_string(heap.get_bigint(id), 10u32)
+        .Obj { id } => {
+            if id.is_some() && id.index() < heap.objects.len() {
+                let oi = id.index()
+                let kind = heap.objects[oi].obj_kind
+                if kind == OBJ_FN || kind == OBJ_NATIVE_FN || kind == OBJ_BOUND_FN {
+                    return "[Function]"
+                }
+                if kind == OBJ_REGEXP {
+                    let pat = if heap.objects[oi].re_pattern.is_empty() {
+                        "(?:)"
+                    } else {
+                        heap.objects[oi].re_pattern.clone()
+                    }
+                    let flg = heap.objects[oi].re_flags.clone()
+                    return "/$pat/$flg"
+                }
+                if kind == OBJ_MAP { return "[object Map]" }
+                if kind == OBJ_SET { return "[object Set]" }
+                if kind == OBJ_WEAKMAP { return "[object WeakMap]" }
+                if kind == OBJ_WEAKSET { return "[object WeakSet]" }
+                if kind == OBJ_PROMISE { return "[object Promise]" }
+                if kind == OBJ_GENERATOR { return "[object Generator]" }
+                if kind == OBJ_ARRAY_BUFFER { return "[object ArrayBuffer]" }
+                if kind == OBJ_DATA_VIEW { return "[object DataView]" }
+                if kind == OBJ_URL {
+                    let hv = heap.get_prop(id, "href")
+                    if hv is .Str { id: hid } { return heap.get_str(hid) }
+                    return ""
+                }
+                if kind == OBJ_URL_SEARCH_PARAMS {
+                    return url_search_params_serialize(heap, id)
+                }
+                if kind == OBJ_DATE {
+                    return date_format_to_string(heap.objects[oi].num_data)
+                }
+                if kind == OBJ_CANVAS_CTX2D { return "[object CanvasRenderingContext2D]" }
+                if kind == OBJ_INTL_NUMFMT { return "[object Intl.NumberFormat]" }
+                if kind == OBJ_TYPED_ARRAY {
+                    let out = ""
+                    let n = ta_length(heap, id)
+                    for i in 0..n {
+                        if i > 0u64 { out.push(",") }
+                        if ta_is_bigint(heap.objects[oi].ta_kind) {
+                            out.push(bigint_to_string(ta_bigint_elem(heap, oi, i), 10u32))
+                        } else {
+                            let el = ta_get_elem(heap, id, i) ?? .Num { v: 0.0 }
+                            out.push(val_to_string_depth(heap, el, depth + 1u64))
+                        }
+                    }
+                    return out
+                }
+                if kind == OBJ_ERROR {
+                    let nv = heap.get_prop(id, "name")
+                    let mv = heap.get_prop(id, "message")
+                    let ns = if nv is .Undefined { "Error" } else { val_to_string_depth(heap, nv, depth + 1u64) }
+                    let ms = if mv is .Undefined { "" } else { val_to_string_depth(heap, mv, depth + 1u64) }
+                    if ns.is_empty() { return ms }
+                    if ms.is_empty() { return ns }
+                    return "$ns: $ms"
+                }
+                if heap.objects[oi].is_array {
+                    let out = ""
+                    let en = heap.objects[oi].elements.len()
+                    for ei in 0..en {
+                        if ei > 0u64 { out.push(",") }
+                        let el = heap.objects[oi].elements[ei]
+                        if !(el is .Undefined) && !(el is .Null) {
+                            out.push(val_to_string_depth(heap, el, depth + 1u64))
+                        }
+                    }
+                    return out
+                }
+                let tag_v = heap.get_prop_key(id, PropKey.from_sym(SYM_TO_STRING_TAG))
+                if tag_v is .Str { id: tid } {
+                    return "[object ${heap.get_str(tid)}]"
+                }
+            }
+            "[object Object]"
+        }
+        .Func { .. } | .Closure { .. } | .NativeFn { .. } => "[Function]"
+    }
+}
+
+pub fn JsHeap.val_to_string(heap: JsHeap, val: JsVal) -> str {
+    val_to_string_depth(heap, val, 0u64)
+}
+
+pub fn JsHeap.is_truthy(heap: JsHeap, val: JsVal) -> bool {
+    match val {
+        .Undefined => false
+        .Null => false
+        .Bool { v } => v
+        .Num { v } => v != 0.0 && !std.f64.is_nan(v)
+        .Str { id } => id.to_u64() < heap.strings.len() && !heap.strings[id.to_u64()].is_empty()
+        .Symbol { .. } => true
+        .BigInt { id } => !heap.get_bigint(id).is_zero()
+        .Obj { .. } => true
+        .Func { .. } | .Closure { .. } | .NativeFn { .. } => true
+    }
+}
+
+pub fn JsHeap.typeof_val(val: JsVal) -> str {
+    match val {
+        .Undefined => "undefined"
+        .Null => "object"
+        .Bool { .. } => "boolean"
+        .Num { .. } => "number"
+        .Str { .. } => "string"
+        .Symbol { .. } => "symbol"
+        .BigInt { .. } => "bigint"
+        .Obj { .. } => "object"
+        .Func { .. } | .Closure { .. } | .NativeFn { .. } => "function"
+    }
+}
+
+pub fn JsHeap.typeof_of(heap: JsHeap, val: JsVal) -> str {
+    if heap.is_callable(val) { return "function" }
+    JsHeap.typeof_val(val)
+}
+
+pub fn JsHeap.strict_eq(a: JsVal, b: JsVal) -> bool {
+    match (a, b) {
+        (.Undefined, .Undefined) => true
+        (.Null, .Null) => true
+        (.Bool { v: x }, .Bool { v: y }) => x == y
+        (.Num { v: x }, .Num { v: y }) => x == y
+        (.Str { id: x }, .Str { id: y }) => x == y
+        (.Symbol { id: x }, .Symbol { id: y }) => x == y
+        (.BigInt { id: x }, .BigInt { id: y }) => x == y
+        (.Obj { id: x }, .Obj { id: y }) => x == y
+        (.Func { id: x }, .Func { id: y }) => x == y
+        (.Closure { fn_id: f1, env_id: e1 }, .Closure { fn_id: f2, env_id: e2 }) => f1 == f2 && e1 == e2
+        (.NativeFn { id: x }, .NativeFn { id: y }) => x == y
+        _ => false
+    }
+}
+
+pub fn JsHeap.same_value_zero(a: JsVal, b: JsVal) -> bool {
+    match (a, b) {
+        (.Num { v: x }, .Num { v: y }) => {
+            if std.f64.is_nan(x) && std.f64.is_nan(y) { true } else { x == y }
+        }
+        _ => JsHeap.strict_eq(a, b)
+    }
+}
+
+pub fn JsHeap.same_value(a: JsVal, b: JsVal) -> bool {
+    match (a, b) {
+        (.Num { v: x }, .Num { v: y }) => {
+            if std.f64.is_nan(x) && std.f64.is_nan(y) {
+                true
+            } else if x == 0.0 && y == 0.0 {
+                (1.0 / x) == (1.0 / y)
+            } else {
+                x == y
+            }
+        }
+        _ => JsHeap.strict_eq(a, b)
+    }
+}
+
+pub fn JsHeap.loose_eq(heap: JsHeap, a: JsVal, b: JsVal) -> bool {
+    match (a, b) {
+        (.Undefined, .Null) | (.Null, .Undefined) => true
+        (.BigInt { id }, .Num { v }) => {
+            if bigint_cmp_f64(heap.get_bigint(id), v) is .Some(c) { c == 0i32 } else { false }
+        }
+        (.Num { v }, .BigInt { id }) => {
+            if bigint_cmp_f64(heap.get_bigint(id), v) is .Some(c) { c == 0i32 } else { false }
+        }
+        (.BigInt { id }, .Str { id: sid }) => {
+            match bigint_parse_str(heap.get_str(sid), false) {
+                .Ok(parsed) => bigint_cmp(heap.get_bigint(id), parsed) == 0i32
+                .Err(_) => false
+            }
+        }
+        (.Str { id: sid }, .BigInt { id }) => {
+            match bigint_parse_str(heap.get_str(sid), false) {
+                .Ok(parsed) => bigint_cmp(heap.get_bigint(id), parsed) == 0i32
+                .Err(_) => false
+            }
+        }
+        (.Num { v: x }, .Str { .. }) => x == heap.val_to_num(b)
+        (.Str { .. }, .Num { v: y }) => heap.val_to_num(a) == y
+        (.Bool { v: x }, _) => heap.loose_eq(.Num { v: if x { 1.0 } else { 0.0 } }, b)
+        (_, .Bool { v: y }) => heap.loose_eq(a, .Num { v: if y { 1.0 } else { 0.0 } })
+        _ => JsHeap.strict_eq(a, b)
+    }
+}
+
+pub fn JsHeap.live_object_count(heap: JsHeap) -> u64 {
+    heap.objects.len() - heap.free_list.len()
+}
+
+pub fn JsHeap.live_env_count(heap: JsHeap) -> u64 {
+    heap.envs.len() - heap.env_free_list.len()
+}
+
+priv fn mark_obj_id(
+    id: crimson.core.ObjId
+    obj_n: u64
+    mut obj_marked: Vec<bool>
+    mut obj_work: Vec<u64>
+) {
+    if id.is_some() && id.index() < obj_n && !obj_marked[id.index()] {
+        obj_marked[id.index()] = true
+        obj_work.push(id.index())
+    }
+}
+
+priv fn mark_env_id(
+    env_id: u32
+    env_n: u64
+    mut env_marked: Vec<bool>
+    mut env_work: Vec<u64>
+) {
+    if env_id > 0u32 {
+        let ei = (env_id - 1u32).to_u64()
+        if ei < env_n && !env_marked[ei] {
+            env_marked[ei] = true
+            env_work.push(ei)
+        }
+    }
+}
+
+priv fn mark_val_into(
+    val: JsVal
+    obj_n: u64
+    env_n: u64
+    mut obj_marked: Vec<bool>
+    mut obj_work: Vec<u64>
+    mut env_marked: Vec<bool>
+    mut env_work: Vec<u64>
+) {
+    match val {
+        .Obj { id } => mark_obj_id(id, obj_n, mut obj_marked, mut obj_work)
+        .Closure { fn_id: _, env_id } => mark_env_id(env_id, env_n, mut env_marked, mut env_work)
+        _ => ()
+    }
+}
+
+/// Pure-Blood mark-and-sweep GC tracing JS objects (including prototype links, accessors,
+/// private fields, callable closures, bound functions, Map/Set entries, Promises, Generators,
+/// Proxies, TypedArray/DataView backing buffers, Iterators, and WeakMap/WeakSet ephemerons)
+/// and lexical environments. Returns total unreachable objects and environments reclaimed.
+pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_envs: Vec<u32>) -> u64 {
+    let obj_n = heap.objects.len()
+    let env_n = heap.envs.len()
+    let obj_marked: Vec<bool> = Vec.filled<bool>(obj_n, false)
+    let env_marked: Vec<bool> = Vec.filled<bool>(env_n, false)
+    let obj_work: Vec<u64> = []
+    let env_work: Vec<u64> = []
+    let live_weakmaps: Vec<u64> = []
+    let live_weaksets: Vec<u64> = []
+
+    for r in roots {
+        mark_val_into(r, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+    }
+    for re in root_envs {
+        mark_env_id(re, env_n, mut env_marked, mut env_work)
+    }
+
+    let keep_marking = true
+    while keep_marking {
+        while !obj_work.is_empty() || !env_work.is_empty() {
+            while !obj_work.is_empty() {
+                let cur = obj_work.pop() ?? 0u64
+                mark_obj_id(heap.objects[cur].proto, obj_n, mut obj_marked, mut obj_work)
+                let okind = heap.objects[cur].obj_kind
+                if okind == OBJ_FN {
+                    mark_env_id(heap.objects[cur].env_id, env_n, mut env_marked, mut env_work)
+                }
+                if okind == OBJ_BOUND_FN {
+                    mark_val_into(heap.objects[cur].bound_target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    mark_val_into(heap.objects[cur].bound_this, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    for ba in heap.objects[cur].bound_args {
+                        mark_val_into(ba, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
+                }
+                for p in heap.objects[cur].props {
+                    mark_val_into(p.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    if p.is_accessor {
+                        mark_val_into(p.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_val_into(p.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
+                }
+                for pf in heap.objects[cur].priv_fields {
+                    mark_val_into(pf.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    if pf.is_accessor {
+                        mark_val_into(pf.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_val_into(pf.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
+                }
+                for el in heap.objects[cur].elements {
+                    mark_val_into(el, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                }
+                if okind == OBJ_WEAKMAP {
+                    live_weakmaps.push(cur)
+                } else if okind == OBJ_WEAKSET {
+                    live_weaksets.push(cur)
+                } else {
+                    for mk in heap.objects[cur].map_keys {
+                        mark_val_into(mk, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
+                    for mv in heap.objects[cur].map_vals {
+                        mark_val_into(mv, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
+                }
+                if okind == OBJ_PROMISE {
+                    mark_val_into(heap.objects[cur].promise_val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    for pr in heap.objects[cur].promise_reactions {
+                        mark_val_into(pr.on_fulfilled, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_val_into(pr.on_rejected, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_obj_id(pr.child_promise, obj_n, mut obj_marked, mut obj_work)
+                        mark_val_into(pr.finally_fn, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_obj_id(pr.all_state_obj, obj_n, mut obj_marked, mut obj_work)
+                    }
+                }
+                if okind == OBJ_PROXY {
+                    mark_obj_id(heap.objects[cur].proxy_target, obj_n, mut obj_marked, mut obj_work)
+                    mark_obj_id(heap.objects[cur].proxy_handler, obj_n, mut obj_marked, mut obj_work)
+                }
+                if okind == OBJ_TYPED_ARRAY || okind == OBJ_DATA_VIEW {
+                    mark_obj_id(heap.objects[cur].buf_oid, obj_n, mut obj_marked, mut obj_work)
+                }
+                if okind == OBJ_URL_SEARCH_PARAMS {
+                    mark_obj_id(heap.objects[cur].url_parent, obj_n, mut obj_marked, mut obj_work)
+                }
+                mark_obj_id(heap.objects[cur].owner_oid, obj_n, mut obj_marked, mut obj_work)
+                if okind == OBJ_ITERATOR {
+                    mark_val_into(heap.objects[cur].iter_target, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                }
+                if okind == OBJ_GENERATOR {
+                    let gid = heap.objects[cur].gen_id
+                    if gid > 0u32 {
+                        let gi = (gid - 1u32).to_u64()
+                        if gi < heap.generators.len() && heap.generators[gi].alive {
+                            mark_env_id(heap.generators[gi].fn_env, env_n, mut env_marked, mut env_work)
+                            mark_env_id(heap.generators[gi].cur_env, env_n, mut env_marked, mut env_work)
+                            for sv in heap.generators[gi].saved_stack {
+                                mark_val_into(sv, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                            }
+                            for tf in heap.generators[gi].saved_tries {
+                                mark_env_id(tf.env_id, env_n, mut env_marked, mut env_work)
+                                if tf.pending_throw {
+                                    mark_val_into(tf.pending_throw_val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                                }
+                                if tf.pending_return {
+                                    mark_val_into(tf.pending_return_val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                                }
+                            }
+                            mark_val_into(heap.generators[gi].delegated_iter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        }
+                    }
+                }
+            }
+            while !env_work.is_empty() {
+                let cur = env_work.pop() ?? 0u64
+                mark_env_id(heap.envs[cur].parent, env_n, mut env_marked, mut env_work)
+                for b in heap.envs[cur].bindings {
+                    mark_val_into(b.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                }
+            }
+        }
+        // Ephemeron fixed-point step for WeakMaps: if key is marked, mark its associated value!
+        for wm_idx in live_weakmaps {
+            let wn = heap.objects[wm_idx].map_keys.len()
+            for wi in 0..wn {
+                let k = heap.objects[wm_idx].map_keys[wi]
+                if k is .Obj { id: koid } && koid.is_some() && koid.index() < obj_n && obj_marked[koid.index()] {
+                    let v = heap.objects[wm_idx].map_vals[wi]
+                    mark_val_into(v, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                }
+            }
+        }
+        keep_marking = !obj_work.is_empty() || !env_work.is_empty()
+    }
+
+    // Prune dead weak entries from live WeakMaps and WeakSets
+    for wm_idx in live_weakmaps {
+        let wn = heap.objects[wm_idx].map_keys.len()
+        let nk: Vec<JsVal> = []
+        let nv: Vec<JsVal> = []
+        for wi in 0..wn {
+            let k = heap.objects[wm_idx].map_keys[wi]
+            let key_alive = match k {
+                .Obj { id: koid } => koid.is_some() && koid.index() < obj_n && obj_marked[koid.index()]
+                _ => false
+            }
+            if key_alive {
+                nk.push(k)
+                nv.push(heap.objects[wm_idx].map_vals[wi])
+            }
+        }
+        heap.objects[wm_idx].map_keys = move nk
+        heap.objects[wm_idx].map_vals = move nv
+    }
+    for ws_idx in live_weaksets {
+        let wn = heap.objects[ws_idx].map_keys.len()
+        let nk: Vec<JsVal> = []
+        for wi in 0..wn {
+            let k = heap.objects[ws_idx].map_keys[wi]
+            let key_alive = match k {
+                .Obj { id: koid } => koid.is_some() && koid.index() < obj_n && obj_marked[koid.index()]
+                _ => false
+            }
+            if key_alive { nk.push(k) }
+        }
+        heap.objects[ws_idx].map_keys = move nk
+    }
+
+    let freed: u64 = 0u64
+    for i in 0..obj_n {
+        if heap.objects[i].alive && !obj_marked[i] {
+            let gid = heap.objects[i].gen_id
+            if heap.objects[i].obj_kind == OBJ_GENERATOR && gid > 0u32 {
+                let gi = (gid - 1u32).to_u64()
+                if gi < heap.generators.len() && heap.generators[gi].alive {
+                    heap.generators[gi].alive = false
+                    heap.generators[gi].state = GEN_COMPLETED
+                    heap.generators[gi].saved_stack.clear()
+                    heap.generators[gi].saved_tries.clear()
+                    heap.generators[gi].delegating = false
+                    heap.generators[gi].delegated_iter = .Undefined
+                    heap.gen_free_list.push(gi.to_u32())
+                }
+            }
+            heap.objects[i] = make_blank_object(false, crimson.core.ObjId.none())
+            heap.objects[i].alive = false
+            heap.free_list.push(i.to_u32())
+            freed += 1u64
+        }
+    }
+    for i in 0..env_n {
+        if heap.envs[i].alive && !env_marked[i] {
+            recycle_env(mut heap, i)
+            freed += 1u64
+        }
+    }
+    heap.gc_runs += 1u64
+    heap.gc_reclaimed += freed
+    heap.allocs_since_gc = 0u64
+    freed
+}
+
+/// Pure-Blood mark-and-sweep garbage collector over integer `ObjId` slots (backwards-compatible entry).
+/// Returns the number of unreachable objects reclaimed.
+pub fn JsHeap.gc_collect(mut heap: JsHeap, roots: Vec<JsVal>) -> u64 {
+    heap.gc_collect_with_envs(roots, [])
+}

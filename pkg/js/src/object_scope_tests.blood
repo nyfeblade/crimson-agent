@@ -1,0 +1,49 @@
+namespace crimson.js
+
+test "with resolves assignments and method receivers over lexical parents" {
+    let sess = JsSession.new()
+    let result = sess.eval("""
+        let a = 1, b = 3;
+        const box = {a: 4, b: 2, f() {return this.a}, [Symbol.unscopables]: {b: true}};
+        let dynamic;
+        with (box) {
+            const local = 7;
+            a += b;
+            dynamic = () => [local, a, b, f(), typeof missing].join('|');
+        }
+        box.a = 9;
+        [dynamic(), a, b].join('|')
+        """)
+    assert result.error.is_none()
+    assert result.value == "7|9|3|9|undefined|1|3"
+}
+
+test "with honors proxy has and get traps and is rejected by strict code" {
+    let sess = JsSession.new()
+    let result = sess.eval("""
+        const base = new Proxy({}, {
+            has: function(target, key) {return key === 'message'},
+            get: function(target, key) {return key === 'message' ? 'hello' : undefined}
+        });
+        function greet(ctx) { with (ctx) { return message } }
+        greet(base)
+        """)
+    assert result.error.is_none()
+    assert result.value == "hello"
+    assert sess.eval("'use strict'; with ({}) {}").error.is_some()
+}
+
+test "grouping preserves assignment targets inside a closure" {
+    let sess = JsSession.new()
+    let result = sess.eval("""
+        let field = 5;
+        const fields = {field: 1};
+        let update;
+        with (fields) { update = value => ((field) = value) }
+        update(23);
+        ((field)) += 3;
+        [fields.field, field].join('|')
+        """)
+    assert result.error.is_none()
+    assert result.value == "23|8"
+}

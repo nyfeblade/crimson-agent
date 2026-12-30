@@ -1,0 +1,1481 @@
+/// Modern visual effects, multi-stop linear/radial gradients, dashed/dotted/double borders,
+/// inset box shadows, zero-allocation 2-pass separable blur/grayscale/brightness filters,
+/// rounded clip masks, and crisp native HTML form control widgets (`crimson.paint`).
+/// Strictly `caps: []`, zero `unsafe`, zero per-frame heap allocations, RGBA8 == BGRA8 parity.
+namespace crimson.paint
+
+/// Native form widget kinds rendered by `DisplayCommand.DrawFormControl`.
+@derive(Copy, Eq, Show)
+pub enum FormControlKind {
+    Checkbox
+    CheckboxChecked
+    Radio
+    RadioChecked
+    SelectChevron
+    TextCaret
+    RangeSlider
+    ColorSwatch
+}
+
+/// Stack-resident rounded clip descriptor (`overflow: hidden` with `border-radius`).
+@derive(Copy, Eq, Show)
+priv struct RoundedClip {
+    rect: crimson.core.Rect = crimson.core.Rect {}
+    radius: f32 = 0.0
+}
+
+/// Fixed-capacity stack of active rounded clip regions (zero heap allocations).
+@derive(Copy)
+priv struct RoundedClipState {
+    entries: [RoundedClip; 16]
+    depth: u64 = 0u64
+}
+
+priv fn rclip_empty() -> RoundedClipState {
+    RoundedClipState {
+        entries: [RoundedClip {}; 16]
+        depth: 0u64
+    }
+}
+
+/// Fast check: returns `true` only if `vis` overlaps at least one corner box of any active rounded clip.
+/// When `false`, callers may safely take their unmodified fast path with zero per-pixel overhead.
+@inline
+priv fn rclip_touches_corners(rc: RoundedClipState, vis: crimson.core.Rect) -> bool {
+    if rc.depth == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < rc.depth {
+        let e = rc.entries[i]
+        let r = e.rect
+        let rad = e.radius
+        let inside_h = vis.x >= r.x + rad && vis.right() <= r.right() - rad
+        let inside_v = vis.y >= r.y + rad && vis.bottom() <= r.bottom() - rad
+        if !inside_h && !inside_v {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Analytical anti-aliased coverage `[0.0 .. 1.0]` of pixel center `(fx, fy)` against all active rounded clips.
+@inline
+priv fn rclip_coverage(rc: RoundedClipState, fx: f32, fy: f32) -> f32 {
+    if rc.depth == 0u64 { return 1.0 }
+    let cov: f32 = 1.0
+    let i: u64 = 0u64
+    while i < rc.depth {
+        let e = rc.entries[i]
+        let r = e.rect
+        let rad = e.radius
+        let lx = r.x + rad
+        let rx = r.right() - rad
+        let ty = r.y + rad
+        let by = r.bottom() - rad
+        let dx = if fx < lx { lx - fx } else if fx > rx { fx - rx } else { 0.0 }
+        let dy = if fy < ty { ty - fy } else if fy > by { fy - by } else { 0.0 }
+        if dx > 0.0 && dy > 0.0 {
+            let c = crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(dx * dx + dy * dy), 0.0, 1.0)
+            if c < cov { cov = c }
+            if cov <= 0.0 { return 0.0 }
+        }
+        i += 1u64
+    }
+    cov
+}
+
+@inline
+priv fn mul_alpha_cov(sa: u8, cov: f32) -> u8 {
+    if cov >= 0.999 {
+        sa
+    } else if cov <= 0.0 {
+        0u8
+    } else {
+        (sa.to_f32() * cov + 0.5).to_u8()
+    }
+}
+
+/// Compute integer pixel bounds `[x0..x1) x [y0..y1)` strictly inside `vis` and `fb` dimensions.
+@inline
+priv fn clipped_pixel_bounds(fb: Framebuffer, vis: crimson.core.Rect, clip: crimson.core.Rect) -> (i64, i64, i64, i64) {
+    let x0 = if vis.x < 0.0 { 0 } else { vis.x.to_i64() }
+    let y0 = if vis.y < 0.0 { 0 } else { vis.y.to_i64() }
+    let raw_x1 = crimson.core.min_f32(fb.width.to_f32(), vis.right() + 0.5).to_i64()
+    let raw_y1 = crimson.core.min_f32(fb.height.to_f32(), vis.bottom() + 0.5).to_i64()
+    let max_x1 = crimson.core.min_f32(fb.width.to_f32(), std.f64.ceil(clip.right().to_f64()).to_f32()).to_i64()
+    let max_y1 = crimson.core.min_f32(fb.height.to_f32(), std.f64.ceil(clip.bottom().to_f64()).to_f32()).to_i64()
+    let x1 = if raw_x1 > max_x1 { max_x1 } else { raw_x1 }
+    let y1 = if raw_y1 > max_y1 { max_y1 } else { raw_y1 }
+    (x0, y0, x1, y1)
+}
+
+/// Rounded-clip-aware `fill_rect` fallback used only when `rclip_touches_corners(rc, vis)` is true.
+priv fn fill_rect_rclipped(
+    mut fb: Framebuffer
+    r: crimson.core.Rect
+    c: crimson.core.Color
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if c.a == 0u8 || r.is_empty() { return }
+    let vis = crimson.core.Rect.intersect(r, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let c0 = if fb.bgra_order { c.b } else { c.r }
+    let c1 = c.g
+    let c2 = if fb.bgra_order { c.r } else { c.b }
+    let ca = c.a
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(r.w * 0.5, r.h * 0.5))
+    let has_rad = rad > 0.5
+    let lx = r.x + rad
+    let rx = r.right() - rad
+    let ty = r.y + rad
+    let by = r.bottom() - rad
+    let stride = fb.width.to_u64() * 4u64
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let dy = if has_rad && fy < ty { ty - fy } else if has_rad && fy > by { fy - by } else { 0.0 }
+        let dy2 = dy * dy
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let clip_cov = rclip_coverage(rc, fx, fy)
+            if clip_cov > 0.0 {
+                let shape_cov = if dy > 0.0 && fx < lx {
+                    let dx = lx - fx
+                    crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(dx * dx + dy2), 0.0, 1.0)
+                } else if dy > 0.0 && fx > rx {
+                    let dx = fx - rx
+                    crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(dx * dx + dy2), 0.0, 1.0)
+                } else {
+                    1.0
+                }
+                let eff_cov = shape_cov * clip_cov
+                if eff_cov > 0.0 {
+                    let ea = mul_alpha_cov(ca, eff_cov)
+                    if ea > 0u8 {
+                        blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                    }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Rounded-clip-aware 2-stop `fill_gradient` fallback (0 heap allocations).
+priv fn fill_gradient_rclipped(
+    mut fb: Framebuffer
+    r: crimson.core.Rect
+    start: crimson.core.Color
+    end: crimson.core.Color
+    horiz: bool
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if (start.a == 0u8 && end.a == 0u8) || r.is_empty() { return }
+    let vis = crimson.core.Rect.intersect(r, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let s0 = (if fb.bgra_order { start.b } else { start.r }).to_f32()
+    let s1 = start.g.to_f32()
+    let s2 = (if fb.bgra_order { start.r } else { start.b }).to_f32()
+    let sa = start.a.to_f32()
+    let d0 = (if fb.bgra_order { end.b } else { end.r }).to_f32() - s0
+    let d1 = end.g.to_f32() - s1
+    let d2 = (if fb.bgra_order { end.r } else { end.b }).to_f32() - s2
+    let da = end.a.to_f32() - sa
+
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(r.w * 0.5, r.h * 0.5))
+    let has_rad = rad > 0.5
+    let lx = r.x + rad
+    let rx = r.right() - rad
+    let ty = r.y + rad
+    let by = r.bottom() - rad
+    let inv_w = if r.w > 0.0 { 1.0 / r.w } else { 1.0 }
+    let inv_h = if r.h > 0.0 { 1.0 / r.h } else { 1.0 }
+    let stride = fb.width.to_u64() * 4u64
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let dy = if has_rad && fy < ty { ty - fy } else if has_rad && fy > by { fy - by } else { 0.0 }
+        let dy2 = dy * dy
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let clip_cov = rclip_coverage(rc, fx, fy)
+            if clip_cov > 0.0 {
+                let shape_cov = if dy > 0.0 && fx < lx {
+                    let dx = lx - fx
+                    crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(dx * dx + dy2), 0.0, 1.0)
+                } else if dy > 0.0 && fx > rx {
+                    let dx = fx - rx
+                    crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(dx * dx + dy2), 0.0, 1.0)
+                } else {
+                    1.0
+                }
+                let eff_cov = shape_cov * clip_cov
+                if eff_cov > 0.0 {
+                    let t = if horiz {
+                        crimson.core.clamp_f32((fx - r.x) * inv_w, 0.0, 1.0)
+                    } else {
+                        crimson.core.clamp_f32((fy - r.y) * inv_h, 0.0, 1.0)
+                    }
+                    let c0 = (s0 + d0 * t + 0.5).to_u8()
+                    let c1 = (s1 + d1 * t + 0.5).to_u8()
+                    let c2 = (s2 + d2 * t + 0.5).to_u8()
+                    let ca = (sa + da * t + 0.5).to_u8()
+                    let ea = mul_alpha_cov(ca, eff_cov)
+                    if ea > 0u8 {
+                        blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                    }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Rounded-clip-aware border renderer fallback (0 heap allocations).
+priv fn draw_border_rect_rclipped(
+    mut fb: Framebuffer
+    sr: crimson.core.Rect
+    st: f32
+    sri: f32
+    sb: f32
+    sl: f32
+    color: crimson.core.Color
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if color.a == 0u8 || sr.is_empty() { return }
+    if st <= 0.0 && sri <= 0.0 && sb <= 0.0 && sl <= 0.0 { return }
+    let vis = crimson.core.Rect.intersect(sr, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(sr.w * 0.5, sr.h * 0.5))
+    let c0 = if fb.bgra_order { color.b } else { color.r }
+    let c1 = color.g
+    let c2 = if fb.bgra_order { color.r } else { color.b }
+    let stride = fb.width.to_u64() * 4u64
+    let ocx = sr.x + sr.w * 0.5
+    let ocy = sr.y + sr.h * 0.5
+    let ohx = sr.w * 0.5
+    let ohy = sr.h * 0.5
+    let iw = crimson.core.max_f32(0.0, sr.w - sl - sri)
+    let ih = crimson.core.max_f32(0.0, sr.h - st - sb)
+    let has_inner = iw > 0.0 && ih > 0.0
+    let icx = sr.x + sl + iw * 0.5
+    let icy = sr.y + st + ih * 0.5
+    let ihx = iw * 0.5
+    let ihy = ih * 0.5
+    let max_b = crimson.core.max_f32(crimson.core.max_f32(st, sb), crimson.core.max_f32(sl, sri))
+    let irad = crimson.core.max_f32(0.0, crimson.core.min_f32(rad - max_b, crimson.core.min_f32(ihx, ihy)))
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let clip_cov = rclip_coverage(rc, fx, fy)
+            if clip_cov > 0.0 {
+                let d_out = sdf_rounded_rect(fx, fy, ocx, ocy, ohx, ohy, rad)
+                if d_out < 0.5 {
+                    let out_cov = crimson.core.clamp_f32(0.5 - d_out, 0.0, 1.0)
+                    let in_cov = if has_inner {
+                        crimson.core.clamp_f32(0.5 - sdf_rounded_rect(fx, fy, icx, icy, ihx, ihy, irad), 0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                    let cov = crimson.core.clamp_f32(out_cov - in_cov, 0.0, 1.0) * clip_cov
+                    if cov > 0.0 {
+                        let ea = mul_alpha_cov(color.a, cov)
+                        if ea > 0u8 {
+                            blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                        }
+                    }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Resolve stop `idx`'s normalized position in `[0.0 .. 1.0]` without heap allocation.
+priv fn resolve_stop_t(stops: Vec<crimson.css.GradientStop>, idx: u64) -> f32 {
+    let n = stops.len()
+    if n <= 1u64 { return 0.0 }
+    let p = stops[idx].pos_pct
+    if p >= 0.0 {
+        return crimson.core.clamp_f32(p * 0.01, 0.0, 1.0)
+    }
+    if idx == 0u64 { return 0.0 }
+    if idx + 1u64 >= n { return 1.0 }
+    // Linearly interpolate between nearest specified previous and next stop
+    let prev_i = idx
+    let prev_t: f32 = 0.0
+    while prev_i > 0u64 {
+        prev_i -= 1u64
+        if stops[prev_i].pos_pct >= 0.0 {
+            prev_t = crimson.core.clamp_f32(stops[prev_i].pos_pct * 0.01, 0.0, 1.0)
+            break
+        }
+        if prev_i == 0u64 {
+            prev_t = 0.0
+            break
+        }
+    }
+    let next_i = idx + 1u64
+    let next_t: f32 = 1.0
+    while next_i < n {
+        if stops[next_i].pos_pct >= 0.0 {
+            next_t = crimson.core.clamp_f32(stops[next_i].pos_pct * 0.01, 0.0, 1.0)
+            break
+        }
+        if next_i + 1u64 >= n {
+            next_t = 1.0
+            break
+        }
+        next_i += 1u64
+    }
+    let span = (next_i - prev_i).to_f32()
+    if span <= 0.0 { return prev_t }
+    prev_t + (next_t - prev_t) * ((idx - prev_i).to_f32() / span)
+}
+
+/// Weight the color channels by opacity before interpolating, including
+/// transparent stops. Only the lookup table needs color space conversion.
+priv fn mix_gradient_stops(a: crimson.css.GradientStop, b: crimson.css.GradientStop, t: f32) -> crimson.core.Color {
+    let wa = (1.0 - t) * a.color.a.to_f32()
+    let wb = t * b.color.a.to_f32()
+    let alpha = wa + wb
+    if alpha <= 0.0 { return crimson.core.Color.transparent() }
+    let f = wb / alpha
+    let inv = 1.0 - f
+    if a.lab is .Some(c) && b.lab is .Some(d) {
+        return crimson.css.oklab_to_color(
+            (c.l * inv + d.l * f).to_f64(), (c.a * inv + d.a * f).to_f64()
+            (c.b * inv + d.b * f).to_f64(), alpha.to_f64() / 255.0
+        )
+    }
+    crimson.core.Color.rgba(
+        (a.color.r.to_f32() * inv + b.color.r.to_f32() * f + 0.5).to_u8()
+        (a.color.g.to_f32() * inv + b.color.g.to_f32() * f + 0.5).to_u8()
+        (a.color.b.to_f32() * inv + b.color.b.to_f32() * f + 0.5).to_u8()
+        (alpha + 0.5).to_u8()
+    )
+}
+
+/// Bake arbitrary multi-stop gradient into 256-entry pre-swizzled stack LUTs (zero heap allocations).
+/// Returns `true` if all 256 entries have `alpha == 255`.
+priv fn bake_gradient_lut(
+    stops: Vec<crimson.css.GradientStop>
+    bgra: bool
+    mut lut0: [u8; 256]
+    mut lut1: [u8; 256]
+    mut lut2: [u8; 256]
+    mut lut3: [u8; 256]
+) -> bool {
+    let n = stops.len()
+    if n == 0u64 { return false }
+    let all_opaque = true
+    // Walk each interval once, even on gradients with many stops.
+    let si = 0u64
+    let left = resolve_stop_t(stops, 0u64)
+    let right = if n > 1u64 { resolve_stop_t(stops, 1u64) } else { left }
+    let k = 0u64
+    while k < 256u64 {
+        let t = k.to_f32() / 255.0
+        while si + 2u64 < n && t >= right {
+            si += 1u64
+            left = right
+            right = crimson.core.max_f32(left, resolve_stop_t(stops, si + 1u64))
+        }
+        let col = stops[si].color
+        if n > 1u64 && t >= right {
+            col = stops[si + 1u64].color
+        } else if n > 1u64 && t > left {
+            col = mix_gradient_stops(stops[si], stops[si + 1u64], (t - left) / (right - left))
+        }
+        lut0[k] = if bgra { col.b } else { col.r }
+        lut1[k] = col.g
+        lut2[k] = if bgra { col.r } else { col.b }
+        lut3[k] = col.a
+        if col.a < 255u8 { all_opaque = false }
+        k += 1u64
+    }
+    all_opaque
+}
+
+@inline
+priv fn gradient_offset(v: f32, period: f32) -> f32 {
+    if v >= 0.0 && v < period { return v }
+    v - std.f64.floor((v / period).to_f64()).to_f32() * period
+}
+
+/// Fill an arbitrary multi-stop linear (any angle) or radial (circular/elliptical) gradient
+/// with optional AA rounded corners and rounded-clip masking. Zero heap allocations!
+priv fn fill_multi_gradient(
+    mut fb: Framebuffer
+    r: crimson.core.Rect
+    kind: crimson.css.GradientKind
+    angle_deg: f32
+    cx_frac: f32
+    cy_frac: f32
+    rx_px: f32
+    ry_px: f32
+    stops: Vec<crimson.css.GradientStop>
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+    pattern: Option<crimson.core.Rect> = .None
+) {
+    if r.is_empty() || stops.is_empty() || kind is .None { return }
+    if stops.len() == 1u64 {
+        let vis1 = crimson.core.Rect.intersect(r, clip)
+        if !vis1.is_empty() {
+            if rclip_touches_corners(rc, vis1) {
+                fill_rect_rclipped(mut fb, r, stops[0u64].color, radius, clip, rc)
+            } else {
+                fill_rect(mut fb, r, stops[0u64].color, radius, clip)
+            }
+        }
+        return
+    }
+    let vis = crimson.core.Rect.intersect(r, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let lut0: [u8; 256] = [0u8; 256]
+    let lut1: [u8; 256] = [0u8; 256]
+    let lut2: [u8; 256] = [0u8; 256]
+    let lut3: [u8; 256] = [0u8; 256]
+    let all_opaque = bake_gradient_lut(stops, fb.bgra_order, mut lut0, mut lut1, mut lut2, mut lut3)
+
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(r.w * 0.5, r.h * 0.5))
+    let has_rad = rad > 0.5
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let lx = r.x + rad
+    let rx_c = r.right() - rad
+    let ty = r.y + rad
+    let by = r.bottom() - rad
+    let stride = fb.width.to_u64() * 4u64
+
+    let tile = pattern ?? r
+    if tile.is_empty() { return }
+    let wrap_x = tile.x > vis.x || tile.right() < vis.right()
+    let wrap_y = tile.y > vis.y || tile.bottom() < vis.bottom()
+    if kind is .Linear {
+        // CSS angle convention: 0deg = to top (0,-1), 90deg = to right (1,0), 180deg = to bottom (0,1)
+        let theta = angle_deg.to_f64() * (std.f64.PI / 180.0)
+        let dx = std.f64.sin(theta).to_f32()
+        let dy = (-std.f64.cos(theta)).to_f32()
+        let grad_len = abs_f32(tile.w * dx) + abs_f32(tile.h * dy)
+        let inv_len = if grad_len > 0.001 { 1.0 / grad_len } else { 1.0 }
+        let mx = tile.x + tile.w * 0.5
+        let my = tile.y + tile.h * 0.5
+        let half_len = grad_len * 0.5
+        let step_x = dx * inv_len
+
+        // Only the side bands need corner coverage. The middle of a
+        // rounded row is a normal span even on the first and last rows.
+        let center_left = crimson.core.max_f32(x0.to_f32(), std.f64.ceil(lx.to_f64()).to_f32()).to_i64()
+        let center_right = crimson.core.min_f32(x1.to_f32(), rx_c).to_i64()
+        // Fast vertical path when dx == 0 (e.g. 0deg / 180deg)
+        if abs_f32(dx) < 0.0005 && !use_rclip {
+            let y = y0
+            while y < y1 {
+                let fy = y.to_f32() + 0.5
+                let sy = if wrap_y { gradient_offset(fy - tile.y, tile.h) - tile.h * 0.5 } else { fy - my }
+                let t = crimson.core.clamp_f32((sy * dy + half_len) * inv_len, 0.0, 1.0)
+                let li = (t * 255.0 + 0.5).to_u64()
+                let idx = if li > 255u64 { 255u64 } else { li }
+                let c0 = lut0[idx]
+                let c1 = lut1[idx]
+                let c2 = lut2[idx]
+                let ca = lut3[idx]
+                if ca > 0u8 {
+                    let row_base = y.to_u64() * stride
+                    let in_corner = has_rad && (fy < ty || fy > by)
+                    if !in_corner {
+                        blend_span_const(mut fb, row_base + x0.to_u64() * 4u64, row_base + x1.to_u64() * 4u64, c0, c1, c2, ca)
+                    } else {
+                        let cdy = if fy < ty { ty - fy } else { fy - by }
+                        let cdy2 = cdy * cdy
+                        let x = x0
+                        while x < x1 {
+                            if x == center_left && center_right > x {
+                                blend_span_const(mut fb, row_base + x.to_u64() * 4u64, row_base + center_right.to_u64() * 4u64, c0, c1, c2, ca)
+                                x = center_right
+                                continue
+                            }
+                            let fx = x.to_f32() + 0.5
+                            let cov = if fx < lx {
+                                let cdx = lx - fx
+                                crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+                            } else if fx > rx_c {
+                                let cdx = fx - rx_c
+                                crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+                            } else {
+                                1.0
+                            }
+                            if cov > 0.0 {
+                                let ea = mul_alpha_cov(ca, cov)
+                                if ea > 0u8 {
+                                    blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                                }
+                            }
+                            x += 1
+                        }
+                    }
+                }
+                y += 1
+            }
+            return
+        }
+
+        // General arbitrary-angle linear gradient with incremental t per pixel
+        let horizontal = angle_deg == 90.0 || angle_deg == 270.0
+        let span = (x1 - x0).to_u64() * 4u64
+        let copy_rows = all_opaque && !use_rclip && !has_rad
+        let last_y = y1
+        if copy_rows {
+            if horizontal {
+                last_y = y0 + 1
+            } else if wrap_y && tile.h >= 1.0 && tile.h < (y1 - y0).to_f32() && tile.h.to_i64().to_f32() == tile.h {
+                last_y = y0 + tile.h.to_i64()
+            }
+        }
+        let last_x = x1
+        if copy_rows && wrap_x && tile.w >= 1.0 && tile.w < (x1 - x0).to_f32() && tile.w.to_i64().to_f32() == tile.w {
+            last_x = x0 + tile.w.to_i64()
+        }
+        let center_row = -1i64
+        let solid_row = -1i64
+        let y = y0
+        while y < last_y {
+            let fy = y.to_f32() + 0.5
+            let row_base = y.to_u64() * stride
+            let in_corner = has_rad && (fy < ty || fy > by)
+            if horizontal && all_opaque && !use_rclip && !in_corner {
+                if solid_row >= 0 {
+                    let start = x0.to_u64() * 4u64
+                    fb.rgba.copy_within(row_base + start, solid_row.to_u64() * stride + start, span)
+                    y += 1
+                    continue
+                }
+                solid_row = y
+            }
+            let cdy = if in_corner { if fy < ty { ty - fy } else { fy - by } } else { 0.0 }
+            let cdy2 = cdy * cdy
+            let fx0 = x0.to_f32() + 0.5
+            let sy = if wrap_y { gradient_offset(fy - tile.y, tile.h) - tile.h * 0.5 } else { fy - my }
+            let t_cur = ((fx0 - mx) * dx + sy * dy + half_len) * inv_len
+
+            if all_opaque && !in_corner && !use_rclip && !wrap_x {
+                let x = x0
+                while x < last_x {
+                    let tc = crimson.core.clamp_f32(t_cur, 0.0, 1.0)
+                    let li = (tc * 255.0 + 0.5).to_u64()
+                    let idx = if li > 255u64 { 255u64 } else { li }
+                    let off = row_base + x.to_u64() * 4u64
+                    fb.rgba[off] = lut0[idx]
+                    fb.rgba[off + 1u64] = lut1[idx]
+                    fb.rgba[off + 2u64] = lut2[idx]
+                    fb.rgba[off + 3u64] = 255u8
+                    t_cur += step_x
+                    x += 1
+                }
+            } else {
+                let x = x0
+                while x < last_x {
+                    if horizontal && in_corner && all_opaque && !use_rclip && x == center_left && center_right > x {
+                        if center_row >= 0 {
+                            let off = x.to_u64() * 4u64
+                            fb.rgba.copy_within(row_base + off, center_row.to_u64() * stride + off, (center_right - x).to_u64() * 4u64)
+                            x = center_right
+                            t_cur = ((x.to_f32() + 0.5 - mx) * dx + sy * dy + half_len) * inv_len
+                            continue
+                        }
+                        center_row = y
+                    }
+                    let fx = x.to_f32() + 0.5
+                    let cov = if in_corner && fx < lx {
+                        let cdx = lx - fx
+                        crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+                    } else if in_corner && fx > rx_c {
+                        let cdx = fx - rx_c
+                        crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+                    } else {
+                        1.0
+                    }
+                    let eff_cov = if use_rclip && cov > 0.0 { cov * rclip_coverage(rc, fx, fy) } else { cov }
+                    if eff_cov > 0.0 {
+                        if wrap_x {
+                            let sx = gradient_offset(fx - tile.x, tile.w) - tile.w * 0.5
+                            t_cur = (sx * dx + sy * dy + half_len) * inv_len
+                        }
+                        let tc = crimson.core.clamp_f32(t_cur, 0.0, 1.0)
+                        let li = (tc * 255.0 + 0.5).to_u64()
+                        let idx = if li > 255u64 { 255u64 } else { li }
+                        let ea = mul_alpha_cov(lut3[idx], eff_cov)
+                        if ea > 0u8 {
+                            blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, lut0[idx], lut1[idx], lut2[idx], ea)
+                        }
+                    }
+                    t_cur += step_x
+                    x += 1
+                }
+            }
+            if last_x < x1 {
+                repeat_bytes(mut fb.rgba, row_base + x0.to_u64() * 4u64, (last_x - x0).to_u64() * 4u64, span)
+            }
+            y += 1
+        }
+        if last_y < y1 {
+            let step = (last_y - y0).to_u64() * stride
+            if span == stride {
+                repeat_bytes(mut fb.rgba, y0.to_u64() * stride, step, (y1 - y0).to_u64() * stride)
+            } else {
+                while y < y1 {
+                    let start = y.to_u64() * stride + x0.to_u64() * 4u64
+                    fb.rgba.copy_within(start, start - step, span)
+                    y += 1
+                }
+            }
+        }
+        return
+    }
+
+    // Radial gradient (circular or elliptical)
+    let gcx = tile.x + tile.w * cx_frac
+    let gcy = tile.y + tile.h * cy_frac
+    let auto_rx = crimson.core.max_f32(gcx - tile.x, tile.right() - gcx)
+    let auto_ry = crimson.core.max_f32(gcy - tile.y, tile.bottom() - gcy)
+    let grx = if rx_px > 0.001 { rx_px } else { crimson.core.max_f32(1.0, auto_rx) }
+    let gry = if ry_px > 0.001 { ry_px } else if rx_px > 0.001 { rx_px } else { crimson.core.max_f32(1.0, auto_ry) }
+    let inv_rx = 1.0 / grx
+    let inv_ry = 1.0 / gry
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let in_corner = has_rad && (fy < ty || fy > by)
+        let cdy = if in_corner { if fy < ty { ty - fy } else { fy - by } } else { 0.0 }
+        let cdy2 = cdy * cdy
+        let ny = (if wrap_y { gradient_offset(fy - tile.y, tile.h) - tile.h * cy_frac } else { fy - gcy }) * inv_ry
+        let ny2 = ny * ny
+
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let cov = if in_corner && fx < lx {
+                let cdx = lx - fx
+                crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+            } else if in_corner && fx > rx_c {
+                let cdx = fx - rx_c
+                crimson.core.clamp_f32(rad + 0.5 - std.f32.sqrt(cdx * cdx + cdy2), 0.0, 1.0)
+            } else {
+                1.0
+            }
+            let eff_cov = if use_rclip && cov > 0.0 { cov * rclip_coverage(rc, fx, fy) } else { cov }
+            if eff_cov > 0.0 {
+                let nx = (if wrap_x { gradient_offset(fx - tile.x, tile.w) - tile.w * cx_frac } else { fx - gcx }) * inv_rx
+                let dist = std.f32.sqrt(nx * nx + ny2)
+                let tc = crimson.core.clamp_f32(dist, 0.0, 1.0)
+                let li = (tc * 255.0 + 0.5).to_u64()
+                let idx = if li > 255u64 { 255u64 } else { li }
+                let ea = mul_alpha_cov(lut3[idx], eff_cov)
+                if ea > 0u8 {
+                    blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, lut0[idx], lut1[idx], lut2[idx], ea)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draw an anti-aliased filled circle at `(cx, cy)` with radius `rad`.
+priv fn fill_aa_circle(
+    mut fb: Framebuffer
+    cx: f32
+    cy: f32
+    rad: f32
+    col: crimson.core.Color
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if col.a == 0u8 || rad <= 0.0 { return }
+    let bounds = crimson.core.Rect.new(cx - rad - 1.0, cy - rad - 1.0, (rad + 1.0) * 2.0, (rad + 1.0) * 2.0)
+    let vis = crimson.core.Rect.intersect(bounds, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let c0 = if fb.bgra_order { col.b } else { col.r }
+    let c1 = col.g
+    let c2 = if fb.bgra_order { col.r } else { col.b }
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let stride = fb.width.to_u64() * 4u64
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let dy = fy - cy
+        let dy2 = dy * dy
+        let row_base = y.to_u64() * stride
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let dx = fx - cx
+            let dist = std.f32.sqrt(dx * dx + dy2)
+            let cov = crimson.core.clamp_f32(rad + 0.5 - dist, 0.0, 1.0)
+            let eff_cov = if use_rclip && cov > 0.0 { cov * rclip_coverage(rc, fx, fy) } else { cov }
+            if eff_cov > 0.0 {
+                let ea = mul_alpha_cov(col.a, eff_cov)
+                if ea > 0u8 {
+                    blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draw an anti-aliased stroked circle ring centered at `(cx, cy)` with outer radius `outer_r` and stroke width `thick`.
+priv fn draw_aa_circle_ring(
+    mut fb: Framebuffer
+    cx: f32
+    cy: f32
+    outer_r: f32
+    thick: f32
+    col: crimson.core.Color
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if col.a == 0u8 || outer_r <= 0.0 || thick <= 0.0 { return }
+    let inner_r = crimson.core.max_f32(0.0, outer_r - thick)
+    let bounds = crimson.core.Rect.new(cx - outer_r - 1.0, cy - outer_r - 1.0, (outer_r + 1.0) * 2.0, (outer_r + 1.0) * 2.0)
+    let vis = crimson.core.Rect.intersect(bounds, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let c0 = if fb.bgra_order { col.b } else { col.r }
+    let c1 = col.g
+    let c2 = if fb.bgra_order { col.r } else { col.b }
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let stride = fb.width.to_u64() * 4u64
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let dy = fy - cy
+        let dy2 = dy * dy
+        let row_base = y.to_u64() * stride
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let dx = fx - cx
+            let dist = std.f32.sqrt(dx * dx + dy2)
+            let out_cov = crimson.core.clamp_f32(outer_r + 0.5 - dist, 0.0, 1.0)
+            let in_cov = if inner_r > 0.0 { crimson.core.clamp_f32(inner_r + 0.5 - dist, 0.0, 1.0) } else { 0.0 }
+            let cov = crimson.core.clamp_f32(out_cov - in_cov, 0.0, 1.0)
+            let eff_cov = if use_rclip && cov > 0.0 { cov * rclip_coverage(rc, fx, fy) } else { cov }
+            if eff_cov > 0.0 {
+                let ea = mul_alpha_cov(col.a, eff_cov)
+                if ea > 0u8 {
+                    blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draw an anti-aliased round-capped line segment (capsule SDF) from `(x0, y0)` to `(x1, y1)` of radius `half_w`.
+priv fn draw_aa_capsule(
+    mut fb: Framebuffer
+    ax: f32
+    ay: f32
+    bx: f32
+    by: f32
+    half_w: f32
+    col: crimson.core.Color
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if col.a == 0u8 || half_w <= 0.0 { return }
+    let pad = half_w + 1.5
+    let min_x = crimson.core.min_f32(ax, bx) - pad
+    let min_y = crimson.core.min_f32(ay, by) - pad
+    let max_x = crimson.core.max_f32(ax, bx) + pad
+    let max_y = crimson.core.max_f32(ay, by) + pad
+    let bounds = crimson.core.Rect.new(min_x, min_y, max_x - min_x, max_y - min_y)
+    let vis = crimson.core.Rect.intersect(bounds, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let abx = bx - ax
+    let aby = by - ay
+    let ab_len2 = abx * abx + aby * aby
+    let inv_len2 = if ab_len2 > 0.00001 { 1.0 / ab_len2 } else { 0.0 }
+    let c0 = if fb.bgra_order { col.b } else { col.r }
+    let c1 = col.g
+    let c2 = if fb.bgra_order { col.r } else { col.b }
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let stride = fb.width.to_u64() * 4u64
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let t = if inv_len2 > 0.0 {
+                crimson.core.clamp_f32(((fx - ax) * abx + (fy - ay) * aby) * inv_len2, 0.0, 1.0)
+            } else {
+                0.0
+            }
+            let px = ax + abx * t
+            let py = ay + aby * t
+            let dx = fx - px
+            let dy = fy - py
+            let dist = std.f32.sqrt(dx * dx + dy * dy)
+            let cov = crimson.core.clamp_f32(half_w + 0.5 - dist, 0.0, 1.0)
+            let eff_cov = if use_rclip && cov > 0.0 { cov * rclip_coverage(rc, fx, fy) } else { cov }
+            if eff_cov > 0.0 {
+                let ea = mul_alpha_cov(col.a, eff_cov)
+                if ea > 0u8 {
+                    blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draw crisp dashed, dotted, or double borders (both sharp and rounded corners). Zero heap allocations.
+priv fn draw_dashed_border(
+    mut fb: Framebuffer
+    sr: crimson.core.Rect
+    st: f32
+    sri: f32
+    sb: f32
+    sl: f32
+    color: crimson.core.Color
+    style: crimson.css.BorderStyle
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if color.a == 0u8 || sr.is_empty() || style is .None { return }
+    if st <= 0.0 && sri <= 0.0 && sb <= 0.0 && sl <= 0.0 { return }
+
+    let use_rclip = rclip_touches_corners(rc, crimson.core.Rect.intersect(sr, clip))
+
+    if style is .Solid {
+        draw_border_rect(mut fb, sr, st, sri, sb, sl, color, radius, clip)
+        return
+    }
+
+    if style is .Double {
+        let max_b = crimson.core.max_f32(crimson.core.max_f32(st, sb), crimson.core.max_f32(sl, sri))
+        if max_b < 3.0 {
+            draw_border_rect(mut fb, sr, st, sri, sb, sl, color, radius, clip)
+            return
+        }
+        let ot = st / 3.0
+        let ori = sri / 3.0
+        let ob = sb / 3.0
+        let ol = sl / 3.0
+        draw_border_rect(mut fb, sr, ot, ori, ob, ol, color, radius, clip)
+        let ix = sr.x + ol * 2.0
+        let iy = sr.y + ot * 2.0
+        let iw = sr.w - (ol + ori) * 2.0
+        let ih = sr.h - (ot + ob) * 2.0
+        if iw > 0.0 && ih > 0.0 {
+            let irad = crimson.core.max_f32(0.0, radius - max_b * (2.0 / 3.0))
+            draw_border_rect(mut fb, crimson.core.Rect.new(ix, iy, iw, ih), ot, ori, ob, ol, color, irad, clip)
+        }
+        return
+    }
+
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(sr.w * 0.5, sr.h * 0.5))
+    let is_dotted = style is .Dotted
+
+    if rad <= 0.5 && !use_rclip {
+        // Fast sharp-edge dashed/dotted path (non-overlapping corners)
+        if is_dotted {
+            if st > 0.0 {
+                let r_dot = crimson.core.max_f32(0.75, st * 0.5)
+                let pitch = crimson.core.max_f32(3.0, st * 2.0)
+                let cy = sr.y + st * 0.5
+                let cx = sr.x + r_dot
+                while cx <= sr.right() - r_dot + 0.1 {
+                    fill_aa_circle(mut fb, cx, cy, r_dot, color, clip, rc)
+                    cx += pitch
+                }
+            }
+            if sb > 0.0 {
+                let r_dot = crimson.core.max_f32(0.75, sb * 0.5)
+                let pitch = crimson.core.max_f32(3.0, sb * 2.0)
+                let cy = sr.bottom() - sb * 0.5
+                let cx = sr.x + r_dot
+                while cx <= sr.right() - r_dot + 0.1 {
+                    fill_aa_circle(mut fb, cx, cy, r_dot, color, clip, rc)
+                    cx += pitch
+                }
+            }
+            let side_y0 = sr.y + st
+            let side_y1 = sr.bottom() - sb
+            if side_y1 > side_y0 {
+                if sl > 0.0 {
+                    let r_dot = crimson.core.max_f32(0.75, sl * 0.5)
+                    let pitch = crimson.core.max_f32(3.0, sl * 2.0)
+                    let cx = sr.x + sl * 0.5
+                    let cy = side_y0 + r_dot
+                    while cy <= side_y1 - r_dot + 0.1 {
+                        fill_aa_circle(mut fb, cx, cy, r_dot, color, clip, rc)
+                        cy += pitch
+                    }
+                }
+                if sri > 0.0 {
+                    let r_dot = crimson.core.max_f32(0.75, sri * 0.5)
+                    let pitch = crimson.core.max_f32(3.0, sri * 2.0)
+                    let cx = sr.right() - sri * 0.5
+                    let cy = side_y0 + r_dot
+                    while cy <= side_y1 - r_dot + 0.1 {
+                        fill_aa_circle(mut fb, cx, cy, r_dot, color, clip, rc)
+                        cy += pitch
+                    }
+                }
+            }
+            return
+        }
+
+        // Sharp dashed border
+        if st > 0.0 {
+            let dash = crimson.core.max_f32(4.0, st * 3.0)
+            let gap = crimson.core.max_f32(3.0, st * 2.0)
+            let x = sr.x
+            while x < sr.right() {
+                let seg_w = crimson.core.min_f32(dash, sr.right() - x)
+                fill_rect(mut fb, crimson.core.Rect.new(x, sr.y, seg_w, st), color, 0.0, clip)
+                x += dash + gap
+            }
+        }
+        if sb > 0.0 {
+            let dash = crimson.core.max_f32(4.0, sb * 3.0)
+            let gap = crimson.core.max_f32(3.0, sb * 2.0)
+            let x = sr.x
+            while x < sr.right() {
+                let seg_w = crimson.core.min_f32(dash, sr.right() - x)
+                fill_rect(mut fb, crimson.core.Rect.new(x, sr.bottom() - sb, seg_w, sb), color, 0.0, clip)
+                x += dash + gap
+            }
+        }
+        let side_y0 = sr.y + st
+        let side_y1 = sr.bottom() - sb
+        if side_y1 > side_y0 {
+            if sl > 0.0 {
+                let dash = crimson.core.max_f32(4.0, sl * 3.0)
+                let gap = crimson.core.max_f32(3.0, sl * 2.0)
+                let y = side_y0
+                while y < side_y1 {
+                    let seg_h = crimson.core.min_f32(dash, side_y1 - y)
+                    fill_rect(mut fb, crimson.core.Rect.new(sr.x, y, sl, seg_h), color, 0.0, clip)
+                    y += dash + gap
+                }
+            }
+            if sri > 0.0 {
+                let dash = crimson.core.max_f32(4.0, sri * 3.0)
+                let gap = crimson.core.max_f32(3.0, sri * 2.0)
+                let y = side_y0
+                while y < side_y1 {
+                    let seg_h = crimson.core.min_f32(dash, side_y1 - y)
+                    fill_rect(mut fb, crimson.core.Rect.new(sr.right() - sri, y, sri, seg_h), color, 0.0, clip)
+                    y += dash + gap
+                }
+            }
+        }
+        return
+    }
+
+    // Rounded (or rclipped) SDF perimeter-modulated dashed/dotted border
+    let vis = crimson.core.Rect.intersect(sr, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let c0 = if fb.bgra_order { color.b } else { color.r }
+    let c1 = color.g
+    let c2 = if fb.bgra_order { color.r } else { color.b }
+    let stride = fb.width.to_u64() * 4u64
+
+    let ocx = sr.x + sr.w * 0.5
+    let ocy = sr.y + sr.h * 0.5
+    let ohx = sr.w * 0.5
+    let ohy = sr.h * 0.5
+
+    let iw = crimson.core.max_f32(0.0, sr.w - sl - sri)
+    let ih = crimson.core.max_f32(0.0, sr.h - st - sb)
+    let has_inner = iw > 0.0 && ih > 0.0
+    let icx = sr.x + sl + iw * 0.5
+    let icy = sr.y + st + ih * 0.5
+    let ihx = iw * 0.5
+    let ihy = ih * 0.5
+    let max_b = crimson.core.max_f32(crimson.core.max_f32(st, sb), crimson.core.max_f32(sl, sri))
+    let irad = crimson.core.max_f32(0.0, crimson.core.min_f32(rad - max_b, crimson.core.min_f32(ihx, ihy)))
+
+    let mid_r = crimson.core.max_f32(1.0, rad - max_b * 0.5)
+    let straight_w = crimson.core.max_f32(0.0, sr.w - 2.0 * rad)
+    let straight_h = crimson.core.max_f32(0.0, sr.h - 2.0 * rad)
+    let q_arc = mid_r * (std.f64.PI * 0.5).to_f32()
+    let dash_len = if is_dotted { crimson.core.max_f32(1.5, max_b) } else { crimson.core.max_f32(4.0, max_b * 3.0) }
+    let gap_len = if is_dotted { crimson.core.max_f32(1.5, max_b) } else { crimson.core.max_f32(3.0, max_b * 2.0) }
+    let period = dash_len + gap_len
+
+    let lx = sr.x + rad
+    let rx = sr.right() - rad
+    let ty = sr.y + rad
+    let by = sr.bottom() - rad
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let x = x0
+        while x < x1 {
+            let fx = x.to_f32() + 0.5
+            let d_out = sdf_rounded_rect(fx, fy, ocx, ocy, ohx, ohy, rad)
+            if d_out < 0.5 {
+                let d_in = if has_inner { sdf_rounded_rect(fx, fy, icx, icy, ihx, ihy, irad) } else { 10.0 }
+                if d_in > -0.5 {
+                    let out_cov = crimson.core.clamp_f32(0.5 - d_out, 0.0, 1.0)
+                    let in_cov = if has_inner { crimson.core.clamp_f32(0.5 - d_in, 0.0, 1.0) } else { 0.0 }
+                    let ring_cov = crimson.core.clamp_f32(out_cov - in_cov, 0.0, 1.0)
+                    if ring_cov > 0.0 {
+                        // Compute perimeter arc-length position around rounded rectangle
+                        let s_pos: f32 = if fy <= ocy && fx >= lx && fx <= rx {
+                            fx - lx
+                        } else if fx > rx && fy < ty {
+                            let ang = std.f64.atan2((fx - rx).to_f64(), (ty - fy).to_f64()).to_f32()
+                            straight_w + mid_r * crimson.core.clamp_f32(ang, 0.0, 1.5707964)
+                        } else if fx >= ocx && fy >= ty && fy <= by {
+                            straight_w + q_arc + (fy - ty)
+                        } else if fx > rx && fy > by {
+                            let ang = std.f64.atan2((fy - by).to_f64(), (fx - rx).to_f64()).to_f32()
+                            straight_w + q_arc + straight_h + mid_r * crimson.core.clamp_f32(ang, 0.0, 1.5707964)
+                        } else if fy > ocy && fx >= lx && fx <= rx {
+                            straight_w + 2.0 * q_arc + straight_h + (rx - fx)
+                        } else if fx < lx && fy > by {
+                            let ang = std.f64.atan2((lx - fx).to_f64(), (fy - by).to_f64()).to_f32()
+                            2.0 * straight_w + 2.0 * q_arc + straight_h + mid_r * crimson.core.clamp_f32(ang, 0.0, 1.5707964)
+                        } else if fx < ocx && fy >= ty && fy <= by {
+                            2.0 * straight_w + 3.0 * q_arc + straight_h + (by - fy)
+                        } else {
+                            let ang = std.f64.atan2((ty - fy).to_f64(), (lx - fx).to_f64()).to_f32()
+                            2.0 * straight_w + 3.0 * q_arc + 2.0 * straight_h + mid_r * crimson.core.clamp_f32(ang, 0.0, 1.5707964)
+                        }
+
+                        let q = std.f64.floor((s_pos / period).to_f64()).to_f32()
+                        let phase = s_pos - q * period
+                        let pat_cov = if is_dotted {
+                            let half_p = dash_len * 0.5
+                            let da = phase - half_p
+                            let dr = d_out + max_b * 0.5
+                            crimson.core.clamp_f32(half_p + 0.5 - std.f32.sqrt(da * da + dr * dr), 0.0, 1.0)
+                        } else {
+                            let edge_a = crimson.core.clamp_f32(phase + 0.5, 0.0, 1.0)
+                            let edge_b = crimson.core.clamp_f32(dash_len + 0.5 - phase, 0.0, 1.0)
+                            crimson.core.min_f32(edge_a, edge_b)
+                        }
+                        let base_cov = ring_cov * pat_cov
+                        let eff_cov = if use_rclip && base_cov > 0.0 { base_cov * rclip_coverage(rc, fx, fy) } else { base_cov }
+                        if eff_cov > 0.0 {
+                            let ea = mul_alpha_cov(color.a, eff_cov)
+                            if ea > 0u8 {
+                                blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                            }
+                        }
+                    }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Render a CSS `box-shadow: inset dx dy blur color` strictly inside `rect` (respecting `radius`).
+/// Uses rounded-box SDF with cubic Hermite penumbra and skips the unshadowed lit interior core.
+priv fn draw_inset_shadow(
+    mut fb: Framebuffer
+    rect: crimson.core.Rect
+    dx: f32
+    dy: f32
+    blur: f32
+    color: crimson.core.Color
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if color.a == 0u8 || rect.is_empty() { return }
+    let vis = crimson.core.Rect.intersect(rect, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let c0 = if fb.bgra_order { color.b } else { color.r }
+    let c1 = color.g
+    let c2 = if fb.bgra_order { color.r } else { color.b }
+    let ca_f = color.a.to_f32()
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(rect.w * 0.5, rect.h * 0.5))
+    let cx = rect.x + rect.w * 0.5
+    let cy = rect.y + rect.h * 0.5
+    let hx = rect.w * 0.5
+    let hy = rect.h * 0.5
+    let lit_cx = cx + dx
+    let lit_cy = cy + dy
+    let use_blur = blur > 0.5
+    let inv_2blur = if use_blur { 1.0 / (2.0 * blur) } else { 1.0 }
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let stride = fb.width.to_u64() * 4u64
+
+    // Fast skip bounds strictly inside the fully-lit interior (d_inner <= -blur)
+    let margin_lit = if use_blur { blur + rad + 1.0 } else { rad + 1.5 }
+    let lit_x0 = (rect.x + dx + margin_lit).to_i64() + 1
+    let lit_x1 = (rect.right() + dx - margin_lit).to_i64()
+    let lit_y0 = (rect.y + dy + margin_lit).to_i64() + 1
+    let lit_y1 = (rect.bottom() + dy - margin_lit).to_i64()
+
+    let y = y0
+    while y < y1 {
+        let fy = y.to_f32() + 0.5
+        let row_base = y.to_u64() * stride
+        let in_lit_y = y >= lit_y0 && y < lit_y1 && lit_x1 > lit_x0
+
+        let x = x0
+        while x < x1 {
+            if in_lit_y && x >= lit_x0 && x < lit_x1 {
+                x = lit_x1
+                if x >= x1 { break }
+            }
+            let fx = x.to_f32() + 0.5
+            let d_box = sdf_rounded_rect(fx, fy, cx, cy, hx, hy, rad)
+            if d_box < 0.5 {
+                let box_cov = crimson.core.clamp_f32(0.5 - d_box, 0.0, 1.0)
+                let d_lit = sdf_rounded_rect(fx, fy, lit_cx, lit_cy, hx, hy, rad)
+                let sh_factor = if !use_blur {
+                    crimson.core.clamp_f32(d_lit + 0.5, 0.0, 1.0)
+                } else if d_lit <= -blur {
+                    0.0
+                } else if d_lit >= blur {
+                    1.0
+                } else {
+                    let u = crimson.core.clamp_f32((d_lit + blur) * inv_2blur, 0.0, 1.0)
+                    u * u * (3.0 - 2.0 * u)
+                }
+                if sh_factor > 0.0 {
+                    let clip_cov = if use_rclip { rclip_coverage(rc, fx, fy) } else { 1.0 }
+                    let eff = box_cov * sh_factor * clip_cov
+                    if eff > 0.0 {
+                        let ea = (ca_f * eff + 0.5).to_u8()
+                        if ea > 0u8 {
+                            blend_swizzled_at(mut fb, row_base + x.to_u64() * 4u64, c0, c1, c2, ea)
+                        }
+                    }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Four 16-bit sums share a word. Each channel is at most 65 × 255,
+/// so adding a sample never carries into the next channel. Subtract only
+/// samples still in the window. Byte order is unchanged for BGRA and RGBA.
+@inline
+priv fn blur_sample(fb: Framebuffer, at: u64) -> u64 {
+    fb.rgba[at].to_u64()
+        | (fb.rgba[at + 1u64].to_u64() << 16u64)
+        | (fb.rgba[at + 2u64].to_u64() << 32u64)
+        | (fb.rgba[at + 3u64].to_u64() << 48u64)
+}
+
+/// One sliding window for both axes. Keep original samples ahead of the
+/// write cursor so each source pixel is read once, even with a rounded mask.
+priv fn blur_axis(
+    mut fb: Framebuffer, x0: i64, y0: i64, x1: i64, y1: i64
+    r: i64, box_rect: crimson.core.Rect, rad: f32, rc: RoundedClipState, vertical: bool
+) {
+    let length = if vertical { y1 - y0 } else { x1 - x0 }
+    if length < 2 || r <= 0 { return }
+    let n = length.to_u64()
+    let radius = if r > 32 { 32u64 } else { r.to_u64() }
+    let count = radius * 2u64 + 1u64
+    let stride = fb.width.to_u64() * 4u64
+    let step = if vertical { stride } else { 4u64 }
+    let pitch = if vertical { 4u64 } else { stride }
+    let lines = if vertical { x1 - x0 } else { y1 - y0 }
+    let masked = rad > 0.5 || rc.depth > 0u64
+    let hx = box_rect.w * 0.5
+    let hy = box_rect.h * 0.5
+    let cx = box_rect.x + hx
+    let cy = box_rect.y + hy
+
+    // The next power of two above the maximum 65-sample window.
+    let ring: [u64; 128] = [0u64; 128]
+    let base = y0.to_u64() * stride + x0.to_u64() * 4u64
+    for line in 0..lines.to_u64() {
+        let start = base + line * pitch
+        let first = blur_sample(fb, start)
+        ring[0u64] = first
+        let sum = first * (radius + 1u64)
+        let incoming = first
+        let j = 1u64
+        while j <= radius {
+            if j < n { incoming = blur_sample(fb, start + j * step) }
+            ring[j] = incoming
+            sum += incoming
+            j += 1u64
+        }
+
+        for i in 0..n {
+            let current = ring[i & 127u64]
+            // A constant run needs neither division, mask checks nor writes.
+            if sum != current * count {
+                let visible = true
+                if masked {
+                    let fx = x0.to_f32() + (if vertical { line } else { i }).to_f32() + 0.5
+                    let fy = y0.to_f32() + (if vertical { i } else { line }).to_f32() + 0.5
+                    visible = (rad <= 0.5 || sdf_rounded_rect(fx, fy, cx, cy, hx, hy, rad) <= 0.0)
+                        && rclip_coverage(rc, fx, fy) >= 0.5
+                }
+                if visible {
+                    let at = start + i * step
+                    for c in 0..4u64 {
+                        let lane = (sum >> (c * 16u64)) & 65535u64
+                        fb.rgba[at + c] = ((lane + radius) / count).to_u8()
+                    }
+                }
+            }
+            let outgoing = if i < radius { first } else { ring[(i - radius) & 127u64] }
+            let next = i + radius + 1u64
+            if next < n { incoming = blur_sample(fb, start + next * step) }
+            ring[next & 127u64] = incoming
+            sum = sum - outgoing + incoming
+        }
+    }
+}
+
+priv fn blur_region(
+    mut fb: Framebuffer, x0: i64, y0: i64, x1: i64, y1: i64
+    r: i64, rect: crimson.core.Rect, rad: f32, rc: RoundedClipState
+) {
+    for _pass in 0..2u64 {
+        blur_axis(mut fb, x0, y0, x1, y1, r, rect, rad, rc, false)
+        blur_axis(mut fb, x0, y0, x1, y1, r, rect, rad, rc, true)
+    }
+}
+
+/// Apply fast 2-pass separable box-blur and W3C Filter Effects Level 1 color filters
+/// (`grayscale`, `saturate`, `invert`, `brightness`, `contrast`, `opacity`) in-place.
+/// Strictly zero heap allocations and byte-exact RGBA8 == BGRA8 parity.
+priv fn apply_filter_rect(
+    mut fb: Framebuffer
+    sr: crimson.core.Rect
+    blur_px: f32
+    grayscale: f32
+    brightness: f32
+    contrast: f32
+    invert: f32
+    saturate: f32
+    opacity: f32
+    radius: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if sr.is_empty() { return }
+    let vis = crimson.core.Rect.intersect(sr, clip)
+    if vis.is_empty() { return }
+    let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, vis, clip)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let rad = crimson.core.min_f32(radius, crimson.core.min_f32(sr.w * 0.5, sr.h * 0.5))
+
+    // 1. Two-pass separable box blur (H + V twice -> smooth Gaussian-like tent/quadratic kernel)
+    if blur_px >= 0.5 {
+        let r_i = (blur_px * 0.75 + 0.5).to_i64()
+        let r = if r_i < 1 { 1 } else if r_i > 32 { 32 } else { r_i }
+        blur_region(mut fb, x0, y0, x1, y1, r, sr, rad, rc)
+    }
+
+    // 2. Color matrix pass: grayscale + saturate + invert + brightness + contrast + opacity
+    apply_color_filters_masked(
+        mut fb
+        x0
+        y0
+        x1
+        y1
+        brightness
+        contrast
+        grayscale
+        invert
+        saturate
+        opacity
+        sr
+        rad
+        rc
+    )
+}
+
+/// Render crisp modern native HTML form control widgets (checkboxes, radio dots, select chevrons,
+/// text carets, range sliders, and color swatches) with full HiDPI scaling and AA.
+priv fn draw_form_control(
+    mut fb: Framebuffer
+    sr: crimson.core.Rect
+    kind: FormControlKind
+    accent: crimson.core.Color
+    border_color: crimson.core.Color
+    bg_color: crimson.core.Color
+    scale: f32
+    clip: crimson.core.Rect
+    rc: RoundedClipState
+) {
+    if sr.is_empty() { return }
+    let vis = crimson.core.Rect.intersect(sr, clip)
+    if vis.is_empty() { return }
+    let use_rclip = rclip_touches_corners(rc, vis)
+    let sz = crimson.core.min_f32(sr.w, sr.h)
+    let cx = sr.x + sr.w * 0.5
+    let cy = sr.y + sr.h * 0.5
+
+    match kind {
+        .Checkbox => {
+            let rad = crimson.core.max_f32(2.0 * scale, sz * 0.22)
+            let bw = crimson.core.max_f32(1.0 * scale, sz * 0.09)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, sr, bg_color, rad, clip, rc)
+            } else {
+                fill_rect(mut fb, sr, bg_color, rad, clip)
+            }
+            draw_border_rect(mut fb, sr, bw, bw, bw, bw, border_color, rad, clip)
+        }
+        .CheckboxChecked => {
+            let rad = crimson.core.max_f32(2.0 * scale, sz * 0.22)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, sr, accent, rad, clip, rc)
+            } else {
+                fill_rect(mut fb, sr, accent, rad, clip)
+            }
+            // Crisp anti-aliased white checkmark
+            let half_t = crimson.core.max_f32(0.85 * scale, sz * 0.085)
+            let p0x = sr.x + sr.w * 0.23
+            let p0y = sr.y + sr.h * 0.52
+            let p1x = sr.x + sr.w * 0.43
+            let p1y = sr.y + sr.h * 0.72
+            let p2x = sr.x + sr.w * 0.78
+            let p2y = sr.y + sr.h * 0.29
+            let white = crimson.core.Color.white()
+            draw_aa_capsule(mut fb, p0x, p0y, p1x, p1y, half_t, white, clip, rc)
+            draw_aa_capsule(mut fb, p1x, p1y, p2x, p2y, half_t, white, clip, rc)
+        }
+        .Radio => {
+            let r = sz * 0.5
+            let bw = crimson.core.max_f32(1.25 * scale, sz * 0.1)
+            fill_aa_circle(mut fb, cx, cy, r, bg_color, clip, rc)
+            draw_aa_circle_ring(mut fb, cx, cy, r, bw, border_color, clip, rc)
+        }
+        .RadioChecked => {
+            let r = sz * 0.5
+            let bw = crimson.core.max_f32(1.4 * scale, sz * 0.11)
+            fill_aa_circle(mut fb, cx, cy, r, bg_color, clip, rc)
+            draw_aa_circle_ring(mut fb, cx, cy, r, bw, accent, clip, rc)
+            let dot_r = crimson.core.max_f32(1.5 * scale, r * 0.5)
+            fill_aa_circle(mut fb, cx, cy, dot_r, accent, clip, rc)
+        }
+        .SelectChevron => {
+            // Crisp downward chevron (V) centered inside sr
+            let cw = crimson.core.min_f32(sr.w * 0.55, 8.0 * scale)
+            let ch = cw * 0.52
+            let half_t = crimson.core.max_f32(0.75 * scale, cw * 0.12)
+            let lx = cx - cw * 0.5
+            let rx = cx + cw * 0.5
+            let ty = cy - ch * 0.5
+            let by = cy + ch * 0.5
+            draw_aa_capsule(mut fb, lx, ty, cx, by, half_t, accent, clip, rc)
+            draw_aa_capsule(mut fb, cx, by, rx, ty, half_t, accent, clip, rc)
+        }
+        .TextCaret => {
+            let cw = crimson.core.max_f32(1.5 * scale, sr.w)
+            let caret_r = crimson.core.Rect.new(sr.x, sr.y, cw, sr.h)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, caret_r, accent, 0.0, clip, rc)
+            } else {
+                fill_rect(mut fb, caret_r, accent, 0.0, clip)
+            }
+        }
+        .RangeSlider => {
+            let track_h = crimson.core.max_f32(3.0 * scale, sr.h * 0.25)
+            let track_y = cy - track_h * 0.5
+            let track_rad = track_h * 0.5
+            let track_r = crimson.core.Rect.new(sr.x, track_y, sr.w, track_h)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, track_r, border_color, track_rad, clip, rc)
+            } else {
+                fill_rect(mut fb, track_r, border_color, track_rad, clip)
+            }
+            let filled_r = crimson.core.Rect.new(sr.x, track_y, sr.w * 0.5, track_h)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, filled_r, accent, track_rad, clip, rc)
+            } else {
+                fill_rect(mut fb, filled_r, accent, track_rad, clip)
+            }
+            let thumb_r = crimson.core.max_f32(5.0 * scale, sr.h * 0.42)
+            fill_aa_circle(mut fb, cx, cy, thumb_r, bg_color, clip, rc)
+            draw_aa_circle_ring(mut fb, cx, cy, thumb_r, crimson.core.max_f32(1.5 * scale, thumb_r * 0.22), accent, clip, rc)
+        }
+        .ColorSwatch => {
+            let inset = crimson.core.max_f32(2.0 * scale, sz * 0.14)
+            let inner_w = crimson.core.max_f32(1.0, sr.w - inset * 2.0)
+            let inner_h = crimson.core.max_f32(1.0, sr.h - inset * 2.0)
+            let inner = crimson.core.Rect.new(sr.x + inset, sr.y + inset, inner_w, inner_h)
+            let rad = crimson.core.max_f32(1.5 * scale, crimson.core.min_f32(inner_w, inner_h) * 0.15)
+            if use_rclip {
+                fill_rect_rclipped(mut fb, inner, accent, rad, clip, rc)
+            } else {
+                fill_rect(mut fb, inner, accent, rad, clip)
+            }
+        }
+    }
+}

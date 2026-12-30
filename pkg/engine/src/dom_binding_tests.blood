@@ -1,0 +1,121 @@
+namespace crimson.engine
+
+test "DOM property handlers follow the same node through ID reassignment and removal" {
+    let page = Page.load_html("about:identity", """
+        <button id="first">run</button><main></main>
+        <script>
+        const button = document.querySelector('button');
+        const output = document.querySelector('main');
+        button.onclick = () => { output.textContent = 'old' };
+        button.onclick = function(ev) {
+            if (ev.target === button && this === button) {
+                output.id = 'result';
+                output.textContent = document.getElementById('result') === output ? 'yes' : 'no';
+            }
+        };
+        button.setAttribute('id', 'go');
+        </script>
+        """, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let fonts = crimson.font.FontSet.empty()
+    assert page.doc.find_by_id("first").is_none()
+    let .Some(control) = page.doc.find_by_id("go") else { assert false; return }
+    let .Some(r) = page.layout.get_bounding_client_rect(control) else { assert false; return }
+    let _ = page.interact_click(r.x + r.w * 0.5, r.y + r.h * 0.5, fonts)
+    assert page.js_errors.is_empty()
+    let .Some(node) = page.doc.find_by_id("result") else { assert false; return }
+    assert page.doc.text_content(node) == "yes"
+    let res = page.eval_in_session("""
+        button.onclick = null;
+        output.removeAttribute('id');
+        [document.getElementById('first') === null, document.getElementById('go') === button,
+            button.onclick === null, output.id, output.hasAttribute('id')].join('|')
+        """, fonts)
+    assert res.error.is_none()
+    assert res.value == "true|true|true||false"
+    assert page.doc.find_by_id("result").is_none()
+}
+
+test "DOMParser creates inert template fragments and insertBefore consumes them in order" {
+    let page = Page.load_html("about:fragments", """
+        <main id="here"><span>end</span></main>
+        <script>
+        const host = document.querySelector('main');
+        const parsed = new DOMParser().parseFromString('<body><template><b data-name="title">one</b><i>two</i></template></body>', 'text/html');
+        const content = parsed.querySelector('template').content;
+        const b = content.firstElementChild;
+        const i = b.nextSibling;
+        host.insertBefore(content, host.firstChild);
+        console.log([content.childNodes.length, b.attributes[0].value, i.previousSibling === b, i.nextSibling.nodeName].join('|'));
+        </script>
+        """, [], 400.0, 300.0)
+    assert page.js_errors.is_empty()
+    assert page.console_logs[0u64] == "0|title|true|SPAN"
+    let .Some(node) = page.doc.find_by_id("here") else { assert false; return }
+    assert page.doc.text_content(node) == "onetwoend"
+}
+
+test "table properties and parsed HTML keep mixed child order through wrapper replacement" {
+    let page = Page.load_html("about:table", """
+        <table id="data"><thead><tr><th>Header</th></tr></thead><tbody><tr><td>Hello <b>there</b></td></tr></tbody></table>
+        <script>
+        const table = document.getElementById('data');
+        const cell = table.tBodies[0].rows[0].cells[0];
+        const box = document.createElement('section');
+        box.innerHTML = '<div class="container"></div>';
+        table.parentNode.replaceChild(box, table);
+        box.firstElementChild.appendChild(table);
+        console.log([table.tHead.rows.length, cell.firstChild.nodeName, cell.lastChild.nodeName, cell.innerHTML].join('|'));
+        </script>
+        """, [], 400.0, 300.0)
+    assert page.js_errors.is_empty()
+    assert page.console_logs[0u64] == "1|#text|B|Hello <b>there</b>"
+    assert page.doc.query_selector("section .container #data tbody td b").is_some()
+}
+
+test "checkbox checked state is live while disabled reflects its content attribute" {
+    let page = Page.load_html("about:checks", """
+        <input id="first" type="checkbox" checked disabled>
+        <script>
+        const first = document.querySelector('#first');
+        const second = document.createElement('input');
+        second.id = 'second';
+        second.setAttribute('type', 'checkbox');
+        second.checked = first.checked;
+        second.disabled = true;
+        document.body.appendChild(second);
+        first.checked = false;
+        first.disabled = false;
+        console.log(['checked' in first, first.checked, first.hasAttribute('checked'),
+            first.disabled, first.hasAttribute('disabled'), second.disabled].join('|'));
+        </script>
+        """, [], 400.0, 300.0)
+    assert page.js_errors.is_empty()
+    assert page.console_logs[0u64] == "true|false|true|false|false|true"
+    let .Some(first) = page.doc.find_by_id("first") else { assert false; return }
+    let .Some(second) = page.doc.find_by_id("second") else { assert false; return }
+    assert !page.doc.is_checked(first) && !page.doc.is_disabled(first)
+    assert page.doc.is_checked(second) && page.doc.is_disabled(second)
+}
+
+test "controlled checkbox click commits once and cancelled activation restores state" {
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_html("about:controls", """
+        <input type="checkbox" id="option"><script>
+        const control = document.querySelector('#option');
+        let count = 0;
+        control.addEventListener('click', event => {
+            control.checked = event.target.checked;
+            if (++count === 3) event.preventDefault();
+        });
+        </script>
+    """, [], 320.0, 200.0)
+    let .Some(id) = page.doc.find_by_id("option") else { assert false; return }
+    let .Some(box) = page.layout.get_bounding_client_rect(id) else { assert false; return }
+    for checked in [true, false, false] {
+        let _ = page.interact_click(box.x + 4.0, box.y + 4.0, fonts)
+        assert page.js_errors.is_empty()
+        assert page.doc.is_checked(id) == checked
+        assert page.eval_in_session("String(control.checked)", fonts).value == if checked { "true" } else { "false" }
+    }
+}

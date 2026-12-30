@@ -1,0 +1,141 @@
+/// Browser collections are materialized on demand so ordinary page reads do
+/// not allocate per-attribute or per-table wrappers.
+namespace crimson.js
+
+priv fn dom_attributes(mut vm: Vm, key: str) -> JsVal {
+    let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
+    if vm.dom_attrs.get_view_str(key) is .Some(attrs) {
+        for pair in attrs {
+            let (name, value) = pair
+            let record = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+            let label = vm.heap.intern_str(name.clone())
+            let text = vm.heap.intern_str(value.clone())
+            vm.heap.set_prop(record, "name", label)
+            vm.heap.set_prop(record, "nodeName", label)
+            vm.heap.set_prop(record, "value", text)
+            vm.heap.set_prop(record, "nodeValue", text)
+            vm.heap.set_prop(record, "nodeType", .Num { v: 2.0 })
+            vm.heap.objects[arr.index()].elements.push(.Obj { id: record })
+        }
+    }
+    .Obj { id: arr }
+}
+
+priv fn dom_child_keys(vm: Vm, pi: u64, kind: str, mut keys: Vec<str>) {
+    for key in vm.dom_nodes[pi].children {
+        let .Some(i) = dom_find_node_idx(vm, key) else { continue }
+        let tag = vm.dom_nodes[i].tag
+        if kind == "rows" && vm.dom_nodes[pi].tag == "table" && (tag == "thead" || tag == "tbody" || tag == "tfoot") {
+            dom_child_keys(vm, i, kind, mut keys)
+        } else if kind == "childNodes" || (kind == "children" && !tag.starts_with("#")) ||
+            (kind == "rows" && tag == "tr") || (kind == "cells" && (tag == "td" || tag == "th")) ||
+            (kind == "tBodies" && tag == "tbody") || (kind == "tHead" && tag == "thead") ||
+            (kind == "tFoot" && tag == "tfoot") || (kind == "caption" && tag == "caption") {
+            keys.push(key.clone())
+        }
+    }
+}
+
+priv fn dom_tree_property(mut vm: Vm, key: str, prop: str) -> Option<JsVal> needs { ScriptLayout } {
+    match prop {
+        "attributes" => { return .Some(dom_attributes(mut vm, key)) }
+        "firstChild" | "firstElementChild" | "lastChild" | "lastElementChild" |
+        "previousSibling" | "nextSibling" | "previousElementSibling" | "nextElementSibling" |
+        "tHead" | "tFoot" | "caption" | "tBodies" | "rows" | "cells" |
+        "children" | "childNodes" | "childElementCount" => {}
+        _ => { return .None }
+    }
+    dom_materialize_markup(mut vm)
+    let .Some(idx) = dom_find_node_idx(vm, key) else { return .None }
+    let tag = vm.dom_nodes[idx].tag.clone()
+    if (prop == "rows" && tag != "table" && tag != "thead" && tag != "tbody" && tag != "tfoot") ||
+        (prop == "cells" && tag != "tr") ||
+        ((prop == "tHead" || prop == "tFoot" || prop == "caption" || prop == "tBodies") && tag != "table") {
+        return .None
+    }
+    let sibling = prop.ends_with("Sibling")
+    let parent = if sibling {
+        let .Some(pi) = dom_find_node_idx(vm, vm.dom_nodes[idx].parent_key) else { return .Some(.Null) }
+        pi
+    } else { idx }
+    if prop == "childNodes" || prop == "firstChild" || prop == "lastChild" ||
+        prop == "nextSibling" || prop == "previousSibling" {
+        ScriptLayout.child_data(mut vm, parent)
+    }
+    if sibling || prop.ends_with("Child") {
+        let elements = prop.contains("Element")
+        let reverse = prop.starts_with("last") || prop.starts_with("previous")
+        let count = vm.dom_nodes[parent].children.len()
+        let ready = !sibling
+        for i in 0..count {
+            let at = if reverse { count - 1u64 - i } else { i }
+            let child = vm.dom_nodes[parent].children[at].clone()
+            if !ready { ready = child == key; continue }
+            if elements && dom_find_node_idx(vm, child) is .Some(j) && vm.dom_nodes[j].tag.starts_with("#") { continue }
+            return .Some(.Obj { id: dom_make_element_handle(mut vm, child) })
+        }
+        return .Some(.Null)
+    }
+    let keys: Vec<str> = []
+    dom_child_keys(vm, idx, if prop == "childElementCount" { "children" } else { prop }, mut keys)
+    if prop == "childElementCount" { return .Some(.Num { v: keys.len().to_f64() }) }
+    if prop == "tHead" || prop == "tFoot" || prop == "caption" {
+        if keys.is_empty() { return .Some(.Null) }
+        return .Some(.Obj { id: dom_make_element_handle(mut vm, keys[0u64]) })
+    }
+    let arr = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
+    let saved = vm.temp_roots.len()
+    vm.temp_roots.push(.Obj { id: arr })
+    for child in keys {
+        let node = dom_make_element_handle(mut vm, child)
+        vm.heap.objects[arr.index()].elements.push(.Obj { id: node })
+    }
+    vm_truncate_temp_roots(mut vm, saved)
+    .Some(.Obj { id: arr })
+}
+
+// Text and comment records are absent from the initial element snapshot.
+// Import them only when a script asks for non-element children, retaining the
+// original arena indices for writes and preserving the order of mixed nodes.
+priv fn dom_child_data(mut vm: Vm, pi: u64, doc: crimson.dom.Document) {
+    let node = vm.dom_nodes[pi].node_id
+    if node == 0u64 || node >= doc.nodes.len() || vm.dom_nodes[pi].child_data { return }
+    vm.dom_nodes[pi].child_data = true
+    let parent = vm.dom_nodes[pi].key.clone()
+    let mutating = for m in vm.mutations {
+        match m {
+            .SetTextById { element_id, .. } | .SetHtmlById { element_id, .. } => {
+                if element_id == parent { break true }
+            }
+            _ => ()
+        }
+    } else { false }
+    if mutating { return }
+    let children = doc.children(crimson.core.NodeId.from_index(node))
+    let next: Vec<str> = []
+    let pos = 0u64
+    for kid in children {
+        let kind = doc.nodes[kid.index()].kind
+        if kind is .Text || kind is .Comment {
+            let key = vm.style_surface.created_keys.lookup(kid.index()) ?? "__data_${kid.index()}"
+            let tag = if kind is .Text { "#text" } else { "#comment" }
+            let i = dom_ensure_node(mut vm, key, "", tag, .AttachedExisting)
+            vm.dom_nodes[i].parent_key = parent.clone()
+            vm.dom_nodes[i].node_id = kid.index()
+            vm.dom_texts.insert(key.clone(), doc.nodes[kid.index()].text.clone())
+            next.push(key)
+        } else if kind is .Element && pos < vm.dom_nodes[pi].children.len() {
+            let key = vm.dom_nodes[pi].children[pos]
+            if dom_lookup_node_id(vm, key) == kid.index() {
+                next.push(key.clone())
+                pos += 1u64
+            }
+        }
+    }
+    for k in pos..vm.dom_nodes[pi].children.len() {
+        let key = vm.dom_nodes[pi].children[k]
+        let child = dom_lookup_node_id(vm, key)
+        if child == 0u64 || child >= doc.nodes.len() || doc.nodes[child].kind is .Element { next.push(key.clone()) }
+    }
+    vm.dom_nodes[pi].children = move next
+}

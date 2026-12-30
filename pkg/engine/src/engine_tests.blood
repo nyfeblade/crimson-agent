@@ -1,0 +1,636 @@
+/// End-to-end tests for `crimson.engine` (zero OS capabilities).
+namespace crimson.engine
+
+test "about:crimson loads, runs ES2023 class/async-await/RegExp/Map, rasterizes inline svg, and renders" {
+    let page = Page.load_about("about:crimson", 1024.0, 680.0)
+    assert page.title == "Crimson — Portable Blood Browser Engine"
+    assert page.js_errors.is_empty()
+    assert page.console_logs.len() == 1u64
+    assert page.console_logs[0u64].contains("total=100")
+    assert page.images.len() >= 1u64
+
+    let .Some(badge) = page.doc.find_by_id("js-badge") else {
+        assert false
+        return
+    }
+    assert page.doc.text_content(badge).contains("score=100")
+    assert page.doc.has_class(badge, "ok")
+
+    let fb = page.render()
+    assert fb.width == 1024u32 && fb.height == 680u32
+    assert fb.rgba.len() == 1024u64 * 680u64 * 4u64
+}
+
+test "engine innerHTML uses parse_fragment and querySelector cleanly" {
+    let html_src = "<!DOCTYPE html><html><body><div id=\"box\">old</div><script>document.getElementById('box').innerHTML = '<span class=\"hi\">Hello <b>Phase 3</b></span>';</script></body></html>"
+    let page = Page.load_html("about:frag", html_src, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(b_node) = page.doc.query_selector("#box .hi b") else {
+        assert false
+        return
+    }
+    assert page.doc.text_content(b_node) == "Phase 3"
+}
+
+test "about:test runs json parse and dom mutations cleanly" {
+    let page = Page.load_about("about:test", 960.0, 600.0)
+    let .Some(msg) = page.doc.find_by_id("test-msg") else {
+        assert false
+        return
+    }
+    assert page.doc.text_content(msg).contains("Crimson JSON + Closures Verified")
+    assert page.doc.has_class(msg, "upper")
+}
+
+test "interactive form click toggles checkbox, focuses input, and types/backspaces live" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { margin: 0; padding: 16px; font-family: sans-serif; }
+    .row { display: flex; gap: 12px; }
+    button { padding: 8px 16px; }
+  </style>
+</head>
+<body>
+  <input id="cb" type="checkbox" checked>
+  <input id="name" type="text" value="Hi">
+  <div class="row"><button id="btn">Continue</button></div>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("about:forms", html_src, [], [], fonts, 640.0, 480.0)
+
+    // Verify centered shrink-to-fit <button> text sits strictly inside its border_rect
+    let .Some(btn_id) = page.doc.find_by_id("btn") else { assert false; return }
+    let btn_checked = false
+    for b in page.layout.boxes {
+        if b.node == btn_id {
+            assert !b.text_runs.is_empty()
+            let r = b.text_runs[0u64]
+            assert r.x >= b.border_rect.x && r.x + r.w <= b.border_rect.right() + 1.0
+            btn_checked = true
+        }
+    }
+    assert btn_checked
+
+    // Click checkbox to toggle it off
+    let .Some(cb_id) = page.doc.find_by_id("cb") else { assert false; return }
+    assert page.doc.is_checked(cb_id)
+    let .Some(cb_rect) = page.layout.get_bounding_client_rect(cb_id) else { assert false; return }
+    let act1 = page.interact_click(cb_rect.x + 4.0, cb_rect.y + 4.0, fonts)
+    assert act1 == .Mutated
+    assert !page.doc.is_checked(cb_id)
+
+    // Click text input, type '!' and Backspace cleanly
+    let .Some(in_id) = page.doc.find_by_id("name") else { assert false; return }
+    let .Some(in_rect) = page.layout.get_bounding_client_rect(in_id) else { assert false; return }
+    let act2 = page.interact_click(in_rect.x + 8.0, in_rect.y + 8.0, fonts)
+    assert act2 == .Mutated
+    assert page.doc.is_focused(in_id)
+    assert page.type_char(33u32, fonts)
+    assert page.doc.input_value(in_id) == "Hi!"
+    assert page.backspace_focused(fonts)
+    assert page.doc.input_value(in_id) == "Hi"
+}
+
+test "interactive click executes onclick and javascript: handlers with live DOM re-layout" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin: 0; padding: 16px;">
+  <div id="status">Idle</div>
+  <button id="go" style="display: block; width: 120px; height: 32px;" onclick="document.getElementById('status').textContent = 'Clicked!'; document.title = 'Updated';">Click Me</button>
+  <a id="jslink" style="display: block; width: 120px; height: 24px;" href="javascript:document.getElementById('status').textContent = 'JS Link!';">Run JS</a>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("about:onclick", html_src, [], [], fonts, 640.0, 480.0)
+    let .Some(status_id) = page.doc.find_by_id("status") else { assert false; return }
+    let .Some(btn_id) = page.doc.find_by_id("go") else { assert false; return }
+    let .Some(link_id) = page.doc.find_by_id("jslink") else { assert false; return }
+
+    assert page.doc.text_content(status_id) == "Idle"
+    let .Some(br) = page.layout.get_bounding_client_rect(btn_id) else { assert false; return }
+    let act1 = page.interact_click(br.x + 10.0, br.y + 10.0, fonts)
+    assert act1 == .Mutated
+    assert page.doc.text_content(status_id) == "Clicked!"
+    assert page.title == "Updated"
+
+    let .Some(lr) = page.layout.get_bounding_client_rect(link_id) else { assert false; return }
+    let act2 = page.interact_click(lr.x + 10.0, lr.y + 10.0, fonts)
+    assert act2 == .Mutated
+    assert page.doc.text_content(status_id) == "JS Link!"
+}
+
+test "persistent JsSession shares state across script, addEventListener click, onclick, and setTimeout timers" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin: 0; padding: 16px;">
+  <div id="out">0</div>
+  <button id="inc" style="display: block; width: 100px; height: 32px;">+1</button>
+  <script>
+    let count = 0;
+    document.getElementById('inc').addEventListener('click', () => {
+      count = count + 1;
+      document.getElementById('out').textContent = 'count=' + count;
+    });
+    setTimeout(() => {
+      document.getElementById('out').textContent = 'timer=' + count;
+    }, 50);
+  </script>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("about:session", html_src, [], [], fonts, 640.0, 480.0)
+    let .Some(out_id) = page.doc.find_by_id("out") else { assert false; return }
+    let .Some(btn_id) = page.doc.find_by_id("inc") else { assert false; return }
+    let .Some(br) = page.layout.get_bounding_client_rect(btn_id) else { assert false; return }
+
+    assert page.interact_click(br.x + 10.0, br.y + 10.0, fonts) == .Mutated
+    assert page.doc.text_content(out_id) == "count=1"
+    assert page.interact_click(br.x + 10.0, br.y + 10.0, fonts) == .Mutated
+    assert page.doc.text_content(out_id) == "count=2"
+
+    assert page.tick_js_timers(100u64, fonts)
+    assert page.doc.text_content(out_id) == "timer=2"
+}
+
+test "live <details>/<summary> toggling, <select> cycling, Tab focus, and HTML <form> submission" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin: 0; padding: 16px;">
+  <details id="det">
+    <summary id="sum" style="height: 24px;">More info</summary>
+    <p id="secret">Hidden body</p>
+  </details>
+  <form id="search" action="/search">
+    <input id="q" name="q" type="text" value="blood" style="display: block; width: 180px; height: 28px;">
+    <select id="lang" name="lang" style="display: block; width: 120px; height: 28px;">
+      <option value="en" selected>English</option>
+      <option value="fr">French</option>
+    </select>
+    <button id="sub" type="submit" style="display: block; width: 90px; height: 28px;">Search</button>
+  </form>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("https://example.com/", html_src, [], [], fonts, 640.0, 480.0)
+    let .Some(det) = page.doc.find_by_id("det") else { assert false; return }
+    let .Some(sum) = page.doc.find_by_id("sum") else { assert false; return }
+    let .Some(secret) = page.doc.find_by_id("secret") else { assert false; return }
+    let .Some(sel) = page.doc.find_by_id("lang") else { assert false; return }
+    let .Some(q_in) = page.doc.find_by_id("q") else { assert false; return }
+
+    // 1. Collapsed <details> hides secret paragraph until <summary> is clicked
+    assert !page.doc.has_attribute(det, "open")
+    assert page.layout.get_bounding_client_rect(secret).is_none()
+    let .Some(sr) = page.layout.get_bounding_client_rect(sum) else { assert false; return }
+    assert page.interact_click(sr.x + 8.0, sr.y + 8.0, fonts) == .Mutated
+    assert page.doc.has_attribute(det, "open")
+    assert page.layout.get_bounding_client_rect(secret).is_some()
+
+    // 2. Clicking <select> cycles to the second <option> ("fr")
+    let .Some(sel_r) = page.layout.get_bounding_client_rect(sel) else { assert false; return }
+    assert page.interact_click(sel_r.x + 8.0, sel_r.y + 8.0, fonts) == .Mutated
+    assert page.doc.input_value(sel) == "fr"
+
+    // 3. Focusing <input>, typing, and pressing Enter submits GET query URL
+    let .Some(qr) = page.layout.get_bounding_client_rect(q_in) else { assert false; return }
+    assert page.interact_click(qr.x + 8.0, qr.y + 8.0, fonts) == .Mutated
+    assert page.type_char(32u32, fonts)
+    assert page.type_char(118u32, fonts)
+    assert page.type_char(53u32, fonts)
+    let nav = page.submit_focused_form(fonts)
+    assert nav == .Navigate { url: "https://example.com/search?q=blood+v5&lang=fr" }
+
+    // 4. Tab focus moves from q -> lang
+    assert page.focus_next_control(false, fonts)
+    assert page.doc.is_focused(sel)
+}
+
+test "stylesheet_urls filters disabled/print/dups and image_requests includes bg_img_src and srcset" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<head>
+  <link rel="stylesheet" href="//cdn.example.com/a.css">
+  <link rel="stylesheet" href="//cdn.example.com/a.css">
+  <link rel="stylesheet" href="/off.css" disabled>
+  <link rel="stylesheet" href="/print.css" media="print">
+  <style>.hero { width: 100px; height: 50px; background-image: url("data:image/svg+xml,%3Csvg/%3E"); }</style>
+</head>
+<body>
+  <div class="hero"></div>
+  <img src="/low.png" srcset="/low.png 1x, /hi.png 2x" width="40" height="40">
+</body>
+</html>
+"""
+    let page = Page.load_html("https://example.com/app/", html_src, [], 640.0, 480.0)
+    let css = page.stylesheet_urls()
+    assert css.len() == 1u64
+    assert css[0u64] == "https://cdn.example.com/a.css"
+
+    let imgs = page.image_requests()
+    assert imgs.len() == 2u64
+    let saw_bg = false
+    let saw_hi = false
+    for pair in imgs {
+        let (_, u) = pair
+        if u.starts_with("data:image/svg+xml") { saw_bg = true }
+        if u == "https://example.com/hi.png" { saw_hi = true }
+    }
+    assert saw_bg && saw_hi
+}
+
+test "end-to-end HTML5 <canvas> JS getContext(2d) renders pixels into ImageBank and Framebuffer" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin: 0; background: #000000;">
+  <canvas id="c" width="120" height="80" style="display: block;"></canvas>
+  <script>
+    const cv = document.getElementById('c');
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ff0044';
+    ctx.fillRect(0, 0, 120, 80);
+    ctx.fillStyle = '#00ff88';
+    ctx.beginPath();
+    ctx.arc(60, 40, 20, 0, 6.28318);
+    ctx.fill();
+  </script>
+</body>
+</html>
+"""
+    let page = Page.load_html("about:canvas", html_src, [], 200.0, 120.0)
+    assert page.js_errors.is_empty()
+    assert page.canvas_batches.len() == 1u64
+    assert page.images.len() >= 1u64
+    // Synthetic crimson-canvas:* keys must NOT leak into network image_requests
+    assert page.image_requests().is_empty()
+
+    let fb = page.render()
+    // Center of canvas (60, 40) should be green (#00ff88), corner (10, 10) should be crimson (#ff0044)
+    let c_off = (40u64 * fb.width.to_u64() + 60u64) * 4u64
+    assert fb.rgba[c_off + 1u64] > 200u8
+    let r_off = (10u64 * fb.width.to_u64() + 10u64) * 4u64
+    assert fb.rgba[r_off] > 200u8
+}
+
+test "live DOM createElement, setAttribute, style.setProperty, appendChild, and remove()" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body>
+  <div id="host"><span id="old">Remove me</span></div>
+  <script>
+    const host = document.getElementById('host');
+    const el = document.createElement('p');
+    el.setAttribute('id', 'created');
+    el.textContent = 'Dynamic Phase 6';
+    el.style.setProperty('color', '#e11d48');
+    host.appendChild(el);
+    document.getElementById('old').remove();
+  </script>
+</body>
+</html>
+"""
+    let page = Page.load_html("about:live-dom", html_src, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(created) = page.doc.find_by_id("created") else { assert false; return }
+    assert page.doc.text_content(created) == "Dynamic Phase 6"
+    assert (page.doc.get_attr(created, "style") ?? "").contains("color: #e11d48")
+    assert page.doc.find_by_id("old").is_none()
+}
+
+test "<base href> resolves relative stylesheets, images, and link clicks" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="https://cdn.example.org/v6/app/">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body style="margin: 0;">
+  <a id="lnk" href="docs/guide.html" style="display: block; width: 120px; height: 24px;">Guide</a>
+  <img src="hero.png" width="40" height="40">
+</body>
+</html>
+"""
+    let page = Page.load_html("https://example.org/index.html", html_src, [], 640.0, 480.0)
+    let css = page.stylesheet_urls()
+    assert css.len() == 1u64 && css[0u64] == "https://cdn.example.org/v6/app/theme.css"
+    let imgs = page.image_requests()
+    assert imgs.len() == 1u64
+    let (_, img_u) = imgs[0u64]
+    assert img_u == "https://cdn.example.org/v6/app/hero.png"
+    assert page.hit_link_at(20.0, 10.0) == .Some("https://cdn.example.org/v6/app/docs/guide.html")
+}
+
+test "HTML <form method=post> returns ClickAction.SubmitForm with urlencoded body" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin: 0; padding: 16px;">
+  <form id="login" method="post" action="/api/login">
+    <input id="u" name="user" type="text" value="luke" style="display: block; width: 160px; height: 28px;">
+    <button id="go" type="submit" style="display: block; width: 90px; height: 28px;">Sign In</button>
+  </form>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("https://example.com/auth", html_src, [], [], fonts, 640.0, 480.0)
+    let .Some(btn) = page.doc.find_by_id("go") else { assert false; return }
+    let .Some(br) = page.layout.get_bounding_client_rect(btn) else { assert false; return }
+    let act = page.interact_click(br.x + 8.0, br.y + 8.0, fonts)
+    assert act == .SubmitForm {
+        url: "https://example.com/api/login"
+        method: "POST"
+        content_type: "application/x-www-form-urlencoded"
+        body: "user=luke"
+    }
+}
+
+test "queued host fetch() resolves into Page DOM mutations and re-layout" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body>
+  <div id="out">Loading...</div>
+  <script>
+    fetch('/api/version').then(r => r.json()).then(data => {
+      document.getElementById('out').textContent = 'Crimson ' + data.ver;
+    });
+  </script>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("https://crimson.dev/", html_src, [], [], fonts, 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    assert page.has_pending_fetches()
+    let reqs = page.take_pending_fetches()
+    assert reqs.len() == 1u64
+    assert reqs[0u64].url == "https://crimson.dev/api/version"
+    assert reqs[0u64].method == "GET"
+
+    let changed = page.resolve_fetch(reqs[0u64].id, 200u16, "{\"ver\":\"0.6.0\"}", true, fonts)
+    assert changed
+    let .Some(out_id) = page.doc.find_by_id("out") else { assert false; return }
+    assert page.doc.text_content(out_id) == "Crimson 0.6.0"
+}
+
+test "Phase 8: location, history.pushState, EventTarget, TextEncoder, crypto.randomUUID, and JSON-LD skip" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<head>
+  <script type="application/ld+json">{"@type":"WebPage","name":"Crimson"}</script>
+</head>
+<body>
+  <div id="res">init</div>
+  <script type="module">
+    const et = new EventTarget();
+    let detail = "";
+    et.addEventListener("ping", (e) => { detail = e.detail; });
+    et.dispatchEvent(new CustomEvent("ping", { detail: location.pathname }));
+    history.pushState({ step: 1 }, "", "/docs/v8");
+    const enc = new TextEncoder().encode("Hi");
+    const dec = new TextDecoder().decode(enc);
+    const uuid = crypto.randomUUID();
+    document.getElementById("res").textContent = detail + "|" + location.pathname + "|" + dec + "|" + uuid.length;
+  </script>
+</body>
+</html>
+"""
+    let page = Page.load_html("https://crimson.dev/start", html_src, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(res_id) = page.doc.find_by_id("res") else { assert false; return }
+    assert page.doc.text_content(res_id) == "/start|/docs/v8|Hi|36"
+}
+
+test "Phase 8: Page.render_incremental returns false on identical frame and repaints dirty rect accurately" {
+    let html_src = "<!DOCTYPE html><html><body style=\"margin:0;background:#ffffff;\"><div id=\"box\" style=\"width:80px;height:40px;background:#e11d48;\">A</div></body></html>"
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("about:dirty", html_src, [], [], fonts, 320.0, 200.0)
+    let fb = crimson.paint.Framebuffer.empty()
+    assert page.render_incremental(1.0, false, mut fonts, mut fb)
+    // Second identical render is a 0 ms no-op
+    assert !page.render_incremental(1.0, false, mut fonts, mut fb)
+
+    // Mutate box background to pure blue and incrementally repaint
+    let _ = page.eval_in_session("document.getElementById('box').style.setProperty('background', '#0000ff');", fonts)
+    assert page.render_incremental(1.0, false, mut fonts, mut fb)
+    let off = (10u64 * fb.width.to_u64() + 10u64) * 4u64
+    assert fb.rgba[off + 2u64] > 200u8 && fb.rgba[off] < 40u8
+}
+
+test "Phase 8: live RTL Arabic and CJK text layout inside Page.load_full" {
+    let html_src = "<!DOCTYPE html><html><body style=\"margin:0;width:160px;\"><p id=\"ar\" dir=\"rtl\">مرحبا بكم</p><p id=\"ja\">日本語のテスト文字列は折り返されます。</p></body></html>"
+    let page = Page.load_html("about:i18n", html_src, [], 200.0, 300.0)
+    assert page.js_errors.is_empty()
+    let .Some(ja_id) = page.doc.find_by_id("ja") else { assert false; return }
+    let .Some(ja_rect) = page.layout.get_bounding_client_rect(ja_id) else { assert false; return }
+    assert ja_rect.h > 24.0
+}
+
+test "Phase 9: live JS WebAssembly.instantiate executes real .wasm bytecode and mutates Page DOM" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body>
+  <div id="out">pending</div>
+  <script>
+    const bytes = new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+      0x03, 0x02, 0x01, 0x00,
+      0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
+      0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b
+    ]);
+    const valid = WebAssembly.validate(bytes);
+    WebAssembly.instantiate(bytes).then(({ instance }) => {
+      const sum = instance.exports.add(20, 22);
+      document.getElementById("out").textContent = valid + ":" + sum;
+    });
+  </script>
+</body>
+</html>
+"""
+    let page = Page.load_html("about:wasm-dom", html_src, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(out_id) = page.doc.find_by_id("out") else { assert false; return }
+    assert page.doc.text_content(out_id) == "true:42"
+}
+
+test "Phase 9: live JS attachShadow syncs into DOM ShadowRoot with scoped CSS and <slot> layout" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<body style="margin:0;">
+  <div id="card"><span>Slotted Payload</span></div>
+  <script>
+    const card = document.getElementById("card");
+    const sr = card.attachShadow({ mode: "open" });
+    sr.innerHTML = '<style>:host { display: block; padding: 12px; } .wrap { background: #10b981; height: 48px; }</style><div class="wrap"><slot></slot></div>';
+  </script>
+</body>
+</html>
+"""
+    let page = Page.load_html("about:shadow", html_src, [], 400.0, 200.0)
+    assert page.js_errors.is_empty()
+    assert page.doc.has_shadow_roots()
+    let .Some(card_id) = page.doc.find_by_id("card") else { assert false; return }
+    assert page.doc.shadow_root_of(card_id).is_some()
+    let .Some(rect) = page.layout.get_bounding_client_rect(card_id) else { assert false; return }
+    assert rect.h >= 70.0
+}
+
+test "Phase 9: live CSS @keyframes detected on Page and animated smoothly via tick_css_animations" {
+    let html_src = """
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    @keyframes fadeSlide {
+      0% { opacity: 0; transform: translateX(0px); }
+      100% { opacity: 1; transform: translateX(100px); }
+    }
+    #anim {
+      width: 60px;
+      height: 40px;
+      background: #e11d48;
+      animation: fadeSlide 1000ms linear infinite;
+    }
+  </style>
+</head>
+<body style="margin:0;">
+  <div id="anim">Hi</div>
+</body>
+</html>
+"""
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.load_full("about:anim", html_src, [], [], fonts, 400.0, 200.0)
+    assert page.has_active_animations
+    assert page.tick_css_animations(500.0, fonts)
+    let .Some(anim_id) = page.doc.find_by_id("anim") else { assert false; return }
+    let st = page.styles.get(anim_id)
+    assert st.opacity > 0.45 && st.opacity < 0.55
+    let .Px { v: tx_v } = st.transform_tx else { assert false; return }
+    assert tx_v > 45.0 && tx_v < 55.0
+}
+
+test "linked sheet discovery preserves late theme rules and remains bounded" {
+    let html = "<!doctype html><head>"
+    for i in 0..140u64 {
+        html.push("<link rel=stylesheet href='/$i.css'>")
+    }
+    html.push("</head><body><main>Welcome</main></body>")
+    let doc = PreparedDocument.parse("https://example.org/", html)
+    assert doc.stylesheets.len() == 128u64
+    assert doc.stylesheets[38u64] == "https://example.org/38.css"
+    assert doc.stylesheets[127u64] == "https://example.org/127.css"
+    let sheets: Vec<str> = []
+    for url in doc.stylesheets {
+        if url == "https://example.org/38.css" {
+            sheets.push("body{color:#123456}")
+        } else {
+            sheets.push("")
+        }
+    }
+    let fonts = crimson.font.FontSet.empty()
+    let page = Page.from_document(move doc, sheets, [], fonts, 640.0, 480.0)
+    let .Some(main) = page.doc.find_first_tag("main") else { assert false; return }
+    assert page.styles.get(main).color == crimson.core.Color.rgb(18u8, 52u8, 86u8)
+}
+
+test "startup functions separated by a comma set classes before layout" {
+    let page = Page.load_html("https://example.org/", """
+      <html><head><style>html.ready.js main { height:80px }</style></head>
+      <body><main></main><script>
+        (() => {
+          const root = document.documentElement;
+          (function(){ root.classList.toggle('ready', true) })(),
+          (function(){ root.classList.add('js') })()
+        })();
+      </script></body></html>
+    """, [], 640.0, 480.0)
+    assert page.js_errors.is_empty()
+    let .Some(elt) = page.doc.find_first_tag("main") else { assert false; return }
+    let .Some(r) = page.layout.get_bounding_client_rect(elt) else { assert false; return }
+    assert r.h == 80.0
+}
+
+test "root scroll inset clips backgrounds, descendants and pointer hits together" {
+    let page = Page.load_html("https://example.org/", """
+        <style>
+        @property --extra { syntax: "<length>"; inherits: false; initial-value: 0 }
+        @keyframes easeOut {
+            from { clip-path: inset(var(--top) var(--edge) 0 round 4px) }
+            to { clip-path: inset(var(--top) 0 0) }
+        }
+        body { margin:0; background:white; --extra:30px }
+        main { height:600px; --top:40px; --edge:calc(20px + var(--extra));
+               background:#123456; animation:linear backwards easeOut;
+               animation-timeline:scroll(root); animation-range:0 var(--top) }
+        a { display:block; height:300px; background:#123456 }
+        </style>
+        <main><a href="/next"></a></main>
+    """, [], 320.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let first = page.render_scaled(1.0, mut fonts)
+    assert first.get_pixel(80u32, 8u32).r == 255u8
+    assert first.get_pixel(6u32, 90u32).r == 255u8
+    assert first.get_pixel(22u32, 90u32).r == 18u8
+    assert page.hit_link_at(6.0, 90.0).is_none()
+    assert page.hit_link_at(22.0, 90.0).is_some()
+    page.scroll_by(20.0)
+    let middle = page.render_scaled(1.0, mut fonts)
+    assert middle.get_pixel(6u32, 90u32).r == 255u8
+    assert middle.get_pixel(15u32, 90u32).r == 18u8
+    assert page.hit_link_at(15.0, 90.0).is_some()
+    page.scroll_by(20.0)
+    let end = page.render_scaled(1.0, mut fonts)
+    assert end.get_pixel(6u32, 90u32).r == 18u8
+    assert page.hit_link_at(6.0, 90.0).is_some()
+}
+
+test "partial opacity overlay blends against the actual dark surface" {
+    let page = Page.load_html("https://example.org", """
+        <body style="margin:0;background:#101010">
+        <div style="width:80px;height:60px;background:#808080;mix-blend-mode:overlay;opacity:.6"></div>
+        <div style="width:80px;height:60px;background:#ffffff;mix-blend-mode:overlay;opacity:.5"></div>
+    """, [], 160.0, 160.0)
+    let fonts = crimson.font.FontSet.empty()
+    let fb = page.render_scaled(1.0, mut fonts)
+    let gray = fb.get_pixel(20u32, 20u32)
+    let white = fb.get_pixel(20u32, 80u32)
+    assert gray.r >= 15u8 && gray.r <= 17u8 && gray.a == 255u8
+    assert white.r >= 23u8 && white.r <= 25u8 && white.a == 255u8
+}
+
+test "letter spacing reaches the painted glyph positions at 1x and 2x" {
+    let page = Page.load_html("https://example.org", """
+        <body style="margin:0;background:white;color:black;font:16px monospace">
+        <div style="letter-spacing:40px">MM</div>
+    """, [], 200.0, 60.0)
+    let fonts = crimson.font.FontSet.empty()
+    for scale in [1u32, 2u32] {
+        let fb = page.render_scaled(scale.to_f32(), mut fonts)
+        let ink = false
+        for x in (40u32 * scale)..(70u32 * scale) {
+            for y in 0u32..(30u32 * scale) {
+                if fb.get_pixel(x, y).r < 180u8 { ink = true }
+            }
+        }
+        assert ink
+    }
+}
