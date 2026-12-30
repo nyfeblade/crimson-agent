@@ -30,6 +30,29 @@ test "ready timers only include currently due, uncancelled callbacks" {
     assert js.has_due_timers(20u64)
 }
 
+test "virtual frame boundaries are opt-in and separate from timer deadlines" {
+    let code = r#"var trace = "";
+        requestAnimationFrame(t => {
+            trace += "f" + t;
+            requestAnimationFrame(u => trace += "n" + u);
+        });
+        setTimeout(() => trace += "a", 1);
+        setTimeout(() => trace += "b", 8)"#
+    let host = JsSession.new()
+    assert host.eval(code).error.is_none()
+    let _ = host.tick_timers(1u64)
+    assert host.eval("trace").value == "f1a"
+    let js = JsSession.new()
+    assert js.eval(code).error.is_none()
+    js.set_virtual_frame_period(16u64)
+    for deadline in [1u64, 8u64, 16u64, 32u64] {
+        assert js.next_timer_ms(0u64) == .Some(deadline)
+        let _ = js.tick_timers(deadline)
+    }
+    assert js.eval("trace").value == "abf16n32"
+    assert js.next_timer_ms(32u64).is_none()
+}
+
 test "detached array concat accepts apply and join converts user objects in order" {
     let js = JsSession.new()
     assert js.eval("var f = [].concat; f.apply([], [[1,2],3,[4]]).join('')").value == "1234"

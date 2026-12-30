@@ -153,6 +153,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         appearance(mut b, source)
     } else { [] }
     let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32())
+    page.js_session.set_virtual_frame_period(16u64)
     b.tab = .Live { page: move page }
     .Ok(())
 }
@@ -162,10 +163,17 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
     let budget = 8388608u64
     let immediate = 0u64
     let deadline = b.now + 320u64
-    for _ in 0..80u64 {
+    for turn in 0..81u64 {
         if !page.js_errors.is_empty() {
             if page.js_errors[0u64].starts_with("Module not found:") { return .Err("module_unavailable") }
             return .Err("script_error")
+        }
+        // Observe the last allowed callback without running an 81st turn.
+        if turn == 80u64 {
+            if !wait.is_empty() && !page.has_pending_fetches() && page.doc.query_selector(wait).is_some() {
+                return .Ok(())
+            }
+            break
         }
         if page.has_pending_fetches() {
             let tasks = page.take_pending_fetches()
@@ -184,24 +192,23 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
                 let ok = resp.status >= 200u16 && resp.status < 300u16
                 let _ = page.resolve_fetch_response(task.id, resp.status, resp.body_text(), ok, resp.url, [], fonts)
             }
-        } else if immediate < 4u64 && page.js_session.has_due_timers(b.now) {
-            // Ready callbacks can install event handlers on already visible elements.
-            // Bound zero-delay chains without advancing the clock to future timers.
-            immediate += 1u64
-            let _ = page.tick_js_timers(b.now, fonts)
-        } else if drain && immediate < 4u64 && b.now < deadline && page.js_session.has_near_timer(deadline) {
-            // An existing selector can still contain initial server data. Advance
-            // virtual time directly to the first occupied frame, never sleep.
-            // Bound both the clock and turns so a heartbeat cannot spin forever.
-            immediate += 1u64
-            b.now += 16u64
-            while b.now < deadline && !page.js_session.has_near_timer(b.now) { b.now += 16u64 }
-            let _ = page.tick_js_timers(b.now, fonts)
-        } else if wait.is_empty() || page.doc.query_selector(wait).is_some() { return .Ok(()) }
-        else if page.js_session.pending_timer_count() > 0u64 {
-            b.now += 16u64
-            let _ = page.tick_js_timers(b.now, fonts)
-        } else { return .Err("not_ready") }
+        } else {
+            let frame = b.now + 16u64
+            let next = page.js_session.next_timer_ms(b.now)
+            // Preserve ordering when an earlier timer queues another one
+            // before the next frame. Bound automatic work even on heartbeats.
+            if immediate < 4u64 && next is .Some(due) && (due == b.now || drain && due <= deadline) {
+                immediate += 1u64
+                b.now = due
+                let _ = page.tick_js_timers(b.now, fonts)
+            } else if wait.is_empty() || page.doc.query_selector(wait).is_some() { return .Ok(()) }
+            else if next is .Some(due) {
+                // Explicit waits retain their bounded 16 ms polling budget.
+                if due > frame { b.now = frame; page.js_session.advance_clock(b.now); continue }
+                b.now = due
+                let _ = page.tick_js_timers(b.now, fonts)
+            } else { return .Err("not_ready") }
+        }
     }
     .Err("not_ready")
 }
@@ -290,7 +297,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 }
             }
             let prior = page.doc.revision
-            let drain = action || r.op == "text" || r.op == "markdown" || r.op == "extract" || r.op == "links" || r.op == "wait"
+            let drain = !is_render(r.op)
             let status = settle(mut b, mut page, r.wait, fonts, drain)
             if !action && r.html.is_none() && r.url.is_empty() && page.doc.revision != prior { b.revision += 1u64 }
             let timers = page.js_session.pending_timer_count()

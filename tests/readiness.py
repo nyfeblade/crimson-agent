@@ -84,6 +84,45 @@ for wait in ('', '#state', '.ready'):
     result, = send(dict(read, wait=wait))
     assert result.get('result') == '$24', result
 
+# Both deadlines fall inside one frame. The nested callback is due at 66,
+# before the final price at 79. A frame-rounded clock swaps their order.
+updates = """setTimeout(()=>setTimeout(()=>p.textContent='$72',1),65);
+setTimeout(()=>{p.textContent='$24';p.className='ready'},79)"""
+offer = """<a id="p" href="#sale">$99</a>
+<script>const p=document.getElementById("p");""" + updates + "</script>"
+for wait in ('', '#p', '.ready'):
+    for op in ('text', 'extract', 'links', 'markdown', 'snapshot', 'inspect', 'html'):
+        req = dict(op=op, html=offer, wait=wait)
+        if op in ('text', 'extract'):
+            req.update(selector='#p', visible=True)
+        if op == 'extract':
+            req.update(fields=[dict(name='price')], flat=True)
+        row, = send(req)
+        assert row.get('settled') is not False and 'result' in row, (req, row)
+        # Exclude literal prices in the inline script from the HTML check.
+        content = str(row['result']).split('<script>')[0]
+        assert '$24' in content and '$72' not in content and '$99' not in content, (op, row)
+
+# The target already exists, but its listener is installed in a later task.
+editor = """<button>Apply</button><p>$99</p><script>
+const p=document.querySelector('p');
+setTimeout(()=>document.querySelector('button').addEventListener('click',()=>{
+""" + updates + """}),65)</script>"""
+opened, clicked = send(dict(op='open', html=editor, wait='button'),
+                       dict(op='click', revision=1, target='button', observe='p',
+                            selector='p', wait='.ready'))
+assert opened.get('settled') is not False and clicked.get('result') == '$24', (opened, clicked)
+assert clicked['receipt']['settled'] and clicked['receipt']['changed'], clicked
+
+# Timeout ticks do not make an animation frame available early.
+frames = """<main></main><script>const p=document.querySelector('main');
+const skip=requestAnimationFrame(()=>p.textContent+='cancelled');
+requestAnimationFrame(t=>{p.textContent+='f'+t;requestAnimationFrame(u=>p.textContent+='n'+u)});
+setTimeout(()=>p.textContent+='a',1);
+setTimeout(()=>{cancelAnimationFrame(skip);p.textContent+='b'},8)</script>"""
+trace, = send(dict(read, html=frames))
+assert trace.get('result') == 'abf16n32' and trace.get('settled') is not False, trace
+
 # Later and recurring work stays visible to callers. A second read must not
 # reuse the cached result of a request with work still pending.
 pending = dict(read, html=page.replace('200)', '950)'))
@@ -97,6 +136,26 @@ poll = dict(op='text', selector='main')
 a, b, c = send(dict(read, html=repeat), poll, poll)
 assert all(r.get('settled') is False for r in (a, b, c)), (a, b, c)
 assert 0 < int(a['result']) < int(b['result']) < int(c['result']) <= 12, (a, b, c)
+# Observe a matching selector on the final permitted timer tick. A later
+# callback remains pending and cannot turn the timeout into a success.
+edge, = send(dict(read, html=page.replace('200)', '1280)'), wait='.ready'))
+assert edge.get('result') == '$24' and edge.get('settled') is not False, edge
+late, = send(dict(read, html=page.replace('200)', '1281)'), wait='.ready'))
+assert late.get('error') == 'not_ready' and late.get('pendingTimers') == 1, late
+
+heartbeat = page.replace('<script>', '<script>setInterval(()=>{},10);').replace('200)', '450)')
+weak, ready = send(dict(read, html=heartbeat, wait='#state'), dict(poll, wait='.ready'))
+assert weak.get('settled') is False and weak['pendingTimers'] == 2, weak
+assert ready.get('result') == '$24' and ready.get('settled') is False and ready['pendingTimers'] == 1, ready
+
+fast = heartbeat.replace('{},10)', '{},1)')
+limited, = send(dict(read, html=fast, wait='.ready'))
+assert limited.get('error') == 'not_ready' and limited.get('settled') is False and limited['pendingTimers'] == 2, limited
+finite = """<main></main><script>const p=document.querySelector('main'); let n=0;
+const handle=setInterval(()=>{p.textContent+=String(++n);if(n==3)clearInterval(handle)},1);
+setTimeout(()=>p.textContent+='!',4)</script>"""
+precise, = send(dict(read, html=finite))
+assert precise.get('result') == '123!' and precise.get('settled') is not False, precise
 
 bad = [dict(read, visble=True), dict(op='extract', html=html, selector='main',
                                     fields=[dict(name='price', atribute='content')])]
@@ -111,6 +170,50 @@ init, bad_read, bad_field, good = send(*rpc, mcp=True)
 for result in (bad_read, bad_field):
     assert result['error']['code'] == -32602, result
 assert json.loads(good['result']['content'][0]['text'])['result'] == '$24', good
+
+# A global can match now and still be scheduled to change.
+later = """<p>Staged</p><script>window.app={ready:true};setTimeout(()=>{
+window.app.ready=false;document.querySelector('p').className='done'},450)</script>"""
+opened, checked, committed, stale = send(
+    dict(op='open', html=later), dict(op='check', target='app.ready', revision=1),
+    dict(op='wait', wait='.done'), dict(op='check', target='app.ready', revision=3))
+assert checked.get('result') is True and checked.get('settled') is False and checked['pendingTimers'] == 1, checked
+assert committed.get('result') and stale.get('error') == 'not_ready' and 'pendingTimers' not in stale, (committed, stale)
+
+# Four ready turns are drained at open. The fifth invalidates the predicate
+# before the check, including on the MCP path.
+flip = """<p>yes</p><script>window.app={ready:true}; let n=0;
+function next(){if (++n<5) setTimeout(next,0); else window.app.ready=false}
+setTimeout(next,0)</script>"""
+open_flip = dict(op='open', html=flip)
+check = dict(op='check', target='app.ready', revision=1)
+opened, checked = send(open_flip, check)
+assert opened.get('pendingTimers') == 1 and checked.get('error') == 'not_ready', (opened, checked)
+_, _, rpc_check = send(*rpc[:2], *[
+    dict(jsonrpc='2.0', id=i, method='tools/call', params=dict(name='browse', arguments=q))
+    for i, q in enumerate((open_flip, check), 2)], mcp=True)
+assert json.loads(rpc_check['result']['content'][0]['text']).get('error') == 'not_ready', rpc_check
+
+# A check must not re-read a getter with side effects, or rely on page JSON
+# serialization to compare the result.
+getter = """<p>unread</p><script>let n=0;
+window.app={get ready(){ ++n; setTimeout(()=>document.querySelector('p').textContent=String(n),0); return true }}
+</script>"""
+_, checked, count = send(dict(op='open', html=getter), check, dict(op='text', selector='p'))
+assert checked.get('error') == 'not_ready' and count.get('result') == '1', (checked, count)
+fake = "<script>window.app={ready:false}; JSON.stringify=()=> 'true'</script>"
+_, checked = send(dict(op='open', html=fake), check)
+assert checked.get('error') == 'not_ready', checked
+
+# JS drains jobs before returning to the host, after sampling the getter.
+for schedule in ('Promise.resolve().then', 'queueMicrotask'):
+    jobs = """<p>unread</p><script>let reads=0, flag=true;
+    window.app={get ready(){ ++reads;
+      SCHEDULE(()=>{flag=false;document.querySelector('p').textContent=String(reads)});
+      return flag
+    }}</script>""".replace('SCHEDULE', schedule)
+    _, checked, count = send(dict(op='open', html=jobs), check, dict(op='text', selector='p'))
+    assert checked.get('error') == 'not_ready' and count.get('result') == '1', (schedule, checked, count)
 
 # A focus change does not demonstrate that an observed action succeeded.
 start = dict(op='open', mode='live', html='<button>Click</button><p>Same</p>')
@@ -130,4 +233,22 @@ for control in ('<input value="old">', '<input type="number" value="5">', '<text
     assert missing.get('error') == 'invalid_request', missing
     assert cleared.get('result') == 'after=', (control, cleared)
     assert stale.get('error') == 'stale_revision', stale
+# CLI waits use the same predicate as JSONL. A selector alone must not
+# authorize executing scripts or change static extraction semantics.
+delayed = '<a id="p" href="#sale">$99</a><script>setTimeout(()=>{const p=document.getElementById("p");p.textContent="$24";p.className="ready"},450)</script>'
+static = invoke(['text', '-', '--selector', '#p'], delayed)
+assert static.returncode == 0 and static.stdout.strip() == '$99', static
+for op in ('text', 'markdown', 'html', 'links', 'extract'):
+    opts = ['--selector', '#p'] if op in ('text', 'extract') else []
+    res = invoke([op, '-', '--live', '--wait', '.ready', *opts], delayed)
+    before_script = res.stdout.split('<script>')[0]
+    assert res.returncode == 0 and '$24' in before_script and '$99' not in before_script and not res.stderr, (op, res)
+    absent = invoke([op, '-', '--live', '--wait', '.missing', *opts], delayed)
+    assert absent.returncode == 2 and 'not_ready' in absent.stderr and not absent.stdout, (op, absent)
+    denied = invoke([op, '-', '--wait', '.ready', *opts], delayed)
+    assert denied.returncode == 2 and 'requires --live' in denied.stderr and not denied.stdout, (op, denied)
+for opts in [['--live','--wait'], ['--live','--wait',' '], ['--live','--wait','x'*513],
+             ['--live','--wait','.ready','--wait','#p'], ['--live','--static','--wait','.ready']]:
+    rejected = invoke(['text', '-', *opts], delayed)
+    assert rejected.returncode == 2 and not rejected.stdout, (opts, rejected)
 print('readiness, Markdown, strict fields, receipts and explicit clearing passed')

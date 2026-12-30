@@ -12,18 +12,26 @@ crimson <<'JSONL'
 JSONL
 ```
 
-Expect `"result":"$24"`. The ready class appears when the price changes. Waiting for `#price` alone only confirms that the container exists. For each live read or action, the engine can advance through four short timer turns within 320 ms of virtual time. Explicit waits for a missing selector have a separate bound of 80 loop iterations. Repeating timers can remain pending indefinitely.
+Expect `"result":"$24"`. The ready class appears when the price changes. Waiting for `#price` alone only confirms that the container exists. A live read or action can run up to four timer turns within 320 ms of virtual time. Each timeout fires at its deadline. Animation frames use 16 ms boundaries. Waiting for a missing selector can advance farther, up to 80 iterations in total including fetches and automatic turns. A busy interval can exhaust that budget before the desired change occurs. Repeating the same read without a wait may never advance to a timer beyond 320 ms.
 
 | Signal | How to handle it |
 | --- | --- |
-| `settled: false`, `pendingTimers` | Treat the value as provisional. Wait for an application-specific state and check the returned value. |
+| `settled: false`, `pendingTimers` | Treat the value as provisional. For actions, check `receipt.settled`. Wait for the specific change you need and confirm the returned value. |
 | `empty: true`, CLI `empty_result` | A text or Markdown result is empty. Check the selector, frames and required scripts. CLI exits with status 2. |
 | `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The visible CLI read fails. Markdown prints a warning to stderr. |
 | `row_limit` | JSONL and MCP default to 256 rows. Retry a read with `limit` up to 4,096 or narrow the query. The CLI already uses 4,096. |
 | `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
 | `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
 
-The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Prefer JSONL or MCP for automation that needs machine-readable warnings. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
+For a trusted page, the CLI can run scripts and wait for a selector on `html`, `links`, `markdown`, `text` and `extract` reads.
+
+```sh
+crimson text - --live --wait '#price.ready' --selector '#price' --visible < offer.html
+```
+
+`--wait` requires explicit `--live`. If the selector never appears, the CLI reports `not_ready` and exits with status 2. The CLI can exit with status 0 and provisional data when the selector matches while timers remain. Check stderr for warnings, or use JSONL or MCP for machine-readable status.
+
+The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
 
 ## Fill a field and send Enter in one call
 
@@ -96,7 +104,7 @@ bin/crimson --origin https://app.example.org --module-origin https://static.exam
 {"op":"check","revision":2,"target":"app.route","value":"/"}
 ```
 
-Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true`. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
+Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true` and may still have `settled: false` when a later timer is pending. A getter that queues immediate work or a microtask can return `not_ready`. Crimson reads the getter once per check. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
 
 This supports static imports, re-exports and a limited form of top-level literal dynamic imports. The loader follows at most 64 distinct dependency URLs, with an 8 MiB script transfer budget after decoding. Computed imports, full browser scheduling and hydration of large documents remain incomplete. A check observes what the page reports. Verify critical actions by reading independently observable state, such as a new cart view.
 

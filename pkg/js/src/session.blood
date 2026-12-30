@@ -31,6 +31,7 @@ priv struct TimerEntry {
 /// and `tick_timers` calls.
 pub struct JsSession {
     vm: Vm
+    frame_period_ms: u64 = 0u64
 }
 
 // ============================================================================
@@ -635,10 +636,13 @@ priv fn eval_turn(mut sess: JsSession, src: str, classic: bool = true) -> EvalRe
     }
 
     let result_val = vm_exec_chunk_entry(mut sess.vm, script_chunk_id, 0u32, .Undefined, [], 0u64)
+    let queued = sess.vm.microtask_head < sess.vm.microtasks.len()
     if !sess.vm.has_exception {
         vm_drain_microtasks(mut sess.vm)
     }
-    finish_turn_result(mut sess.vm, result_val, .None, gc_runs_before, gc_reclaimed_before)
+    let output = finish_turn_result(mut sess.vm, result_val, .None, gc_runs_before, gc_reclaimed_before)
+    output.microtasks_after_eval = queued
+    move output
 }
 
 /// Update a single live DOM property/attribute for `element_id` so subsequent JS reads
@@ -797,14 +801,15 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
     let keep: Vec<TimerEntry> = []
     for t in sess.vm.timers {
         if t.cancelled { continue }
-        let is_due = t.is_raf || t.due_ms <= now_ms
+        let due_ms = timer_deadline(t, sess.frame_period_ms)
+        let is_due = (t.is_raf && sess.frame_period_ms == 0u64) || due_ms <= now_ms
         let args_copy: Vec<JsVal> = []
         for a in t.args { args_copy.push(a) }
         let entry = TimerEntry {
             id: t.id
             callback: t.callback
             args: move args_copy
-            due_ms: t.due_ms
+            due_ms: if is_due { due_ms } else { t.due_ms }
             interval_ms: t.interval_ms
             is_raf: t.is_raf
             cancelled: false
@@ -1103,10 +1108,37 @@ pub fn JsSession.advance_clock(mut sess: JsSession, now_ms: u64) {
     if now_ms > sess.vm.current_time_ms { sess.vm.current_time_ms = now_ms }
 }
 
+/// Opt into fixed virtual frame boundaries.
+/// By default each host tick is a frame and intervals use their raw delay.
+pub fn JsSession.set_virtual_frame_period(mut sess: JsSession, period_ms: u64) {
+    sess.frame_period_ms = period_ms
+}
+
+priv fn timer_deadline(t: TimerEntry, period_ms: u64) -> u64 {
+    if !t.is_raf || period_ms == 0u64 { return t.due_ms }
+    // An animation callback queued inside a frame belongs to the next one.
+    t.due_ms + (period_ms - t.due_ms % period_ms)
+}
+
+/// First occupied instant on the host's virtual clock. A callback scheduling
+/// another timeout must see its own deadline, not a later frame boundary.
+pub fn JsSession.next_timer_ms(sess: JsSession, now_ms: u64) -> Option<u64> {
+    let first: Option<u64> = .None
+    for t in sess.vm.timers {
+        if t.cancelled { continue }
+        let due = timer_deadline(t, sess.frame_period_ms)
+        if due <= now_ms { return .Some(now_ms) }
+        if first is .Some(previous) && previous <= due { continue }
+        first = .Some(due)
+    }
+    first
+}
+
 /// Check for imminent work without scheduling an extra frame on idle pages.
 pub fn JsSession.has_near_timer(sess: JsSession, deadline: u64) -> bool {
     for t in sess.vm.timers {
-        if !t.cancelled && (t.is_raf || t.due_ms <= deadline) { return true }
+        if t.cancelled { continue }
+        if (t.is_raf && sess.frame_period_ms == 0u64) || timer_deadline(t, sess.frame_period_ms) <= deadline { return true }
     }
     false
 }

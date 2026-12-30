@@ -17,6 +17,7 @@ priv const USAGE: str = r##"Crimson 0.4.6-dev
 
 --with-source includes the decoded HTML on static URL reads. Treat it as sensitive.
 Use - for UTF-8 HTML on stdin. Add --live for scripts on trusted pages.
+On live html, links, markdown, text or extract reads, --wait CSS waits for a matching element.
 Example fields: [{"name":"label"},{"name":"url","attr":"href","absolute":true}]
 Pre-alpha. Blood and its TLS code have not been security audited.
 --visible applies CSS display, visibility and whitespace rules. It cannot verify a hydrated page.
@@ -88,6 +89,10 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
         if i == args.len() { return cli_error("missing option value") }
         let v = args[i]
         if key == "--selector" && (op == "text" || op == "extract") { r.selector = v.clone() }
+        else if key == "--wait" && !is_render(op) {
+            if !r.wait.is_empty() || v.trim().is_empty() || v.len() > 512u64 { return cli_error("expected one --wait CSS selector up to 512 bytes") }
+            r.wait = v.clone()
+        }
         else if key == "--style-origin" && b.style_origin.is_empty() {
             if !valid_origin(v) || !v.starts_with("https://") { return cli_error("expected a public HTTPS style origin") }
             b.style_origin = v.clone()
@@ -106,6 +111,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
         else { return cli_error("invalid option $key") }
         i += 1u64
     }
+    if !r.wait.is_empty() && r.mode != "live" { return cli_error("--wait requires --live") }
     if is_render(op) && dest.is_empty() { return cli_error("choose an output path with -o") }
     if op == "text" {
         r.readable = !r.visible
