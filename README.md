@@ -23,6 +23,8 @@ Extract a field, collect links or read a paragraph without sending an entire pag
 | `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
 | `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
 
+The [measured candidate at `098e3f6`](https://github.com/nyfeblade/crimson-agent/tree/098e3f67a4bdf2c106dc3a30e6b3cec9be3e2754) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
+
 **For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
 
 ## Quick start
@@ -199,6 +201,21 @@ make test-release-gate
 ```
 
 Use `./bin/crimson` for source examples. `make build` leaves the installed preview and any existing MCP registration unchanged. Development branches can share the `0.4.6-dev` label. Record `git rev-parse HEAD` alongside your results.
+
+### Try the measured candidate
+
+The candidate and main share a version label. To try the exact source from the [latest comparison](docs/benchmarks.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
+
+```sh
+git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
+cd crimson-trial
+git switch --detach 098e3f67a4bdf2c106dc3a30e6b3cec9be3e2754
+make profiled
+./bin/crimson-profiled --version
+printf '%s' '<main><s hidden>$98</s><b>$24</b></main>' | ./bin/crimson-profiled text - --visible --selector main
+```
+
+Expect `$24`. This checks hidden text on a local example. For live actions, confirm a specific state change after the click. The [Hydrogen check](docs/benchmarks.md#did-a-hydrogen-control-work) shows why a router’s ready flag alone is insufficient. Locally trained binaries can differ from the measured executable.
 
 Before packaging, run the [release gate](docs/RELEASE-GATE.md) against the exact candidate and its paired measurements. The gate checks work completed, CPU cost, memory, latency, throughput and answer accuracy.
 

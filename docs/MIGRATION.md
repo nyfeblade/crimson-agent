@@ -9,6 +9,14 @@ python3 scripts/from-blood-browser.py --check text --no-js --selector h1 example
 python3 scripts/from-blood-browser.py text --no-js --selector h1 --html '<h1>News</h1>'
 ```
 
+To test a source build without changing the installed preview, select the binary for one invocation. This example should print `News` using only inline HTML.
+
+```sh
+CRIMSON=./bin/crimson python3 scripts/from-blood-browser.py text --no-js --selector h1 --html '<h1>News</h1>'
+```
+
+If you built the [measured candidate](../README.md#try-the-measured-candidate), use `CRIMSON=./bin/crimson-profiled`.
+
 ## Extraction
 
 The spec must have a single `answer` key. These offline examples return one value, a list and a list of records.
