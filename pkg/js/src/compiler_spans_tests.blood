@@ -1,0 +1,34 @@
+namespace crimson.js
+
+test "interned spans preserve exact text, kind and line breaks on collisions" {
+    let src = ";alpha aloha alpha 'alpha' // skip\nalpha #alpha 22 '22' // end"
+    let (tokens, texts) = tokenize(src)
+    assert tokens.len() == 10u64
+    assert texts[tokens[1u64].text_id.to_u64()] == "alpha"
+    assert texts[tokens[2u64].text_id.to_u64()] == "aloha"
+    assert tokens[3u64].text_id == tokens[1u64].text_id
+    assert tokens[3u64].kind is .Ident && tokens[4u64].kind is .Str
+    assert tokens[3u64].text_id == tokens[4u64].text_id
+    assert !tokens[4u64].has_newline_before && tokens[5u64].has_newline_before
+    assert tokens[6u64].kind is .PrivateIdent
+    assert texts[tokens[6u64].text_id.to_u64()] == "#alpha"
+    assert tokens[7u64].kind is .Num && tokens[8u64].kind is .Str
+    assert tokens[7u64].text_id == tokens[8u64].text_id
+}
+
+test "interned primary names and string constants agree across compiler modes" {
+    let code = r#"
+        let alpha = 0, aloha = 3;
+        ((alpha)) ||= aloha;
+        ((alpha)) += 2;
+        ((aloha)) = alpha++;
+        let o = {alpha, aloha};
+        delete o.aloha;
+        [alpha, aloha, typeof o.aloha, typeof (void 0), /a/i.test('A'),
+         `alpha${o?.alpha}β${aloha}${alpha}`, 'alpha', 11n + 2n].join('|');
+    "#
+    let actual = eval(code)
+    assert actual.error.is_none()
+    assert actual.value == "6|5|undefined|undefined|true|alpha6β56|alpha|13"
+    assert actual.value == eval_unoptimized(code).value
+}

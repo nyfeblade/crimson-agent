@@ -125,19 +125,19 @@ priv fn comp_parse_assignment(mut c: Compiler) {
         while after <= 2u64 * group && comp_peek_kind_at(c, after) is .RParen { after += 1u64 }
         let next_k = if after == 2u64 * group + 1u64 { comp_peek_kind_at(c, after) } else { TokKind.Eof }
         if next_k is .Eq {
-            let name = c.lexemes[c.tokens[c.pos + group].text_id.to_u64()].clone()
+            let name_pos = c.pos + group
             c.pos += after
             comp_skip(mut c)
             comp_parse_assignment(mut c)
-            let nid = comp_intern_name(mut c, name)
+            let nid = comp_token_name(mut c, name_pos)
             let _ = comp_emit(mut c, .StoreVar { name_id: nid })
             return
         }
         if is_logical_assign(next_k) {
-            let name = c.lexemes[c.tokens[c.pos + group].text_id.to_u64()].clone()
+            let name_pos = c.pos + group
             c.pos += after
             let op_k = comp_next_kind(mut c)
-            let nid = comp_intern_name(mut c, name)
+            let nid = comp_token_name(mut c, name_pos)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             let _ = comp_emit(mut c, .Dup)
             let jskip = emit_logical_short_jump(mut c, op_k)
@@ -148,10 +148,10 @@ priv fn comp_parse_assignment(mut c: Compiler) {
             return
         }
         if compound_op(next_k) is .Some(bin_op) {
-            let name = c.lexemes[c.tokens[c.pos + group].text_id.to_u64()].clone()
+            let name_pos = c.pos + group
             c.pos += after
             comp_skip(mut c)
-            let nid = comp_intern_name(mut c, name)
+            let nid = comp_token_name(mut c, name_pos)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             comp_parse_assignment(mut c)
             let _ = comp_emit(mut c, bin_op)
@@ -391,8 +391,8 @@ priv fn comp_parse_prefix_update(mut c: Compiler, is_inc: bool) {
     if comp_peek_kind(c) is .Ident {
         let next_k = comp_peek_kind_at(c, 1u64)
         if !(next_k is .Dot) && !(next_k is .LBracket) && !(next_k is .LParen) {
-            let name = comp_advance(mut c).text
-            let nid = comp_intern_name(mut c, name)
+            let nid = comp_token_name(mut c, c.pos)
+            comp_skip(mut c)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             let _ = comp_emit(mut c, .ToNumeric)
             let _ = comp_emit(mut c, step_op)
@@ -572,25 +572,24 @@ priv fn comp_parse_unary(mut c: Compiler) {
         return
     }
     if k is .Ident {
-        let kw = comp_peek_text(c)
-        if kw == "await" && c.chunks[c.cur_chunk].is_async {
+        if c.chunks[c.cur_chunk].is_async && comp_text_is(c, "await") {
             comp_skip(mut c)
             comp_parse_unary(mut c)
             let _ = comp_emit(mut c, .Await)
             return
         }
-        if kw == "delete" {
+        if comp_text_is(c, "delete") {
             comp_skip(mut c)
             comp_parse_delete_expr(mut c)
             return
         }
-        if kw == "typeof" {
+        if comp_text_is(c, "typeof") {
             comp_skip(mut c)
-            if comp_peek_kind(c) is .Ident && !is_literal_keyword(comp_peek_text(c)) {
+            if comp_peek_kind(c) is .Ident && !is_literal_keyword(c.lexemes[c.tokens[c.pos].text_id.to_u64()]) {
                 let nk = comp_peek_kind_at(c, 1u64)
                 if !(nk is .Dot) && !(nk is .QuestionDot) && !(nk is .LBracket) && !(nk is .LParen) {
-                    let name = comp_advance(mut c).text
-                    let nid = comp_intern_name(mut c, name)
+                    let nid = comp_token_name(mut c, c.pos)
+                    comp_skip(mut c)
                     let _ = comp_emit(mut c, .TypeOfVar { name_id: nid })
                     return
                 }
@@ -599,7 +598,7 @@ priv fn comp_parse_unary(mut c: Compiler) {
             let _ = comp_emit(mut c, .TypeOf)
             return
         }
-        if kw == "void" {
+        if comp_text_is(c, "void") {
             comp_skip(mut c)
             comp_parse_unary(mut c)
             let _ = comp_emit(mut c, .Pop)
@@ -612,12 +611,13 @@ priv fn comp_parse_unary(mut c: Compiler) {
 
 priv fn comp_parse_postfix(mut c: Compiler) {
     // Handle `ident++` / `ident--`
-    if comp_peek_kind(c) is .Ident && !is_literal_keyword(comp_peek_text(c)) {
+    if comp_peek_kind(c) is .Ident {
         let nk = comp_peek_kind_at(c, 1u64)
-        if (nk is .PlusPlus || nk is .MinusMinus) && !comp_peek_nl_at(c, 1u64) {
-            let name = comp_advance(mut c).text
+        if (nk is .PlusPlus || nk is .MinusMinus) && !comp_peek_nl_at(c, 1u64) &&
+            !is_literal_keyword(c.lexemes[c.tokens[c.pos].text_id.to_u64()]) {
+            let nid = comp_token_name(mut c, c.pos)
+            comp_skip(mut c)
             let op_tok = comp_next_kind(mut c)
-            let nid = comp_intern_name(mut c, name)
             let _ = comp_emit(mut c, .LoadVar { name_id: nid })
             let _ = comp_emit(mut c, .ToNumeric)
             let _ = comp_emit(mut c, .Dup)
@@ -958,16 +958,24 @@ priv fn comp_array_lit_needs_push(c: Compiler, lbrack_pos: u64) -> bool {
     false
 }
 
+priv fn comp_emit_token_str(mut c: Compiler, pos: u64) {
+    let id = comp_token_name(mut c, pos)
+    let idx = comp_add_const(mut c, .Str { id })
+    let _ = comp_emit(mut c, .PushConst { idx })
+}
+
 priv fn comp_parse_primary(mut c: Compiler) {
     let start_pos = c.pos
-    let tok = comp_advance(mut c)
-    match tok.kind {
+    // Tokens already own interned text. Read by index, keeping the compiler
+    // free to emit code without cloning a string for every primary.
+    let kind = comp_next_kind(mut c)
+    match kind {
         .Num => {
-            let v = parse_num_literal(tok.text)
+            let v = parse_num_literal(c.lexemes[c.tokens[start_pos].text_id.to_u64()])
             comp_emit_num(mut c, v)
         }
         .BigInt => {
-            let bv = match bigint_parse_str(tok.text, true) {
+            let bv = match bigint_parse_str(c.lexemes[c.tokens[start_pos].text_id.to_u64()], true) {
                 .Ok(b) => b
                 .Err(msg) => {
                     c.error = .Some("SyntaxError: $msg")
@@ -979,51 +987,45 @@ priv fn comp_parse_primary(mut c: Compiler) {
             let _ = comp_emit(mut c, .PushConst { idx })
         }
         .PrivateIdent => {
-            let pid = comp_intern_name(mut c, tok.text)
+            let pid = comp_token_name(mut c, start_pos)
             let _ = comp_emit(mut c, .ThrowPrivateError { name_id: pid })
         }
         .Str => {
-            comp_emit_str(mut c, tok.text)
+            comp_emit_token_str(mut c, start_pos)
         }
         .RegExp => {
-            let split = tok.text.len() - 1u64
-            while split > 0u64 && tok.text.byte(split) != 47u8 { split -= 1u64 }
-            let pat_id = comp_intern_name(mut c, tok.text[0u64..split].clone())
-            let flags_id = comp_intern_name(mut c, tok.text[split + 1u64..tok.text.len()].clone())
+            let text = c.lexemes[c.tokens[start_pos].text_id.to_u64()].clone()
+            let split = text.len() - 1u64
+            while split > 0u64 && text.byte(split) != 47u8 { split -= 1u64 }
+            let pat_id = comp_intern_name(mut c, text[0u64..split].clone())
+            let flags_id = comp_intern_name(mut c, text[split + 1u64..text.len()].clone())
             let _ = comp_emit(mut c, .NewRegExp { pat_id, flags_id })
         }
         .TemplateHead => {
-            comp_emit_str(mut c, tok.text)
+            comp_emit_token_str(mut c, start_pos)
             while true {
                 comp_parse_expr(mut c)
                 let _ = comp_emit(mut c, .Add)
-                if comp_peek_kind(c) is .TemplateMiddle {
-                    let mid = comp_advance(mut c).text
-                    if !mid.is_empty() {
-                        comp_emit_str(mut c, mid)
-                        let _ = comp_emit(mut c, .Add)
-                    }
-                } else if comp_peek_kind(c) is .TemplateTail {
-                    let tail = comp_advance(mut c).text
-                    if !tail.is_empty() {
-                        comp_emit_str(mut c, tail)
-                        let _ = comp_emit(mut c, .Add)
-                    }
-                    break
-                } else {
-                    break
+                let part = comp_peek_kind(c)
+                if !(part is .TemplateMiddle || part is .TemplateTail) { break }
+                if !c.lexemes[c.tokens[c.pos].text_id.to_u64()].is_empty() {
+                    comp_emit_token_str(mut c, c.pos)
+                    let _ = comp_emit(mut c, .Add)
                 }
+                comp_skip(mut c)
+                if part is .TemplateTail { break }
             }
         }
         .Ident => {
-            if tok.text == "true" { let _ = comp_emit(mut c, .PushBool { v: true }) }
-            else if tok.text == "false" { let _ = comp_emit(mut c, .PushBool { v: false }) }
-            else if tok.text == "null" { let _ = comp_emit(mut c, .PushNull) }
-            else if tok.text == "undefined" { let _ = comp_emit(mut c, .PushUndef) }
-            else if tok.text == "class" {
+            let key = c.tokens[start_pos].text_id.to_u64()
+            if c.lexemes[key] == "true" { let _ = comp_emit(mut c, .PushBool { v: true }) }
+            else if c.lexemes[key] == "false" { let _ = comp_emit(mut c, .PushBool { v: false }) }
+            else if c.lexemes[key] == "null" { let _ = comp_emit(mut c, .PushNull) }
+            else if c.lexemes[key] == "undefined" { let _ = comp_emit(mut c, .PushUndef) }
+            else if c.lexemes[key] == "class" {
                 c.pos = start_pos
                 comp_compile_class(mut c, true)
-            } else if tok.text == "new" {
+            } else if c.lexemes[key] == "new" {
                 comp_parse_primary(mut c)
                 while comp_peek_kind(c) is .Dot || comp_peek_kind(c) is .LBracket {
                     if comp_peek_kind(c) is .Dot {
@@ -1047,7 +1049,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 } else {
                     let _ = comp_emit(mut c, .NewCall { argc: 0u32 })
                 }
-            } else if tok.text == "super" {
+            } else if c.lexemes[key] == "super" {
                 let super_ctor_id = comp_intern_name(mut c, "__super_ctor")
                 let super_proto_id = comp_intern_name(mut c, "__super_proto")
                 let this_id = comp_intern_name(mut c, "this")
@@ -1099,7 +1101,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                 } else {
                     let _ = comp_emit(mut c, .LoadVar { name_id: target_id })
                 }
-            } else if tok.text == "async" && comp_peek_kind(c) is .Ident && comp_text_is(c, "function") && !comp_peek_nl(c) {
+            } else if c.lexemes[key] == "async" && comp_peek_kind(c) is .Ident && comp_text_is(c, "function") && !comp_peek_nl(c) {
                 comp_skip(mut c) // `function`
                 let fname = ""
                 let is_named = false
@@ -1116,7 +1118,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     single_param: .None
                 })
                 let _ = comp_emit(mut c, .MakeClosure { fn_id })
-            } else if tok.text == "function" {
+            } else if c.lexemes[key] == "function" {
                 let is_gen = false
                 if comp_peek_kind(c) is .Star {
                     is_gen = true
