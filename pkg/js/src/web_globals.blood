@@ -754,7 +754,8 @@ priv fn structured_clone_inner(
                 let data_copy: Vec<u8> = []
                 for b in vm.heap.objects[oi].buf_data { data_copy.push(b) }
                 vm.heap.objects[cid.index()].buf_data = move data_copy
-                vm.heap.objects[cid.index()].buf_maximum = vm.heap.objects[oi].buf_maximum
+                let maximum = buffer_maximum(vm.heap.objects[oi])
+                set_buffer_maximum(mut vm.heap.objects[cid.index()], maximum)
                 src_ids.push(id)
                 dst_ids.push(cid)
                 vm.temp_roots.push(.Obj { id: cid })

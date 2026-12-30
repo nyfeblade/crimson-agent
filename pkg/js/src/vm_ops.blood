@@ -379,9 +379,9 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                     if (kind == OBJ_MAP || kind == OBJ_SET || kind == OBJ_URL_SEARCH_PARAMS) && k.name == "size" {
                         return .Num { v: vm.heap.objects[ci].map_keys.len().to_f64() }
                     }
-                    if kind == OBJ_ARRAY_BUFFER && k.name == "resizable" { return .Bool { v: vm.heap.objects[ci].buf_maximum.is_some() } }
+                    if kind == OBJ_ARRAY_BUFFER && k.name == "resizable" { return .Bool { v: buffer_maximum(vm.heap.objects[ci]).is_some() } }
                     if kind == OBJ_ARRAY_BUFFER && k.name == "maxByteLength" {
-                        let max = vm.heap.objects[ci].buf_maximum ?? vm.heap.objects[ci].buf_data.len()
+                        let max = buffer_maximum(vm.heap.objects[ci]) ?? vm.heap.objects[ci].buf_data.len()
                         return .Num { v: max.to_f64() }
                     }
                     if kind == OBJ_DATA_VIEW && (k.name == "byteLength" || k.name == "byteOffset")
@@ -1367,7 +1367,12 @@ priv fn vm_adopt_super_result(mut vm: Vm, this_v: JsVal, res: JsVal) -> JsVal {
             heap_record_prop_dictionary(mut vm.heap, ti)
         }
         vm.heap.objects[ti].elements = vm.heap.objects[ri].elements.clone()
-        vm.heap.objects[ti].array_holes = vm.heap.objects[ri].array_holes.clone()
+        if !vm.heap.objects[ri].extra.is_empty() && !vm.heap.objects[ri].extra[0u64].array_holes.is_empty() {
+            ensure_extra(mut vm.heap.objects[ti])
+            vm.heap.objects[ti].extra[0u64].array_holes = vm.heap.objects[ri].extra[0u64].array_holes.clone()
+        } else if !vm.heap.objects[ti].extra.is_empty() {
+            vm.heap.objects[ti].extra[0u64].array_holes = []
+        }
         vm.heap.objects[ti].map_keys = vm.heap.objects[ri].map_keys.clone()
         vm.heap.objects[ti].map_vals = vm.heap.objects[ri].map_vals.clone()
         vm.heap.objects[ti].aux_id = vm.heap.objects[ri].aux_id
@@ -1378,7 +1383,8 @@ priv fn vm_adopt_super_result(mut vm: Vm, this_v: JsVal, res: JsVal) -> JsVal {
             vm.heap.objects[ti].view_byte_length = vm.heap.objects[ri].view_byte_length
             vm.heap.objects[ti].view_tracking = vm.heap.objects[ri].view_tracking
         } else if vm.heap.objects[ri].obj_kind == OBJ_ARRAY_BUFFER {
-            vm.heap.objects[ti].buf_maximum = vm.heap.objects[ri].buf_maximum
+            let maximum = buffer_maximum(vm.heap.objects[ri])
+            set_buffer_maximum(mut vm.heap.objects[ti], maximum)
             vm.heap.objects[ti].buf_data = vm.heap.objects[ri].buf_data.clone()
         }
         if vm.heap.objects[ri].dom_kind != 0u8 && vm.heap.objects[ti].dom_id.is_empty() {

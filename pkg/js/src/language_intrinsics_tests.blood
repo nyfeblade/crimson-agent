@@ -294,3 +294,40 @@ test "borrowing slice and apply respects sparse array-like arguments" {
     assert out.logs.len() == 1u64
     assert out.logs[0u64] == "A:B"
 }
+
+test "primitive wrappers and resizable buffers keep disjoint state across clones and subclassing" {
+    let out = eval(r#"
+        const zero = new ArrayBuffer(0, {maxByteLength:0});
+        const fixed = new ArrayBuffer(0);
+        class BufferChild extends ArrayBuffer {}
+        const child = new BufferChild(1, {maxByteLength:6});
+        const copy = structuredClone(child);
+        copy.resize(4);
+        let rejected = false;
+        try { Number.prototype.valueOf.call(child); } catch (e) { rejected = e.name === "TypeError"; }
+        [zero.resizable,zero.maxByteLength,fixed.resizable,child.byteLength,child.maxByteLength,
+         copy.byteLength,copy.maxByteLength,rejected,Object(false).valueOf(),Object(7).valueOf(),
+         Object("text").valueOf(),String.prototype.valueOf()].join("|")
+    "#)
+    assert out.error.is_none()
+    assert out.value == "true|0|false|1|6|4|6|true|false|7|text|"
+}
+
+test "an accessor can coexist with a sparse array and a large property table" {
+    let out = eval(r#"
+        let a = [, 7, , 9];
+        for (let i = 0; i < 60; i++) a["key" + i] = i;
+        Object.defineProperty(a, "total", {
+            get: function() { return this[1] + this.key50; },
+            configurable: true
+        });
+        delete a.key10;
+        const before = a.total;
+        a.splice(0, 1, 4);
+        const after = a.total;
+        delete a.total;
+        [before,after,0 in a,2 in a,"total" in a,"key10" in a,a.key59].join("|")
+    "#)
+    assert out.error.is_none()
+    assert out.value == "57|57|true|false|false|false|59"
+}

@@ -5,18 +5,19 @@ namespace crimson.js
 priv const ARRAY_INDEX_LIMIT: u64 = 1000000u64
 
 priv fn array_has_element(obj: JsObject, i: u64) -> bool {
-    i < obj.elements.len() && (i >= obj.array_holes.len() || !obj.array_holes[i])
+    i < obj.elements.len() && (obj.extra.is_empty() || i >= obj.extra[0u64].array_holes.len() || !obj.extra[0u64].array_holes[i])
 }
 
 priv fn array_set_hole(mut obj: JsObject, i: u64, absent: bool) {
     if absent {
-        if obj.array_holes.len() <= i {
-            obj.array_holes.reserve(i + 1u64 - obj.array_holes.len())
-            while obj.array_holes.len() <= i { obj.array_holes.push(false) }
+        ensure_extra(mut obj)
+        if obj.extra[0u64].array_holes.len() <= i {
+            obj.extra[0u64].array_holes.reserve(i + 1u64 - obj.extra[0u64].array_holes.len())
+            while obj.extra[0u64].array_holes.len() <= i { obj.extra[0u64].array_holes.push(false) }
         }
         obj.elements[i] = .Undefined
     }
-    if i < obj.array_holes.len() { obj.array_holes[i] = absent }
+    if !obj.extra.is_empty() && i < obj.extra[0u64].array_holes.len() { obj.extra[0u64].array_holes[i] = absent }
 }
 
 priv fn array_push_hole(mut obj: JsObject) {
@@ -26,8 +27,8 @@ priv fn array_push_hole(mut obj: JsObject) {
 }
 
 priv fn array_pop_element(mut obj: JsObject) -> JsVal {
-    if !obj.array_holes.is_empty() && obj.array_holes.len() == obj.elements.len() {
-        let _ = obj.array_holes.pop() ?? false
+    if !obj.extra.is_empty() && !obj.extra[0u64].array_holes.is_empty() && obj.extra[0u64].array_holes.len() == obj.elements.len() {
+        let _ = obj.extra[0u64].array_holes.pop() ?? false
     }
     obj.elements.pop() ?? .Undefined
 }
@@ -67,7 +68,7 @@ priv fn vm_box_primitive(mut vm: Vm, value: JsVal) -> crimson.core.ObjId {
     let pi = primitive_prototype_index(value)
     let proto = if pi < vm.primitive_protos.len() { vm.primitive_protos[pi] } else { vm.object_proto_oid }
     let obj = vm.heap.alloc_object_with_proto(false, proto)
-    vm.heap.objects[obj.index()].boxed_primitive = value
+    vm.heap.objects[obj.index()].payload = .Boxed { value }
     if value is .Str { id } {
         let chars = str_to_chars(vm.heap.get_str(id))
         if chars.len() > ARRAY_INDEX_LIMIT {
@@ -196,12 +197,12 @@ priv fn array_callback_loop(
 
 /// Keep the optional hole mask aligned when shift, unshift or splice moves elements.
 priv fn array_splice_holes(mut obj: JsObject, start: u64, remove: u64, insert: u64) {
-    if obj.array_holes.is_empty() { return }
+    if obj.extra.is_empty() || obj.extra[0u64].array_holes.is_empty() { return }
     let next: Vec<bool> = []
     for i in 0..start { next.push(!array_has_element(obj, i)) }
     for _ in 0..insert { next.push(false) }
     for i in (start + remove)..obj.elements.len() { next.push(!array_has_element(obj, i)) }
-    obj.array_holes = move next
+    obj.extra[0u64].array_holes = move next
 }
 
 /// IsConstructor follows bound functions and proxies without invoking user code.

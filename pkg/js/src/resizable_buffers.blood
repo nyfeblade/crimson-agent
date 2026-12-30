@@ -61,14 +61,14 @@ priv fn construct_array_buffer(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVa
         }
     }
     let id = alloc_array_buffer_obj(mut vm, size)
-    vm.heap.objects[id.index()].buf_maximum = maximum
+    set_buffer_maximum(mut vm.heap.objects[id.index()], maximum)
     .Obj { id }
 }
 
 priv fn resize_array_buffer(mut vm: Vm, receiver: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
     if receiver is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len()
         && vm.heap.objects[id.index()].obj_kind == OBJ_ARRAY_BUFFER
-        && vm.heap.objects[id.index()].buf_maximum is .Some(limit) {
+        && buffer_maximum(vm.heap.objects[id.index()]) is .Some(limit) {
         let size = if args.is_empty() { 0u64 } else { buffer_index(mut vm, args[0u64], depth) }
         if vm.has_exception { return .Undefined }
         if size > limit {

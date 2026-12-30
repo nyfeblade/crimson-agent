@@ -151,7 +151,7 @@ pub fn PropEntry.is_accessor(p: PropEntry) -> bool {
 priv fn prop_accessor(obj: JsObject, slot: u64) -> Accessor {
     let id = obj.props[slot].accessor_id
     if id == 0u32 { return Accessor { slot, getter: .Undefined, setter: .Undefined } }
-    obj.accessors[id.to_u64() - 1u64]
+    obj.extra[0u64].accessors[id.to_u64() - 1u64]
 }
 
 priv fn prop_set_accessor(mut obj: JsObject, slot: u64, getter: JsVal, setter: JsVal) {
@@ -160,10 +160,11 @@ priv fn prop_set_accessor(mut obj: JsObject, slot: u64, getter: JsVal, setter: J
     obj.props[slot].val = .Undefined
     obj.props[slot].writable = false
     if id == 0u32 {
-        obj.accessors.push(pair)
-        obj.props[slot].accessor_id = obj.accessors.len().to_u32()
+        ensure_extra(mut obj)
+        obj.extra[0u64].accessors.push(pair)
+        obj.props[slot].accessor_id = obj.extra[0u64].accessors.len().to_u32()
     } else {
-        obj.accessors[id.to_u64() - 1u64] = pair
+        obj.extra[0u64].accessors[id.to_u64() - 1u64] = pair
     }
 }
 
@@ -173,9 +174,9 @@ priv fn prop_clear_accessor(mut obj: JsObject, slot: u64) {
     let id = obj.props[slot].accessor_id
     if id == 0u32 { return }
     obj.props[slot].accessor_id = 0u32
-    let .Ok(last) = (try { obj.accessors.pop()? }) else { assert false; return }
-    if id.to_u64() <= obj.accessors.len() {
-        obj.accessors[id.to_u64() - 1u64] = last
+    let .Ok(last) = (try { obj.extra[0u64].accessors.pop()? }) else { assert false; return }
+    if id.to_u64() <= obj.extra[0u64].accessors.len() {
+        obj.extra[0u64].accessors[id.to_u64() - 1u64] = last
         obj.props[last.slot].accessor_id = id
     }
 }
@@ -238,6 +239,8 @@ priv enum ObjectPayload {
     RegExp { pattern: str, flags: str }
     Iterator { target: JsVal }
     Settled { value: JsVal }
+    Boxed { value: JsVal }
+    Resizable { maximum: u64 }
 }
 
 /// Heap-allocated JS object, array, function, Map, Set, WeakMap, WeakSet, RegExp, Promise,
@@ -255,7 +258,7 @@ pub struct JsObject {
     pub is_array: bool
     priv property_bits: u64 = 0u64
     pub props: Vec<PropEntry>
-    priv accessors: Vec<Accessor> = []
+    priv extra: Vec<ObjectExtra> = []
     pub elements: Vec<JsVal>
     pub fn_id: u32 = 0u32
     pub env_id: u32 = 0u32
@@ -264,9 +267,6 @@ pub struct JsObject {
     pub priv_fields: Vec<PrivateEntry> = []
     pub map_keys: Vec<JsVal> = []
     pub map_vals: Vec<JsVal> = []
-    priv property_chain: Vec<u32> = []
-    // A missing bit means a present element, including explicit undefined.
-    priv array_holes: Vec<bool> = []
     pub extensible: bool = true
     pub sealed: bool = false
     pub frozen: bool = false
@@ -282,7 +282,6 @@ pub struct JsObject {
     pub aux_id: u32 = 0u32
     pub dom_id: str
     pub dom_tag: str = ""
-    priv boxed_primitive: JsVal = .Undefined
     pub priv_brands: Vec<u32> = []
     priv payload: ObjectPayload = .Empty
     pub promise_reactions: Vec<PromiseReaction> = []
@@ -290,12 +289,42 @@ pub struct JsObject {
     pub proxy_handler: crimson.core.ObjId = crimson.core.ObjId.none()
     pub buf_oid: crimson.core.ObjId = crimson.core.ObjId.none()
     pub buf_data: Vec<u8> = []
-    priv buf_maximum: Option<u64> = .None
     pub view_byte_offset: u64 = 0u64
     pub view_byte_length: u64 = 0u64
     pub iter_index: u64 = 0u64
     pub num_data: f64 = 0.0
-    priv xhr: Vec<XhrData> = []
+}
+
+// Keep the four uncommon tables out of ordinary object slots. An object can
+// need more than one of these tables, e.g. an accessor on a sparse array.
+priv struct ObjectExtra {
+    accessors: Vec<Accessor> = []
+    property_chain: Vec<u32> = []
+    // A missing bit means a present element, including explicit undefined.
+    array_holes: Vec<bool> = []
+    xhr: Vec<XhrData> = []
+}
+
+priv fn ensure_extra(mut obj: JsObject) {
+    if !obj.extra.is_empty() { return }
+    obj.extra.reserve(1u64)
+    obj.extra.push(ObjectExtra {})
+}
+
+priv fn boxed_primitive(obj: JsObject) -> JsVal {
+    if obj.payload is .Boxed { value } { return value }
+    .Undefined
+}
+
+// A maximum of zero is valid. Only a missing payload means a fixed buffer.
+priv fn buffer_maximum(obj: JsObject) -> Option<u64> {
+    if obj.payload is .Resizable { maximum } { return .Some(maximum) }
+    .None
+}
+
+priv fn set_buffer_maximum(mut obj: JsObject, limit: Option<u64>) {
+    if limit is .Some(maximum) { obj.payload = .Resizable { maximum } }
+    else { obj.payload = .Empty }
 }
 
 pub fn JsObject.promise_result(obj: JsObject) -> JsVal {
@@ -964,9 +993,10 @@ priv fn heap_record_prop_add(mut heap: JsHeap, idx: u64, key: str) {
         if n == 48u64 {
             let chain = Vec.filled<u32>(128u64, 0u32)
             for j in 0..n { add_chain(mut chain, heap.objects[idx].props[j].key) }
-            heap.objects[idx].property_chain = move chain
+            ensure_extra(mut heap.objects[idx])
+            heap.objects[idx].extra[0u64].property_chain = move chain
         }
-        if n >= 48u64 { add_chain(mut heap.objects[idx].property_chain, key) }
+        if n >= 48u64 { add_chain(mut heap.objects[idx].extra[0u64].property_chain, key) }
         heap.objects[idx].property_bits |= property_bit(key)
         heap.objects[idx].indexed_keys += 1u32
     }
@@ -1004,12 +1034,12 @@ priv fn named_slot(heap: JsHeap, idx: u64, name: str) -> Option<u64> {
     if pn == heap.objects[idx].indexed_keys.to_u64() &&
         (heap.objects[idx].property_bits & property_bit(name)) == 0u64 { return .None }
     if pn >= 49u64 && pn == heap.objects[idx].indexed_keys.to_u64() &&
-        heap.objects[idx].property_chain.len() == pn + 128u64 {
-        let ref_id = heap.objects[idx].property_chain[key_bucket(name)]
+        !heap.objects[idx].extra.is_empty() && heap.objects[idx].extra[0u64].property_chain.len() == pn + 128u64 {
+        let ref_id = heap.objects[idx].extra[0u64].property_chain[key_bucket(name)]
         while ref_id != 0u32 {
             let slot = ref_id.to_u64() - 1u64
             if heap.objects[idx].props[slot].key == name { return .Some(slot) }
-            ref_id = heap.objects[idx].property_chain[128u64 + slot]
+            ref_id = heap.objects[idx].extra[0u64].property_chain[128u64 + slot]
         }
         return .None
     }
@@ -1284,11 +1314,13 @@ pub fn JsHeap.delete_own_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: 
         prop_clear_accessor(mut heap.objects[idx], rem)
         let removed = try { heap.objects[idx].props.remove(rem)? }
         assert removed.is_ok()
-        for i in 0..heap.objects[idx].accessors.len() {
-            if heap.objects[idx].accessors[i].slot > rem { heap.objects[idx].accessors[i].slot -= 1u64 }
+        if !heap.objects[idx].extra.is_empty() {
+            for i in 0..heap.objects[idx].extra[0u64].accessors.len() {
+                if heap.objects[idx].extra[0u64].accessors[i].slot > rem { heap.objects[idx].extra[0u64].accessors[i].slot -= 1u64 }
+            }
+            heap.objects[idx].extra[0u64].property_chain = []
         }
         heap.objects[idx].indexed_keys = 0u32
-        heap.objects[idx].property_chain = []
         heap_record_prop_dictionary(mut heap, idx)
     }
     true
@@ -1776,9 +1808,11 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 for p in heap.objects[cur].props {
                     mark_val_into(p.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                 }
-                for pair in heap.objects[cur].accessors {
-                    mark_val_into(pair.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
-                    mark_val_into(pair.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                for ext in heap.objects[cur].extra {
+                    for pair in ext.accessors {
+                        mark_val_into(pair.getter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                        mark_val_into(pair.setter, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
+                    }
                 }
                 for pf in heap.objects[cur].priv_fields {
                     mark_val_into(pf.val, obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
@@ -1975,5 +2009,23 @@ test "collector traces inline payloads and resets them before slot reuse" {
     for _ in 0..6u64 {
         let id = h.alloc_object(false)
         assert h.objects[id.index()].payload is .Empty
+    }
+}
+
+test "collection clears boxed primitive and resize limit before slot reuse" {
+    let heap = JsHeap.new()
+    let boxed = heap.alloc_object(false)
+    heap.objects[boxed.index()].payload = .Boxed { value: .Num { v: 31.0 } }
+    let buf = heap.alloc_object(false)
+    heap.objects[buf.index()].obj_kind = OBJ_ARRAY_BUFFER
+    set_buffer_maximum(mut heap.objects[buf.index()], .Some(0u64))
+    assert heap.gc_collect([.Obj { id: boxed }, .Obj { id: buf }]) == 0u64
+    assert boxed_primitive(heap.objects[boxed.index()]) is .Num { v } && v == 31.0
+    assert buffer_maximum(heap.objects[buf.index()]) is .Some(m) && m == 0u64
+    assert heap.gc_collect([]) == 2u64
+    for _ in 0..2u64 {
+        let fresh = heap.alloc_object(false)
+        assert boxed_primitive(heap.objects[fresh.index()]) is .Undefined
+        assert buffer_maximum(heap.objects[fresh.index()]).is_none()
     }
 }

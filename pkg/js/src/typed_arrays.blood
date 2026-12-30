@@ -297,7 +297,7 @@ priv fn construct_typed_array(mut vm: Vm, kind: u8, args: Vec<JsVal>) -> JsVal n
             }
             let view_bytes: u64 = if args.len() < 3u64 || (args[2u64] is .Undefined) {
                 let rem = buf_len - byte_off
-                if rem % bpe != 0u64 && vm.heap.objects[fi].buf_maximum.is_none() {
+                if rem % bpe != 0u64 && buffer_maximum(vm.heap.objects[fi]).is_none() {
                     vm_throw_error(mut vm, "RangeError", "Byte length of TypedArray should be a multiple of element size")
                     return .Undefined
                 }
@@ -317,7 +317,7 @@ priv fn construct_typed_array(mut vm: Vm, kind: u8, args: Vec<JsVal>) -> JsVal n
                 needed
             }
             let view = alloc_typed_array_view(mut vm, kind, foid, byte_off, view_bytes)
-            vm.heap.objects[view.index()].view_tracking = vm.heap.objects[fi].buf_maximum.is_some()
+            vm.heap.objects[view.index()].view_tracking = buffer_maximum(vm.heap.objects[fi]).is_some()
                 && (args.len() < 3u64 || args[2u64] is .Undefined)
             return .Obj { id: view }
         }
@@ -684,7 +684,7 @@ priv fn construct_data_view(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
     vm.heap.objects[oi].buf_oid = buf_oid
     vm.heap.objects[oi].view_byte_offset = byte_off
     vm.heap.objects[oi].view_byte_length = byte_len
-    vm.heap.objects[oi].view_tracking = vm.heap.objects[buf_oid.index()].buf_maximum.is_some()
+    vm.heap.objects[oi].view_tracking = buffer_maximum(vm.heap.objects[buf_oid.index()]).is_some()
         && (args.len() < 3u64 || args[2u64] is .Undefined)
     .Obj { id: oid }
 }

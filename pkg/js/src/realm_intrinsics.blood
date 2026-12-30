@@ -118,10 +118,10 @@ priv fn install_language_intrinsics(mut vm: Vm) {
         let label = vm.heap.intern_str(names[i])
         vm.heap.set_sym_prop_non_enum(proto, SYM_TO_STRING_TAG, label)
     }
-    vm.heap.objects[vm.primitive_protos[0u64].index()].boxed_primitive = .Bool { v: false }
-    vm.heap.objects[vm.primitive_protos[1u64].index()].boxed_primitive = .Num { v: 0.0 }
+    vm.heap.objects[vm.primitive_protos[0u64].index()].payload = .Boxed { value: .Bool { v: false } }
+    vm.heap.objects[vm.primitive_protos[1u64].index()].payload = .Boxed { value: .Num { v: 0.0 } }
     let empty = vm.heap.intern_str("")
-    vm.heap.objects[vm.primitive_protos[2u64].index()].boxed_primitive = empty
+    vm.heap.objects[vm.primitive_protos[2u64].index()].payload = .Boxed { value: empty }
     let eproto = vm.heap.alloc_object_with_proto(false, vm.error_proto_oid)
     vm.primitive_protos.push(eproto)
     let _ = install_constructor(mut vm, "EvalError", NAT_EVAL_ERROR, eproto)
@@ -208,7 +208,7 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
     }
     if nid == NAT_UNBOX || nid == NAT_WRAPPER_STRING {
         let value = if this_val is .Obj { id } && id.is_some() {
-            vm.heap.objects[id.index()].boxed_primitive
+            boxed_primitive(vm.heap.objects[id.index()])
         } else { this_val }
         if primitive_prototype_index(value) > 4u64 {
             vm_throw_error(mut vm, "TypeError", "Incompatible primitive wrapper")
