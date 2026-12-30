@@ -231,3 +231,95 @@ test "Enter handlers replace live values without changing defaults before the ne
     assert page.console_logs[0u64] == "AB"
     assert page.console_logs[1u64] == "after="
 }
+
+test "text value properties do not invent value attributes" {
+    let page = Page.load_html("about:attributes", """
+        <style>input { width:100px } input[value] { width:200px }</style>
+        <input id="q"><input id="r" value="start"><textarea id="t">original</textarea>
+        <input type="checkbox" id="c"><textarea class="blank"></textarea>
+    """, [], 800.0, 300.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    let .Some(box) = page.layout.get_bounding_client_rect(q) else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.insert_text("typed", fonts)
+    let values = page.eval_in_session("""
+        const q = document.querySelector('#q'), t = document.querySelector('#t');
+        const r = document.querySelector('#r'), c = document.querySelector('#c');
+        r.value = 'new'; c.value = 'check';
+        [q.value, q.hasAttribute('value'), q.getAttribute('value') === null,
+          t.value, t.getAttribute('value') === null, r.value, r.getAttribute('value'),
+          c.value, c.getAttribute('value')].join('|')
+    """, fonts)
+    assert values.value == "typed|false|true|original|true|new|start|check|check"
+    let .Some(updated) = page.layout.get_bounding_client_rect(q) else { assert false; return }
+    assert updated.w == box.w
+    let defaults = page.eval_in_session("""
+        q.setAttribute('value','default'); t.value='replaced';
+        const blank = document.querySelector('.blank');
+        blank.setAttribute('value', 'ignored');
+        [q.getAttribute('value'), q.value, t.value, t.hasAttribute('value'), blank.value].join('|')
+    """, fonts)
+    assert defaults.value == "default|typed|replaced|false|"
+    let .Some(explicit) = page.layout.get_bounding_client_rect(q) else { assert false; return }
+    assert explicit.w > updated.w
+    let next = page.eval_in_session("[q.value, t.value, t.getAttribute('value') === null].join('|')", fonts)
+    assert next.value == "typed|replaced|true"
+}
+
+test "appending detached inputs preserves separate defaults and edited values" {
+    let page = Page.load_html("about:controls", """
+      <input id="prior" value="initial">
+      <script>
+        const prior = document.querySelector('#prior');
+        prior.remove(); prior.value = 'retained'; document.body.appendChild(prior);
+        const q=document.createElement('input'), memo=document.createElement('textarea');
+        q.id='search'; q.value='query';
+        memo.id='memo'; memo.value='message';
+        document.body.appendChild(q); document.body.appendChild(memo);
+        const cleared = document.createElement('input');
+        cleared.id='cleared'; cleared.setAttribute('value','default');
+        cleared.value=''; document.body.appendChild(cleared);
+      </script>
+    """, [], 600.0, 340.0)
+    assert page.js_errors.is_empty()
+    let fonts = crimson.font.FontSet.empty()
+    let check = page.eval_in_session("""
+        [q.value, q.hasAttribute('value'), memo.value, memo.hasAttribute('value'),
+         prior.value, prior.getAttribute('value'), cleared.value, cleared.getAttribute('value')].join('|')
+    """, fonts)
+    assert check.value == "query|false|message|false|retained|initial||default"
+    let .Some(q) = page.doc.find_by_id("search") else { assert false; return }
+    let .Some(memo) = page.doc.find_by_id("memo") else { assert false; return }
+    let .Some(cleared) = page.doc.find_by_id("cleared") else { assert false; return }
+    assert page.doc.input_value(q) == "query" && !page.doc.has_attribute(q, "value")
+    assert page.doc.input_value(memo) == "message" && !page.doc.has_attribute(memo, "value")
+    assert page.doc.input_value(cleared) == ""
+    let next = page.eval_in_session("""
+        q.setAttribute('value','base');
+        const copy = q.cloneNode();
+        copy.removeAttribute('value'); document.body.appendChild(copy);
+        q.removeAttribute('value');
+        [q.value, copy.value, copy.hasAttribute('value'), q.hasAttribute('value')].join('|')
+    """, fonts)
+    assert next.value == "query|query|false|false"
+}
+
+test "replacing a field under the same HTML id restores default tracking" {
+    let session = crimson.js.JsSession.new()
+    session.seed_dom_tree([crimson.js.DomNodeSnapshot {
+        id: "field", node_id: 3u64, tag: "input", value: "prior", attrs: [("value","prior")]
+    }])
+    let _ = session.eval("document.getElementById('field').value='dirty'")
+    session.seed_dom_tree([crimson.js.DomNodeSnapshot {
+        id: "field", node_id: 7u64, tag: "input"
+    }])
+    let replacement = session.eval("""
+        const replacement = document.getElementById('field');
+        const absent = replacement.getAttribute('value') === null;
+        const before = replacement.value;
+        replacement.setAttribute('value', 'fresh');
+        [absent, before, replacement.value, replacement.getAttribute('value')].join('|')
+    """)
+    assert replacement.value == "true||fresh|fresh"
+}

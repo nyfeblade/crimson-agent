@@ -142,6 +142,23 @@ priv fn vm_dom_set_attr(mut vm: Vm, element_id: str, name: str, val: str) {
     vm.dom_attrs.insert(element_id.clone(), move pairs)
 }
 
+// Text field values have a separate live property. Textarea defaults come
+// from child text. Button and checkbox values still reflect the attribute.
+priv fn text_value_node(vm: Vm, key: str) -> Option<u64> {
+    let .Some(i) = dom_find_node_idx(vm, key) else { return .None }
+    if vm.dom_nodes[i].tag == "textarea" { return .Some(i) }
+    if vm.dom_nodes[i].tag != "input" { return .None }
+    let kind = crimson.core.ascii_lower((vm_dom_get_attr(vm, key, "type") ?? "").trim())
+    if kind == "" || kind == "text" || kind == "number" || kind == "search" ||
+        kind == "tel" || kind == "email" || kind == "url" || kind == "password" { return .Some(i) }
+    .None
+}
+
+priv fn value_tracks_attribute(vm: Vm, key: str) -> bool {
+    let .Some(i) = text_value_node(vm, key) else { return true }
+    vm.dom_nodes[i].tag == "input" && !vm.dom_nodes[i].dirty_value
+}
+
 priv fn vm_dom_get_attr(vm: Vm, element_id: str, name: str) -> Option<str> {
     if element_id.is_empty() { return .None }
     if name == "id" && dom_find_node_idx(vm, element_id) is .Some(idx) {
@@ -160,7 +177,7 @@ priv fn vm_dom_get_attr(vm: Vm, element_id: str, name: str) -> Option<str> {
             if k == name { return .Some(v.clone()) }
         }
     }
-    if name == "value" {
+    if name == "value" && text_value_node(vm, element_id).is_none() {
         if vm.dom_values.get_view_str(element_id) is .Some(v) {
             return .Some(v.to_owned())
         }
@@ -183,7 +200,7 @@ priv fn vm_dom_remove_attr(mut vm: Vm, element_id: str, name: str) {
     }
     if name == "class" {
         vm.dom_classes.insert(element_id.clone(), [])
-    } else if name == "value" {
+    } else if name == "value" && value_tracks_attribute(vm, element_id) {
         let _ = vm.dom_values.remove(element_id)
     }
 }
@@ -649,6 +666,7 @@ pub fn JsSession.set_dom_value(mut sess: JsSession, element_id: str, prop: str, 
     } else if prop == "innerHTML" || prop == "html" {
         sess.vm.dom_htmls.insert(element_id.clone(), val.clone())
     } else if prop == "value" {
+        if text_value_node(sess.vm, element_id) is .Some(i) { sess.vm.dom_nodes[i].dirty_value = true }
         sess.vm.dom_values.insert(element_id.clone(), val.clone())
     } else if prop == "class" || prop == "className" {
         let tokens = parse_class_tokens(val)

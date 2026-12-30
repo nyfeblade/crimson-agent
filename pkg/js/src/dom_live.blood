@@ -31,6 +31,7 @@ priv struct DomNodeRecord {
     force_async: bool = false
     inert_script: bool = false
     child_data: bool = false
+    dirty_value: bool = false
 }
 
 @derive(Copy)
@@ -439,6 +440,7 @@ priv fn dom_flush_attached_subtree(mut vm: Vm, parent_key: str, child_key: str, 
         vm.mutations.push(.AppendChild { parent_id: parent_key.clone(), child_id: child_key.clone() })
         return
     }
+    let field = text_value_node(vm, child_key)
     vm.mutations.push(.CreateElement { temp_id: child_key.clone(), tag })
     if dom_find_node_idx(vm, child_key) is .Some(idx) {
         let hid = vm.dom_nodes[idx].html_id.clone()
@@ -454,7 +456,7 @@ priv fn dom_flush_attached_subtree(mut vm: Vm, parent_key: str, child_key: str, 
         }
         for p in copy {
             let (k, v) = p
-            if k != "id" && k != "class" && k != "value" {
+            if k != "id" && k != "class" && (k != "value" || field.is_some()) {
                 vm.mutations.push(.SetAttrById { element_id: child_key.clone(), name: k.clone(), value: v.clone() })
             }
         }
@@ -498,7 +500,11 @@ priv fn dom_flush_attached_subtree(mut vm: Vm, parent_key: str, child_key: str, 
     }
     if vm.dom_values.get_view_str(child_key) is .Some(v) {
         let vs = v.to_owned()
-        if !vs.is_empty() {
+        if field is .Some(i) {
+            if vm.dom_nodes[i].dirty_value {
+                vm.mutations.push(.SetInputValue { element_id: child_key.clone(), value: vs })
+            }
+        } else if !vs.is_empty() {
             vm.mutations.push(.SetAttrById { element_id: child_key.clone(), name: "value", value: vs })
         }
     }
@@ -693,6 +699,10 @@ pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>)
         let idx = dom_ensure_node(mut sess.vm, key, n.id, n.tag, .AttachedExisting)
         if sess.vm.dom_nodes[idx].node_id != 0u64 && sess.vm.dom_nodes[idx].node_id != n.node_id {
             sess.vm.dom_nodes[idx].element_handle = crimson.core.ObjId.none()
+            // Reusing an HTML id does not transfer dirty state or defaults.
+            sess.vm.dom_nodes[idx].dirty_value = false
+            let _ = sess.vm.dom_attrs.remove(key)
+            let _ = sess.vm.dom_values.remove(key)
         }
         sess.vm.dom_nodes[idx].node_id = n.node_id
         sess.vm.dom_nodes[idx].tag = crimson.core.ascii_lower(n.tag)

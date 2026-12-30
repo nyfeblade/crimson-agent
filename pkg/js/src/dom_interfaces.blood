@@ -110,6 +110,7 @@ priv fn dom_clone_node(mut vm: Vm, src: str, deep: bool, depth: u64) -> JsVal {
     let dest = dom_effective_id(vm, clone)
     if dom_find_node_idx(vm, dest) is .Some(j) {
         vm.dom_nodes[j].html_id = vm.dom_nodes[i].html_id.clone()
+        vm.dom_nodes[j].dirty_value = vm.dom_nodes[i].dirty_value
     }
     if vm.dom_attrs.get_view_str(src) is .Some(attrs) {
         let entries: Vec<(str, str)> = []

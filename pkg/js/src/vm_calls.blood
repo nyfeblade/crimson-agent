@@ -1017,7 +1017,7 @@ priv fn vm_dispatch_method_on(
                         if aname == "class" {
                             let tokens = parse_class_tokens(aval)
                             vm.dom_classes.insert(cur_dom_id.clone(), move tokens)
-                        } else if aname == "value" {
+                        } else if aname == "value" && value_tracks_attribute(vm, cur_dom_id) {
                             vm.dom_values.insert(cur_dom_id.clone(), aval.clone())
                         }
                     }
