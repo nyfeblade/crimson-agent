@@ -99,3 +99,19 @@ test "same-turn innerHTML selectors bind real child handles without scheduling s
     assert edit_again.error.is_none()
     assert page.doc.text_content(node) == "firstC"
 }
+
+test "backoff uses seconds or HTTP dates and rejects malformed and duplicate hints" {
+    assert retry_delay("30", 0i64) == 30u64
+    assert retry_delay("Wed, 21 Oct 2015 07:28:00 GMT", 1445412479100i64) == 1u64
+    assert retry_delay("Wed, 21 Oct 2015 07:28:00 GMT", 1445412480001i64) == 0u64
+    for invalid in ["", "+1", "-2", "1.2", "3, 4", "99999999999999999999999"] {
+        assert retry_delay(invalid, 0i64) == 0u64
+    }
+    let b = Browser {}
+    let url = "https://test.example/"
+    let raw = "HTTP/2 503\r\nrEtRy-AfTeR: 15\r\n"
+    let a = response_from_headers(url, 503u16, "$raw\r\n", [], mut b.cookies)
+    assert a is .Ok(v) && v.retry_after == "15"
+    let d = response_from_headers(url, 503u16, "${raw}Retry-After: 2\r\n\r\n", [], mut b.cookies)
+    assert d is .Ok(v) && v.retry_after.is_empty()
+}

@@ -82,6 +82,7 @@ pub struct FetchResponse {
     pub error: Option<str>
     pub from_cache: bool = false
     pub etag: str = ""
+    pub retry_after: str = ""
     pub not_modified: bool = false
     pub last_modified: str = ""
     pub cache_control: str = ""
@@ -106,6 +107,7 @@ pub fn FetchResponse.clone_resp(resp: FetchResponse) -> FetchResponse {
         error: if resp.error is .Some(e) { .Some(e.clone()) } else { .None }
         from_cache: resp.from_cache
         etag: resp.etag.clone()
+        retry_after: resp.retry_after.clone()
         not_modified: resp.not_modified
         last_modified: resp.last_modified.clone()
         cache_control: resp.cache_control.clone()
@@ -862,7 +864,7 @@ priv fn build_hop_request(
         .with_timeout(http.ClientTimeout { connect_ms: 10000u64, headers_ms: 15000u64, total_ms: total, idle_ms: 15000u64 })
         .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
 
-    req = try_add_header(move req, "User-Agent", "Mozilla/5.0 (compatible; Crimson/0.3; Blood)")
+    req = try_add_header(move req, "User-Agent", crimson.core.AGENT_USER_AGENT)
     let custom_accept = for i in 0..headers.len() {
         if crimson.core.ascii_lower(headers[i].name) == "accept" { break true }
     } else { false }
@@ -1119,9 +1121,14 @@ priv fn fetch_http_with_policy(
 
                 let enc = resp.headers.get("content-encoding") ?? ""
                 let decoded = decode_body(move resp.body, enc)
+                let retry_after = if resp.status == 429u16 || resp.status == 503u16 {
+                    let hints = resp.headers.get_all("retry-after")
+                    if hints.len() == 1u64 { hints[0u64].clone() } else { "" }
+                } else { "" }
                 return FetchResponse {
                     url: if resp.url.is_empty() { cur_url } else { resp.url }
                     status: resp.status
+                    retry_after
                     content_type: ct
                     body: move decoded
                     error: .None
@@ -1327,7 +1334,7 @@ pub fn fetch(raw_url: str) -> FetchResponse needs { std.sys.Fs, http.Client } {
         .with_max_response_bytes(16u64 * 1024u64 * 1024u64)
     let req = try {
         base_req
-            .with_header("User-Agent", "Mozilla/5.0 (compatible; Crimson/0.3; Blood)")?
+            .with_header("User-Agent", crimson.core.AGENT_USER_AGENT)?
             .with_header("Accept", "text/html,application/xhtml+xml,text/css,image/*,*/*;q=0.8")?
             .with_header("Accept-Encoding", "gzip, deflate, br")?
     } catch {

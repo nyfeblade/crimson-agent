@@ -1,4 +1,4 @@
-// Build with clang -std=c11 -Wall -Wextra -Werror -I source/apps/crimson-agent https_check.c -o https_check
+// Build with clang -std=c11 -Wall -Wextra -Werror -I apps/crimson-agent tests/https_check.c -o https_check
 // The only actual URL is loopback and the public socket filter must reject it.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -41,11 +41,16 @@ static CURLcode mock_option(CURL *h, CURLoption key, ...) {
     va_end(args);
     return fail_timeout ? CURLE_FAILED_INIT : CURLE_OK;
 }
-static int saw_length, saw_data;
+static int saw_length, saw_data, saw_minimum, saw_host, saw_peer, saw_h2, saw_agent;
 static CURLcode inspect_post(CURL *h, CURLoption key, ...) {
     (void)h;
     va_list args;
     va_start(args,key);
+    if (key==CURLOPT_SSLVERSION) { assert(va_arg(args,long)==CURL_SSLVERSION_TLSv1_2); saw_minimum++; }
+    if (key==CURLOPT_SSL_VERIFYHOST) { assert(va_arg(args,long)==2); saw_host++; }
+    if (key==CURLOPT_SSL_VERIFYPEER) { assert(va_arg(args,long)==1); saw_peer++; }
+    if (key==CURLOPT_HTTP_VERSION) { assert(va_arg(args,long)==CURL_HTTP_VERSION_2TLS); saw_h2++; }
+    if (key==CURLOPT_USERAGENT) { assert(!strcmp(va_arg(args,const char *),"Crimson-Agent/0.4.5")); saw_agent++; }
     if (key==CURLOPT_POSTFIELDSIZE) { assert(va_arg(args,long)==3); saw_length++; }
     if (key==CURLOPT_POSTFIELDS) { assert(!memcmp(va_arg(args,const char *),"a\0b",3)); saw_data++; }
     va_end(args);
@@ -121,11 +126,18 @@ int main(void) {
     // Use a simulated transient error. A dispatched POST is never replayed.
     reset();
     easy_setopt=inspect_post;
+    supports_http2=1;
     const uint8_t payload[]={'a',0,'b'};
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,3,&a,&b)==-1);
     assert(calls==1 && saw_length==1 && saw_data==1);
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,1,payload,262145,&a,&b)==-2);
     assert(calls==1);
+    assert(saw_minimum==1 && saw_host==1 && saw_peer==1 && saw_h2==1 && saw_agent==1);
+    supports_http2=0;
+    reset(); first=CURLE_OPERATION_TIMEDOUT;
+    assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,NULL,0,&a,&b)==-3);
+    assert(calls==1 && saw_minimum==2 && saw_host==2 && saw_peer==2 && saw_h2==1 && saw_agent==2);
+    puts("PASS TLS minimum, verifier settings, HTTP/2 capability and client identity");
     puts("PASS mocked HTTPS POST payload, cap and no reconnect");
     puts("PASS socket policy, shared 4 s deadline, one reconnect maximum, TLS/DNS/HTTP/partial-response and post-handshake replay guards");
 }

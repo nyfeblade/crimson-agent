@@ -1,0 +1,4 @@
+/// Browser identity used by both page JavaScript and HTTP requests.
+namespace crimson.core
+
+pub const AGENT_USER_AGENT: str = "Crimson-Agent/0.4.5"

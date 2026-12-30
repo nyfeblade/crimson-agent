@@ -85,7 +85,7 @@ priv fn cdp_dispatch(mut b: Browser, cmd: str, sid: str, p: std.json.Cursor, mut
     if !sid.is_empty() && (sid != "session" || !b.protocol.attached) { return .Err("No such session") }
     let browser = r##"{"type":"browser","targetId":"browser","title":"Crimson","url":"","attached":true,"canAccessOpener":false}"##
     if cmd == "Browser.getVersion" {
-        return .Ok(r##"{"protocolVersion":"1.3","product":"Crimson/0.4.5","revision":"0.4.5","userAgent":"Crimson Headless/0.4.5","jsVersion":"Crimson"}"##)
+        return .Ok(r##"{"protocolVersion":"1.3","product":"Crimson/0.4.5","revision":"0.4.5","userAgent":"Crimson-Agent/0.4.5","jsVersion":"Crimson"}"##)
     }
     if cmd == "Target.getBrowserContexts" {
         return .Ok(if b.protocol.context_id.is_empty() { "{\"browserContextIds\":[]}" } else { "{\"browserContextIds\":[\"ctx\"]}" })

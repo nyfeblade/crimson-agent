@@ -15,6 +15,10 @@ priv struct Browser {
     ready: bool = false
     // Opt-in JSONL only. Pop the decoded parser input with its own reply.
     response_source: Option<str> = .None
+    // One origin per session. A document reset cannot cancel a server wait.
+    resume_ns: u64 = 0u64
+    wait_status: u16 = 0u16
+    retry_seconds: u64 = 0u64
     last_query: str = ""
     last_value: str = ""
     tab: Tab = .Empty
@@ -65,6 +69,14 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         html = raw.clone()
         if !r.base.is_empty() { url = r.base.clone() }
     } else {
+        if b.resume_ns != 0u64 && permitted(b.origin, r.url) {
+            let now = std.sys.Clock.now()
+            if now < b.resume_ns {
+                b.retry_seconds = 1u64 + (b.resume_ns - now - 1u64) / 1_000_000_000u64
+                return .Err("http_${b.wait_status}")
+            }
+            b.resume_ns = 0u64
+        }
         // Ask for a document. A wildcard alone can negotiate Markdown or
         // JSON, which has no HTML controls, links or structured selectors.
         let headers: Vec<crimson.net.HeaderPair> = [crimson.net.HeaderPair {
@@ -72,6 +84,14 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
             value: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         }]
         let resp = match get_with_headers(b.origin, r.url, mut b.cookies, move headers) { .Ok(value) => value, .Err(message) => return .Err(message) }
+        if resp.status == 429u16 || resp.status == 503u16 {
+            let delay = retry_delay(resp.retry_after, cookie_time_ms())
+            if delay > 0u64 {
+                b.retry_seconds = delay
+                b.wait_status = resp.status
+                b.resume_ns = std.sys.Clock.now() + delay * 1_000_000_000u64
+            }
+        }
         if resp.status < 200u16 || resp.status >= 300u16 { return .Err("http_${resp.status}") }
         url = resp.url.clone()
         b.protocol.status = resp.status
@@ -199,6 +219,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
 }
 
 priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
+    b.retry_seconds = 0u64
     if !validate(r) { return .Err("invalid_request") }
     // A one-entry memo for immutable reads inside the same revision only.
     // Never reuse across a load, wait, action or reset, even for the same URL.
@@ -219,8 +240,9 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     move result
 }
 
-priv fn envelope(result: Result<str, str>, revision: u64, source: Option<str> = .None) -> str {
+priv fn envelope(result: Result<str, str>, revision: u64, retry: u64, source: Option<str> = .None) -> str {
     let extra = if source is .Some(html) { ",\"source\":${quote(html)}" } else { "" }
+    if retry > 0u64 { extra.push(",\"retryAfterSeconds\":$retry") }
     match result {
         .Ok(json) => "{\"revision\":${revision},\"result\":$json${extra}}"
         .Err(msg) => "{\"revision\":${revision},\"error\":${quote(msg)}${extra}}"
@@ -235,11 +257,11 @@ priv fn reply(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, htt
     if b.channel == "--worker" {
         let isolated = Browser { origin: b.origin.clone() }
         let result = run(mut isolated, req)
-        return "${envelope(result, isolated.revision)}\n"
+        return "${envelope(result, isolated.revision, isolated.retry_seconds)}\n"
     }
     let result = run(mut b, req)
     let source = std.mem.replace(mut b.response_source, .None)
-    "${envelope(result, b.revision, source)}\n"
+    "${envelope(result, b.revision, b.retry_seconds, source)}\n"
 }
 
 priv fn serve(origin: str, channel: str, post_once: str, sandbox: bool) -> u8 needs { Https, std.sys.Fs, http.Client, std.sys.Clock, std.sys.Stdio } {

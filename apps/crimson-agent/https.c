@@ -16,6 +16,7 @@
 // Local replays and offline tools should not pay for a public TLS stack.
 // The handle stays open for the process lifetime, with no URL-selected library.
 static pthread_once_t once = PTHREAD_ONCE_INIT;
+static int supports_http2;
 static __typeof__(&curl_easy_init) easy_init;
 static __typeof__(&curl_easy_setopt) easy_setopt;
 static __typeof__(&curl_easy_perform) easy_perform;
@@ -31,6 +32,9 @@ static void load_https(void) {
     void *lib = dlopen("libcurl.so.4", RTLD_LOCAL | RTLD_LAZY);
 #endif
     if (!lib) return;
+    __typeof__(&curl_version_info) info = dlsym(lib, "curl_version_info");
+    const curl_version_info_data *version = info ? info(CURLVERSION_FIRST) : NULL;
+    supports_http2 = version && (version->features & CURL_VERSION_HTTP2);
     easy_init = dlsym(lib, "curl_easy_init");
     easy_setopt = dlsym(lib, "curl_easy_setopt");
     easy_perform = dlsym(lib, "curl_easy_perform");
@@ -193,6 +197,11 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     SET(DISALLOW_USERNAME_IN_URL, 1L);
     SET(FOLLOWLOCATION, 0L);
     SET(PROXY, "");
+    SET(SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
+    if (supports_http2) {
+        // Negotiate h2 over TLS when available. Never assume peer support.
+        SET(HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+    }
     SET(SSL_VERIFYHOST, 2L);
     SET(SSL_VERIFYPEER, 1L);
     SET(OPENSOCKETFUNCTION, public_socket);
