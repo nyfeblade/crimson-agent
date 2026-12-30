@@ -58,10 +58,18 @@ static _Thread_local Response reply;
 static _Thread_local CURL *idle;
 static _Thread_local char authority[320];
 
-void crimson_https_finish(void) {
+// One transfer owns this diagnostic. Never retain a URL, address or header.
+// Return the last observed milestone when Blood releases the command's handle.
+enum { NO_PHASE, BEFORE_SOCKET, CONNECTING, HANDSHAKE, REQUEST, RECEIVING };
+static _Thread_local uint32_t timeout_phase;
+
+uint32_t crimson_https_finish(void) {
     if (idle) easy_cleanup(idle);
     idle = NULL;
     authority[0] = 0;
+    uint32_t phase = timeout_phase;
+    timeout_phase = NO_PHASE;
+    return phase;
 }
 
 static void clear_reply(void) {
@@ -116,7 +124,17 @@ static int public_ip(const struct sockaddr *addr) {
     return !(p[0] == 0x3f && (p[1] & 0xf0) == 0xf0);
 }
 
-enum { ADDRESS_DENIED = 1, REQUEST_STARTED = 2 };
+enum { ADDRESS_DENIED = 1, REQUEST_STARTED = 2, SOCKET_ATTEMPTED = 4 };
+
+static uint32_t timeout_at(CURL *h, int state, int reused) {
+    if (reply.headers.len || reply.body.len) return RECEIVING;
+    if (state & REQUEST_STARTED) return REQUEST;
+    // A pooled connection may skip both resolution and connection setup.
+    if (!(state & SOCKET_ATTEMPTED)) return reused ? NO_PHASE : BEFORE_SOCKET;
+    curl_off_t connected = 0;
+    if (easy_getinfo(h, CURLINFO_CONNECT_TIME_T, &connected) != CURLE_OK) return NO_PHASE;
+    return connected > 0 ? HANDSHAKE : CONNECTING;
+}
 
 static curl_socket_t public_socket(void *ctx, curlsocktype purpose, struct curl_sockaddr *s) {
     // libcurl can try to reopen a stale pooled socket internally. A request
@@ -126,6 +144,7 @@ static curl_socket_t public_socket(void *ctx, curlsocktype purpose, struct curl_
         *(int *)ctx |= ADDRESS_DENIED;
         return CURL_SOCKET_BAD;
     }
+    *(int *)ctx |= SOCKET_ATTEMPTED;
     return socket(s->family, s->socktype, s->protocol);
 }
 
@@ -140,11 +159,11 @@ static int before_request(void *ctx, char *remote, char *local, int port, int lo
 
 // A transient socket error can leave enough time for one fresh connection.
 // Keep the full deadline for slow handshakes and never restart a transfer.
-static CURLcode perform_get(CURL *h, const int *no_reconnect) {
+static CURLcode perform_get(CURL *h, int *attempt) {
     struct timespec start, now;
     int timed = clock_gettime(CLOCK_MONOTONIC, &start) == 0;
     CURLcode result = easy_perform(h);
-    if (result != CURLE_COULDNT_CONNECT || *no_reconnect || !timed ||
+    if (result != CURLE_COULDNT_CONNECT || (*attempt & (ADDRESS_DENIED | REQUEST_STARTED)) || !timed ||
         reply.failure || reply.headers.len || reply.body.len) return result;
     long reason, sent;
     if (easy_getinfo(h, CURLINFO_OS_ERRNO, &reason) != CURLE_OK ||
@@ -156,6 +175,7 @@ static CURLcode perform_get(CURL *h, const int *no_reconnect) {
     long left = TIMEOUT_MS - (long)((elapsed + 999999) / 1000000);
     if (left < 150 || left > TIMEOUT_MS ||
         easy_setopt(h, CURLOPT_TIMEOUT_MS, left) != CURLE_OK) return result;
+    *attempt = 0;
     return easy_perform(h);
 }
 
@@ -189,6 +209,7 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
                             uint32_t post, uint32_t resource, const uint8_t *payload, uint64_t payload_len,
                             uint64_t *body, uint64_t *head) {
     clear_reply();
+    timeout_phase = NO_PHASE;
     if (n < 9 || n > 8192 || memcmp(src,"https://",8) || memchr(src,0,n)) return -1;
     if (len > 32768 || size > 16384 || payload_len > 262144) return -2;
     if (post > 1 || (payload_len && (!post || !payload))) return -1;
@@ -208,12 +229,13 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
                 host_len && host_len < sizeof(authority);
     if (idle && (!reuse || strlen(authority) != host_len ||
                  memcmp(authority, url + 8, host_len))) crimson_https_finish();
+    int reused = idle != NULL;
     CURL *h = idle ? idle : easy_init();
     idle = NULL;
     if (!h) return -1;
     int rc = -1;
     long status = 0;
-    int no_reconnect = 0;
+    int attempt = 0;
 #define SET(key, value) if (easy_setopt(h, CURLOPT_##key, value) != CURLE_OK) goto done
     struct curl_slist *headers = NULL;
     char *cookies = NULL;
@@ -264,9 +286,9 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     SET(SSL_VERIFYHOST, 2L);
     SET(SSL_VERIFYPEER, 1L);
     SET(OPENSOCKETFUNCTION, public_socket);
-    SET(OPENSOCKETDATA, &no_reconnect);
+    SET(OPENSOCKETDATA, &attempt);
     SET(PREREQFUNCTION, before_request);
-    SET(PREREQDATA, &no_reconnect);
+    SET(PREREQDATA, &attempt);
     SET(NOSIGNAL, 1L);
     SET(TIMEOUT_MS, (long)TIMEOUT_MS);
     SET(HAPPY_EYEBALLS_TIMEOUT_MS, 150L);
@@ -276,13 +298,16 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     SET(WRITEFUNCTION, write_body);
     SET(HEADERFUNCTION, write_header);
 #undef SET
-    CURLcode result = post ? easy_perform(h) : perform_get(h, &no_reconnect);
+    CURLcode result = post ? easy_perform(h) : perform_get(h, &attempt);
     if (result == CURLE_OK && easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
         status >= 100 && status <= 599) {
         // Never follow a redirect. Keep ambiguous POST outcomes non-retryable.
         rc = status >= 300 && status < 400 ? (post ? -1 : -7) : (int)status;
     } else if (reply.failure) rc = reply.failure;
-    else if (result == CURLE_OPERATION_TIMEDOUT) rc = -3;
+    else if (result == CURLE_OPERATION_TIMEDOUT) {
+        timeout_phase = timeout_at(h, attempt, reused);
+        rc = -3;
+    }
     else if (result == CURLE_PEER_FAILED_VERIFICATION || result == CURLE_SSL_CONNECT_ERROR) rc = -4;
     else if (result == CURLE_COULDNT_RESOLVE_HOST) rc = -5;
 done:

@@ -116,7 +116,7 @@ priv extern service Https {
     fn supervise(port: u32, workers: u32, timeout_ms: u32, origin: [u8]) -> i32 = "crimson_serve"
     fn restrict_offline() -> i32 = "crimson_restrict_offline"
     fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, resource: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
-    fn finish() = "crimson_https_finish"
+    fn finish() -> u32 = "crimson_https_finish"
     fn copy(mut body: [u8], mut head: [u8]) -> i32 = "crimson_https_copy"
 }
 

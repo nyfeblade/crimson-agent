@@ -21,8 +21,11 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 | `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The visible CLI read fails. Markdown prints a warning to stderr. |
 | `row_limit` | JSONL and MCP default to 256 rows. Retry a read with `limit` up to 4,096 or narrow the query. The CLI already uses 4,096. |
 | `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
+| `network_timeout` | The four-second HTTPS transfer budget expired. JSONL and MCP include `timeoutPhase`. Discard partial data and check the outcome before repeating an action. |
 | `script_limit` | JavaScript stopped partway through a turn. Crimson discarded the page. Open a fresh page for reads. Verify any external side effects before trying an action again. |
 | `not_ready`, `no_match`, `script_error` | No verified answer. Inspect the page and required behavior before retrying. Never automatically repeat a write. |
+
+The timeout phase describes the last observed step. `before_socket` includes name resolution, `connect` indicates a socket attempt, and `tls` indicates a completed TCP connection before request admission. `request` means the request may have been sent. `receive` means response headers or body bytes arrived. `unknown` means the transport could not distinguish phases. This describes one transfer, which may follow earlier requests in the same command. A worker or caller deadline can interrupt the process without a phase.
 
 This experimental branch raises a JavaScript `RangeError` when nested calls or property operations exceed the VM’s call-depth limit. A page can catch it. An uncaught error during a live click returns `script_error` and discards the page. A callback may have made changes before it failed. Confirm the outcome independently before retrying.
 

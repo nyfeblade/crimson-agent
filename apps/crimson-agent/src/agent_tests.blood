@@ -304,3 +304,17 @@ test "a guarded caption requires all ordered headers and stays read only" {
     assert !validate(req)
     assert !validate(Request { op: "fillAndEnter", revision: 1u64, target: "input", value: "A", tableHeaders: .Some(["Account"]) })
 }
+
+test "HTTPS failures identify the last observed phase only on a timeout" {
+    let names: Vec<str> = ["unknown", "before_socket", "connect", "tls", "request", "receive"]
+    for i in 0..names.len() {
+        let b = Browser { timeout_phase: i.to_u32() }
+        let label = names[i]
+        let reply = envelope(b, .Err("network_timeout"))
+        assert reply.contains("\"error\":\"network_timeout\"")
+        assert reply.contains("\"timeoutPhase\":\"$label\"")
+        assert !reply.contains("\"result\"")
+        assert !envelope(b, .Err("no_match")).contains("timeoutPhase")
+        assert !envelope(b, .Ok("true")).contains("timeoutPhase")
+    }
+}

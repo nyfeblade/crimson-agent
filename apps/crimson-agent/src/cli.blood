@@ -142,7 +142,11 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
         b.origin = u.origin()
         if !valid_origin(b.origin) { return cli_error("origin denied") }
     }
-    let data = match run(mut b, r) { .Ok(value) => value, .Err(msg) => return cli_error(msg) }
+    let data = match run(mut b, r) {
+        .Ok(value) => value
+        .Err("network_timeout") => return cli_error("network_timeout (${timeout_label(b.timeout_phase)})")
+        .Err(msg) => return cli_error(msg)
+    }
     if r.visible && b.css_unavailable { return cli_error("stylesheet_unavailable") }
     if op == "markdown" && b.css_unavailable { std.sys.Stdio.eprintln("crimson: stylesheet_unavailable, Markdown may include hidden text") }
     if b.pending_timers > 0u64 {

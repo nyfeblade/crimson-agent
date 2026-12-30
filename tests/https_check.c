@@ -35,6 +35,7 @@ static int fake_sleep(const struct timespec *delay, struct timespec *left) {
 static int calls, closed, no_info, fail_timeout, simulate_send;
 static long reason, bytes, timeout, http_status = 302;
 static int64_t elapsed;
+static curl_off_t connected_us;
 static CURLcode first, second;
 static CURLcode mock_perform(CURL *h) {
     (void)h;
@@ -72,6 +73,11 @@ static CURLcode mock_info(CURL *h, CURLINFO kind, ...) {
     (void)h;
     va_list args;
     va_start(args,kind);
+    if (kind == CURLINFO_CONNECT_TIME_T) {
+        *va_arg(args, curl_off_t *) = connected_us;
+        va_end(args);
+        return no_info ? CURLE_UNKNOWN_OPTION : CURLE_OK;
+    }
     long *value = va_arg(args,long *);
     if (kind == CURLINFO_RESPONSE_CODE) *value=http_status;
     else if (kind == CURLINFO_OS_ERRNO) *value=reason;
@@ -169,6 +175,10 @@ int main(void) {
     reset();
     assert(perform_get(NULL,&closed)==CURLE_OK);
     assert(calls==2 && timeout==1654);
+    reset(); closed=SOCKET_ATTEMPTED;
+    assert(perform_get(NULL,&closed)==CURLE_OK && calls==2 && !closed);
+    reset(); closed=SOCKET_ATTEMPTED | ADDRESS_DENIED; expect_one();
+    reset(); closed=SOCKET_ATTEMPTED | REQUEST_STARTED; expect_one();
     reset(); second=CURLE_COULDNT_CONNECT;
     assert(perform_get(NULL,&closed)==CURLE_COULDNT_CONNECT && calls==2);
     reset(); second=CURLE_OPERATION_TIMEDOUT;
@@ -214,6 +224,20 @@ int main(void) {
     reset(); first=CURLE_OPERATION_TIMEDOUT;
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,0,NULL,0,&a,&b)==-3);
     assert(calls==1 && saw_minimum==2 && saw_host==2 && saw_peer==2 && saw_h2==1 && saw_agent==2);
+    assert(!a && !b && crimson_https_finish()==BEFORE_SOCKET);
+    assert(crimson_https_finish()==NO_PHASE);
+    assert(timeout_at(NULL,0,1)==NO_PHASE);
+    assert(timeout_at(NULL,SOCKET_ATTEMPTED,0)==CONNECTING);
+    connected_us=900;
+    assert(timeout_at(NULL,SOCKET_ATTEMPTED,0)==HANDSHAKE);
+    no_info=1;
+    assert(timeout_at(NULL,SOCKET_ATTEMPTED,0)==NO_PHASE);
+    assert(timeout_at(NULL,REQUEST_STARTED,1)==REQUEST);
+    write_header("HTTP/2 200",1,10,NULL);
+    assert(timeout_at(NULL,REQUEST_STARTED,0)==RECEIVING);
+    clear_reply();
+    write_body("x",1,1,NULL);
+    assert(timeout_at(NULL,REQUEST_STARTED,0)==RECEIVING);
     reset(); first=CURLE_OK;
     assert(crimson_https_start((const uint8_t *)url,strlen(url),NULL,0,NULL,0,0,0,NULL,0,&a,&b)==-7);
     assert(calls==1 && !a && !b);
