@@ -92,6 +92,14 @@ When opening a page, choose `"mode":"static"` to disable scripts or `"mode":"liv
 
 Stylesheet downloads require an explicit `--style-origin https://static.example.org` at launch. The resource grant is anonymous, limited to a single HTTPS origin, up to eight requests and 2 MiB of applied text. Linked CSS is applied before document styles. Missing sheets trigger a warning. Nested imports, complex CSS ordering, generated content, fonts and script-driven changes can affect results. CSS projection uses layout on demand for content-visibility auto. The viewport margin used to estimate deferred content is a heuristic.
 
+For a trusted site that serves its own styles, grant the same exact HTTPS origin for the document and styles. A document grant alone leaves linked styles disabled.
+
+```sh
+./bin/crimson --origin https://shop.example.org --style-origin https://shop.example.org
+```
+
+Open the URL in live mode and request `inspect` before acting. That inspection or an earlier CSS-aware read loads eligible sheets. Subsequent hit tests use the loaded styles. Sheet requests send no session cookies, and their responses cannot set session cookies. Stop on `stylesheet_unavailable` if the action depends on visibility. A later script can change the linked sheets without triggering another download.
+
 The live engine keeps separate localStorage and sessionStorage within one approved origin and process. A reset clears both. Inline HTML cannot acquire that origin’s storage by specifying a base URL. Module URLs resolve relative to their script or document base. An unresolved import returns an error. No other browser runs on failure.
 
 ### Check a live application

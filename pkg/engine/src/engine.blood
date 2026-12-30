@@ -964,6 +964,12 @@ pub fn Page.enable_agent_style_storage(mut page: Page) {
     page.pack_agent_styles = true
 }
 
+/// Refresh hit testing without dispatching observer callbacks inside a read.
+pub fn Page.set_projected_css(mut page: Page, css: str, fonts: crimson.font.FontSet) {
+    page.js_session.set_projected_css(css)
+    relayout_tree(mut page, fonts)
+}
+
 priv fn relayout_after_dom_change(mut page: Page, fonts: crimson.font.FontSet) {
     relayout_tree(mut page, fonts)
     let _ = deliver_layout_changes(mut page, fonts)

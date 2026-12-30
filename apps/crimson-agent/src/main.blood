@@ -35,6 +35,7 @@ priv struct Browser {
     linked_css: str = ""
     css_unavailable: bool = false
     styles_checked: bool = false
+    styles_applied: bool = false
     projected: bool = false
     document_id: u64 = 0u64
     document_mode: bool = false
@@ -83,6 +84,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     }
     b.linked_css = ""
     b.styles_checked = false
+    b.styles_applied = false
     b.css_unavailable = false
     b.document_mode = r.mode == "document"
     b.live_origin = ""
@@ -279,6 +281,12 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         }
         .Live { page } => {
             if !b.styles_checked && b.projected { document_styles(mut b, page.doc) }
+            // Projected reads already compute text visibility. Only a subsequent
+            // interaction or snapshot needs the full cascade and hit-test tree.
+            if (action || r.op == "snapshot") && !b.styles_applied && !b.linked_css.is_empty() {
+                page.set_projected_css(b.linked_css, fonts)
+                b.styles_applied = true
+            }
             let before = page.doc.revision
             let watched = if r.observe.is_empty() { "" } else { observation(page.doc, r.observe) }
             if action {

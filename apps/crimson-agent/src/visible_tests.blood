@@ -171,3 +171,36 @@ test "a scripting-disabled body includes noscript content but excludes raw style
     assert read_doc(doc, read) is .Ok("\"Try again Done\"")
     assert read_doc(doc, read, "", crimson.core.Point {}, true) is .Ok("\"Done\"")
 }
+
+test "projected styles govern live hit testing without exposing host rules" {
+    let fonts = crimson.font.FontSet.empty()
+    let html = """
+    <button onclick="document.querySelector('output').textContent=String(document.styleSheets.length)">Buy</button>
+    <output>safe</output><div id="overlay"></div>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    let click = Request { op: "click", target: "button" }
+    page.set_projected_css("button{display:none}", fonts)
+    assert apply_action(mut page, click, fonts) is .Err("no_box")
+    page.set_projected_css("#overlay{position:fixed;inset:0;z-index:100;background:red}", fonts)
+    assert apply_action(mut page, click, fonts) is .Err("obscured")
+    assert read_doc(page.doc, Request { op: "text", selector: "output" }) is .Ok("\"safe\"")
+    page.set_projected_css("button{opacity:0}", fonts)
+    assert apply_action(mut page, click, fonts).is_ok()
+    assert read_doc(page.doc, Request { op: "text", selector: "output" }) is .Ok("\"0\"")
+}
+
+test "projected styles survive page style changes at their original precedence" {
+    let fonts = crimson.font.FontSet.empty()
+    let html = """
+    <style id="s">#buy { display: block }</style>
+    <button id="go" onclick="document.getElementById('s').textContent='body { color:blue }'">Change</button>
+    <button id="buy">Buy</button>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 640.0, 480.0)
+    let .Some(buy) = page.doc.find_by_id("buy") else { assert false; return }
+    page.set_projected_css("#buy{display:none}", fonts)
+    assert action_rect(page, buy).is_some()
+    assert apply_action(mut page, Request { op: "click", target: "#go" }, fonts).is_ok()
+    assert action_rect(page, buy).is_none()
+}

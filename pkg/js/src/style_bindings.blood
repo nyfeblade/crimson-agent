@@ -25,6 +25,7 @@ priv struct StyleSurface {
     height: f32 = 0.0
     sheets: Vec<LiveSheet> = []
     external_count: u64 = 0u64
+    projected: Vec<crimson.css.Stylesheet> = []
     active: Vec<u64> = []
     adopted: Vec<u64> = []
     sheet_proto: crimson.core.ObjId = crimson.core.ObjId.none()
@@ -190,8 +191,17 @@ pub fn JsSession.sync_style_dom(mut sess: JsSession) {
     sync_live_sheets(mut sess.vm)
 }
 
+/// Linked styles acquired after navigation apply before document rules. Keep
+/// the host projection separate from the page's script-readable CSSOM.
+pub fn JsSession.set_projected_css(mut sess: JsSession, css: str) {
+    sess.vm.style_surface.projected.clear()
+    if !css.is_empty() { sess.vm.style_surface.projected.push(crimson.css.parse_stylesheet(css)) }
+    style_changed(mut sess.vm)
+}
+
 priv fn cascade_sheets(vm: Vm) -> Vec<crimson.css.Stylesheet> {
     let out: Vec<crimson.css.Stylesheet> = []
+    for sheet in vm.style_surface.projected { out.push(sheet.clone()) }
     for idx in vm.style_surface.active { out.push(vm.style_surface.sheets[idx].sheet.clone()) }
     for idx in vm.style_surface.adopted { out.push(vm.style_surface.sheets[idx].sheet.clone()) }
     out
