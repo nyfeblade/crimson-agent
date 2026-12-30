@@ -614,6 +614,41 @@ priv fn vm_exec_chunk_loop_with_base(
     res
 }
 
+// A direct call can return into its consuming instruction. When
+// collection is due the result must remain on the original traced stack
+// until after marking, even if the next bytecode would discard it.
+@inline(always)
+priv fn receive_call(mut vm: Vm, cid: u64, pc: u64, end: u64, bp: u64, value: JsVal) -> u64 {
+    if vm.heap.allocs_since_gc >= vm.heap.gc_threshold {
+        vm.stack.push(value)
+        vm_maybe_gc(mut vm)
+        return pc
+    }
+    if pc < end && vm.steps < 2000000u64 && vm.enable_optimizer {
+        match vm.chunks[cid].code[pc] {
+            .Pop => {
+                vm.steps += 1u64
+                return pc + 1u64
+            }
+            .StoreLocal { offset, keep } => {
+                if !keep {
+                    vm.stack[bp - offset.to_u64()] = value
+                    vm.steps += 1u64
+                    return pc + 1u64
+                }
+            }
+            .JumpIfFalse { target } | .JumpIfTrue { target } => {
+                let positive = vm.chunks[cid].code[pc] is .JumpIfTrue { .. }
+                vm.steps += 1u64
+                return if positive == vm.heap.is_truthy(value) { target.to_u64() } else { pc + 1u64 }
+            }
+            _ => {}
+        }
+    }
+    vm.stack.push(value)
+    pc
+}
+
 priv fn vm_exec_chunk_loop_inner(
     mut vm: Vm
     chunk_id: u64
@@ -755,7 +790,7 @@ priv fn vm_exec_chunk_loop_inner(
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
                 let val = vm.stack.pop() ?? .Undefined
-                let stored = assign_id(mut vm.heap, cur_env, name_id, val)
+                let stored = store_binding(mut vm, chunk_id, op_pc, cur_env, name_id, val)
                 if !stored && env_pending(vm.heap, cur_env, name_id) {
                     let name = vm.heap.get_str(name_id)
                     vm_throw_error(mut vm, "ReferenceError", "Cannot access '$name' before initialization")
@@ -911,8 +946,7 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                     return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
-                vm.stack.push(res)
-                vm_maybe_gc(mut vm)
+                pc = receive_call(mut vm, chunk_id, pc, code_len, bp, res)
             }
             .CallMethod { name_id, argc } => {
                 // Keep argument slots alive through lookup. Both forms
@@ -921,8 +955,7 @@ priv fn vm_exec_chunk_loop_inner(
                     vm.stack.len() > bp + argc.to_u64() &&
                     probe_own_call(vm, name_id, argc.to_u64()) is .Some(found) {
                     vm_truncate_stack(mut vm, vm.stack.len() - argc.to_u64() - 1u64)
-                    vm.stack.push(.Bool { v: found })
-                    vm_maybe_gc(mut vm)
+                    pc = receive_call(mut vm, chunk_id, pc, code_len, bp, .Bool { v: found })
                     continue
                 }
                 let ret = dispatch_stack_method(mut vm, name_id, argc, depth)
@@ -936,8 +969,7 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                     return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
-                vm.stack.push(ret)
-                vm_maybe_gc(mut vm)
+                pc = receive_call(mut vm, chunk_id, pc, code_len, bp, ret)
             }
             .Return => {
                 if vm.try_frames.len() == base_try && async_promise.is_none() && gen_oid.is_none() && vm.stack.len() > bp {
@@ -1050,6 +1082,7 @@ priv fn lookup_binding(vm: Vm, env: u32, name: u32) -> Option<JsVal> {
 
 // The cache stores a slot suggestion. Always search inner frames first,
 // and check the full ID to tolerate shifted slots and recycled frames.
+@inline(always)
 priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> Option<JsVal> {
     let hint = vm.chunks[cid].ic_slots[pc].to_u64()
     if env != 0u32 && env.to_u64() <= vm.heap.envs.len() {
@@ -1059,12 +1092,27 @@ priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32) -> Op
             return .Some(vm.heap.envs[i].bindings[hint].val)
         }
     }
+    resolve_binding(mut vm, cid, pc, env, name, hint)
+}
+
+priv fn resolve_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, hint: u64) -> Option<JsVal> {
     if resolve_slot(vm.heap, env, name, hint) is .Some((idx, slot)) {
         if vm.heap.envs[idx].bindings[slot].pending_initialization { return .None }
         if slot != hint { vm.chunks[cid].ic_slots[pc] = slot.to_u32() }
         return .Some(vm.heap.envs[idx].bindings[slot].val)
     }
     vm.heap.get_own_prop(vm.global_oid, vm.heap.get_str(name))
+}
+
+// Stores have their own instruction hint. Update only a verified local
+// binding, and repeat lexical resolution if the slot changed or is absent.
+priv fn store_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, value: JsVal) -> bool {
+    let hint = vm.chunks[cid].ic_slots[pc].to_u64()
+    let .Some((i, slot)) = resolve_slot(vm.heap, env, name, hint) else { return false }
+    if vm.heap.envs[i].bindings[slot].pending_initialization { return false }
+    if slot != hint { vm.chunks[cid].ic_slots[pc] = slot.to_u32() }
+    vm.heap.envs[i].bindings[slot].val = value
+    true
 }
 
 // An ordinary object with no inherited enumerable keys already has

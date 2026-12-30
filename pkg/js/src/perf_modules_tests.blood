@@ -1769,3 +1769,67 @@ test "null prototype dictionaries keep an ordinary proto key" {
     assert result.value == "undefined|__proto__|true|3|3|true|4|true"
     assert eval_unoptimized(src).value == result.value
 }
+
+test "warm lexical hints support closures, pending declarations and shifted globals" {
+    let session = JsSession.new()
+    let slow = JsSession.new_unoptimized()
+    let scripts: Vec<str> = [
+        "typeof early; var x=10; function update(n){x=x+n; return x;} update(1);update(2)"
+        "var early=100; update(3); [early,x].join('|')"
+        "function make(x){return function inc(n){x=x+n; return x;}} var a=make(1), b=make(20); [a(1),b(3),a(4)].join('|')"
+        "function pending(){try{x = x + 1;let x=4;}catch(e){return e.name}} [pending(),pending(),x].join('|')"
+    ]
+    let expected: Vec<str> = ["13", "100|16", "2|23|6", "ReferenceError|ReferenceError|16"]
+    for i in 0..scripts.len() {
+        let actual = session.eval(scripts[i])
+        let reference = slow.eval(scripts[i])
+        assert actual.error.is_none() && reference.error.is_none()
+        assert actual.value == expected[i] && actual.value == reference.value
+    }
+}
+
+test "call results preserve control flow, receiver, temporary roots and throws" {
+    let script = r#"
+        var count=0;
+        function next(n) { count++; return {value:n}; }
+        function fail(){throw 'stop'}
+        function work(o,n){
+            var saved=next(n);
+            next(n);
+            if(o.hasOwnProperty("ok") && o.good())o.touch();
+            try {saved=fail();}catch(e){if(e!=='stop')throw e;}
+            return saved.value;
+        }
+        var value = 0;
+        var obj={ok:1, good(){return this.ok===1}, touch(){this.times++}, times:0};
+        for(var i=0;i<900;i++)value+=work(obj,i);
+        [count,obj.times,value].join('|')
+    "#
+    let session = JsSession.new()
+    let result = session.eval(script)
+    assert result.error.is_none()
+    assert result.value == "1800|900|404550"
+    assert result.value == eval_unoptimized(script).value
+    assert session.vm.heap.gc_runs > 0u64
+    assert session.vm.stack.is_empty() && session.vm.active_envs.is_empty()
+}
+
+test "call result delivery stops at the instruction budget and roots through collection" {
+    let s = JsSession.new()
+    let chunk = s.vm.chunks.len()
+    s.vm.chunks.push(FnChunk { name: "result", params: [], consts: [], code: [.Pop] })
+    s.vm.steps = 1999999u64
+    assert receive_call(mut s.vm, chunk, 0u64, 1u64, 0u64, .Null) == 1u64
+    assert s.vm.stack.is_empty() && s.vm.steps == 2000000u64
+    assert receive_call(mut s.vm, chunk, 0u64, 1u64, 0u64, .Null) == 0u64
+    assert s.vm.stack.len() == 1u64 && s.vm.steps == 2000000u64
+    s.vm.stack.clear()
+    s.vm.steps = 1u64
+    let id = s.vm.heap.alloc_object(false)
+    let collections = s.vm.heap.gc_runs
+    s.vm.heap.allocs_since_gc = s.vm.heap.gc_threshold
+    assert receive_call(mut s.vm, chunk, 0u64, 1u64, 0u64, .Obj { id }) == 0u64
+    assert s.vm.heap.gc_runs == collections + 1u64
+    assert s.vm.heap.objects[id.index()].alive
+    assert s.vm.stack.len() == 1u64 && s.vm.steps == 1u64
+}
