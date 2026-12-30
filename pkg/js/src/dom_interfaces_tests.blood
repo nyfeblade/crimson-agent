@@ -127,3 +127,11 @@ test "descriptor enumeration preserves symbols, getters, arrays, and reflected h
     assert r.error.is_none()
     assert r.value == "function|42|2|until-found|false|true|true"
 }
+
+test "DOM reseeding preserves live handles and reflects changed attributes" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([DomNodeSnapshot { id: "item", tag: "div", attrs: [("title", "old"), ("data-a", "1")] }])
+    assert sess.eval("const item = document.getElementById('item')").error.is_none()
+    sess.seed_dom_tree([DomNodeSnapshot { id: "item", tag: "div", attrs: [("title", "new"), ("data-a", "1")] }])
+    assert sess.eval("item === document.getElementById('item') && item.getAttribute('title') + item.getAttribute('data-a')").value == "new1"
+}

@@ -747,12 +747,15 @@ priv fn split_ascii_ws(s: str) -> Vec<str> {
 pub fn Document.has_class(doc: Document, id: crimson.core.NodeId, class_name: str) -> bool {
     let want = class_name.trim()
     if want.is_empty() { return false }
-    let .Some(cls) = doc.get_attr(id, "class") else { return false }
-    let parts = split_ascii_ws(cls)
-    for p in parts {
-        if p == want {
-            return true
-        }
+    let .Some(slot) = doc.attr_index(id, "class") else { return false }
+    let cls = doc.nodes[id.index()].attrs[slot].value
+    // Match directly against borrowed class tokens without allocating a list.
+    let i = 0u64
+    while i < cls.len() {
+        while i < cls.len() && crimson.core.is_ascii_whitespace(cls.byte(i)) { i += 1u64 }
+        let start = i
+        while i < cls.len() && !crimson.core.is_ascii_whitespace(cls.byte(i)) { i += 1u64 }
+        if i - start == want.len() && cls[start..i] == want { return true }
     }
     false
 }
@@ -1096,7 +1099,7 @@ priv fn find_first_tag_dfs(doc: Document, id: crimson.core.NodeId, lower_tag: st
     if !doc.is_valid(id) || depth > 256u64 { return .None }
     let idx = id.index()
     if doc.nodes[idx].kind is .Element {
-        if doc.nodes[idx].tag == lower_tag || crimson.core.ascii_lower(doc.nodes[idx].tag) == lower_tag {
+        if doc.nodes[idx].tag == lower_tag || same_ascii_name(doc.nodes[idx].tag, lower_tag) {
             return .Some(id)
         }
     }
@@ -1119,7 +1122,7 @@ priv fn collect_tag_dfs(doc: Document, id: crimson.core.NodeId, lower_tag: str, 
     if !doc.is_valid(id) || depth > 256u64 { return }
     let idx = id.index()
     if doc.nodes[idx].kind is .Element {
-        if wildcard || doc.nodes[idx].tag == lower_tag || crimson.core.ascii_lower(doc.nodes[idx].tag) == lower_tag {
+        if wildcard || doc.nodes[idx].tag == lower_tag || same_ascii_name(doc.nodes[idx].tag, lower_tag) {
             out.push(id)
         }
     }

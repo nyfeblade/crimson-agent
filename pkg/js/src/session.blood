@@ -126,6 +126,12 @@ priv fn vm_dom_set_attr(mut vm: Vm, element_id: str, name: str, val: str) {
     let pairs: Vec<(str, str)> = []
     let updated = false
     if vm.dom_attrs.get_view_str(element_id) is .Some(existing) {
+        // Reseeding the document usually revisits unchanged attributes. The
+        // reflected state above still applies even when the value is identical.
+        for p in existing {
+            let (k, v) = p
+            if k == name && v == val { return }
+        }
         for p in existing {
             let (k, v) = p
             if k == name {

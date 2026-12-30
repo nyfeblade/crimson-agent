@@ -140,10 +140,9 @@ priv fn dom_ensure_node(
     tag: str
     mode: DomAttachKind
 ) -> u64 {
-    let lower_tag = crimson.core.ascii_lower(tag)
     if dom_find_node_idx(vm, key) is .Some(idx) {
-        if !lower_tag.is_empty() && vm.dom_nodes[idx].tag.is_empty() {
-            vm.dom_nodes[idx].tag = lower_tag
+        if !tag.is_empty() && vm.dom_nodes[idx].tag.is_empty() {
+            vm.dom_nodes[idx].tag = crimson.core.ascii_lower(tag)
         }
         return idx
     }
@@ -156,7 +155,7 @@ priv fn dom_ensure_node(
         key: key.clone()
         html_id: html_id.clone()
         node_id: 0u64
-        tag: lower_tag
+        tag: crimson.core.ascii_lower(tag)
         parent_key: ""
         children: []
         attached
@@ -204,7 +203,6 @@ priv fn dom_make_element_handle(mut vm: Vm, key: str) -> crimson.core.ObjId {
         return upgraded_oid
     }
     if dom_find_node_idx(vm, key) is .Some(idx) {
-        let tag = vm.dom_nodes[idx].tag.clone()
         let attached = vm.dom_nodes[idx].attached
         let is_temp = vm.dom_nodes[idx].is_temp
         let existing = vm.dom_nodes[idx].element_handle
@@ -214,6 +212,7 @@ priv fn dom_make_element_handle(mut vm: Vm, key: str) -> crimson.core.ObjId {
             vm.heap.objects[existing.index()].dom_is_temp = is_temp
             return existing
         }
+        let tag = vm.dom_nodes[idx].tag.clone()
         let oid = new_element_object(mut vm, key, tag, attached)
         vm.dom_nodes[idx].element_handle = oid
         vm.heap.objects[oid.index()].dom_is_temp = is_temp
@@ -695,7 +694,9 @@ pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>)
             sess.vm.dom_nodes[idx].element_handle = crimson.core.ObjId.none()
         }
         sess.vm.dom_nodes[idx].node_id = n.node_id
-        sess.vm.dom_nodes[idx].tag = crimson.core.ascii_lower(n.tag)
+        if sess.vm.dom_nodes[idx].tag != n.tag {
+            sess.vm.dom_nodes[idx].tag = crimson.core.ascii_lower(n.tag)
+        }
         let html_id = if key.starts_with("__dom_") || key.starts_with("__el_")
             || sess.vm.style_surface.created_keys.lookup(n.node_id).is_some() {
             let actual = ""

@@ -462,18 +462,15 @@ priv fn sel_matches_compound_ctx(
             while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 {
                 i += 1u64
             }
-            let want_id = s[start..i].clone()
-            if want_id.is_empty() { return false }
-            let .Some(got) = doc.get_attr(id, "id") else { return false }
-            if got != want_id { return false }
+            let .Some(slot) = doc.attr_index(id, "id") else { return false }
+            if i == start || doc.nodes[idx].attrs[slot].value != s[start..i] { return false }
         } else if b == 46u8 {
             i += 1u64
             let start = i
             while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 {
                 i += 1u64
             }
-            let want_cls = s[start..i].clone()
-            if want_cls.is_empty() || !doc.has_class(id, want_cls) { return false }
+            if !doc.has_class(id, s[start..i]) { return false }
         } else if b == 91u8 {
             i += 1u64
             let start = i

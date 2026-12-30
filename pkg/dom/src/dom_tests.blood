@@ -1133,3 +1133,18 @@ test "attribute-only leaves and moved ID subtrees preserve selector order" {
     doc.append_child(group, second)
     assert doc.find_by_id("paint") == .Some(second)
 }
+
+test "compound selectors match complete ASCII-separated class tokens after edits" {
+    let doc = Document.new()
+    let node = doc.create_element("p")
+    doc.append_child(doc.root, node)
+    doc.set_attr(node, "id", "note")
+    doc.set_attr(node, "class", "  shortish\tfirst\nsecond\r東京  ")
+    assert !doc.has_class(node, "short")
+    assert !doc.has_class(node, "first second")
+    assert doc.has_class(node, "東京")
+    assert doc.matches_selector(node, "p#note.first.second")
+    doc.set_attr(node, "class", "replaced")
+    assert !doc.matches_selector(node, "p#note.first")
+    assert doc.matches_selector(node, "#note.replaced")
+}
