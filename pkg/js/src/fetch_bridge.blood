@@ -31,6 +31,7 @@ priv struct InFlightFetch {
     id: u64
     url: str
     promise_oid: crimson.core.ObjId
+    head: bool = false
 }
 
 priv fn clone_pending_fetch(f: PendingFetch) -> PendingFetch {
@@ -213,6 +214,7 @@ priv fn call_fetch_global(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal nee
 
     let fid = vm.next_fetch_id
     vm.next_fetch_id += 1u64
+    let head = method == "HEAD"
     vm.pending_fetches.push(PendingFetch {
         omit_credentials: credentials == "omit"
         id: fid
@@ -225,11 +227,12 @@ priv fn call_fetch_global(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal nee
         id: fid
         url
         promise_oid: p_oid
+        head
     })
     .Obj { id: p_oid }
 }
 
-priv fn call_response_text(mut vm: Vm, this_val: JsVal) -> JsVal {
+priv fn call_request_text(mut vm: Vm, this_val: JsVal) -> JsVal {
     let p_oid = vm.heap.alloc_promise_object(vm.promise_proto_oid)
     let body_v: JsVal = if this_val is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len() {
         vm.heap.set_prop(roid, "bodyUsed", .Bool { v: true })
@@ -242,7 +245,7 @@ priv fn call_response_text(mut vm: Vm, this_val: JsVal) -> JsVal {
     .Obj { id: p_oid }
 }
 
-priv fn call_response_json(mut vm: Vm, this_val: JsVal) -> JsVal {
+priv fn call_request_json(mut vm: Vm, this_val: JsVal) -> JsVal {
     let p_oid = vm.heap.alloc_promise_object(vm.promise_proto_oid)
     let body_s = if this_val is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len() {
         vm.heap.set_prop(roid, "bodyUsed", .Bool { v: true })
@@ -260,17 +263,18 @@ priv fn call_response_json(mut vm: Vm, this_val: JsVal) -> JsVal {
     .Obj { id: p_oid }
 }
 
-priv fn pop_in_flight_fetch(mut vm: Vm, id: u64) -> Option<(crimson.core.ObjId, str)> {
-    let found: Option<(crimson.core.ObjId, str)> = .None
+priv fn pop_in_flight_fetch(mut vm: Vm, id: u64) -> Option<(crimson.core.ObjId, str, bool)> {
+    let found: Option<(crimson.core.ObjId, str, bool)> = .None
     let next: Vec<InFlightFetch> = []
     for entry in vm.in_flight_fetches {
         if entry.id == id && found.is_none() {
-            found = .Some((entry.promise_oid, entry.url.clone()))
+            found = .Some((entry.promise_oid, entry.url.clone(), entry.head))
         } else {
             next.push(InFlightFetch {
                 id: entry.id
                 url: entry.url.clone()
                 promise_oid: entry.promise_oid
+                head: entry.head
             })
         }
     }
@@ -337,7 +341,7 @@ priv fn resolve_fetch_response_turn(
     let gc_runs_before = sess.vm.heap.gc_runs
     let gc_reclaimed_before = sess.vm.heap.gc_reclaimed
 
-    if pop_in_flight_fetch(mut sess.vm, id) is .Some((p_oid, url_s)) {
+    if pop_in_flight_fetch(mut sess.vm, id) is .Some((p_oid, url_s, head)) {
         let url = if final_url.is_empty() { url_s } else { final_url.clone() }
         if sess.vm.heap.objects[p_oid.index()].obj_kind == OBJ_XHR {
             let before = sess.vm.temp_roots.len()
@@ -362,14 +366,15 @@ priv fn resolve_fetch_response_turn(
         }
         let st_v = sess.vm.heap.intern_str(http_status_text(status))
         let url_v = sess.vm.heap.intern_str(url)
-        let body_v = sess.vm.heap.intern_str(body)
+        if !head && !null_body_status(status) {
+            sess.vm.heap.objects[resp_oid.index()].payload = .Body { state: BodyState {} }
+            sess.vm.heap.objects[resp_oid.index()].buf_data = std.bytes.of_str(body)
+        }
         sess.vm.heap.set_prop(resp_oid, "ok", .Bool { v: ok })
         sess.vm.heap.set_prop(resp_oid, "status", .Num { v: status.to_f64() })
         sess.vm.heap.set_prop(resp_oid, "statusText", st_v)
         sess.vm.heap.set_prop(resp_oid, "headers", .Obj { id: hdr_oid })
         sess.vm.heap.set_prop(resp_oid, "url", url_v)
-        sess.vm.heap.set_prop(resp_oid, "bodyUsed", .Bool { v: false })
-        sess.vm.heap.set_prop_non_enum(resp_oid, "__body", body_v)
 
         let saved = sess.vm.temp_roots.len()
         sess.vm.temp_roots.push(.Obj { id: p_oid })
@@ -400,7 +405,7 @@ priv fn reject_fetch_turn(mut sess: JsSession, id: u64, reason: str) -> EvalResu
     let gc_runs_before = sess.vm.heap.gc_runs
     let gc_reclaimed_before = sess.vm.heap.gc_reclaimed
 
-    if pop_in_flight_fetch(mut sess.vm, id) is .Some((p_oid, _)) {
+    if pop_in_flight_fetch(mut sess.vm, id) is .Some((p_oid, _, _)) {
         if sess.vm.heap.objects[p_oid.index()].obj_kind == OBJ_XHR {
             let before = sess.vm.temp_roots.len()
             sess.vm.temp_roots.push(.Obj { id: p_oid })

@@ -1,0 +1,218 @@
+/// Buffered response bodies. The host has already finished the transfer. Only
+/// reading allocates a stream or copies bytes into a JS-visible ArrayBuffer.
+namespace crimson.js
+
+priv const NAT_BODY: u32 = 263u32
+priv const NAT_BODY_USED: u32 = 264u32
+priv const NAT_STREAM_LOCKED: u32 = 265u32
+priv const NAT_STREAM_READER: u32 = 266u32
+priv const NAT_STREAM_CANCEL: u32 = 267u32
+priv const NAT_READER_READ: u32 = 268u32
+priv const NAT_READER_RELEASE: u32 = 269u32
+priv const NAT_READER_CANCEL: u32 = 270u32
+priv const NAT_READER_CLOSED: u32 = 271u32
+
+// The Response owns either an immutable JS string ID or a single byte buffer.
+// The same state is used by all readers and the high-level consuming methods.
+@derive(Copy)
+priv struct BodyState {
+    text: Option<u32> = .None
+    position: u64 = 0u64
+    locked: bool = false
+    disturbed: bool = false
+    closed: bool = false
+}
+
+priv fn null_body_status(status: u16) -> bool {
+    status == 101u16 || status == 103u16 || status == 204u16 || status == 205u16 || status == 304u16
+}
+
+priv fn body_error(mut vm: Vm, message: str) -> JsVal {
+    let p = vm.heap.alloc_promise_object(vm.promise_proto_oid)
+    let error = make_error_obj(mut vm, "TypeError", [vm.heap.intern_str(message)])
+    vm_reject_promise(mut vm, p, error)
+    .Obj { id: p }
+}
+
+priv fn body_result(mut vm: Vm, value: JsVal) -> JsVal {
+    let p = vm.heap.alloc_promise_object(vm.promise_proto_oid)
+    vm_resolve_promise(mut vm, p, value)
+    .Obj { id: p }
+}
+
+priv fn body_length(heap: JsHeap, i: u64, state: BodyState) -> u64 {
+    if state.text is .Some(id) { return heap.strings[id.to_u64()].len() }
+    heap.objects[i].buf_data.len()
+}
+
+priv fn body_buffer(mut vm: Vm, i: u64, state: BodyState, n: u64) -> crimson.core.ObjId {
+    let buf = alloc_array_buffer_obj(mut vm, n)
+    if state.text is .Some(id) {
+        for j in 0..n {
+            vm.heap.objects[buf.index()].buf_data[j] = vm.heap.strings[id.to_u64()].byte(state.position + j)
+        }
+    } else {
+        for j in 0..n {
+            vm.heap.objects[buf.index()].buf_data[j] = vm.heap.objects[i].buf_data[state.position + j]
+        }
+    }
+    buf
+}
+
+priv fn consume_response(mut vm: Vm, receiver: JsVal, method: u32) -> JsVal {
+    let .Obj { id } = receiver else { return body_error(mut vm, "Invalid Response") }
+    if id.is_none() || id.index() >= vm.heap.objects.len() || vm.heap.objects[id.index()].obj_kind != OBJ_RESPONSE {
+        return body_error(mut vm, "Invalid Response")
+    }
+    let i = id.index()
+    let text = ""
+    if vm.heap.objects[i].payload is .Body { state } {
+        if state.locked || state.disturbed { return body_error(mut vm, "Response body is locked or consumed") }
+        let used = state
+        used.disturbed = true
+        used.locked = true
+        used.closed = true
+        vm.heap.objects[i].payload = .Body { state: used }
+        if method == NAT_RESPONSE_ARRAY_BUFFER {
+            let n = body_length(vm.heap, i, state)
+            let buf = body_buffer(mut vm, i, state, n)
+            return body_result(mut vm, .Obj { id: buf })
+        }
+        if state.text is .Some(sid) {
+            let s = vm.heap.strings[sid.to_u64()]
+            text = if s.len() >= 3u64 && s.byte(0u64) == 239u8 && s.byte(1u64) == 187u8 && s.byte(2u64) == 191u8 {
+                s[3u64..s.len()].clone()
+            } else { s.clone() }
+        } else {
+            let .Ok(decoded) = decode_utf8_bytes(vm.heap.objects[i].buf_data.view_of(), .Replace, .StripBom) else {
+                return body_error(mut vm, "Cannot decode response body")
+            }
+            text = move decoded
+        }
+    } else if method == NAT_RESPONSE_ARRAY_BUFFER {
+        let buf = alloc_array_buffer_obj(mut vm, 0u64)
+        return body_result(mut vm, .Obj { id: buf })
+    }
+    if method == NAT_RESPONSE_TEXT {
+        let value = vm.heap.intern_str(text)
+        return body_result(mut vm, value)
+    }
+    match parse_json_str_val(mut vm, text) {
+        .Ok(value) => body_result(mut vm, value)
+        .Err(message) => {
+            let p = vm.heap.alloc_promise_object(vm.promise_proto_oid)
+            let error = make_error_obj(mut vm, "SyntaxError", [vm.heap.intern_str(message)])
+            vm_reject_promise(mut vm, p, error)
+            .Obj { id: p }
+        }
+    }
+}
+
+priv fn response_stream(mut vm: Vm, response: crimson.core.ObjId) -> JsVal {
+    let existing = vm.heap.objects[response.index()].owner_oid
+    if existing.is_some() { return .Obj { id: existing } }
+    let oid = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    vm.heap.objects[oid.index()].obj_kind = OBJ_BODY_STREAM
+    // Both directions are traced. A detached reader can release the response.
+    vm.heap.objects[response.index()].owner_oid = oid
+    vm.heap.objects[oid.index()].owner_oid = response
+    let tag = vm.heap.intern_str("ReadableStream")
+    vm.heap.set_sym_prop_non_enum(oid, SYM_TO_STRING_TAG, tag)
+    vm.heap.set_prop_non_enum(oid, "getReader", .NativeFn { id: NAT_STREAM_READER })
+    vm.heap.set_prop_non_enum(oid, "cancel", .NativeFn { id: NAT_STREAM_CANCEL })
+    heap_define_accessor_key(mut vm.heap, oid, PropKey.from_str("locked"), false, .NativeFn { id: NAT_STREAM_LOCKED }, true)
+    .Obj { id: oid }
+}
+
+priv fn acquire_body_reader(mut vm: Vm, response: crimson.core.ObjId, state: BodyState) -> JsVal {
+    if state.locked {
+        vm_throw_error(mut vm, "TypeError", "Response body is locked")
+        return .Undefined
+    }
+    let next = state
+    next.locked = true
+    vm.heap.objects[response.index()].payload = .Body { state: next }
+    let closed = vm.heap.alloc_promise_object(vm.promise_proto_oid)
+    if state.closed { vm_resolve_promise(mut vm, closed, .Undefined) }
+    let reader = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    vm.heap.objects[reader.index()].obj_kind = OBJ_BODY_READER
+    vm.heap.objects[reader.index()].owner_oid = response
+    vm.heap.objects[reader.index()].payload = .BodyReader { closed }
+    let tag = vm.heap.intern_str("ReadableStreamDefaultReader")
+    vm.heap.set_sym_prop_non_enum(reader, SYM_TO_STRING_TAG, tag)
+    vm.heap.set_prop_non_enum(reader, "read", .NativeFn { id: NAT_READER_READ })
+    vm.heap.set_prop_non_enum(reader, "releaseLock", .NativeFn { id: NAT_READER_RELEASE })
+    vm.heap.set_prop_non_enum(reader, "cancel", .NativeFn { id: NAT_READER_CANCEL })
+    heap_define_accessor_key(mut vm.heap, reader, PropKey.from_str("closed"), false, .NativeFn { id: NAT_READER_CLOSED }, true)
+    .Obj { id: reader }
+}
+
+priv fn call_body_native(mut vm: Vm, method: u32, receiver: JsVal, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
+    let kind = if method <= NAT_BODY_USED { OBJ_RESPONSE }
+        else if method <= NAT_STREAM_CANCEL { OBJ_BODY_STREAM } else { OBJ_BODY_READER }
+    let target = if receiver is .Obj { id } { id } else { crimson.core.ObjId.none() }
+    if target.is_none() || target.index() >= vm.heap.objects.len() || vm.heap.objects[target.index()].obj_kind != kind {
+        if method == NAT_READER_READ || method == NAT_READER_CANCEL || method == NAT_STREAM_CANCEL || method == NAT_READER_CLOSED {
+            return body_error(mut vm, "Incompatible body receiver")
+        }
+        vm_throw_error(mut vm, "TypeError", "Incompatible body receiver")
+        return .Undefined
+    }
+    let ti = target.index()
+    let response = if kind == OBJ_RESPONSE { target } else { vm.heap.objects[ti].owner_oid }
+    let closed = if vm.heap.objects[ti].payload is .BodyReader { closed } { closed } else { crimson.core.ObjId.none() }
+    if method == NAT_READER_CLOSED { return .Obj { id: closed } }
+    if response.is_none() {
+        if method == NAT_READER_RELEASE { return .Undefined }
+        return body_error(mut vm, "Reader has released its lock")
+    }
+    if method == NAT_STREAM_READER && !args.is_empty() && !(args[0u64] is .Undefined) && !(args[0u64] is .Null) {
+        let options = args[0u64]
+        let mode = vm_get_property(mut vm, options, PropKey.from_str("mode"), options, depth + 1u64)
+        if vm.has_exception { return .Undefined }
+        if !(options is .Obj { .. }) || !(mode is .Undefined) {
+            vm_throw_error(mut vm, "TypeError", "Only default readers are supported")
+            return .Undefined
+        }
+    }
+    let i = response.index()
+    let .Body { state } = vm.heap.objects[i].payload else {
+        if method == NAT_BODY_USED { return .Bool { v: false } }
+        return .Null
+    }
+    if method == NAT_BODY { return response_stream(mut vm, response) }
+    if method == NAT_BODY_USED { return .Bool { v: state.disturbed } }
+    if method == NAT_STREAM_LOCKED { return .Bool { v: state.locked } }
+    if method == NAT_STREAM_READER { return acquire_body_reader(mut vm, response, state) }
+    let next = state
+    if method == NAT_READER_RELEASE {
+        next.locked = false
+        vm.heap.objects[i].payload = .Body { state: next }
+        vm.heap.objects[ti].owner_oid = crimson.core.ObjId.none()
+        let rejected = if state.closed { vm.heap.alloc_promise_object(vm.promise_proto_oid) } else { closed }
+        vm.heap.objects[ti].payload = .BodyReader { closed: rejected }
+        let error = make_error_obj(mut vm, "TypeError", [vm.heap.intern_str("Reader released")])
+        vm_reject_promise(mut vm, rejected, error)
+        return .Undefined
+    }
+    if method == NAT_STREAM_CANCEL && state.locked { return body_error(mut vm, "Response body is locked") }
+    next.disturbed = true
+    let value: JsVal = .Undefined
+    let n = body_length(vm.heap, i, state)
+    if method == NAT_READER_READ && !state.closed && state.position < n {
+        let available = n - state.position
+        let size = if available > 16384u64 { 16384u64 } else { available }
+        let buf = body_buffer(mut vm, i, state, size)
+        let chunk = alloc_typed_array_view(mut vm, TA_UINT8, buf, 0u64, size)
+        value = .Obj { id: chunk }
+        next.position += size
+    }
+    next.closed = state.closed || method != NAT_READER_READ || next.position == n
+    vm.heap.objects[i].payload = .Body { state: next }
+    if next.closed && closed.is_some() { vm_resolve_promise(mut vm, closed, .Undefined) }
+    if method != NAT_READER_READ { return body_result(mut vm, .Undefined) }
+    let result = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+    vm.heap.set_prop(result, "done", .Bool { v: value is .Undefined })
+    vm.heap.set_prop(result, "value", value)
+    body_result(mut vm, .Obj { id: result })
+}

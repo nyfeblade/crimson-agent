@@ -1,0 +1,114 @@
+namespace crimson.js
+
+test "fetch identifies a JSON response and reads it exactly once" {
+    let sess = JsSession.new()
+    let r = sess.eval("""
+        var outcome = '';
+        fetch('/records').then(async function(r) {
+            if (typeof r.body === 'undefined' || !r.headers.has('CONTENT-TYPE')) return;
+            var copy = r.clone();
+            var data = await r.json();
+            var chunk = await copy.body.getReader().read();
+            var label = new TextDecoder().decode(chunk.value);
+            outcome = [r.ok, data.count, r.bodyUsed, r.body.locked, label, copy.bodyUsed].join('|');
+            try { await r.text() } catch (e) { outcome += '|' + e.name }
+        })
+    """)
+    assert r.error.is_none()
+    let queue = sess.take_pending_fetches()
+    assert queue.len() == 1u64
+    let done = sess.resolve_fetch_response(queue[0u64].id, 200u16, "{\"count\":7}", true, "https://store.example/records", [
+        FetchHeader { name: "content-type", value: "application/json" }
+    ])
+    assert done.error.is_none()
+    assert sess.eval("outcome").value == "true|7|true|true|{\"count\":7}|true|TypeError"
+}
+
+test "buffered readers copy bounded chunks and share the cursor across lock transfers" {
+    let r = eval("""
+        (async function(){
+            var raw = new Uint8Array(16386);
+            raw[0] = 255; raw[16384] = 201; raw[16385] = 127;
+            var r = new Response(raw), s = r.body, reader = s.getReader();
+            raw[0] = 77;
+            var checks = [s === r.body, s.locked, !r.bodyUsed];
+            try { s.getReader() } catch(e) { checks.push(e.name) }
+            try { await r.arrayBuffer() } catch(e) { checks.push(e.name) }
+            var first = await reader.read();
+            checks.push(r.bodyUsed, first.value instanceof Uint8Array, first.value.length, first.value[0]);
+            reader.releaseLock();
+            try { await reader.read() } catch(e) { checks.push(e.name) }
+            try { r.clone() } catch(e) { checks.push(e.name) }
+            var second = s.getReader();
+            var end = await second.read();
+            await second.closed;
+            checks.push(end.value[0], end.value[1], (await second.read()).done);
+            second.releaseLock();
+            checks.push(s.locked);
+            console.log(checks.join('|'));
+        })()
+    """)
+    assert r.error.is_none()
+    assert r.logs.len() == 1u64
+    assert r.logs[0u64] == "true|true|true|TypeError|TypeError|true|true|16384|255|TypeError|TypeError|201|127|true|false"
+}
+
+test "reader release before reading allows consumption and cancellation stays closed" {
+    let r = eval("""
+        (async function() {
+            var p = new Response('ready'), reader = p.body.getReader();
+            var seen = [];
+            try { p.clone() } catch (e) { seen.push(e.name) }
+            try { await p.body.cancel() } catch (e) { seen.push(e.name) }
+            var closed = reader.closed;
+            reader.releaseLock();
+            try { await closed } catch(e) { seen.push(e.name) }
+            seen.push(p.bodyUsed, await p.text());
+            var q = new Response('discard'), s = q.body, d = s.getReader();
+            await d.cancel();
+            await d.closed;
+            seen.push(q.bodyUsed, (await d.read()).done, (await d.read()).done);
+            d.releaseLock();
+            try { await q.text() } catch (e) { seen.push(e.name) }
+            console.log(seen.join('|'));
+        })()
+    """)
+    assert r.error.is_none()
+    assert r.logs.len() == 1u64
+    assert r.logs[0u64] == "TypeError|TypeError|TypeError|false|ready|true|true|true|TypeError"
+}
+
+test "no-body responses are distinct from a zero byte body" {
+    let sess = JsSession.new()
+    let start = sess.eval("""
+        var a = new Response(null, {status:204}), b = new Response(''), rejected = false;
+        try { new Response('', {status:205}) } catch(e) { rejected = e instanceof TypeError }
+        var noBody = [a.body === null, a.clone().body === null, b.body !== null, rejected];
+        a.text().then(function(text) { noBody.push(text.length, a.bodyUsed) });
+        fetch('/head', {method:'HEAD'}).then(function(r){ noBody.push(r.body === null) });
+        fetch('/none').then(function(r){ noBody.push(r.body === null) });
+    """)
+    assert start.error.is_none()
+    let jobs = sess.take_pending_fetches()
+    assert jobs.len() == 2u64
+    let _ = sess.resolve_fetch(jobs[1u64].id, 204u16, "", true)
+    let _ = sess.resolve_fetch(jobs[0u64].id, 200u16, "", true)
+    assert sess.eval("noBody.join('|')").value == "true|true|true|true|0|false|true|true"
+}
+
+test "a reader alone keeps its response and closed promise alive" {
+    let sess = JsSession.new()
+    let pending = sess.eval("""
+        var reader = new Response('é').body.getReader();
+        for (let i = 0; i < 1500; i++) { const trash = {a:i, b:[i,i+1]}; }
+    """)
+    assert pending.error.is_none()
+    assert pending.gc_runs > 0u64
+    let finish = sess.eval("""
+        reader.read().then(function(x){ console.log(x.value[0] + ':' + x.value[1]) });
+        reader.closed.then(function(){ console.log('closed') })
+    """)
+    assert finish.error.is_none()
+    assert finish.logs.len() == 2u64
+    assert finish.logs[0u64] == "195:169" && finish.logs[1u64] == "closed"
+}

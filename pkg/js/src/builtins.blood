@@ -1130,8 +1130,7 @@ priv fn call_native_fn(
         return vm.heap.intern_str("")
     }
     if id == NAT_FETCH { return call_fetch_global(mut vm, args, depth) }
-    if id == NAT_RESPONSE_TEXT { return call_response_text(mut vm, this_val) }
-    if id == NAT_RESPONSE_JSON { return call_response_json(mut vm, this_val) }
+    if id == NAT_RESPONSE_TEXT || id == NAT_RESPONSE_JSON { return consume_response(mut vm, this_val, id) }
     if id == NAT_ATOB { return call_atob(mut vm, args) }
     if id == NAT_BTOA { return call_btoa(mut vm, args) }
     if id == NAT_DATE {

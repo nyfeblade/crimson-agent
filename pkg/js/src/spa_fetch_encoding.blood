@@ -842,11 +842,7 @@ priv fn construct_request(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal nee
 }
 
 priv fn construct_response(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal needs { ScriptLayout } {
-    let body_s = if args.is_empty() || (args[0u64] is .Undefined) || (args[0u64] is .Null) {
-        ""
-    } else {
-        serialize_body_val(vm, args[0u64])
-    }
+    let has_body = !args.is_empty() && !(args[0u64] is .Undefined) && !(args[0u64] is .Null)
     let status: i64 = 200
     let status_text = ""
     let hdr_oid = alloc_headers_obj(mut vm)
@@ -886,38 +882,34 @@ priv fn construct_response(mut vm: Vm, args: Vec<JsVal>, depth: u64) -> JsVal ne
         return .Undefined
     }
 
+    if has_body && null_body_status(status.to_u16()) {
+        vm_throw_error(mut vm, "TypeError", "This response status forbids a body")
+        vm_truncate_temp_roots(mut vm, saved)
+        return .Undefined
+    }
     let resp_oid = vm.heap.alloc_object_with_proto(false, vm.response_proto_oid)
     vm.heap.objects[resp_oid.index()].obj_kind = OBJ_RESPONSE
     let ok = status >= 200 && status <= 299
     let st_v = vm.heap.intern_str(status_text)
     let url_v = vm.heap.intern_str("")
-    let body_v = vm.heap.intern_str(body_s)
+    if has_body {
+        let state = BodyState {}
+        if args[0u64] is .Str { id } {
+            state.text = .Some(id)
+        } else if extract_buffer_source_bytes(vm, args[0u64]) is .Some(bytes) {
+            vm.heap.objects[resp_oid.index()].buf_data = move bytes
+        } else {
+            vm.heap.objects[resp_oid.index()].buf_data = std.bytes.of_str(serialize_body_val(vm, args[0u64]))
+        }
+        vm.heap.objects[resp_oid.index()].payload = .Body { state }
+    }
     vm.heap.set_prop(resp_oid, "ok", .Bool { v: ok })
     vm.heap.set_prop(resp_oid, "status", .Num { v: status.to_f64() })
     vm.heap.set_prop(resp_oid, "statusText", st_v)
     vm.heap.set_prop(resp_oid, "headers", .Obj { id: hdr_oid })
     vm.heap.set_prop(resp_oid, "url", url_v)
-    vm.heap.set_prop(resp_oid, "bodyUsed", .Bool { v: false })
-    vm.heap.set_prop_non_enum(resp_oid, "__body", body_v)
     vm_truncate_temp_roots(mut vm, saved)
     .Obj { id: resp_oid }
-}
-
-priv fn call_response_array_buffer(mut vm: Vm, this_val: JsVal) -> JsVal {
-    let p_oid = vm.heap.alloc_promise_object(vm.promise_proto_oid)
-    let body_s = if this_val is .Obj { id: roid } && roid.is_some() && roid.index() < vm.heap.objects.len() {
-        vm.heap.set_prop(roid, "bodyUsed", .Bool { v: true })
-        vm.heap.val_to_string(vm.heap.get_prop(roid, "__body"))
-    } else {
-        ""
-    }
-    let n = body_s.len()
-    let buf = alloc_array_buffer_obj(mut vm, n)
-    for i in 0..n {
-        vm.heap.objects[buf.index()].buf_data[i] = body_s.byte(i)
-    }
-    vm_resolve_promise(mut vm, p_oid, .Obj { id: buf })
-    .Obj { id: p_oid }
 }
 
 priv fn call_response_clone(mut vm: Vm, this_val: JsVal, depth: u64) -> JsVal needs { ScriptLayout } {
@@ -928,8 +920,14 @@ priv fn call_response_clone(mut vm: Vm, this_val: JsVal, depth: u64) -> JsVal ne
             return .Undefined
         }
     }
-    if roid.is_none() || roid.index() >= vm.heap.objects.len() { return .Undefined }
-    let body_v = vm.heap.get_prop(roid, "__body")
+    if roid.is_none() || roid.index() >= vm.heap.objects.len() || vm.heap.objects[roid.index()].obj_kind != OBJ_RESPONSE {
+        vm_throw_error(mut vm, "TypeError", "Response.prototype.clone called on incompatible receiver")
+        return .Undefined
+    }
+    if vm.heap.objects[roid.index()].payload is .Body { state } && (state.locked || state.disturbed) {
+        vm_throw_error(mut vm, "TypeError", "Response body is locked or consumed")
+        return .Undefined
+    }
     let status_v = vm.heap.get_prop(roid, "status")
     let st_v = vm.heap.get_prop(roid, "statusText")
     let hdr_v = vm.heap.get_prop(roid, "headers")
@@ -937,8 +935,12 @@ priv fn call_response_clone(mut vm: Vm, this_val: JsVal, depth: u64) -> JsVal ne
     vm.heap.set_prop(init_oid, "status", status_v)
     vm.heap.set_prop(init_oid, "statusText", st_v)
     vm.heap.set_prop(init_oid, "headers", hdr_v)
-    let cloned = construct_response(mut vm, [body_v, .Obj { id: init_oid }], depth + 1u64)
+    let cloned = construct_response(mut vm, [.Null, .Obj { id: init_oid }], depth + 1u64)
     if cloned is .Obj { id: coid } {
+        if vm.heap.objects[roid.index()].payload is .Body { state } {
+            vm.heap.objects[coid.index()].payload = .Body { state }
+            vm.heap.objects[coid.index()].buf_data = vm.heap.objects[roid.index()].buf_data.clone()
+        }
         let u = vm.heap.get_prop(roid, "url")
         vm.heap.set_prop(coid, "url", u)
     }

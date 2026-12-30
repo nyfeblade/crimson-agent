@@ -523,12 +523,13 @@ test "spa Response text, json, arrayBuffer, clone, and invalid JSON rejection" {
     let r = eval(r##"
         const orig = new Response('{"n":42,"msg":"hi"}', { status: 200 });
         const copy = orig.clone();
+        const bytes = copy.clone();
         const bad = new Response("{broken", { status: 200 });
         const out = [];
         Promise.all([
             orig.json().then((d) => out.push(`json:${d.n}:${d.msg}`)),
             copy.text().then((t) => out.push(`text:${t.length}`)),
-            copy.clone().arrayBuffer().then((ab) => out.push(`ab:${ab.byteLength}`)),
+            bytes.arrayBuffer().then((ab) => out.push(`ab:${ab.byteLength}`)),
             bad.json().catch((e) => out.push(`err:${e.name}`))
         ]).then(() => console.log(out.join("|")));
     "##)

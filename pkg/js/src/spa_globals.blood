@@ -239,6 +239,8 @@ priv fn spa_init_globals(mut vm: Vm) {
     vm.heap.set_prop_non_enum(request_proto, "clone", .NativeFn { id: NAT_REQUEST_CLONE })
 
     vm.heap.set_sym_prop_non_enum(response_proto, SYM_TO_STRING_TAG, resp_tag)
+    heap_define_accessor_key(mut vm.heap, response_proto, PropKey.from_str("body"), false, .NativeFn { id: NAT_BODY }, true)
+    heap_define_accessor_key(mut vm.heap, response_proto, PropKey.from_str("bodyUsed"), false, .NativeFn { id: NAT_BODY_USED }, true)
     vm.heap.set_prop_non_enum(response_proto, "text", .NativeFn { id: NAT_RESPONSE_TEXT })
     vm.heap.set_prop_non_enum(response_proto, "json", .NativeFn { id: NAT_RESPONSE_JSON })
     vm.heap.set_prop_non_enum(response_proto, "arrayBuffer", .NativeFn { id: NAT_RESPONSE_ARRAY_BUFFER })
@@ -1494,8 +1496,8 @@ priv fn call_spa_native_fn(
         return call_form_data_op(mut vm, id, this_val, args, depth)
     }
     if id == NAT_REQUEST { return construct_request(mut vm, args, depth) }
-    if id == NAT_REQUEST_TEXT { return call_response_text(mut vm, this_val) }
-    if id == NAT_REQUEST_JSON { return call_response_json(mut vm, this_val) }
+    if id == NAT_REQUEST_TEXT { return call_request_text(mut vm, this_val) }
+    if id == NAT_REQUEST_JSON { return call_request_json(mut vm, this_val) }
     if id == NAT_REQUEST_CLONE {
         if this_val is .Obj { .. } {
             return construct_request(mut vm, [this_val], depth + 1u64)
@@ -1503,7 +1505,10 @@ priv fn call_spa_native_fn(
         return .Undefined
     }
     if id == NAT_RESPONSE { return construct_response(mut vm, args, depth) }
-    if id == NAT_RESPONSE_ARRAY_BUFFER { return call_response_array_buffer(mut vm, this_val) }
+    if id == NAT_RESPONSE_ARRAY_BUFFER { return consume_response(mut vm, this_val, id) }
+    if id >= NAT_BODY && id <= NAT_READER_CLOSED {
+        return call_body_native(mut vm, id, this_val, args, depth)
+    }
     if id == NAT_RESPONSE_CLONE { return call_response_clone(mut vm, this_val, depth) }
     if id == NAT_RESPONSE_STATIC_JSON { return call_response_static_json(mut vm, args, depth) }
     if id == NAT_CRYPTO_RANDOM_UUID { return call_crypto_random_uuid(mut vm) }

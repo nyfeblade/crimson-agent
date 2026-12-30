@@ -50,6 +50,8 @@ pub const OBJ_WEBSOCKET: u8 = 43u8
 pub const OBJ_ITER_HELPER: u8 = 44u8
 priv const OBJ_COMPUTED_STYLE: u8 = 88u8
 priv const OBJ_XHR: u8 = 89u8
+priv const OBJ_BODY_STREAM: u8 = 90u8
+priv const OBJ_BODY_READER: u8 = 91u8
 
 pub const PROMISE_PENDING: u8 = 0u8
 pub const PROMISE_FULFILLED: u8 = 1u8
@@ -241,6 +243,8 @@ priv enum ObjectPayload {
     Settled { value: JsVal }
     Boxed { value: JsVal }
     Resizable { maximum: u64 }
+    Body { state: BodyState }
+    BodyReader { closed: crimson.core.ObjId }
 }
 
 /// Heap-allocated JS object, array, function, Map, Set, WeakMap, WeakSet, RegExp, Promise,
@@ -1838,6 +1842,9 @@ pub fn JsHeap.gc_collect_with_envs(mut heap: JsHeap, roots: Vec<JsVal>, root_env
                 }
                 mark_obj_id(heap.objects[cur].owner_oid, obj_n, mut obj_marked, mut obj_work)
                 if okind == OBJ_PLAIN || okind == OBJ_FN { continue }
+                if okind == OBJ_BODY_READER && heap.objects[cur].payload is .BodyReader { closed } {
+                    mark_obj_id(closed, obj_n, mut obj_marked, mut obj_work)
+                }
                 if okind == OBJ_PROMISE {
                     mark_val_into(heap.objects[cur].promise_result(), obj_n, env_n, mut obj_marked, mut obj_work, mut env_marked, mut env_work)
                     for pr in heap.objects[cur].promise_reactions {
