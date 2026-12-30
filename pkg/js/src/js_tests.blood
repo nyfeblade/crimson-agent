@@ -1667,11 +1667,11 @@ test "p5 session set_dom_value updates live state and document title" {
 test "p5 session DOM writes persist into tracked DOM state across evals" {
     let sess = JsSession.new()
     let r1 = sess.eval(r#"
-    const el = document.getElementById("banner");
-    el.textContent = "Step 1";
-    el.value = "v1";
-    el.setAttribute("data-step", "1");
-    el.style.backgroundColor = "navy";
+    const original = document.getElementById("banner");
+    original.textContent = "Step 1";
+    original.value = "v1";
+    original.setAttribute("data-step", "1");
+    original.style.backgroundColor = "navy";
     document.title = "Updated Title";
     "ok"
     "#)

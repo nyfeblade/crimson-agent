@@ -1546,3 +1546,55 @@ test "appending scripts preserves warm closures and rolls back failed function I
     assert a.value == b.value
     assert fast.eval("saved({value:8}) + second()").value == "17"
 }
+
+test "classic scripts reject global declaration conflicts before side effects and roll back new names" {
+    let s = JsSession.new()
+    assert s.eval("let token = 3; var calls = 0; function get(){ return token; }").error.is_none()
+    let chunks = s.vm.chunks.len()
+    let strings = s.vm.heap.strings.len()
+    let bigints = s.vm.heap.bigints.len()
+    let conflicts: Vec<str> = [
+        "calls++; let spare = 17n; let token = 5;"
+        "calls++; const token = 7;"
+        "calls++; var spare; var token;"
+        "calls++; function token(){}"
+        "calls++; let calls;"
+        "calls++; class get {}"
+        "calls++; let [spare, spare] = [1, 2];"
+        "calls++; function spare(){} const spare = 9;"
+    ]
+    for code in conflicts {
+        let bad = s.eval(code)
+        assert (bad.error ?? "").contains("SyntaxError")
+        assert s.vm.chunks.len() == chunks
+        assert s.vm.heap.strings.len() == strings
+        assert s.vm.heap.bigints.len() == bigints
+    }
+    assert s.eval("const spare = 4; [calls,get(),spare].join('|')").value == "0|3|4"
+}
+
+test "classic script names permit var redeclaration and local or module shadows" {
+    let s = JsSession.new_unoptimized()
+    assert s.eval("var value = 1; const local = 5; function f(){return 7;}").error.is_none()
+    assert s.eval("var value; function f(){return 8;} {let local=20;} [value,f(),local].join('|')").value == "1|8|5"
+    assert s.eval("eval('const local = 4; local') + local").value == "9"
+    assert s.eval_module_graph([
+        ModuleSource { specifier: "/main.js", source: "export const local = 10; const hidden = 9;" }
+    ], "/main.js").error.is_none()
+    assert s.eval("let hidden = 2; hidden + local").value == "7"
+    assert s.eval("let value;").error.is_some()
+    assert s.eval("const retained = 42; throw 5;").error.is_some()
+    assert s.eval("var retained;").error.is_some()
+    assert s.eval("retained").value == "42"
+    let fresh = JsSession.new()
+    assert fresh.eval("const value = 6; value").value == "6"
+}
+
+test "destructured vars participate in global declaration checks" {
+    let s = JsSession.new()
+    assert s.eval("var {x, y:z} = {x:1,y:2}; var [q=3] = [];").error.is_none()
+    assert s.eval("let x = 5").error.is_some()
+    assert s.eval("const z = 6").error.is_some()
+    assert s.eval("class q {}").error.is_some()
+    assert s.eval("const y = 4; [x,z,q,y].join('|')").value == "1|2|3|4"
+}

@@ -1987,7 +1987,7 @@ priv fn ModuleRegistry.evaluate_in_session_turn(
         .Err(err_msg) => return .Err(err_msg)
     }
 
-    let eval_res = sess.eval(linked.bundle)
+    let eval_res = eval_turn(mut sess, linked.bundle, false)
     if eval_res.error is .Some(err_msg) {
         return .Err(err_msg)
     }
@@ -2043,7 +2043,7 @@ priv fn eval_module_graph_turn(
         reg.register(src)
     }
     match link_module_graph_bundle(reg, entry, .ScopedIife) {
-        .Ok(linked) => eval_turn(mut sess, linked.bundle)
+        .Ok(linked) => eval_turn(mut sess, linked.bundle, false)
         .Err(err_msg) => {
             EvalResult {
                 value: "undefined"

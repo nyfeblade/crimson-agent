@@ -65,6 +65,9 @@ priv struct Vm {
     heap: JsHeap
     chunks: Vec<FnChunk>
     global_env_id: u32
+    // Interned names declared by classic scripts. True marks a lexical
+    // binding, false a redeclarable var or function. Host globals are separate.
+    script_names: Map<u64, bool> = Map.new<u64, bool>()
     block_string_compilation: bool = false
     extension: ExtensionState = ExtensionState {}
     global_oid: crimson.core.ObjId = crimson.core.ObjId.none()

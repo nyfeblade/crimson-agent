@@ -594,6 +594,7 @@ priv fn comp_compile_binding_pattern_with_default(mut c: Compiler, bind_mode: u8
     }
     let vname = comp_advance(mut c).text
     let nid = comp_intern_name(mut c, vname)
+    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(vname.clone()) }
     comp_binding_default(mut c)
     comp_emit_bind_ident(mut c, nid, bind_mode)
 }
@@ -744,6 +745,7 @@ priv fn comp_compile_binding_pattern(mut c: Compiler, bind_mode: u8) {
                         comp_parse_assignment(mut c)
                         comp_patch_jump(mut c, jf, comp_cur_pc(c))
                     }
+                    if bind_mode == BIND_VAR { c.chunks[c.cur_chunk].var_names.push(kname.clone()) }
                     comp_emit_bind_ident(mut c, kid, bind_mode)
                 }
             }
