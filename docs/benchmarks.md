@@ -1,5 +1,62 @@
 # Crimson Agent benchmark results
 
+## December 30, 2026 · Session reuse and link destinations
+
+[Experimental build 54e9e5c](https://github.com/nyfeblade/crimson-agent/commit/54e9e5c6e1867af5b355a63110607f54bae1e924) passed the original 1,000 tasks on saved inputs with identical answer hashes, sizes and outcomes to the control. The latest scored live comparison below remains 974/1,000 against 922/1,000. This follow-up has no new live 1,000-task score or release approval. The download remains 0.4.5-preview.
+
+**Hydrogen follow-up visits took 283.98 ms at the median, down from 1,650.41 ms (5.81× faster).** This result requires the same browser session and an explicitly granted module origin. Both builds passed 20/20 read checks, including their first and post-reset visits.
+
+| Build and visit | Checks | Wall ms | Slowest ms | CPU ms | Footprint MiB | Max peak MiB | RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6f907d8 · first | 4 | 1,468.92 | 1,660.94 | 126.31 | 33.55 | 37.45 | 48.13 |
+| 54e9e5c · first | 4 | 1,499.11 | 1,639.73 | 142.08 | 33.99 | 35.27 | 48.53 |
+| 6f907d8 · next three | 12 | 1,650.41 | 1,799.65 | 110.19 | 38.37 | 42.16 | 53.02 |
+| 54e9e5c · next three | 12 | 283.98 | 358.87 | 89.42 | 39.21 | 42.64 | 53.76 |
+| 6f907d8 · after reset | 4 | 1,500.81 | 1,647.05 | 107.29 | 42.28 | 44.72 | 56.92 |
+| 54e9e5c · after reset | 4 | 1,473.38 | 1,510.30 | 124.83 | 42.52 | 43.53 | 57.08 |
+
+Each of four pairs rotated the same four public routes. The first route ran again after a reset. The two builds alternated order. Each page had to match the existing title, heading, normalized body and main text, applicable prices and policy text, link count and sorted destination list with duplicates. JavaScript also had to initialize and report the requested route. No cart or account action was performed. There was no fresh Chromium run in this comparison.
+
+The timer covers opening the page, checking the router and reading links after worker startup. It includes network and any pacing delay. CPU covers process work over the same interval. Footprint and RSS are samples after reading, and max peak is the highest physical footprint so far in the process. A reset clears session data but cannot reset the operating system's lifetime peak. All times and memory figures are medians unless marked as maxima. These are small live samples on an Apple M1 Pro using Blood 0.0.25 release builds with symbols, without profile-guided optimization. The results apply only to the measured paths. Hydrogen used substantially more than 20 MiB.
+
+### Where the time went
+
+A separate timer build of 6f907d8 made 306 HTTPS requests over 12 first visits. All 12 matched main and body text hashes, title, heading, link count and router checks. Across total elapsed time, 48.52% went to the existing rate limiter, 45.74% to transfer calls, 0.58% to other native request work and 5.16% to everything outside the HTTPS bridge. Transfer calls include DNS, TLS, decoding, callbacks and scheduling. CPU overlaps elapsed time. The median visit was 1,398.01 ms and median process work was 96.17 ms.
+
+In a separate paired experiment using HTTPS timers on 6f907d8 and a2b8222, the 12 subsequent visits per build went from 306 to 42 requests. Both builds made 102 requests on four first visits and another 102 on four post-reset visits. No rate limit was changed. This experiment used an earlier cache prototype. It measured 1,686.22 versus 263.14 ms at the median on those subsequent visits. Its highest physical footprint after reset increased from 42.17 to 44.22 MiB. The table above uses the later build with no request timers.
+
+### Link fidelity
+
+The extra checks measure URL resolution. They use Node's URL parser as the oracle and retain empty delimiters. The first row starts with 374 saved tasks whose raw fields matched Chromium on the same HTML. The second uses Crimson's raw anchors from 268 saved documents. Thirteen more documents exceeded the 4,096-row limit and were excluded. These groups overlap.
+
+| Check | Control destinations | Updated destinations | Updated exact strings |
+| --- | ---: | ---: | ---: |
+| HTTP(S) absolute fields | 9,754/9,841 | 9,841/9,841 | 9,465/9,841 |
+| Whole-document links | 167,073/168,164 | 168,164/168,164 | 158,155/168,164 |
+| Focused URL cases | 164/400 | 400/400 | 390/400 |
+
+The original transformation lost repeated path separators on 21 HTTP(S) fields across eight tasks and five hosts. It also lost empty query or fragment markers. The whole-document set included telephone links and archive URLs. Equivalent destinations can still have different serialized strings. These checks do not prove full anchor discovery or complete URL-standard conformance.
+
+### React and release checks
+
+| React · 20 browsers | Edits | p50 ms | p95 ms | Mean CPU ms | % core | Batch ms | Max peak MiB | Below 20 MiB / 480 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6f907d8 · 3 calls | 3840 | 6.27 | 15.89 | 3.36 | 37.79 | 69.74 | 18.75 | 480 |
+| 54e9e5c · 3 calls | 3840 | 6.72 | 15.61 | 3.40 | 40.09 | 67.03 | 18.38 | 480 |
+| 54e9e5c · 1 call | 3840 | 6.32 | 12.35 | 3.29 | 39.87 | 65.26 | 18.36 | 480 |
+
+| Build | Load % core | Load p50 CPU ms | Load mean CPU ms | 20 loads ms | Edit p50 CPU ms | Under 10 ms / 3,840 | p99 ms | Slowest ms | Peak p50 MiB | Peak p95 MiB | Edits/s at median batch |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 6f907d8 · 3 calls | 34.63 | 22.14 | 22.47 | 65.08 | 3.31 | 3127 | 25.23 | 52.02 | 16.43 | 17.36 | 2,294.18 |
+| 54e9e5c · 3 calls | 34.25 | 22.10 | 22.49 | 66.48 | 3.36 | 3214 | 25.80 | 42.25 | 16.49 | 17.41 | 2,386.84 |
+| 54e9e5c · 1 call | 33.57 | 22.08 | 22.51 | 66.89 | 3.24 | 3328 | 19.14 | 44.81 | 16.44 | 17.34 | 2,451.59 |
+
+The comparison ran each of the six possible orderings four times. Every edit required an exact ordered list. One call combines fill, Enter and readback. The batch contains 160 edits, and CPU percentage is per browser over a batch. Median edit time rose 7.1% and mean CPU per edit rose 1.2% in the three-call comparison. Across the 12 follow-up Hydrogen visits, median physical footprint increased by 0.84 MiB. Memory varied by workload. The three-call release targets remain below 10 ms at both median and p95, no more than 1.8 ms per edit at both mean and median, and at most 18% of one core for editing. This diagnostic leaves the existing release decision unchanged.
+
+All 1,631 scrubbed tests passed with zero lint findings. A separate nine-test offline suite verified policy and grant checks, reset, byte accounting and eviction with the network bridge replaced. The integration suite and ten launch probes passed. The new source is on an experimental branch. A separate regular-expression prototype regressed a lone surrogate capture and is excluded.
+
+Build SHA-256 `b3f705ecb2319a98d565ddd2d77d55f007d39a6cce0f0ed41e89dae6b7e80218`. Control SHA-256 `97472387072348d35d6c7950be001e7ac4d9fe4882f89046710abcf32d7750df`.
+
 ## December 30, 2026 · JavaScript parsing, string offsets and guarded extraction
 
 **Crimson 974/1,000 · Blood Browser 922/1,000 · Release blocked.** [Task ledger](runtime-results.csv) · [Candidate 6f907d8](https://github.com/nyfeblade/crimson-agent/commit/6f907d838d0d51b80a98a476c23a919e3eb27159) · [Control 32d5a21](https://github.com/nyfeblade/crimson-agent/commit/32d5a21f8737182cc10cd744817b9a698c37d876) · [Release rules](RELEASE-GATE.md)
