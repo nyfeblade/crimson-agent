@@ -12,7 +12,7 @@
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
 
-Extract a price, collect links or read a paragraph without sending an entire page to a model. Keep one trusted page open for a sequence of actions. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
+Extract a field, collect links or read a paragraph without sending an entire page to a model. Keep one trusted page open for a sequence of actions. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
 
 > **Pre-alpha** · Blood and its TLS implementation are unaudited. Use trusted test pages, disposable sessions and isolated environments. Avoid real credentials. Read the [security notice](SECURITY.md) before granting network access.
 
@@ -23,11 +23,11 @@ Extract a price, collect links or read a paragraph without sending an entire pag
 | `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
 | `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
 
-Neither build can establish that a price is current or a purchase succeeded. Require an independent check for consequential actions.
+**For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
 
 ## Quick start
 
-No compiler, Chromium installation or background service required. Try an offline read with Node 18+ and npx on Apple Silicon or Linux.
+No compiler, Chromium installation or background service required. This npx command downloads the preview from GitHub and reads inline HTML. Use Node 18+ on Apple Silicon or Linux.
 
 ```sh
 printf '<h1>Ready</h1>' | npx -y https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-agent.tgz text - --selector h1
@@ -48,7 +48,7 @@ crimson --version
 | Windows | Use the Linux commands in [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) or use Docker with Linux containers. No native Windows executable yet. |
 | Intel Mac | Use Docker with Linux containers. |
 
-The npx launcher downloads the same executable on first use and checks its hash before every launch. It needs `sh`, `curl` and `shasum` or `sha256sum`. The packages are hosted on GitHub. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) let you verify the release files. They do not authenticate the publisher.
+The npx launcher downloads the same executable on first use and checks its hash before every launch. It needs `sh`, `curl` and `shasum` or `sha256sum`. Use the GitHub tarball URL above. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) let you verify the release files. They do not authenticate the publisher.
 
 ## Get just the data you need
 
@@ -71,11 +71,11 @@ printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
 | Capture a page | `crimson screenshot - -o page.png < page.html` |
 | Export a PDF | `crimson pdf - -o page.pdf < page.html` |
 
-Reads default to static HTML. Use `--live` when scripts must run. Support for modern JavaScript, CSS and browser APIs is partial. Check critical workflows against a full browser.
+The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use static HTML unless you add `--live`. **Screenshots and PDFs run scripts by default.** JSONL, MCP and `/browse` default to `auto`, which can run scripts. To keep a read static, send `"mode":"static"` with the initial HTML or URL. Support for modern JavaScript, CSS and browser APIs is partial.
 
 ## Connect an agent
 
-The built-in MCP server exposes a `browse` tool over standard input and output. Use the line for your client.
+The built-in MCP server exposes a `browse` tool over standard input and output. The commands below register the installed preview and grant it access to `https://example.com`. For inline HTML only, omit `--origin` and its value.
 
 ```sh
 codex mcp add crimson -- "$HOME/.local/bin/crimson" mcp --origin https://example.com
@@ -97,7 +97,7 @@ For clients that accept `mcpServers`, use the full executable path if the client
 
 Test the `browse` tool with `{"op":"text","mode":"static","selector":"b","html":"<main><b>$24</b></main>"}`. Expect `"$24"` in the result. An attempt to read a different origin returns `origin_denied`.
 
-Omit `--origin` for inline HTML only. The launcher grants one exact origin. On macOS, `crimson mcp --offline-sandbox` adds operating-system restrictions for offline documents.
+The preview grants at most one exact origin. On macOS, `crimson mcp --offline-sandbox` adds operating-system restrictions for offline documents.
 
 ## Keep a page open
 
@@ -188,14 +188,17 @@ These additions are unreleased. See the [latest measurements](docs/benchmarks.md
 
 ## Work on the engine
 
-Only contributors need [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). On macOS arm64 with Clang and Make installed, run the following from the repository root. Integration checks also need Python 3 and Node.js.
+Building from source requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). On macOS arm64 with Clang and Make installed, run the following from the repository root. Integration checks also need Python 3 and Node.js.
 
 ```sh
 make build
+./bin/crimson --version
 make test
 make integration
 make test-release-gate
 ```
+
+Use `./bin/crimson` for source examples. `make build` leaves the installed preview and any existing MCP registration unchanged. Development branches can share the `0.4.6-dev` label. Record `git rev-parse HEAD` alongside your results.
 
 Before packaging, run the [release gate](docs/RELEASE-GATE.md) against the exact candidate and its paired measurements. The gate checks work completed, CPU cost, memory, latency, throughput and answer accuracy.
 

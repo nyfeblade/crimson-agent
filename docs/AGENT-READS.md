@@ -1,13 +1,13 @@
 # Reading pages and confirming actions
 
-These examples use the source build of Crimson Agent. The 0.4.5 preview predates these capabilities. Each line is a request to the JSONL executable. The same fields are available on the MCP browse tool.
+Run these examples from the repository root after [building main](../README.md#work-on-the-engine). The 0.4.5 preview can ignore `"visible":true` and other newer options. Each line is a request to the JSONL executable. The same fields are available on the MCP browse tool.
 
 ## Check a result before using it
 
 The development CLI and MCP server identify themselves as `0.4.6-dev`. Check the version before sending new fields to a preview release. Unknown request or column keys fail on this build.
 
 ```sh
-crimson <<'JSONL'
+./bin/crimson <<'JSONL'
 {"op":"text","mode":"live","selector":"#price","wait":".ready","visible":true,"html":"<main id='price'>Loading</main><script>setTimeout(()=>{const p=document.querySelector('main');p.textContent='$24';p.className='ready'},450)</script>"}
 JSONL
 ```
@@ -35,7 +35,7 @@ The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text` or
 | `mode: "document"` | Server HTML with explicit same-origin link and restricted form actions | Scripts disabled |
 | `mode: "live"` | Native JavaScript, timers and allowed network fetches | Unsupported scripts and missing modules can fail |
 
-Use one text policy per request. Visible text is opt-in. The shell command `crimson text - --visible` reads stdin. A CSS projection returns `verified: false` over JSONL and MCP. A successful projection is evidence from the available DOM, styles and viewport. It cannot guarantee a match to another browser. Directly querying an element suppressed by display can yield its text content, as with innerText. Inspect controls before acting.
+When opening a page, choose `"mode":"static"` to disable scripts or `"mode":"live"` for trusted scripts. The default `auto` mode can execute JavaScript. Use one text policy per request. Visible text is opt-in. The shell command `./bin/crimson text - --visible` reads stdin. A CSS projection returns `verified: false` over JSONL and MCP. A successful projection is evidence from the available DOM, styles and viewport. It cannot guarantee a match to another browser. Directly querying an element suppressed by display can yield its text content, as with innerText. Inspect controls before acting.
 
 Stylesheet downloads require an explicit `--style-origin https://static.example.org` at launch. The resource grant is anonymous, limited to a single HTTPS origin, up to eight requests and 2 MiB of applied text. Linked CSS is applied before document styles. Missing sheets trigger a warning. Nested imports, complex CSS ordering, generated content, fonts and script-driven changes can affect results. CSS projection uses layout on demand for content-visibility auto. The viewport margin used to estimate deferred content is a heuristic.
 
@@ -73,7 +73,7 @@ Live receipts report document revision changes, pending timers and whether the b
 
 ## Verify a server form
 
-Start a separate trusted JSONL process with a single origin and, only after the host approves the operation, one exact form target. For example, a disposable demo application could use `crimson --origin https://shop.example.org --allow-form https://shop.example.org/cart`.
+Start a separate trusted JSONL process with a single origin and, only after the host approves the operation, one exact form target. For example, a disposable demo application could use `./bin/crimson --origin https://shop.example.org --allow-form https://shop.example.org/cart`.
 
 ```jsonl
 {"op":"open","mode":"document","url":"https://shop.example.org/item"}
