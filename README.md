@@ -23,9 +23,9 @@ Extract a field, collect links or read a paragraph without sending an entire pag
 | `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
 | `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
 
-The [measured candidate at `b45d682`](https://github.com/nyfeblade/crimson-agent/tree/b45d6823e1fe6c50348a9651ebb8c03452efe878) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
+The [measured candidate at `1c3f23d`](https://github.com/nyfeblade/crimson-agent/tree/1c3f23da7e74ad889137daaa9005659504b93d91) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
 
-On that candidate, use [`--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/b45d6823e1fe6c50348a9651ebb8c03452efe878/README.md#reject-a-provisional-result) to withhold provisional answers while timers are pending. Use [`--visible`](https://github.com/nyfeblade/crimson-agent/blob/b45d6823e1fe6c50348a9651ebb8c03452efe878/docs/AGENT-READS.md#choose-what-counts-as-an-answer) for displayed text and check for stylesheet warnings. The installer and main branch predate `--require-settled`.
+For live prices on that candidate, use [`--visible`](https://github.com/nyfeblade/crimson-agent/blob/1c3f23da7e74ad889137daaa9005659504b93d91/docs/AGENT-READS.md#choose-what-counts-as-an-answer) with [`--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/1c3f23da7e74ad889137daaa9005659504b93d91/README.md#reject-a-provisional-result). If a timer adds a stylesheet that Crimson cannot read, the [CLI check](https://github.com/nyfeblade/crimson-agent/blob/1c3f23da7e74ad889137daaa9005659504b93d91/tests/readiness.py) exits with status 2 and prints no price. JSONL and MCP can return a value alongside `stylesheet_unavailable`. Treat that value as unverified. The installer and main branch predate `--require-settled`.
 
 **For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
 
@@ -149,13 +149,18 @@ printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text -
 
 ## How it performed
 
-### Development build `b45d682`
+### Development build `1c3f23d`
 
-The best fit is extracting named fields from known documents. In a [1,000-task comparison](docs/benchmarks.md), Crimson matched **972** answers and Blood Browser 0.1.12 matched **921**. Each task accepted either DOM content or visible text. Against visible text alone, the same responses scored **818** and **919**. Crimson was faster on 915 of 921 shared successes. The suite includes 600 live questions on 378 URLs, 300 local app workflows and 100 synthetic sessions.
+Crimson works best for repeated reads of named fields on trusted pages. It was faster on **913 of 920** tasks both engines passed. The [1,000-task comparison](docs/benchmarks.md) includes 600 live reads on 378 URLs, 300 local app workflows and 100 synthetic sessions.
 
-If you need displayed text, ask for it explicitly. In a separate offline replay, `--visible` and its JSONL equivalent matched 1,000/1,000 visible answers, up from 844 with default reads. External stylesheets were disabled, so 715 answers still carried a CSS warning.
+| Answer checked against the saved reference | Crimson | Blood Browser 0.1.12 |
+| --- | ---: | ---: |
+| Either DOM content or visible text | 972/1,000 | 920/1,000 |
+| Visible text only, same tasks | 818/1,000 | 918/1,000 |
 
-For interactive apps, verify the result of every action. On 12 saved Hydrogen pages, the first menu opened every time. Crimson finished 0 of 12 six-action sequences. This build has not passed the release gate. [Inspect each result](docs/fair-results.csv).
+For displayed text, request `--visible` and check warnings. On a separate offline replay, CSS-aware reads matched 1,000/1,000 normalized visible answers, up from 844 with default reads. We disabled external stylesheet downloads, so 715 answers carried a CSS warning.
+
+For actions, verify that the intended state changed. On 12 saved Hydrogen pages, the candidate verified 72/72 planned menu changes and finished 12/12 six-action sessions. This check measures menu state with missing resources. It cannot establish checkout reliability. The [release gate](docs/benchmarks.md#release-decision) blocked this build. [Review the task ledger](docs/orbit-results.csv).
 
 ### Public 0.4.5 preview
 
@@ -219,7 +224,7 @@ The candidate and main share a version label. To try the exact source from the [
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach b45d6823e1fe6c50348a9651ebb8c03452efe878
+git switch --detach 1c3f23da7e74ad889137daaa9005659504b93d91
 make profiled
 ./bin/crimson-profiled --version
 printf '%s' '<main><s hidden>$98</s><b>$24</b></main>' | ./bin/crimson-profiled text - --visible --selector main
