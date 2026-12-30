@@ -34,10 +34,12 @@ pub fn OptimizerStats.merge(mut dst: OptimizerStats, other: OptimizerStats) {
     dst.fused_superops += other.fused_superops
 }
 
-priv fn mark_jump_target(mut targets: Vec<bool>, target: u32, limit: u64) {
-    if target == NO_TARGET { return }
-    let t = target.to_u64()
-    if t <= limit { targets[t] = true }
+// After folding, remap each destination as we index it for dead-code
+// elimination. An empty mapping leaves pre-fold destinations unchanged.
+priv fn index_target(mut targets: Vec<bool>, target: u32, limit: u64, mapping: [u32]) -> u32 {
+    let pc = remap_target_pc(target, mapping)
+    if pc != NO_TARGET && pc.to_u64() <= limit { targets[pc.to_u64()] = true }
+    pc
 }
 
 // Collect scope and control-flow facts while scanning branch destinations.
@@ -50,7 +52,7 @@ priv struct ControlFlow {
     may_skip: bool = false
 }
 
-priv fn compute_jump_targets(code: [Op], mut targets: Vec<bool>) -> ControlFlow {
+priv fn compute_jump_targets(mut code: Vec<Op>, mut targets: Vec<bool>, mapping: [u32]) -> ControlFlow {
     let flow = ControlFlow {}
     let n = code.len()
     for i in 0..(n + 1u64) { targets[i] = false }
@@ -62,15 +64,16 @@ priv fn compute_jump_targets(code: [Op], mut targets: Vec<bool>) -> ControlFlow 
             .Jump { target } => {
                 flow.has_jump = true
                 flow.may_skip = true
-                mark_jump_target(mut targets, target, n)
+                code[i] = .Jump { target: index_target(mut targets, target, n, mapping) }
             }
-            .JumpIfFalse { target } => mark_jump_target(mut targets, target, n)
-            .JumpIfTrue { target } => mark_jump_target(mut targets, target, n)
-            .JumpIfNotNullish { target } => mark_jump_target(mut targets, target, n)
-            .IterStep { done_target } | .NextForIn { done_target } => mark_jump_target(mut targets, done_target, n)
-            .PushTry { catch_target, finally_target } => {
-                mark_jump_target(mut targets, catch_target, n)
-                mark_jump_target(mut targets, finally_target, n)
+            .JumpIfFalse { target } => code[i] = .JumpIfFalse { target: index_target(mut targets, target, n, mapping) }
+            .JumpIfTrue { target } => code[i] = .JumpIfTrue { target: index_target(mut targets, target, n, mapping) }
+            .JumpIfNotNullish { target } => code[i] = .JumpIfNotNullish { target: index_target(mut targets, target, n, mapping) }
+            .NextForIn { done_target } => code[i] = .NextForIn { done_target: index_target(mut targets, done_target, n, mapping) }
+            .IterStep { done_target } => code[i] = .IterStep { done_target: index_target(mut targets, done_target, n, mapping) }
+            .PushTry { catch_target, finally_target } => code[i] = .PushTry {
+                catch_target: index_target(mut targets, catch_target, n, mapping)
+                finally_target: index_target(mut targets, finally_target, n, mapping)
             }
             _ => ()
         }
@@ -82,26 +85,6 @@ priv fn remap_target_pc(t: u32, old_to_new: [u32]) -> u32 {
     if t == NO_TARGET { return NO_TARGET }
     let idx = t.to_u64()
     if idx < old_to_new.len() { old_to_new[idx] } else { t }
-}
-
-priv fn remap_all_jump_targets(mut code: Vec<Op>, old_to_new: [u32]) {
-    let n = code.len()
-    for i in 0..n {
-        let op = code[i]
-        match op {
-            .Jump { target } => code[i] = .Jump { target: remap_target_pc(target, old_to_new) }
-            .JumpIfFalse { target } => code[i] = .JumpIfFalse { target: remap_target_pc(target, old_to_new) }
-            .JumpIfTrue { target } => code[i] = .JumpIfTrue { target: remap_target_pc(target, old_to_new) }
-            .JumpIfNotNullish { target } => code[i] = .JumpIfNotNullish { target: remap_target_pc(target, old_to_new) }
-            .NextForIn { done_target } => code[i] = .NextForIn { done_target: remap_target_pc(done_target, old_to_new) }
-            .IterStep { done_target } => code[i] = .IterStep { done_target: remap_target_pc(done_target, old_to_new) }
-            .PushTry { catch_target, finally_target } => code[i] = .PushTry {
-                catch_target: remap_target_pc(catch_target, old_to_new)
-                finally_target: remap_target_pc(finally_target, old_to_new)
-            }
-            _ => ()
-        }
-    }
 }
 
 priv fn const_num_of(op: Op, consts: [JsVal]) -> Option<f64> {
@@ -537,7 +520,6 @@ priv fn pass_peephole_fold(mut chunk: FnChunk, mut stats: OptimizerStats, target
     old_to_new[n] = write.to_u32()
     if changed {
         chunk.code.truncate(write)
-        remap_all_jump_targets(mut chunk.code, old_to_new[0u64..(n + 1u64)])
     }
     changed
 }
@@ -576,7 +558,6 @@ priv fn pass_dead_code(mut chunk: FnChunk, mut stats: OptimizerStats, targets: [
     old_to_new[n] = write.to_u32()
     if changed {
         chunk.code.truncate(write)
-        remap_all_jump_targets(mut chunk.code, old_to_new[0u64..(n + 1u64)])
     }
     changed
 }
@@ -677,16 +658,19 @@ pub fn optimize_chunk(mut chunk: FnChunk) -> OptimizerStats {
 priv fn optimize_with_scratch(mut chunk: FnChunk, mut targets: Vec<bool>, mut mapping: Vec<u32>, single_pass: bool = false) -> OptimizerStats {
     let stats = OptimizerStats.empty()
     let pass_num: u32 = 0u32
-    let flow = compute_jump_targets(chunk.code.view_of(), mut targets)
+    let flow = compute_jump_targets(mut chunk.code, mut targets, mapping[0u64..0u64])
     while pass_num < 6u32 {
+        let old_len = chunk.code.len()
         let c1 = pass_peephole_fold(mut chunk, mut stats, targets.view_of(), mut mapping)
-        if c1 { flow = compute_jump_targets(chunk.code.view_of(), mut targets) }
+        if c1 { flow = compute_jump_targets(mut chunk.code, mut targets, mapping[0u64..(old_len + 1u64)]) }
+        let folded_len = chunk.code.len()
         let c2 = pass_dead_code(mut chunk, mut stats, targets.view_of(), mut mapping, flow)
+        if c2 { flow = compute_jump_targets(mut chunk.code, mut targets, mapping[0u64..(folded_len + 1u64)]) }
         if single_pass { break }
         let c3 = flow.has_jump && pass_thread_jumps(mut chunk, mut stats)
         if !c1 && !c2 && !c3 { break }
         pass_num += 1u32
-        if (c2 || c3) && pass_num < 6u32 { flow = compute_jump_targets(chunk.code.view_of(), mut targets) }
+        if c3 && pass_num < 6u32 { flow = compute_jump_targets(mut chunk.code, mut targets, mapping[0u64..0u64]) }
     }
     stats
 }

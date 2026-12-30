@@ -1618,3 +1618,27 @@ test "session pass preserves control flow across folds and later calls" {
     assert first.value == eval_unoptimized(src).value
     assert s.eval("pick(3)").value == "10"
 }
+
+test "folded branches preserve iterator exits and both exception paths" {
+    let src = """
+        function visit(xs, fallback) {
+            var total = 10 + 1;
+            try {
+                for (var item of xs) {
+                    if (item === 0) continue;
+                    if (item < 0) throw item;
+                    total += item ?? fallback;
+                }
+                for (var key in {a:1,b:2}) total += key === 'a' ? 2 : 3;
+            } catch (e) { total += e; }
+            finally { total += 100; }
+            return total;
+        }
+        visit([0,2,null], 4) + ',' + visit([-1], 0) + ',' + visit([], 0)
+        """
+    let session = JsSession.new()
+    let result = session.eval(src)
+    assert result.error.is_none()
+    assert result.value == "122,110,116"
+    assert result.value == eval_unoptimized(src).value
+}
