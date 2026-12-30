@@ -19,14 +19,14 @@ priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> 
         // The explicit CDN grant is HTTPS-only. Check the current document's
         // policy and both origin grants on every lookup, including cache hits.
         if !next.starts_with("https://") { return .Err("module_denied") }
-        if !next.contains("?") && !next.contains("#") {
+        headers = .Some("")
+        if reusable_module_url(next) {
             start = std.sys.Clock.now()
             if module_hit(b.public_modules, next, start) is .Some(code) {
                 if code.len() > budget { return .Err("script_limit") }
                 budget -= code.len()
                 return .Ok(move code)
             }
-            headers = .Some("")
         }
         let jar = crimson.net.CookieJar.with_max(1u64)
         platform_request(next, mut jar, "Origin: ${b.live_origin}\n", false, "", true, mut headers)

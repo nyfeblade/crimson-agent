@@ -13,6 +13,10 @@ priv struct ModuleCache {
     entries: Vec<ModuleEntry> = []
 }
 
+priv fn reusable_module_url(url: str) -> bool {
+    !url.contains("?") && !url.contains("#")
+}
+
 priv fn module_hit(cache: ModuleCache, url: str, now: u64) -> Option<str> {
     if now >= cache.until { return .None }
     for entry in cache.entries {
@@ -22,6 +26,7 @@ priv fn module_hit(cache: ModuleCache, url: str, now: u64) -> Option<str> {
 }
 
 priv fn remember_module(mut cache: ModuleCache, url: str, code: str, start: u64) {
+    if !reusable_module_url(url) { return }
     if start >= cache.until {
         cache = ModuleCache { until: start + 60_000_000_000u64 }
     }
@@ -127,6 +132,9 @@ priv fn clear_module_data(mut cache: ModuleCache, raw: str) {
 
 test "a later CDN response may revoke previously reusable source" {
     let cache = ModuleCache {}
+    remember_module(mut cache, "a?once", "ignored", 1u64)
+    remember_module(mut cache, "a#part", "ignored", 1u64)
+    assert cache.entries.is_empty()
     remember_module(mut cache, "a", "one", 1u64)
     clear_module_data(mut cache, "Vary: Origin\r\n")
     assert cache.entries.len() == 1u64
