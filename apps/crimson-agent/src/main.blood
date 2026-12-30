@@ -282,8 +282,9 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         .Live { page } => {
             if !b.styles_checked && b.projected { document_styles(mut b, page.doc) }
             // Projected reads already compute text visibility. Only a subsequent
-            // interaction or snapshot needs the full cascade and hit-test tree.
-            if (action || r.op == "snapshot") && !b.styles_applied && !b.linked_css.is_empty() {
+            // interaction, snapshot or capture needs the full layout tree.
+            let needs_layout = action || r.op == "snapshot" || is_render(r.op)
+            if needs_layout && !b.styles_applied && !b.linked_css.is_empty() {
                 page.set_projected_css(b.linked_css, fonts)
                 b.styles_applied = true
             }
