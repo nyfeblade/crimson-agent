@@ -128,6 +128,23 @@ priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Co
     .Some(link.to_string())
 }
 
+priv fn unit_table_cell(doc: crimson.dom.Document, cell: crimson.core.NodeId) -> bool {
+    (doc.get_attr(cell, "colspan") ?? "1") == "1" && (doc.get_attr(cell, "rowspan") ?? "1") == "1"
+}
+
+// A missing cell can silently shift every subsequent positional field.
+// Preserve empty separator rows and their null values in the output.
+priv fn flat_row_matches(doc: crimson.dom.Document, row: crimson.core.NodeId, width: u64) -> bool {
+    let count = 0u64
+    for cell in doc.children(row) {
+        let node = doc.nodes[cell.index()]
+        if !(node.kind is .Element) || node.tag == "script" || node.tag == "template" { continue }
+        if (node.tag != "td" && node.tag != "th") || count >= width || !unit_table_cell(doc, cell) { return false }
+        count += 1u64
+    }
+    count == 0u64 || count == width
+}
+
 // An optional guard for flat tables. The first row can be in thead or
 // tbody. Never search other rows or a nested table for a better match.
 priv fn table_headers_match(doc: crimson.dom.Document, table: crimson.core.NodeId, headers: Vec<str>) -> bool {
@@ -140,7 +157,7 @@ priv fn table_headers_match(doc: crimson.dom.Document, table: crimson.core.NodeI
         let node = doc.nodes[cell.index()]
         if !(node.kind is .Element) { continue }
         if node.tag != "th" || count >= headers.len() ||
-            (doc.get_attr(cell, "colspan") ?? "1") != "1" || (doc.get_attr(cell, "rowspan") ?? "1") != "1" ||
+            !unit_table_cell(doc, cell) ||
             query_text(doc, cell, false) != crimson.core.collapse_whitespace(headers[count]).trim() { return false }
         count += 1u64
     }
@@ -164,7 +181,11 @@ priv fn table_rows(doc: crimson.dom.Document, req: Request) -> Result<Vec<crimso
     let rows: Vec<crimson.core.NodeId> = []
     for node in doc.query_selector_all_from(table, req.selector) {
         // A nested table owns its own rows.
-        if doc.closest(node, "table") is .Some(owner) && owner == table { rows.push(node) }
+        if doc.closest(node, "table") is .Some(owner) && owner == table {
+            if req.tableHeaders is .Some(headers) && doc.nodes[node.index()].tag == "tr" &&
+                !flat_row_matches(doc, node, headers.len()) { return .Err("table_row_mismatch") }
+            rows.push(node)
+        }
     }
     .Ok(move rows)
 }

@@ -215,6 +215,23 @@ for schedule in ('Promise.resolve().then', 'queueMicrotask'):
     _, checked, count = send(dict(op='open', html=jobs), check, dict(op='text', selector='p'))
     assert checked.get('error') == 'not_ready' and count.get('result') == '1', (schedule, checked, count)
 
+# A scheduler can keep a zero-delay callback pending indefinitely. The
+# observed value is provisional. A missing or false predicate still fails.
+polling = """<script>let ticket;
+function poll(){ticket=setTimeout(poll,0)}poll();
+window.app={get ready(){return true},name:'list',busy:false,
+ get replace(){clearTimeout(ticket);setTimeout(()=>window.changed=true,0);return true}}
+</script>"""
+_, observed, exact, negative, replaced = send(
+    dict(op='open', html=polling), check,
+    dict(op='check', revision=2, target='app.name', value='list'),
+    dict(op='check', revision=3, target='app.busy'),
+    dict(op='check', revision=4, target='app.replace'))
+for row in (observed, exact):
+    assert row.get('result') is True and row.get('settled') is False and row.get('pendingTimers') == 1, row
+assert negative.get('error') == 'not_ready' and negative.get('settled') is False, negative
+assert replaced.get('error') == 'not_ready', replaced
+
 # A focus change does not demonstrate that an observed action succeeded.
 start = dict(op='open', mode='live', html='<button>Click</button><p>Same</p>')
 _, click = send(start, dict(op='click', revision=1, target='button', observe='p'))

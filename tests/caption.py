@@ -65,3 +65,33 @@ raw = subprocess.check_output([exe], text=True, input=''.join(json.dumps(r)+'\n'
 for (_, expected), result in zip(cases, map(json.loads, raw.splitlines()), strict=True):
     assert result.get('error') == expected, (expected, result)
 print('PASS guarded caption extraction, changed headers, duplicate tables and invalid requests')
+
+# Validate selected flat rows before any projection. Do not hide a malformed
+# row by omitting it. Existing callers without ordered headers keep raw reads.
+def rows(*parts):
+    return stock.replace('<tr><td>Pen</td><td>$2</td></tr>', ''.join(parts))
+
+
+ok = '<tr class="keep"><td>Pen</td><td>$2</td></tr>'
+short = '<tr><td>Paper</td></tr>'
+malformed = [short, '<tr><td>A</td><td>1</td><td>extra</td></tr>',
+             '<tr><td colspan="2">A</td><td>1</td></tr>',
+             '<tr><td>A</td><td rowspan="2">1</td></tr>',
+             '<tr><th rowspan="0">A</th><td>1</td></tr>']
+caption_only = {k:v for k,v in guard.items() if k != 'tableHeaders'}
+missing = {'price': None}
+checks = [(dict(guard, html=rows(ok, bad)), None) for bad in malformed] + [
+    (dict(guard, html=rows(ok, short), selector='tr.keep'), wanted),
+    (dict(guard, html=rows('<tr> </tr>', ok, '<tr><th>Label</th><td></td></tr>')),
+     [missing, *wanted, {'price': ''}]),
+    (dict(guard, html=rows(ok), selector='tr'), [missing, *wanted]),
+    (dict(guard, html=rows(short)), None),
+    (dict(caption_only, html=rows(short)), [missing]),
+]
+raw = subprocess.check_output([exe], text=True, input=''.join(json.dumps(q)+'\n' for q, _ in checks))
+for (_, expected), ans in zip(checks, map(json.loads, raw.splitlines()), strict=True):
+    if expected is None:
+        assert ans.get('error') == 'table_row_mismatch' and 'result' not in ans, ans
+    else:
+        assert ans.get('result') == expected, ans
+print('PASS selected flat table widths, spans, headers, empty rows and caption-only compatibility')

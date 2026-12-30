@@ -137,14 +137,16 @@ priv fn check_global(mut b: Browser, r: Request) -> Result<str, str> needs { Htt
     let fonts = crimson.font.FontSet.empty()
     let result: Result<str, str> = if settle(mut b, mut page, "", fonts).is_err() {
         .Err("check_failed")
-    } else if page.js_session.has_due_timers(b.now) {
-        .Err("not_ready")
     } else {
+        // A background scheduler can keep a timer ready indefinitely. Its
+        // work stays visible to callers as pending. Only a new immediate
+        // callback can have been queued by this property read.
+        let checkpoint = page.js_session.timer_checkpoint()
         let output = page.eval_in_session(expr, fonts)
         if output.error.is_some() {
             page.js_errors.clear()
             .Err("check_failed")
-        } else if page.has_pending_fetches() || page.js_session.has_due_timers(b.now) {
+        } else if page.has_pending_fetches() || page.js_session.has_due_timers(b.now, checkpoint) {
             if settle(mut b, mut page, "", fonts).is_err() { .Err("check_failed") } else { .Err("not_ready") }
         } else if !output.microtasks_after_eval && output.value == "true" { .Ok("true") } else { .Err("not_ready") }
     }

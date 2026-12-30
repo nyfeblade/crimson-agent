@@ -67,8 +67,9 @@ Both options apply only to `extract`. The CLI defaults to `tbody > tr` when a ca
 * A nonempty `tableCaption` must match exactly one table. Missing and duplicate matches return `no_match` and `ambiguous`.
 * Optional `tableHeaders` requires a caption and 1–24 nonempty names. Captions and names are limited to 512 UTF-8 bytes each. Comparisons preserve case and collapse ASCII whitespace in DOM text.
 * The guard checks every first-row cell in order. A changed label, missing column, non-header cell, merged header or nested table returns `table_identity_mismatch`. Review the page before changing the identity.
+* With ordered headers, each selected nonempty `tr` must have exactly one direct `th` or `td` per column, with no merged cells. Missing, extra or spanning cells return `table_row_mismatch` for the whole read. A row without cells remains in place, so its field selectors can return null.
 
-A matching heading cannot prove the data is correct. The check covers table structure only and never authorizes an action.
+Select rows directly to use this check. Other selectors and unselected rows are outside the row check. A matching table structure cannot prove the data is correct and never authorizes an action.
 
 ## Link labels
 
@@ -104,7 +105,7 @@ bin/crimson --origin https://app.example.org --module-origin https://static.exam
 {"op":"check","revision":2,"target":"app.route","value":"/"}
 ```
 
-Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true` and may still have `settled: false` when a later timer is pending. A getter that queues immediate work or a microtask can return `not_ready`. Crimson reads the getter once per check. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
+Pass the revision returned by the previous call. A property read can invoke a getter, so a check advances the revision even when the predicate returns false. Missing properties and mismatches return `not_ready`. A successful check returns `true` and may still have `settled: false` when background work is pending. A page that continually schedules zero-delay callbacks can remain provisional even when its readiness property matches. A getter that queues immediate work or a microtask can return `not_ready`. Crimson reads the getter once per check. Omit `value` to require boolean true, or give a nonempty string for exact comparison. The target accepts up to twelve dot-separated property names. It does not accept JavaScript expressions.
 
 This supports static imports, re-exports and a limited form of top-level literal dynamic imports. The loader follows at most 64 distinct dependency URLs, with an 8 MiB script transfer budget after decoding. Computed imports, full browser scheduling and hydration of large documents remain incomplete. A check observes what the page reports. Verify critical actions by reading independently observable state, such as a new cart view.
 

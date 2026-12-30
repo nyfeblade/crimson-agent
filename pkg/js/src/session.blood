@@ -927,10 +927,17 @@ pub fn JsSession.pending_timer_count(sess: JsSession) -> u64 {
     count
 }
 
+/// First ID that could be assigned to a timer created after this call.
+/// This marker is meaningful only in the session that produced it.
+pub fn JsSession.timer_checkpoint(sess: JsSession) -> u64 {
+    sess.vm.next_timer_id
+}
+
 /// A ready timer may start a turn without advancing the clock to the next frame.
-pub fn JsSession.has_due_timers(sess: JsSession, now_ms: u64) -> bool {
+/// Pass a checkpoint to include only new timers, even after cancellations.
+pub fn JsSession.has_due_timers(sess: JsSession, now_ms: u64, since: u64 = 0u64) -> bool {
     for t in sess.vm.timers {
-        if !t.cancelled && !t.is_raf && t.due_ms <= now_ms { return true }
+        if t.id >= since && !t.cancelled && !t.is_raf && t.due_ms <= now_ms { return true }
     }
     false
 }
