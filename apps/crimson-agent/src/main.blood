@@ -246,9 +246,35 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 b.now += 1u64
                 page.js_session.advance_clock(b.now)
                 b.revision += 1u64
-                if apply_action(mut page, r, fonts, b.document_id) is .Err(err) {
+                let .Some(node) = action_node(page, r.target, b.document_id) else {
+                    b.tab = .Live { page: move page }
+                    return .Err("target_missing_or_ambiguous")
+                }
+                if apply_to_node(mut page, node, r, fonts) is .Err(err) {
                     b.tab = .Live { page: move page }
                     return .Err(err)
+                }
+                if r.op == "fillAndEnter" {
+                    // Preserve the fill checkpoint. Its handlers can replace or
+                    // disable the input, move focus, or change its value.
+                    b.receipt = "{\"action\":\"fillAndEnter\",\"phase\":\"filled\",\"settled\":false}"
+                    if settle(mut b, mut page, "", fonts, true) is .Err(err) {
+                        if err == "not_ready" { b.tab = .Live { page: move page } }
+                        return .Err(err.clone())
+                    }
+                    if page.doc.focused_node != node || action_node(page, r.target, b.document_id) != .Some(node) ||
+                        !page.doc.is_valid(node) || page.doc.input_value(node) != r.value ||
+                        page.doc.has_attribute(node, "readonly") {
+                        b.tab = .Live { page: move page }
+                        return .Err("target_changed")
+                    }
+                    b.now += 1u64
+                    page.js_session.advance_clock(b.now)
+                    let key = Request { op: "press", value: "Enter" }
+                    if apply_to_node(mut page, node, key, fonts) is .Err(err) {
+                        b.tab = .Live { page: move page }
+                        return .Err(err)
+                    }
                 }
             }
             let prior = page.doc.revision

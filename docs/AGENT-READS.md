@@ -25,6 +25,20 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 
 The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Prefer JSONL or MCP for automation that needs machine-readable warnings. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
 
+## Fill a field and send Enter in one call
+
+Use `fillAndEnter` on a live page when both actions are intended. It sends a real Enter event to the field. A page may submit a form, send a message or change server state. Only use the combined action with permission to do both steps. The same origin and one-use POST restrictions apply. Keep separate calls when a user needs to inspect or approve the value before Enter.
+
+For example, a local task list might return revision 4 after loading. This single JSONL request, or the same arguments to the MCP `browse` tool, returns the ordered item labels after the edit.
+
+```json
+{"op":"fillAndEnter","revision":4,"target":"#new-item","value":"Check the release","selector":"#items li","fields":[{"name":"label"}],"flat":true}
+```
+
+Use the current revision and a nonempty value. The browser runs the input handlers and pending work before dispatching Enter. If the original control no longer matches, loses focus, changes value or becomes unavailable, the operation stops. Use `wait` to request a selector after Enter. Omit `fields` for a single text result, or omit both `fields` and `selector` for an acknowledgment. A successful call advances the browser revision once.
+
+The operation cannot roll back a page handler. A receipt with `phase: "filled"` means the value was applied and Enter did not complete. A read error after Enter can still mean the edit succeeded. Inspect the returned revision, receipt and page state before deciding what to do next. Never automatically repeat a write after an error.
+
 ## Link labels
 
 `crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. A link that is itself suppressed by display can still return its DOM text. Use `inspect` to check whether a control is actionable.

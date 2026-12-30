@@ -50,7 +50,7 @@ priv fn validate(r: Request) -> bool {
     if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
     if r.width < 1u64 || r.height < 1u64 || r.width > 4096u64 || r.height > 4096u64 || r.width * r.height > 4000000u64 { return false }
     if !r.tableCaption.is_empty() && (r.op != "extract" || r.tableCaption.len() > 512u64 || r.tableCaption.trim().is_empty()) { return false }
-    if r.flat && (r.op != "extract" || r.fields.len() != 1u64) { return false }
+    if r.flat && ((r.op != "extract" && r.op != "fillAndEnter") || r.fields.len() != 1u64) { return false }
     if r.readable && r.visible { return false }
     if (r.readable || r.visible) && r.op != "text" && r.op != "extract" &&
         !(r.op == "links" && r.visible) { return false }
@@ -66,6 +66,11 @@ priv fn validate(r: Request) -> bool {
             r.revision > 0u64 && r.html.is_none() && r.url.is_empty() && r.fields.is_empty() &&
             r.wait.is_empty() && r.selector.is_empty() && (r.mode == "live" || r.mode == "auto")
     }
+    if r.op == "fillAndEnter" {
+        if r.target.is_empty() || r.target.len() > 512u64 || r.value.is_empty() || r.revision == 0u64 ||
+            r.html.is_some() || !r.url.is_empty() || (r.mode != "auto" && r.mode != "live") { return false }
+        return r.fields.is_empty() || valid_columns(r)
+    }
     if is_action(r.op) {
         return !r.target.is_empty() && r.target.len() <= 512u64 && r.revision > 0u64 && r.html.is_none() &&
             r.url.is_empty() && r.fields.is_empty() && (r.op == "press" && (r.value == "Enter" || r.value == "Escape") || r.op == "select" || r.op == "fill" || r.op == "click" && r.value.is_empty())
@@ -78,9 +83,12 @@ priv fn validate(r: Request) -> bool {
         return r.fields.is_empty() && (!is_render(r.op) || r.mode != "static")
     }
     if r.op != "extract" && r.op != "text" && r.op != "snapshot" && r.op != "markdown" && r.op != "reset" { return false }
-    if r.op == "extract" {
-        if r.selector.is_empty() || r.fields.is_empty() || r.fields.len() > 24u64 { return false }
-    } else if !r.fields.is_empty() { return false }
+    if r.op == "extract" { return valid_columns(r) }
+    r.fields.is_empty()
+}
+
+priv fn valid_columns(r: Request) -> bool {
+    if r.selector.is_empty() || r.fields.is_empty() || r.fields.len() > 24u64 { return false }
     for i in 0..r.fields.len() {
         let f = r.fields[i]
         if f.name.is_empty() || f.name.len() > 128u64 || f.selector.len() > 512u64 || f.attr.len() > 128u64 { return false }
@@ -163,7 +171,7 @@ priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = 
 priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}) -> Result<str, str> {
     if !req.wait.is_empty() && doc.query_selector(req.wait).is_none() { return .Err("not_ready") }
     if req.op == "wait" || req.op == "open" || (is_action(req.op) && req.selector.is_empty()) { return .Ok("true") }
-    if req.op == "extract" { return extract_rows(doc, req, linked_css, scroll) }
+    if req.op == "extract" || (req.op == "fillAndEnter" && !req.fields.is_empty()) { return extract_rows(doc, req, linked_css, scroll) }
     if req.op == "html" {
         for input in doc.find_all_tag("input") {
             if doc.has_attribute(input, "value") && crimson.core.ascii_lower(doc.get_attr(input, "type") ?? "") == "password" {

@@ -337,7 +337,7 @@ class Page:
         if self._sealed:
             raise Refused("checkpoint_sealed")
         reads = {'text', 'links', 'extract', 'markdown', 'inspect', 'snapshot', 'wait'}
-        if op not in reads and not (self._live and op in {'click', 'fill', 'select', 'press'}):
+        if op not in reads and not (self._live and op in {'click', 'fill', 'fillAndEnter', 'select', 'press'}):
             raise Refused('operation_denied')
         if options.keys() - {'selector','fields','limit','flat','readable','visible',
                              'tableCaption','target','value','wait','observe'}:

@@ -1,0 +1,77 @@
+"""Compare a combined edit to separate requests. Only synthetic offline pages."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+binary = Path(sys.argv[1]).resolve(strict=True)
+sandbox = ['--offline-sandbox'] if sys.platform == 'darwin' else []
+form = """<input id="q"><input id="other"><ol></ol><p>start</p>
+<script>
+const q=document.querySelector('#q'), log=document.querySelector('p');
+q.addEventListener('input', () => { log.textContent='input'; EXTRA });
+q.addEventListener('keydown', e => {
+  log.textContent += '-'+e.key;
+  const li=document.createElement('li');
+  li.textContent=q.value;
+  document.querySelector('ol').appendChild(li);
+});
+q.addEventListener('keyup', () => { log.textContent+='-up' });
+</script>"""
+start = dict(op='open', mode='live', html=form.replace('EXTRA', ''))
+read = dict(op='text', selector='p')
+edit = dict(op='fillAndEnter', target='#q', value='hello', revision=1, observe='p',
+            selector='ol li', fields=[dict(name='title')], flat=True)
+
+
+def session(*requests, mcp=False):
+    cmd = [str(binary)] + (['mcp'] if mcp else []) + sandbox
+    data = ''.join(json.dumps(q) + '\n' for q in requests)
+    run = subprocess.run(cmd, input=data, text=True, capture_output=True, timeout=10, check=True)
+    rows = list(map(json.loads, run.stdout.splitlines()))
+    assert len(rows) == sum(not mcp or 'id' in q for q in requests), rows
+    return rows
+
+
+_, first, stale, second, log = session(start, edit, edit, dict(edit, value='two', revision=2), read)
+assert first['revision'] == 2 and first['result'] == ['hello'], first
+assert first['receipt']['changed'] and first['receipt']['action'] == 'fillAndEnter', first
+assert stale['error'] == 'stale_revision' and second['result'] == ['hello', 'two'], (stale, second)
+_, _, _, expected, trace = session(start, dict(op='fill', value='hello', target='#q', revision=1),
+                                  dict(op='press', target='#q', value='Enter', revision=2),
+                                  dict(op='extract', selector='ol li', fields=edit['fields'], flat=True), read)
+assert trace['result'] == log['result'] == 'input-Enter-up', (trace, log)
+assert first['result'] == expected['result']
+for new in [dict(value=''), dict(revision=0), dict(fields=[{}]), dict(selector=''), dict(url='https://example.invalid/')]:
+    _, rejected, unchanged = session(start, dict(edit, **new), read)
+    assert 'error' in rejected and unchanged['result'] == 'start', (new, rejected, unchanged)
+for kind in ['password', 'disabled', 'readonly']:
+    attr = 'type="password"' if kind == 'password' else kind
+    _, rejected, unchanged = session(dict(start, html=start['html'].replace('id="q"', 'id="q" '+attr)), edit, read)
+    assert 'error' in rejected and unchanged['result'] == 'start', (kind, rejected, unchanged)
+for extra in [
+        "q.setAttribute('disabled','true')",
+        "setTimeout(()=>{ q.value='other' }, 0)",
+        "q.setAttribute('id','gone')",
+        "q.setAttribute('type','password')"]:
+    _, rejected, after = session(dict(start, html=form.replace('EXTRA', extra)), edit, read)
+    assert 'error' in rejected and after['result'] == 'input', (extra, rejected, after)
+    assert rejected['receipt']['phase'] == 'filled' and not rejected['receipt']['settled'], rejected
+_, no_read, after = session(start, dict(edit, selector='#absent'), read)
+assert no_read['error'] == 'no_match' and no_read['receipt']['action'] == 'fillAndEnter', no_read
+assert after['result'] == 'input-Enter-up'
+_, no_key = session(dict(start, html='<input id=q>'), edit)
+assert no_key['error'] == 'key_not_handled', no_key
+
+
+def call(i, req):
+    return dict(jsonrpc='2.0', id=i, method='tools/call', params=dict(name='browse', arguments=req))
+
+
+_, tools, _, reply = session(dict(jsonrpc='2.0', id=1, method='initialize', params={}),
+                             dict(jsonrpc='2.0', method='notifications/initialized'),
+                             dict(jsonrpc='2.0', id=2, method='tools/list', params={}),
+                             call(3, start), call(4, edit), mcp=True)
+assert 'fillAndEnter' in tools['result']['tools'][0]['inputSchema']['properties']['op']['enum']
+assert json.loads(reply['result']['content'][0]['text'])['result'] == ['hello']
+print('Combined Enter matches separate events and results, checks target changes, guards and MCP')

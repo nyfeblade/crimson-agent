@@ -56,11 +56,15 @@ priv fn action_rect(page: crimson.engine.Page, node: crimson.core.NodeId) -> Opt
 }
 
 priv fn is_action(op: str) -> bool {
-    op == "fill" || op == "select" || op == "click" || op == "press"
+    op == "fill" || op == "fillAndEnter" || op == "select" || op == "click" || op == "press"
 }
 
 priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet, epoch: u64 = 0u64) -> Result<(), str> {
     let .Some(node) = action_node(page, r.target, epoch) else { return .Err("target_missing_or_ambiguous") }
+    apply_to_node(mut page, node, r, fonts)
+}
+
+priv fn apply_to_node(mut page: crimson.engine.Page, node: crimson.core.NodeId, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> {
     if page.doc.is_disabled(node) || (page.doc.get_attr(node, "aria-disabled") ?? "") == "true" || crimson.extract.control_hidden(page.doc, node) { return .Err("disabled") }
     if r.op == "press" {
         if crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) == "password" { return .Err("password_denied") }
@@ -73,8 +77,8 @@ priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.f
         if page.doc.input_value(node) != r.value { return .Err("value_mismatch") }
         return .Ok(())
     }
-    if r.op == "fill" {
-        if crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "password" { return .Err("password_denied") }
+    if r.op == "fill" || r.op == "fillAndEnter" {
+        if crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) == "password" { return .Err("password_denied") }
         page.doc.set_focused(node)
         if crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "number" {
             if !page.fill_number(node, r.value, fonts) { return .Err("number_edit_refused") }
