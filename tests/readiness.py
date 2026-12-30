@@ -269,6 +269,36 @@ for r in send(dict(op='branch', requireSettled=True), dict(op='reset', requireSe
               dict(offer, requireSettled='true'), dict(offer, requireSettled=None)):
     assert 'error' in r and 'result' not in r, r
 
+# Imports are not fetched. Evaluate the stylesheet and import media queries
+# at the current viewport, including on a later read of the same document.
+imports = """<style media="screen">/* sale */@IMPORT url('sale.css') layer(prices)
+screen and (min-width:800px);</style><main>$99</main>"""
+small, large, blocked, restored = send(
+    dict(guard, mode='static', html=imports, width=600), dict(project, width=900),
+    dict(guard, width=900), dict(guard, width=600))
+assert small == restored and small['result'] == '$99' and 'warning' not in small, small
+assert large['result'] == '$99' and large['warning'] == 'stylesheet_unavailable', large
+assert 'result' not in blocked and blocked['error'] == large['warning'], blocked
+cli = invoke(['text', '-', '--visible', '--selector', 'main'], imports)
+assert cli.returncode == 2 and not cli.stdout and 'stylesheet_unavailable' in cli.stderr, cli
+for css in ['/* @import "unused.css"; */', '@import "unused.css" print;',
+            'b{color:red}@import "too-late.css";', 'p:before{content:"@import"}']:
+    clean, = send(dict(guard, html='<style>'+css+'</style><main>$24</main>'))
+    assert clean['result'] == '$24' and 'warning' not in clean, clean
+
+# Timer mutations, inert templates and noscript need the same eligibility
+# check for missing dependencies as for projected text.
+change = """<main>$99</main><script>setTimeout(()=>{
+  document.head.innerHTML='<style>@import "sale.css";</style>'
+},5)</script>"""
+inert = '<template><style>@import "x.css";</style></template>'
+fallback_price = inert+'<noscript><style>@import "fallback.css";</style></noscript><main>$99</main>'
+live, static, interactive = send(dict(guard, mode='live', html=change),
+    dict(op='inspect', mode='static', html=fallback_price, requireSettled=True),
+    dict(op='inspect', mode='live', html=fallback_price, requireSettled=True))
+assert live['error'] == static['error'] == 'stylesheet_unavailable', (live, static)
+assert 'result' in interactive and 'warning' not in interactive, interactive
+
 # A check must not re-read a getter with side effects, or rely on page JSON
 # serialization to compare the result.
 getter = """<p>unread</p><script>let n=0;

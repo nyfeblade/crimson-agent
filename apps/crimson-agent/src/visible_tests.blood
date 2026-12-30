@@ -25,7 +25,10 @@ test "visible links respect linked CSS while preserving anchor identity" {
 }
 
 test "projected reads compare active stylesheet URLs in order without fetching again" {
-    let b = Browser { loaded_styles: ["https://example.org/a.css", "https://example.org/b.css"] }
+    let b = Browser { loaded_styles: [
+        LoadedStyle { url: "https://example.org/a.css", end: 0u64 },
+        LoadedStyle { url: "https://example.org/b.css", end: 0u64 }
+    ] }
     let doc = crimson.html.parse("<link rel=stylesheet href='b.css'><link rel=stylesheet href='a.css'>")
     doc.base_url = "https://example.org/"
     check_linked_styles(mut b, doc)
@@ -34,6 +37,30 @@ test "projected reads compare active stylesheet URLs in order without fetching a
     original.base_url = "https://example.org/"
     check_linked_styles(mut b, original)
     assert !b.css_unavailable && b.styles_revision == original.revision
+}
+
+test "linked imports in a later sheet respect screen conditions without another grant" {
+    let doc = crimson.html.parse("<link rel=stylesheet href='a.css'><link rel=stylesheet href='b.css'>")
+    doc.base_url = "https://example.org/"
+    let a = "b{display:block}\n"
+    let css = "${a}@import 'wide.css' screen and (min-width: 800px);\n"
+    let b = Browser {
+        styles_revision: doc.revision
+        loaded_styles: [
+            LoadedStyle { url: "https://example.org/a.css", end: a.len() },
+            LoadedStyle { url: "https://example.org/b.css", end: css.len() }
+        ]
+        linked_css: css
+    }
+    let read = Request { op: "inspect", width: 600u64 }
+    check_projection(mut b, doc, read, true)
+    assert !b.css_unavailable
+    read.width = 900u64
+    check_projection(mut b, doc, read, true)
+    assert b.css_unavailable
+    read.width = 600u64
+    check_projection(mut b, doc, read, true)
+    assert !b.css_unavailable
 }
 
 test "closed disclosures hide rows without removing fields or returning null" {

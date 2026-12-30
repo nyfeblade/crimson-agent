@@ -72,14 +72,35 @@ priv fn inside_html(doc: crimson.dom.Document, id: crimson.core.NodeId, tag: str
     false
 }
 
+priv fn active_style(doc: crimson.dom.Document, id: crimson.core.NodeId, width: f32, height: f32, scripting_disabled: bool) -> bool {
+    if inside_html(doc, id, "template") || !scripting_disabled && inside_html(doc, id, "noscript") { return false }
+    if doc.get_attr(id, "type") is .Some(t) && !t.trim().is_empty() && crimson.core.ascii_lower(t.trim()) != "text/css" { return false }
+    if doc.get_attr(id, "media") is .Some(m) { return crimson.css.eval_media_query(m, width, height) }
+    true
+}
+
+/// Reports imports that the projection would need at this viewport. Never fetches.
+pub fn active_import(source: str, width: f32, height: f32) -> bool {
+    // Imports must precede normal rules. Avoid a second parse on ordinary CSS.
+    if !source.contains("@i") && !source.contains("@I") { return false }
+    for rule in crimson.css.extract_stylesheet_imports(source) {
+        if rule.media.is_empty() || crimson.css.eval_media_query(rule.media, width, height) { return true }
+    }
+    false
+}
+
+pub fn inline_import(doc: crimson.dom.Document, width: f32, height: f32, scripting_disabled: bool) -> bool {
+    for id in doc.find_all_tag("style") {
+        if active_style(doc, id, width, height, scripting_disabled) && active_import(doc.text_content(id), width, height) { return true }
+    }
+    false
+}
+
 pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false) -> VisibleText {
     let sheets: Vec<crimson.css.Stylesheet> = []
     if !linked_css.is_empty() { sheets.push(text_sheet(linked_css)) }
     for id in doc.find_all_tag("style") {
-        if !scripting_disabled && inside_html(doc, id, "noscript") { continue }
-        if doc.get_attr(id, "media") is .Some(m) {
-            if !crimson.css.eval_media_query(m, width, height) { continue }
-        }
+        if !active_style(doc, id, width, height, scripting_disabled) { continue }
         sheets.push(text_sheet(doc.text_content(id)))
     }
     let index = crimson.css.RuleIndex.build(sheets, width, height)
@@ -233,10 +254,7 @@ priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core
         let sheets: Vec<crimson.css.Stylesheet> = []
         if !rules.linked_css.is_empty() { sheets.push(crimson.css.parse_stylesheet(rules.linked_css)) }
         for node in doc.find_all_tag("style") {
-            if !rules.scripting_disabled && inside_html(doc, node, "noscript") { continue }
-            if doc.get_attr(node, "media") is .Some(m) {
-                if !crimson.css.eval_media_query(m, rules.width, rules.height) { continue }
-            }
+            if !active_style(doc, node, rules.width, rules.height, rules.scripting_disabled) { continue }
             sheets.push(crimson.css.parse_stylesheet(doc.text_content(node)))
         }
         let styles = crimson.css.compute_styles_vp(doc, sheets, rules.width, rules.height)

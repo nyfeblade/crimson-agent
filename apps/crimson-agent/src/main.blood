@@ -36,7 +36,9 @@ priv struct Browser {
     css_unavailable: bool = false
     styles_checked: bool = false
     styles_revision: u64 = 0u64
-    loaded_styles: Vec<str> = []
+    loaded_styles: Vec<LoadedStyle> = []
+    styles_width: u64 = 0u64
+    styles_height: u64 = 0u64
     styles_applied: bool = false
     projected: bool = false
     document_id: u64 = 0u64
@@ -274,6 +276,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         .Empty => .Err("no_document")
         .Static { doc } => {
             if !b.styles_checked && (b.projected || b.document_mode) { document_styles(mut b, doc) }
+            if b.projected { check_projection(mut b, doc, r, true) }
             if action && b.document_mode {
                 let epoch = b.document_id
                 let outcome = document_action(mut b, doc, r, fonts)
@@ -281,7 +284,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 return move outcome
             }
             let result = if action { .Err("live_required") }
-                else if r.op == "inspect" { controls(b, doc, r) }
+                else if r.op == "inspect" { controls(b, doc, r, true) }
                 else { read_doc(doc, r, b.linked_css) }
             b.tab = .Static { doc: move doc }
             result
@@ -354,11 +357,9 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 if err == "not_ready" { b.tab = .Live { page: move page } }
                 return .Err(err.clone())
             }
-            if b.projected && b.styles_revision != page.doc.revision {
-                check_linked_styles(mut b, page.doc)
-            }
+            if b.projected { check_projection(mut b, page.doc, r, false) }
             let result = if r.op == "inspect" {
-                controls(b, page.doc, r)
+                controls(b, page.doc, r, false)
             } else if r.op == "snapshot" {
                 .Ok(snapshot(page))
             } else if is_render(r.op) {
