@@ -32,6 +32,7 @@ priv struct Request {
     limit: u64 = 256u64
     readable: bool = false
     visible: bool = false
+    requireSettled: bool = false
     flat: bool = false
 }
 
@@ -52,6 +53,9 @@ priv fn missing_value(r: Request, input: std.json.Cursor) -> bool {
 }
 
 priv fn validate(r: Request) -> bool {
+    // Reject before navigation or action dispatch. A failed read cannot undo a write.
+    if r.requireSettled && r.op != "text" && r.op != "extract" && r.op != "links" &&
+        r.op != "html" && r.op != "markdown" && r.op != "inspect" { return false }
     if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
     if r.width < 1u64 || r.height < 1u64 || r.width > 4096u64 || r.height > 4096u64 || r.width * r.height > 4000000u64 { return false }
     if !r.tableCaption.is_empty() && (r.op != "extract" || r.tableCaption.len() > 512u64 || r.tableCaption.trim().is_empty()) { return false }

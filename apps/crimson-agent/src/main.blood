@@ -390,6 +390,12 @@ priv fn run(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.s
     // Close the anonymous resource connection even if navigation failed.
     // Isolated worker jobs and offline branches must never inherit it.
     Https.finish()
+    // Retain the page and its diagnostics for a follow-up read, but never
+    // return or memoize a provisional answer on an opted-in request.
+    if r.requireSettled && result.is_ok() {
+        if b.projected && b.css_unavailable { return .Err("stylesheet_unavailable") }
+        if b.pending_timers > 0u64 { return .Err("not_ready") }
+    }
     if remember && b.pending_timers == 0u64 && result is .Ok(text) && text.len() <= 65536u64 {
         b.last_query = key
         b.last_value = text.clone()
@@ -440,7 +446,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
     // be released before allocating the DOM. Reuse smaller buffers.
     if line.len() >= 131072u64 { line = std.bytes.Bytes.new() }
     let .Ok(req) = decoded else { return "{\"error\":\"invalid_json\"}\n" }
-    if req.op == "branch" && b.channel.is_empty() {
+    if req.op == "branch" && !req.requireSettled && b.channel.is_empty() {
         if b.offline_branch || b.tab is .Empty {
             return "{\"error\":\"branch_unavailable\"}\n"
         }
@@ -472,7 +478,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
     let data = envelope(b, result)
     if b.channel == "--with-source" {
         let source = std.mem.replace(mut b.response_source, .None)
-        if source is .Some(html) { return source_line(data, html) }
+        if (!req.requireSettled || result.is_ok()) && source is .Some(html) { return source_line(data, html) }
     }
     "$data\n"
 }

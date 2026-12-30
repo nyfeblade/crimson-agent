@@ -230,6 +230,45 @@ initial, _, changed, cached, _, restored = send(dict(project, mode='live', html=
 assert 'warning' not in initial and 'warning' not in restored and restored['result'] == '$99', (initial, restored)
 assert changed.get('warning') == cached.get('warning') == 'stylesheet_unavailable', (changed, cached)
 
+# Opt-in JSONL and MCP reads retain a usable revision and diagnostics
+# without returning the provisional answer. A wait can reuse that page.
+guard = dict(project, requireSettled=True)
+offer = dict(guard, mode='live', html=pending['html'].replace('Initial', '$99'))
+early, ready, cached = send(offer, dict(guard, revision=1, wait='.ready'), guard)
+assert early['error'] == 'not_ready' and 'result' not in early and early['revision'] == 1, early
+assert early['settled'] is False and early['pendingTimers'] == 1, early
+assert ready['result'] == cached['result'] == '$24' and ready['revision'] == 2, (ready, cached)
+other_reads = [dict(op='extract', selector='main', fields=[dict(name='price')]),
+               *(dict(op=k) for k in ('links', 'html', 'markdown', 'inspect'))]
+for withheld in send(*(dict(r, mode='live', html=offer['html'], requireSettled=True)
+                       for r in other_reads)):
+    assert withheld['error'] == 'not_ready' and 'result' not in withheld, withheld
+
+# A permissive answer in the memo must never satisfy a guarded query.
+raw, permissive, missing, again, plain = send(late, project, guard, guard,
+                                             dict(guard, visible=False))
+assert raw == permissive and raw['result'] == plain['result'] == '$99', (raw, permissive, plain)
+assert missing == again and missing['error'] == missing['warning'] == 'stylesheet_unavailable', missing
+assert 'result' not in missing and missing['verified'] is False, missing
+requests = [offer, dict(guard, wait='.ready'), dict(late, requireSettled=True)]
+_, schema, *calls = send(*rpc[:2], dict(jsonrpc='2.0', id=2, method='tools/list'), *[
+    dict(jsonrpc='2.0', id=i, method='tools/call', params=dict(name='browse', arguments=q))
+    for i, q in enumerate(requests, 3)], mcp=True)
+assert schema['result']['tools'][0]['inputSchema']['properties']['requireSettled']['type'] == 'boolean'
+assert [r['result']['isError'] for r in calls] == [True, False, True], calls
+answers = [json.loads(r['result']['content'][0]['text']) for r in calls]
+assert answers == [early, ready, dict(missing, revision=3)], answers
+
+# A guarded action is rejected before dispatch, even when it asks for readback.
+open_button = dict(op='open', mode='live', html=toggle)
+blocked = dict(op='click', target='button', revision=1, requireSettled=True)
+_, rejected, unchanged = send(open_button, blocked, dict(guard, revision=1))
+assert rejected['error'] == 'invalid_request' and 'receipt' not in rejected, rejected
+assert unchanged['result'] == '$99' and unchanged['revision'] == 1, unchanged
+for r in send(dict(op='branch', requireSettled=True), dict(op='reset', requireSettled=True),
+              dict(offer, requireSettled='true'), dict(offer, requireSettled=None)):
+    assert 'error' in r and 'result' not in r, r
+
 # A check must not re-read a getter with side effects, or rely on page JSON
 # serialization to compare the result.
 getter = """<p>unread</p><script>let n=0;

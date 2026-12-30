@@ -34,7 +34,22 @@ For a trusted page, the CLI can run scripts and wait for a selector on `html`, `
 
 `--wait` requires explicit `--live`. If the selector never appears, the CLI reports `not_ready` and exits with status 2. By default, the CLI can exit with status 0 and provisional data when the selector matches while timers remain. Check stderr for warnings, or use JSONL or MCP for machine-readable status.
 
-For a one-shot `--live` read, add `--require-settled` to reject results when timers or animation frame callbacks remain pending. Crimson reports `not_ready` on stderr, exits with status 2 and writes no answer to stdout. This works with or without `--wait` and adds no extra waiting. A recurring timer can keep a page provisional even after the target appears. A successful read still needs an application-specific check. JSONL and MCP keep their existing readiness signals.
+For a one-shot `--live` read, add `--require-settled` to reject results when timers or animation frame callbacks remain pending. Crimson reports `not_ready` on stderr, exits with status 2 and writes no answer to stdout. This works with or without `--wait` and adds no extra waiting. A recurring timer can keep a page provisional even after the target appears. A successful read still needs an application-specific check.
+
+For JSONL or MCP, set `"requireSettled":true` on a read to withhold an answer when a timer or animation frame remains pending. Try these two requests in the same process. Both use local HTML.
+
+```sh
+./bin/crimson <<'JSONL'
+{"op":"text","mode":"live","selector":"main","visible":true,"requireSettled":true,"html":"<main>$99</main><script>setTimeout(()=>{const p=document.querySelector('main');p.textContent='$24';p.className='ready'},450)</script>"}
+{"op":"text","selector":"main","visible":true,"requireSettled":true,"wait":"main.ready"}
+JSONL
+```
+
+Expect `"error":"not_ready"` with no `result`, then `"result":"$24"`. The first read preserves the revision and pending count. The second waits for the price change on the same page. MCP marks a withheld answer with `isError: true`. Check for `requireSettled` in the MCP `browse` schema or run this example first. Older builds can ignore unknown options, even when development version labels match.
+
+* This option applies to `text`, `extract`, `links`, `html`, `markdown` and `inspect`. It adds no waiting and does not switch on scripts. Omit it to keep the usual results with warnings.
+* For CSS checks on `text`, `extract` and `links`, also set `"visible":true`. Markdown and inspection already use CSS. A stylesheet warning becomes a `stylesheet_unavailable` error with the warning preserved. Raw HTML has no CSS check. The option grants no network access. With `--with-source`, failed guarded reads omit the original HTML too.
+* Check the expected value separately. The guard cannot prove a page is complete. It rejects action requests before dispatch. Live page scripts may already have run, so verify external effects before any retry.
 
 The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
 
