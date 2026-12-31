@@ -2,33 +2,40 @@
   <img src="brand/banner.png" alt="Crimson Agent" width="100%">
 </p>
 
-<p align="center"><strong>A headless browser in Blood for agents that need answers and actions.</strong></p>
+<p align="center"><strong>A headless browser for agents, written in Blood.</strong></p>
 <p align="center">
   <a href="#quick-start">Quick start</a> &nbsp; · &nbsp;
+  <a href="#benchmarks">Benchmarks</a> &nbsp; · &nbsp;
   <a href="#connect-an-agent">MCP</a> &nbsp; · &nbsp;
   <a href="#docker">Docker</a> &nbsp; · &nbsp;
-  <a href="docs/benchmarks.md">Benchmarks</a> &nbsp; · &nbsp;
+  <a href="#tests">Tests</a> &nbsp; · &nbsp;
   <a href="docs/MIGRATION.md">From Blood Browser</a> &nbsp; · &nbsp;
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
 
-Extract a field, collect links or read a paragraph without sending an entire page to a model. Keep one trusted page open for a sequence of actions. Crimson runs its own JavaScript interpreter, DOM, layout and paint engines in a single executable under 8 MB on each supported platform.
+Ask for a price, a table or a list of links. Get back just those values. Keep the page open to fill a field, click a button and read what changed. Crimson packs its own JavaScript interpreter, DOM, layout and paint engines into **one executable under 8 MB**. Use the CLI, connect an agent over MCP or run a local worker pool. No Chromium installation required.
 
-> **Pre-alpha** · Blood and its TLS implementation are unaudited. Use trusted test pages, disposable sessions and isolated environments. Avoid real credentials. Read the [security notice](SECURITY.md) before granting network access.
+| Public preview · `0.4.5-preview` | Crimson Agent | Blood Browser 0.1.12 |
+| --- | ---: | ---: |
+| Tasks passed on the [1,000-task suite](#benchmarks) | **975 / 1,000** | 925 / 1,000 |
+| Cold HTTPS read, median including network | **146.50 ms** | 494.85 ms |
+| Local app workflow, median after client startup | **35.64 ms** | 102.99 ms |
+| Local app memory, median process-tree RSS | **18.35 MiB** | 211.88 MiB |
 
-Start with the preview for static data. It can return hidden text or placeholders. For JavaScript or prices that change, [choose a build](#choose-a-build) and check how the page signals that it is ready.
+On an Apple M1 Pro, both browsers passed all 400 local workflows. The 50-task gap came from public pages. Timings compare tasks both passed. The suite accepts either a complete DOM answer or a complete visible-text answer. [See how the scores change when only visible text counts.](#what-the-agent-actually-reads)
+
+> [!WARNING]
+> **Pre-alpha.** Blood and its TLS implementation are unaudited. Use trusted test pages in disposable, isolated environments. Keep credentials, payment details and personal profiles out of Crimson. Read the [security notice](SECURITY.md) before granting network access.
 
 ## Quick start
 
-No compiler, Chromium installation or background service required. This npx command downloads the preview from GitHub and reads inline HTML. Use Node 18+ on Apple Silicon or Linux.
+Try a static read with Node 18+ on Apple Silicon or Linux. This downloads the preview from GitHub, reads HTML from standard input and prints `Ready`.
 
 ```sh
 printf '<h1>Ready</h1>' | npx -y https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-agent.tgz text - --selector h1
 ```
 
-You should see `Ready`. The browser reads the HTML from standard input.
-
-For repeated work, install the native CLI once. The [installer](install.sh) selects a build, checks its pinned SHA-256 and writes to `~/.local/bin`. Review the script first.
+For repeated use, [review the installer](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/install.sh) and install the native CLI. It checks the platform binary against a pinned SHA-256 and puts it in `~/.local/bin`. You can use this binary without Node or a Blood compiler.
 
 ```sh
 curl -fsSL https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/install.sh | sh
@@ -36,32 +43,24 @@ export PATH="$HOME/.local/bin:$PATH"
 crimson --version
 ```
 
-| Platform | How to run |
-| --- | --- |
-| macOS on Apple Silicon | Native [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-darwin-arm64). Ad hoc signed, without Developer ID or notarization. Gatekeeper may block it. |
-| Linux | Native [x64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-x64) or [arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-arm64). Use glibc, libcurl.so.4 (libcurl 7.85 or newer for public HTTPS) and current CA certificates. |
-| Windows | Use the Linux commands in [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) or use Docker with Linux containers. No native Windows executable yet. |
-| Intel Mac | Use Docker with Linux containers. |
+<details>
+<summary><strong>Downloads, binary sizes and system requirements</strong></summary>
 
-The npx launcher downloads the same executable on first use and checks its hash before every launch. It needs `sh`, `curl` and `shasum` or `sha256sum`. Use the GitHub tarball URL above. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) let you verify the release files. They do not authenticate the publisher.
+| Preview executable | Exact bytes | Requirements |
+| --- | ---: | --- |
+| [macOS arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-darwin-arm64) | 7,149,256 | Apple Silicon. Ad hoc signed without Developer ID or notarization. Gatekeeper may block it. |
+| [Linux x64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-x64) | 6,692,312 | glibc. Tested under QEMU. |
+| [Linux arm64](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/crimson-linux-arm64) | 6,098,656 | glibc. |
 
-## Choose a build
+For Linux public HTTPS, install `libcurl.so.4` (libcurl 7.85+) and current CA certificates. Linux binaries are unsigned. On Windows use [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install) or [Docker](#docker). On Intel Macs use Docker with Linux containers.
 
-Run `crimson --version` before choosing an example. Source builds can share a version number. Check the commit too.
+The npx launcher uses `sh`, `curl` and either `sha256sum` or `shasum`. It caches the executable and checks it before every launch. The tarball is hosted on GitHub. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) detect changed files but cannot authenticate the publisher.
 
-| Build | Where to get it | What to use |
-| --- | --- | --- |
-| `0.4.5-preview` | Installer, npx, GitHub downloads and Docker below | Read a named field in trusted, static HTML. Hidden text and loading placeholders can appear in successful answers. Unknown JSON options can be ignored. |
-| `0.4.6-dev` | [Build from source](#work-on-the-engine) | Adds [CSS-aware reads, stricter options and action receipts](docs/AGENT-READS.md). Experimental. Check [release results](docs/benchmarks.md) before deploying. |
-| [`6c17860`](#try-the-measured-candidate) | Build this exact commit from source | Withhold provisional answers, inspect timeouts and test the latest script and CSS fixes. Release checks failed. |
+</details>
 
-The [measured candidate at `6c17860`](https://github.com/nyfeblade/crimson-agent/tree/6c1786010d84a3279aff4e8a8769d8c013b32ded) also reports `script_limit` when JavaScript exceeds its budget. It discards the interrupted page. Check for any external effects before retrying an action. [Try this build](#try-the-measured-candidate) if you need those checks.
+### Extract structured data
 
-On that candidate, pair [`--visible` and `--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/6c1786010d84a3279aff4e8a8769d8c013b32ded/README.md#reject-a-provisional-result) to withhold provisional text. For JSONL and MCP, pass [`"visible":true` and `"requireSettled":true`](https://github.com/nyfeblade/crimson-agent/blob/6c1786010d84a3279aff4e8a8769d8c013b32ded/docs/AGENT-READS.md#check-a-result-before-using-it) on a read. If you get `not_ready` or `stylesheet_unavailable`, treat the price as unknown. The candidate also flags unresolved CSS imports that it recognizes as active for the viewport. These options do not verify checkout or grant network access. The installer and main branch predate the strict mode.
-
-**For prices, check what the selector includes.** On `0.4.5-preview`, a JSONL text read of `<main><i hidden>$98</i><b>$24</b></main>` with `"selector":"main"` and `"visible":true` returns `$98$24` without a warning. Target the known current field directly. On [main](docs/AGENT-READS.md#check-a-result-before-using-it), wait for the application’s ready state and check warnings. Neither build can establish that a price is current or a purchase succeeded. Independently verify consequential actions.
-
-## Get just the data you need
+One selector chooses the rows. Each field is relative to its row. A missing price comes back as `null` so the second record stays aligned.
 
 ```sh
 printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
@@ -71,6 +70,9 @@ printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
 ```json
 [{"title":"Atlas","price":"$12"},{"title":"Birch","price":null}]
 ```
+
+<details>
+<summary><strong>CLI reference</strong> · Markdown, text, HTML, links, screenshots and PDF</summary>
 
 | Task | Command |
 | --- | --- |
@@ -82,7 +84,317 @@ printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
 | Capture a page | `crimson screenshot - -o page.png < page.html` |
 | Export a PDF | `crimson pdf - -o page.pdf < page.html` |
 
+</details>
+
 The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use static HTML unless you add `--live`. **Screenshots and PDFs run scripts by default.** JSONL, MCP and `/browse` default to `auto`, which can run scripts. To keep a read static, send `"mode":"static"` with the initial HTML or URL. Support for modern JavaScript, CSS and browser APIs is partial.
+
+[Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
+
+## Benchmarks
+
+[Preview report](docs/benchmarks.md#045-preview--30-december-2026) · [Preview CSV](docs/results.csv) · [Candidate report](docs/benchmarks.md#december-30-2026--crimson-agent-6c17860) · [Candidate CSV](docs/rill-results.csv) · [All runs](docs/benchmarks.md) · [17 runs and score calculator](#check-the-numbers)
+
+**December 30, 2026 · Apple M1 Pro · macOS 27.2.1 · Blood 0.0.25 · Blood Browser 0.1.12**
+
+We ran the same 1,000 questions in two separate comparisons. The installer ships **0.4.5-preview**. The profiled [candidate `6c17860`](#try-the-measured-candidate) is source-only and [failed six release checks](#release-decision). Each run has its own Blood Browser measurements because the web and machine load change between runs.
+
+[Task timings](#head-to-head) · [Visible text](#what-the-agent-actually-reads) · [React and memory](#speed-and-memory-under-load) · [Hydrogen vs Chromium](#hydrogen-storefront-vs-playwright-and-chromium) · [Release checks](#release-decision)
+
+### What the 1,000 tasks cover
+
+| Tasks | Inputs | What counts |
+| ---: | --- | --- |
+| 600 | 378 public URLs on 61 hosts, scripts off | Extract a specified answer such as a heading outline, table, link list or metadata. |
+| 300 | 120 local TodoMVC workflows and 180 catalog, grid and inventory tasks | Run the application, perform the planned steps and check the final answer. |
+| 100 | Five authenticated workflows × 20 disposable local identities | Check the answer and verify the expected sequence on the test server. |
+
+A pass requires a complete normalized match to **either** saved reference, DOM or visible text. A response can pass while work is still pending. We use these cases during development and repeat workflows. The percentages describe this regression suite. They cannot predict success on unseen sites, OAuth, MFA or real customer accounts.
+
+### Head to head
+
+Counts include every first attempt. Time columns show **median / p95 in milliseconds** on the same tasks both browsers passed. The median is the middle result. About 95% of results finished within the p95 time.
+
+**Public preview · 975/1,000 (97.5%) vs 925/1,000 (92.5%)**
+
+| Workload | Crimson passed | Blood Browser passed | Both | Crimson ms | Blood Browser ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold HTTPS | 575/600 | 525/600 | 523 | 146.50 / 423.64 | 494.85 / 920.61 |
+| Local apps | 300/300 | 300/300 | 300 | 35.64 / 140.44 | 102.99 / 219.29 |
+| Local sessions | 100/100 | 100/100 | 100 | 3.33 / 17.28 | 10.93 / 88.83 |
+| Saved HTML¹ | 600/600 | 560/600 | 560 | 9.25 / 24.74 | 12.28 / 33.52 |
+
+Crimson finished first on **903/923** shared passes. Blood Browser finished first on 20. Crimson alone passed 52, Blood Browser alone passed 2 and both missed 23. [Review the 25 Crimson misses](docs/benchmarks.md#what-happened-to-the-25-public-misses).
+
+**Development candidate · 972/1,000 (97.2%) vs 919/1,000 (91.9%)**
+
+| Workload | Crimson passed | Blood Browser passed | Both | Crimson ms | Blood Browser ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold HTTPS | 572/600 | 519/600 | 519 | 137.58 / 379.63 | 367.83 / 671.97 |
+| Local apps | 300/300 | 300/300 | 300 | 19.65 / 122.20 | 72.81 / 178.13 |
+| Local sessions | 100/100 | 100/100 | 100 | 2.70 / 3.46 | 8.59 / 58.87 |
+| Saved HTML¹ | 600/600 | 560/600 | 560 | 6.85 / 18.35 | 9.61 / 26.87 |
+
+Crimson finished first on **908/919** shared passes. [Blood Browser won 11 races](docs/benchmarks.md#where-blood-browser-won), all on the public web. Crimson alone passed 53 and both missed 28. Crimson passed every question on [355/378 pages and 50/61 hosts](docs/benchmarks.md#how-concentrated-are-the-misses).
+
+¹ Saved HTML is a separate replay of the 600 questions with the network removed. It adds no points. Cold HTTPS includes process startup, transfer, extraction and exit. Local timings start after MCP initialization and end at the final read. Answer checks and server verification happen afterward. Model inference, planning, retries and token use are outside these measurements.
+
+<details>
+<summary><strong>Network, engine time and deadlines</strong> · How fast is a correct answer?</summary>
+
+The live runner also asked Crimson to return the decoded source for offline review. Serialization was timed. Storage and hashing happened afterward. The browsers made independent requests. A separate transfer control reached all 378 URLs in each run.
+
+| Separate control | Preview median / p95 | Candidate median / p95 |
+| --- | ---: | ---: |
+| Network transfer | 106.41 / 391.11 ms | 125.36 / 445.35 ms |
+| Already-running local reader | 4.17 / 17.69 ms | 2.646 / 11.545 ms |
+
+Subtracting independent medians would give a misleading estimate of engine time. Use the saved HTML comparison to remove the network. For the candidate, process CPU on shared HTTPS successes was 17.29 / 33.74 ms versus Blood Browser’s 105.06 / 126.92 ms. Saved HTML used 4.97 / 16.20 ms versus 7.59 / 24.68 ms.
+
+**Correct within the deadline**, including failures in the denominator, for the candidate comparison. Local rows start with a running client and include loading the app.
+
+| Workload | Crimson ≤20 ms | Blood Browser ≤20 ms | Crimson ≤100 ms | Blood Browser ≤100 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Cold HTTPS | 0/600 | 0/600 | 149/600 | 0/600 |
+| Local apps | 160/300 | 0/300 | 270/300 | 226/300 |
+| Local sessions | 100/100 | 79/100 | 100/100 | 99/100 |
+
+[All deadlines, cold starts and tail latencies](docs/benchmarks.md#how-often-a-task-succeeds-within-a-time-budget) · [Timing and CPU methodology](docs/benchmarks.md#head-to-head-benchmark)
+
+</details>
+
+### What the agent actually reads
+
+Consider `<main><i hidden>$98</i><b>$24</b></main>`. Both prices are in the page’s document tree (DOM). Only **$24** is visible. A preview JSONL read of `main` returns `$98$24` without warning, even with `"visible":true`. The preview can ignore unknown options. For this markup, `main b` returns `$24`. On a live app, also check that the price has finished updating.
+
+The candidate run records both references independently. **Blood Browser matched 99 more visible answers** on the original requests. The preview ledger lacks the separate fields needed for this breakdown.
+
+| Candidate run | Crimson | Blood Browser |
+| --- | ---: | ---: |
+| Either complete answer | **972/1,000** | 919/1,000 |
+| DOM match | **972/1,000** | 776/1,000 |
+| Visible match | 818/1,000 | **917/1,000** |
+| ↳ Public pages | 502/600 | 517/600 |
+| ↳ Local apps | 216/300 | 300/300 |
+| ↳ Local sessions | 100/100 | 100/100 |
+
+One reply can match both references. [Scoring rules](docs/benchmarks.md#what-counts-as-a-correct-answer) · [Choose a build for visible reads](#choose-a-build)
+
+<details>
+<summary><strong>Did the page change, or did Crimson read it incorrectly?</strong></summary>
+
+We gave Chromium the exact HTML received by Crimson with scripts and subresources disabled. This isolates DOM extraction from changing live responses.
+
+| Public questions | Missed saved answer | Matched Chromium on same HTML | Selector missing in both |
+| --- | ---: | ---: | ---: |
+| Preview | 25/600 | 599/600 | 1 |
+| Candidate | 28/600 | 598/600 | 2 |
+
+Of the candidate’s 28 misses, 26 agreed with Chromium on the captured response. Two table selectors found nothing in either engine. All 28 remain misses. This check cannot establish what a running JavaScript application would display.
+
+In another replay on **frozen** inputs, the candidate’s default reads matched 844/1,000 visible answers. CSS-aware reads matched 1,000/1,000, but 715 warned about missing stylesheets with external CSS downloads disabled. Strict reads withheld those 715 and returned 285 matching answers. Supplying local styles restored all 120 withheld local app workflows.
+
+In a separate [32-site live check](docs/benchmarks.md#a-live-check-with-explicit-stylesheet-permissions) with stylesheet access, 19 matched the saved value, 8 were withheld and **5 differed without warning**. The saved digests cannot distinguish content changes from extraction errors. This is why a clean response still needs an application-specific check.
+
+[Same-response checks](docs/benchmarks.md#accuracy-checks-and-limits) · [Frozen inputs](docs/benchmarks.md#visible-text-on-frozen-inputs) · [Strict reads](docs/benchmarks.md#what-strict-reads-withhold)
+
+</details>
+
+### Speed and memory under load
+
+The warm reader ran **729 saved tasks three times**. Both Crimson builds returned 2,187 correct answers. Throughput divides the number of completed reads by summed execution time. The warm latency percentiles use the median of each task’s three runs. These figures exclude public network time.
+
+The React test launched **20 browsers at once** for 24 rounds. Each browser filled a field, pressed Enter and read back the entire ordered list eight times. Every edit had to produce the expected list. These are separate campaigns against different controls.
+
+| Crimson workload | Public preview | Candidate |
+| --- | ---: | ---: |
+| Warm reads per second | 164.4 | 257.885 |
+| Warm read median / p95 | 4.17 / 17.69 ms | 2.646 / 11.545 ms |
+| Warm reader median RSS | 19.44 MiB | 20.61 MiB |
+| Verified React edits | 3,840/3,840 | 3,840/3,840 |
+| Edit median / p95 | 10.70 / 21.34 ms | 5.64 / 9.78 ms |
+| Edits under 10 ms | 1,690/3,840 | 3,662/3,840 |
+| Slowest edit | 69.98 ms | 26.93 ms |
+| Median footprint after loading React | 15.43 MiB | 13.57 MiB |
+| Per-browser peak, median / p95 | 17.91 / 19.16 MiB | 14.88 / 15.99 MiB |
+| Highest individual peak | 20.42 MiB | 17.03 MiB |
+| Processes below 20 MiB throughout | 478/480 | 480/480 |
+
+**Memory depends on the page.** Resident set size (RSS) measures memory held in RAM and can count shared pages more than once. React peaks use macOS physical footprint for each process. Those peaks occur at different times. The live storefront below used over 100 MiB per Crimson process tree.
+
+<details>
+<summary><strong>Blood Browser memory comparison, longer sessions and Enter</strong></summary>
+
+Median process-tree RSS after the local read, in MiB, from each head-to-head comparison.
+
+| Run | Crimson apps | Blood Browser apps | Crimson sessions | Blood Browser sessions |
+| --- | ---: | ---: | ---: | ---: |
+| Preview | 18.35 | 211.88 | 6.24 | 25.30 |
+| Candidate | 14.94 | 207.43 | 5.50 | 25.27 |
+
+In [longer React sessions](docs/benchmarks.md#how-memory-changes-in-a-long-session), the highest candidate peaks across four runs per workload were 18.44 MiB for 64 additions, 18.11 MiB for 256 add/check/remove cycles, 14.00 MiB for 256 toggles and 13.28 MiB for 256 input replacements. A separate long-lived static process matched 1,797/1,800 projected answers and peaked at 17.20 MiB.
+
+**Where edit time goes.** In a separate 1,920-edit profile, Enter consumed 87.4% of action CPU, including JavaScript, DOM updates and layout. In a paired experiment on the candidate, combining fill, Enter and read into one MCP call reduced median elapsed time from 5.304 to 4.425 ms. The p95 rose from 8.656 to 8.769 ms. Both paths verified 3,840/3,840 edits. The release checks use the original three-call path.
+
+[Preview concurrency](docs/benchmarks.md#20-concurrent-react-browsers) · [Warm reads](docs/benchmarks.md#warm-extraction-throughput) · [Candidate CPU and latency](docs/benchmarks.md#enter-and-react-performance) · [Combined Enter experiment](docs/benchmarks.md#combined-enter-experiment)
+
+</details>
+
+### Hydrogen storefront vs Playwright and Chromium
+
+The candidate loaded four routes on [hydrogen.shop](https://hydrogen.shop/) ten times each with scripts enabled. **40/40 matched the requested fields. All 40 signaled pending work.** Playwright with Chromium finished sooner on every route by median cold time. Crimson used less resident memory.
+
+| Route | Matches | Crimson cold | Chromium cold | Crimson RSS | Chromium RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Home | 10/10 | 1,448 ms | 421 ms | 111 MiB | 310 MiB |
+| Products | 10/10 | 1,479 ms | 387 ms | 111 MiB | 314 MiB |
+| V2 Snowboard | 10/10 | 1,496 ms | 391 ms | 114 MiB | 314 MiB |
+| Privacy policy | 10/10 | 1,450 ms | 391 ms | 112 MiB | 300 MiB |
+
+Cold times include startup and network. All time and memory values are medians. RSS is a process-tree snapshot after the read. The clients made independent requests. Chromium used `DOMContentLoaded`. Crimson checked the route and app initialization. The comparison required normalized body and main text, title, heading, link destinations including duplicates, and applicable current price, former price or policy text.
+
+- **Links.** All 1,330 destinations matched. Default DOM labels matched 940/1,330. CSS-aware labels matched 1,330/1,330.
+- **JavaScript.** Disabling scripts reduced body matches to 29/40, including 0/10 on the snowboard page.
+- **Actions.** On 12 saved captures, six menu actions per page produced 72/72 verified transitions. Timers remained pending on 62. The test covered menu state only. It did not add to a cart, log in or buy anything.
+
+[Storefront measurements](docs/benchmarks.md#hydrogen-storefront) · [Field-by-field results](docs/benchmarks.md#field-agreement-with-live-chromium) · [Click verification](docs/benchmarks.md#did-a-hydrogen-control-work)
+
+### Release decision
+
+**`6c17860` remains unreleased.** All six failed checks are below. The gate compares the exact candidate with [control `32d5a21`](https://github.com/nyfeblade/crimson-agent/commit/32d5a21f8737182cc10cd744817b9a698c37d876). The preview column gives historical context.
+
+| Release check | Preview | Candidate | Required |
+| --- | ---: | ---: | ---: |
+| Exact DOM answers on captured responses | 599/600 | 598/600 | ≥599/600 |
+| CPU per browser while editing | 30.42% | 35.65% | ≤18% |
+| CPU per browser loading React | 33.96% | 31.49% | ≤20% |
+| Median CPU per edit | 4.47 ms | 3.270 ms | ≤1.8 ms |
+| Mean CPU per edit | — | 3.277 ms | ≤1.8 ms |
+| Median warm RSS | 19.44 MiB | 20.609 MiB | ≤20.406 MiB |
+
+The CPU series ran 18 rounds of 20 browsers. One fully occupied logical core is 100%. Each phase divides group CPU time by elapsed time and browser count. Finishing sooner can raise utilization even when an edit costs fewer CPU milliseconds. The gate checks both, along with latency, throughput, memory and accuracy. A dash indicates an unreported value. The gate uses unrounded measurements.
+
+[Release rules](docs/RELEASE-GATE.md) · [Exact measurements and binary hashes](docs/benchmarks.md#release-decision) · [Preview CPU](docs/benchmarks.md#cpu-per-browser)
+
+### Check the numbers
+
+<details>
+<summary><strong>All 17 published 1,000-task runs</strong> · Scores, speed wins and raw data</summary>
+
+Each row links to its report and one CSV. Scores are out of 1,000. The speed column counts Crimson wins over shared passes. These runs reuse questions, so adding them together would overstate coverage.
+
+| Report | Crimson | Blood Browser | Crimson faster | Data |
+| --- | ---: | ---: | ---: | --- |
+| [6c17860](docs/benchmarks.md#december-30-2026--crimson-agent-6c17860) | 972 | 919 | 908/919 | [CSV](docs/rill-results.csv) |
+| [9c3d4df](docs/benchmarks.md#december-30-2026--crimson-agent-9c3d4df) | 718 | 707 | 582/641 | [CSV](docs/quill-results.csv) |
+| [4eb494d](docs/benchmarks.md#december-30-2026--crimson-agent-4eb494d) | 973 | 919 | 913/919 | [CSV](docs/jet-results.csv) |
+| [1c3f23d](docs/benchmarks.md#december-30-2026--crimson-agent-1c3f23d) | 972 | 920 | 913/920 | [CSV](docs/orbit-results.csv) |
+| [b45d682](docs/benchmarks.md#december-30-2026--crimson-agent-b45d682) | 972 | 921 | 915/921 | [CSV](docs/fair-results.csv) |
+| [098e3f6](docs/benchmarks.md#december-30-2026--crimson-agent-098e3f6) | 962 | 915 | 884/908 | [CSV](docs/session-results.csv) |
+| [019dd10](docs/benchmarks.md#december-30-2026--crimson-agent-019dd10) | 971 | 920 | 910/920 | [CSV](docs/turn-results.csv) |
+| [Parsing and guarded reads](docs/benchmarks.md#december-30-2026--javascript-parsing-string-offsets-and-guarded-extraction) | 974 | 922 | 907/922 | [CSV](docs/runtime-results.csv) |
+| [Compact properties](docs/benchmarks.md#december-30-2026--compact-javascript-properties-and-combined-enter) | 974 | 921 | 916/921 | [CSV](docs/compact-results.csv) |
+| [Profile-guided build](docs/benchmarks.md#december-30-2026--profile-guided-build-and-css-link-labels) | 972 | 922 | 918/921 | [CSV](docs/profiled-results.csv) |
+| [JavaScript and sessions](docs/benchmarks.md#december-30-2026--javascript-execution-and-session-reliability) | 975 | 923 | 922/923 | [CSV](docs/candidate-results.csv) |
+| [Enter and Hydrogen](docs/benchmarks.md#december-30-2026--enter-and-hydrogen) | 969 | 916 | 907/916 | [CSV](docs/enter-results.csv) |
+| [Launch candidate 0.4.6-dev](docs/benchmarks.md#launch-candidate-046-dev--30-december-2026) | 967 | 921 | 891/914 | [CSV](docs/launch-results.csv) |
+| [Module loading](docs/benchmarks.md#module-loading-memory-and-launch-readiness--30-december-2026) | 975 | 923 | 923/923 | [CSV](docs/pace-results.csv) |
+| [Actions and visible text](docs/benchmarks.md#agent-actions-and-visible-text--30-december-2026--unreleased) | 976 | 924 | 914/924 | [CSV](docs/proof-results.csv) |
+| [Unreleased candidate](docs/benchmarks.md#unreleased-candidate--30-december-2026) | 978 | 927 | 918/927 | [CSV](docs/drive-results.csv) |
+| [0.4.5 preview](docs/benchmarks.md#045-preview--30-december-2026) | 975 | 925 | 903/923 | [CSV](docs/results.csv) |
+
+The dip at `9c3d4df` included 268 Crimson timeouts. The next run recorded zero. Both browsers recovered as public pages became reachable again, so these two runs cannot isolate the effect of a networking change.
+
+Three other reports describe individual experiments with [session reuse](docs/benchmarks.md#december-30-2026--session-reuse-and-link-destinations), [offline checks](docs/benchmarks.md#december-30-2026--offline-follow-up) and [combining Enter calls](docs/benchmarks.md#december-30-2026--combined-enter-experiment).
+
+</details>
+
+<details>
+<summary><strong>Recalculate both scores and the shared timing medians with Python 3</strong></summary>
+
+Run this from the repository root. It reads the published CSVs without opening a browser. To check an older run, substitute its filename without the `.csv` extension. Each row is one task. The `visible` status is also a pass. The candidate ledger additionally records which reference each result matched.
+
+```sh
+python3 - <<'PY'
+import csv
+from statistics import median
+
+for name in ("results", "rill-results"):
+    with open(f"docs/{name}.csv", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert len(rows) == len({r["id"] for r in rows}) == 1000
+    print(name)
+    for engine in ("crimson", "blood"):
+        passed = sum(r[engine + "_status"] in ("ok", "visible") for r in rows)
+        print(engine, "passed", passed)
+        if engine + "_visible_match" in rows[0]:
+            print(engine, "visible", sum(int(r[engine + "_visible_match"]) for r in rows))
+    both = [r for r in rows if r["outcome"] in ("Faster", "Slower")]
+    wins = sum(float(r["crimson_ms"]) < float(r["blood_ms"]) for r in both)
+    print("Crimson faster", wins, "of", len(both))
+    for group in ("web", "spa", "auth"):
+        shared = [r for r in both if r["category"] == group]
+        times = [median(float(r[k]) for r in shared) for k in ("crimson_ms", "blood_ms")]
+        print(group, "shared", len(shared), "median ms", *(round(t, 3) for t in times))
+PY
+```
+
+Expect **975 vs 925** and **903/923 faster** for `results`, then **972 vs 919** and **908/919 faster** for `rill-results`. The ledgers let you audit scores and task times. Repeating the full campaign also requires the original fixtures, recorded responses and measurement harness. Those materials are outside this checkout.
+
+</details>
+
+## Tests
+
+The [preview](docs/benchmarks.md#build-and-limits) passed **1,548 standalone agent tests** and **1,904 full-engine tests** with runtime scrubbing. The suites overlap. The [candidate](docs/benchmarks.md#release-decision) passed **1,715/1,715** scrubbed tests with no lint findings. These counts are separate from benchmark tasks and release criteria.
+
+<details>
+<summary><strong>Correctness checks and known gaps</strong> · JavaScript, prices, links, clicks and automation</summary>
+
+These candidate checks reuse some inputs. Each row answers a different question. None increases the 1,000-task score.
+
+| Question | Evidence |
+| --- | --- |
+| Do scripts behave like the reference? | 960/960 generated JavaScript comparisons and [711/711 object checks](docs/benchmarks.md#javascript-object-semantics) matched. [Classic scripts](docs/benchmarks.md#global-variables-in-classic-scripts) matched Chromium on 36/36 targeted cases but 212/225 in the broader set. |
+| Can we detect a delayed update? | On the same 141 cases over JSONL and MCP, each returned 112 final matches and flagged 29 pending. The CLI subset returned 10 matches and 5 pending. [No unflagged mismatches in these fixtures](docs/benchmarks.md#readiness-and-delayed-changes). |
+| Can we avoid stale prices? | From 100 synthetic cases, default reads matched 80 and flagged 20. Waiting for the specific update matched 100/100. [Missing stylesheet checks](docs/benchmarks.md#a-missing-price-stylesheet) met 320/320 expectations on 16 fixtures. |
+| Are links labeled correctly? | On [23 saved documents](docs/benchmarks.md#offline-documentation-links), normalized labels matched 4,226/4,259 by default and 4,259/4,259 with CSS. 21 pages warned about missing styles. |
+| Do clicks reach the right control? | [120/120 styled workflows](docs/benchmarks.md#styled-controls-and-covered-targets) passed, including 110 expected clicks. In 48 synthetic cases Crimson activated 24 uncovered controls and refused 24 covered ones, matching Chromium’s geometry and behavior. |
+| How fast are jQuery workflows? | [72/72 timing wins](docs/benchmarks.md#accuracy-checks-and-limits) across 12 tasks for the candidate, median 28.05 vs 73.93 ms. The [preview](docs/benchmarks.md#additional-app-controls) also won 72/72, median 47.55 vs 92.44 ms. |
+| Did keyboard and protocol behavior change? | [95 replies across 23 keyboard scenarios](docs/benchmarks.md#release-decision) matched the earlier build. Local Playwright, Puppeteer and Selenium checks passed. Three Codex MCP probes covered inline text, an allowed HTTPS title and a denied origin. |
+
+</details>
+
+<details>
+<summary><strong>What runs locally</strong> · Unit tests, integration tests and release checks</summary>
+
+[Build the source](#work-on-the-engine) first. The [Makefile](Makefile) enables `BLOOD_RT_SCRUB=1`. `make test` checks and lints the source, then runs the Blood tests. `make integration` exercises the built CLI with synthetic documents and local servers.
+
+| Integration coverage | Test sources |
+| --- | --- |
+| Installer, CLI output, protocol framing, revisions and MCP | [Installer](tests/install.py), [smoke](tests/smoke.py), [protocol](tests/verify.py), [driver](tests/driver.py), [fixture](tests/site.mjs) |
+| Delayed edits, table captions, module loading and opt-in source capture | [Readiness](tests/readiness.py), [captions](tests/caption.py), [modules](tests/modules.py), [source](tests/source.py) |
+| Controlled form actions, branch isolation and cookie lifetimes | [Documents](tests/documents.py), [branches](tests/branches.py), [sessions](tests/session_checks.py) |
+| HTTPS checks, request negotiation and response handling | [HTTPS](tests/https_check.c), [headers](tests/negotiate.py), [policy](tests/response_policy.py) |
+| Worker crashes, deadlines and macOS permissions | [Worker pool](tests/pool_test.py), [permissions](tests/permissions.py) |
+
+`make test-release-gate` exercises the [checker](tests/release_gate.py) with test data. To evaluate a real build, [`make release-gate`](docs/RELEASE-GATE.md) requires the measurement bundle and both original executables. Passing the checker’s own tests cannot qualify a browser for release.
+
+Optional [migration tests](tests/compat.py) use `CB=./bin/crimson BB=blood-browser python3 tests/compat.py` with Blood Browser 0.1.12. The [Playwright and price checks](#automation-compatibility-on-main) run separately.
+
+</details>
+
+## Choose a build
+
+Run `crimson --version`. Both source builds can report `0.4.6-dev`, so record the commit too.
+
+| Build | How to get it | When to use it |
+| --- | --- | --- |
+| `0.4.5-preview` | Installer, npx, downloads or Docker | Read known fields from trusted static pages. Hidden text and placeholders can appear in successful replies. |
+| `main` | [Build from source](#work-on-the-engine) | Try [CSS-aware extraction, readiness checks and action receipts](docs/AGENT-READS.md). Check warnings and verify the effect of each action. |
+| `6c17860` | [Build this exact candidate](#try-the-measured-candidate) | Withhold provisional reads and test script limits. This build failed the release gate. |
+
+**Strict reads are candidate-only.** Pair [`--visible` and `--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/6c1786010d84a3279aff4e8a8769d8c013b32ded/README.md#reject-a-provisional-result) or use [`"visible":true` and `"requireSettled":true`](https://github.com/nyfeblade/crimson-agent/blob/6c1786010d84a3279aff4e8a8769d8c013b32ded/docs/AGENT-READS.md#check-a-result-before-using-it) over JSONL or MCP. Treat `not_ready` and `stylesheet_unavailable` as an unknown value. These options grant no additional network access.
+
+If the candidate reports `script_limit`, it discards the interrupted page. Check for external effects before retrying. A success reply alone cannot prove a price is current or a transaction completed.
 
 ## Connect an agent
 
@@ -154,39 +466,6 @@ For offline input, keep stdin open and disable networking.
 printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text - --selector h1
 ```
 
-## How it performed
-
-### Development build `6c17860`
-
-Crimson works best for repeated reads of named fields on trusted pages. It was faster on **908 of 919** tasks both engines passed. The [1,000-task comparison](docs/benchmarks.md) includes 600 live reads on 378 URLs, 300 local app workflows and 100 synthetic sessions.
-
-| Answer checked against the saved reference | Crimson | Blood Browser 0.1.12 |
-| --- | ---: | ---: |
-| Either DOM content or visible text | 972/1,000 | 919/1,000 |
-| Visible text only, same tasks | 818/1,000 | 917/1,000 |
-
-**Live reads.** Crimson matched 572/600 saved answers with no timeouts. Blood Browser matched 519/600. Both completed all 400 local tasks. On identical HTML, Crimson and Chromium agreed on 598 DOM answers. Neither engine found the remaining two table selectors.
-
-On the candidate, classic scripts now share top-level `var` and function bindings with `globalThis`. Crimson matched Chromium on [36/36 targeted examples and 212/225 broader script checks](docs/benchmarks.md#global-variables-in-classic-scripts). JSONL and MCP also report the last observed HTTPS step in `timeoutPhase` on a transport timeout. Check for side effects before repeating an action.
-
-For displayed text, request `--visible` and check warnings. On a separate offline replay, CSS-aware reads matched 1,000/1,000 normalized visible answers, up from 844 with default reads. We disabled external stylesheet downloads, so 715 answers carried a CSS warning. With strict reads enabled, Crimson gave 285 clear matching answers and withheld 715. [See all outcomes](docs/benchmarks.md#what-strict-reads-withhold).
-
-For actions, verify that the intended state changed. On 12 saved Hydrogen pages, the candidate verified 72/72 planned menu changes and finished 12/12 six-action sessions. This check measures menu state with missing resources. It cannot establish checkout reliability. The [release gate](docs/benchmarks.md#release-decision) blocked this build. [Review the task ledger](docs/rill-results.csv).
-
-### Public 0.4.5 preview
-
-On an Apple M1 Pro, Crimson passed **975 of 1,000 tasks**. Blood Browser 0.1.12 passed 925. Both passed all 300 local app and 100 synthetic session tasks. Crimson missed 25 live questions against the frozen answers. Chromium matched 24 of those answers on identical HTML. The last query used a table ID that had changed.
-
-| Shared successful tasks | Crimson median | Blood Browser median |
-| --- | ---: | ---: |
-| 523 live HTTPS reads | 146.51 ms | 494.85 ms |
-| 300 local app workflows | 35.64 ms | 102.99 ms |
-| 100 synthetic sessions | 3.33 ms | 10.93 ms |
-
-In a separate run with 20 concurrent React browsers, the median individual peak footprint was 17.91 MiB. The maximum was 20.42 MiB. Editing took 10.70 ms at the median and 21.34 ms at p95.
-
-These are regression tests on known tasks. Public reads used static HTML and included network time. Interactive tasks used local software and disposable identities. [Read the methodology and limitations](docs/benchmarks.md) or [inspect every result](docs/results.csv).
-
 ## Automation compatibility on main
 
 The source build supports a subset of Playwright over CDP, one page per connection. [The local test](tests/playwright.cjs) reads by selector and heading role, replaces text twice, checks a primary click and verifies the result after reload. Partial selections, full pointer and keyboard input, password fills and arbitrary promise waits remain unsupported. Check every interaction before depending on it.
@@ -195,28 +474,29 @@ Run `node tests/playwright.cjs ./bin/crimson` with `playwright-core` available. 
 
 ## Native networking on main
 
-These source changes follow the 0.4.5 preview. The tagged downloads and benchmarks above describe the original preview.
+<details>
+<summary><strong>Identity, connection reuse, cookies and rate limits</strong></summary>
 
-- The agent reports the same Crimson identity to HTTP, JavaScript and CDP. It identifies automation through `navigator.webdriver`. The active document exposes a visible 1280 × 720 viewport unless the client requests a different size.
-- The public HTTPS bridge requires TLS 1.2 or later and verifies the host and certificate. It requests HTTP/2 when the system libcurl supports it. Negotiation with the server can also select HTTP/1.1.
-- In the source build, a command can reuse one HTTPS connection for anonymous document and resource reads on the same host and port. Cookie-bearing requests, script fetches and POSTs use fresh connections. The worker closes the connection before returning the command result.
-- A JSONL or MCP session retains cookies in memory until reset or exit. Keep one process per trust boundary. No browser profile is imported.
-- A document navigation returning HTTP 429 or 503 with a valid future `Retry-After` reports `retryAfterSeconds`. The same session declines early navigations to that origin locally. Reset clears cookies and retains the deadline. The agent never schedules an automatic replay.
-- A 403 remains a refusal. No request is retried in another engine. The caller is responsible for coordinating waits across separate processes and stateless HTTP jobs. The document wait does not cover every subresource.
+These behaviors describe the source build. The public downloads predate these changes.
+
+- HTTP, JavaScript and CDP expose the same Crimson identity. `navigator.webdriver` identifies automation. The default visible viewport is 1280 × 720.
+- The system libcurl bridge verifies certificates and hostnames, requires TLS 1.2+ and requests HTTP/2 where supported. The connection can negotiate HTTP/1.1.
+- Within a command, anonymous document and resource reads can reuse an HTTPS connection on the same host and port. Cookie-bearing requests, script fetches and POSTs get fresh connections. The worker closes the connection before returning the result.
+- JSONL and MCP sessions keep cookies in memory until reset or exit. Use one process per trust boundary. Crimson imports no browser profile.
+- A document response of 429 or 503 with a valid future `Retry-After` returns `retryAfterSeconds`. The session blocks early navigation to that origin and retains the deadline across resets. Coordinate waits across processes and HTTP jobs. Subresources may follow different rules.
+- A 403 stays a refusal. Crimson never schedules automatic replay or retries with a different browser engine.
+
+</details>
 
 ## Agent tools in the source build
 
-[Inspect a page and confirm an action](docs/AGENT-READS.md) with CSS-aware text, stable control references and optional before-and-after observations. The document mode follows server links without scripts. A form submission requires a separate exact, one-use permission. Check server state after a submission.
-
-[Branch a trusted page and replay a trial](docs/SESSIONS.md) with the Python client. Children can explore private copies of the local page. The parent retains network authority. Branches cannot change the account on the server.
-
-[Check an application’s JavaScript state](docs/AGENT-READS.md#check-a-live-application) after loading a page with modules. Require a specific route or readiness flag before acting. A ready flag alone cannot prove that the controls work.
-
-These additions are unreleased. See the [latest measurements](docs/benchmarks.md) for the text comparison, storefront checks and performance limits.
+- [Inspect a page and confirm a change](docs/AGENT-READS.md) with stable control references and before-and-after observations. Document mode follows server links with scripts off. Submitting a form requires exact, one-use permission. Verify server state separately.
+- [Branch and replay a trial](docs/SESSIONS.md) with the Python client. Children can explore private copies of a trusted local page. The parent retains network authority. Copies do not create independent server accounts.
+- [Check the active route or readiness flag](docs/AGENT-READS.md#check-a-live-application) after module loading. Confirm the effect of a click before continuing.
 
 ## Work on the engine
 
-Building from source requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). On macOS arm64 with Clang and Make installed, run the following from the repository root. Integration checks also need Python 3 and Node.js.
+Building from source requires [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25). On macOS arm64 with Clang and Make installed, run the following from the repository root. Integration checks also need Python 3 and Node.js. Use Python 3.10+ for the release checker.
 
 ```sh
 make build
