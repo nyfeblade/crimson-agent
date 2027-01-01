@@ -13,7 +13,7 @@
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
 
-Ask for a price, a table or a list of links. Get back just those values. Keep the page open to fill a field, click a button and read what changed. Crimson packs its own JavaScript interpreter, DOM, layout and paint engines into **one executable under 8 MB**. Use the CLI, connect an agent over MCP or run a local worker pool. No Chromium installation required.
+Extract structured fields, tables and links for an agent. Keep the page open to fill a field, click a button and read what changed. Crimson packs its own JavaScript interpreter, DOM, layout and paint engines into **one executable under 8 MB**. Use the CLI, connect an agent over MCP or run a local worker pool. No Chromium installation required.
 
 | Public preview · `0.4.5-preview` | Crimson Agent | Blood Browser 0.1.12 |
 | --- | ---: | ---: |
@@ -25,6 +25,8 @@ Ask for a price, a table or a list of links. Get back just those values. Keep th
 On an Apple M1 Pro, both browsers passed all 400 local workflows. The 50-task gap came from public pages. Timings compare tasks both passed. The suite accepts either a complete DOM answer or a complete visible-text answer. [See how the scores change when only visible text counts.](#what-the-agent-actually-reads)
 
 > [!WARNING]
+> **Check what you read.** The downloadable preview can silently include hidden text and unfinished values. For a known dynamic field, [wait for its ready state and select it directly](#read-a-dynamic-field). Treat an unconfirmed price or action as unknown.
+>
 > **Pre-alpha.** Blood and its TLS implementation are unaudited. Use trusted test pages in disposable, isolated environments. Keep credentials, payment details and personal profiles out of Crimson. Read the [security notice](SECURITY.md) before granting network access.
 
 ## Quick start
@@ -57,6 +59,21 @@ For Linux public HTTPS, install `libcurl.so.4` (libcurl 7.85+) and current CA ce
 The npx launcher uses `sh`, `curl` and either `sha256sum` or `shasum`. It caches the executable and checks it before every launch. The tarball is hosted on GitHub. [Checksums](https://github.com/nyfeblade/crimson-agent/releases/download/v0.4.5-preview/SHA256SUMS) detect changed files but cannot authenticate the publisher.
 
 </details>
+
+### Read a dynamic field
+
+This local example uses the installed preview. Both pages contain a hidden old price. On the first, the page marks the current price ready after a delay. On the second, it never does. Each line is a separate request.
+
+```sh
+crimson <<'JSONL'
+{"op":"text","mode":"live","wait":"#current.ready","selector":"#current.ready","html":"<main><s hidden>$98</s><b id=current>Loading</b></main><script>setTimeout(()=>{const p=document.querySelector('#current');p.textContent='$24';p.className='ready'},450)</script>"}
+{"op":"text","mode":"live","wait":"#current.ready","selector":"#current.ready","html":"<main><s hidden>$98</s><b id=current>Loading</b></main>"}
+JSONL
+```
+
+Expect `"$24"` on the first line and a `not_ready` error on the second. Check for an error before using a result. The `.ready` class belongs to this example. On another page, use a signal you have verified for that application. If there is no trustworthy signal, leave the price unknown.
+
+**Why the selector matters.** On [100 synthetic price cases](tests/prices.cjs) with a hidden or obsolete sibling, `0.4.5-preview` returned the wrong text without a warning on all 100 broad reads, even with `visible: true`. Waiting for and reading the marked price itself matched Chromium on all 100. That second test assumes you know the markup. It measures a different task.
 
 ### Extract structured data
 
@@ -493,7 +510,7 @@ printf '<h1>Ready</h1>' | docker run --rm -i --network none crimson-agent text -
 
 The source build supports a subset of Playwright over CDP, one page per connection. [The local test](tests/playwright.cjs) reads by selector and heading role, replaces text twice, checks a primary click and verifies the result after reload. Partial selections, full pointer and keyboard input, password fills and arbitrary promise waits remain unsupported. Check every interaction before depending on it.
 
-Run `node tests/playwright.cjs ./bin/crimson` with `playwright-core` available. The optional [price comparison](tests/prices.cjs) also requires Playwright’s Chromium. Run `CB="$PWD/bin/crimson" node tests/prices.cjs` to compare 100 synthetic cases locally. Chromium supplies the reference only. Neither test changes Crimson’s runtime dependencies.
+Run `node tests/playwright.cjs ./bin/crimson` with `playwright-core` available. The optional [price comparison](tests/prices.cjs) also requires Playwright’s Chromium. Run `CB="$PWD/bin/crimson" node tests/prices.cjs` to compare 100 synthetic cases locally. To include the installed preview, run `PUB="$(command -v crimson)" CB="$PWD/bin/crimson" node tests/prices.cjs`. The `*_TARGETED` rows wait for a specific ready field. They are reported separately from the broad reads. Chromium supplies the reference only. Neither test changes Crimson’s runtime dependencies.
 
 ## Native networking on main
 
