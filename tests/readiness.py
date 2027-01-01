@@ -465,6 +465,27 @@ for response in (ready, direct):
     assert response.get('result') == '$24' and 'error' not in response, response
 assert missing.get('error') == 'not_ready' and 'result' not in missing, missing
 
+# Chromium innerText falls back to DOM text on a directly selected hidden
+# target. A guarded agent read must never present that value as visible.
+shelf = """<main><div hidden><s data-price="98">$98</s></div><b>$24</b></main>"""
+exact_price = dict(op='text', selector='s', visible=True, requireSettled=True)
+as_rows = dict(op='extract', selector='main', visible=True, requireSettled=True)
+fallback, withheld, nested, attr, missing, shown = send(
+    dict(exact_price, mode='static', html=shelf, requireSettled=False), exact_price,
+    dict(as_rows, fields=[dict(name='price', selector='s')]),
+    dict(as_rows, fields=[dict(name='price', selector='s', attr='data-price')]),
+    dict(as_rows, fields=[dict(name='price', selector='del')]),
+    dict(exact_price, selector='main'))
+assert fallback['result'] == '$98' and fallback['verified'] is False, fallback
+for response in (withheld, nested, attr):
+    assert response.get('error') == 'target_hidden' and 'result' not in response, response
+assert missing['result'] == [{'price': None}] and shown['result'] == '$24'
+hidden_cli = invoke(['text', '-', '--live', '--visible', '--selector', 's', '--require-settled'], shelf)
+assert hidden_cli.returncode == 2 and not hidden_cli.stdout and 'target_hidden' in hidden_cli.stderr, hidden_cli
+anchors = '<a href="#old" hidden>old</a><a href="#ok">current</a><a href="#ok">copy</a>'
+pruned, = send(dict(op='links', html=anchors, mode='static', visible=True, requireSettled=True, limit=2))
+assert [item['text'] for item in pruned['result']] == ['current', 'copy'], pruned
+
 # A focus change does not demonstrate that an observed action succeeded.
 start = dict(op='open', mode='live', html='<button>Click</button><p>Same</p>')
 _, click = send(start, dict(op='click', revision=1, target='button', observe='p'))
