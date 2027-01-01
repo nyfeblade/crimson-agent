@@ -31,6 +31,7 @@ priv struct DomNodeRecord {
     force_async: bool = false
     inert_script: bool = false
     child_data: bool = false
+    sibling_hint: u32 = 0u32
 }
 
 @derive(Copy)
@@ -170,6 +171,15 @@ priv fn dom_link_child_in_registry(mut vm: Vm, parent_key: str, child_key: str) 
     if parent_key.is_empty() || child_key.is_empty() || parent_key == child_key { return }
     let p_idx = dom_ensure_node(mut vm, parent_key, parent_key, "", .AttachedExisting)
     let c_idx = dom_ensure_node(mut vm, child_key, child_key, "", .AttachedExisting)
+    dom_link_edge(mut vm, p_idx, parent_key, c_idx, child_key, false)
+}
+
+priv fn dom_link_edge(mut vm: Vm, p_idx: u64, parent_key: str, c_idx: u64, child_key: str, fresh: bool) {
+    // A snapshot usually replays the same edges. Validate both ends so
+    // insertions, removals and reparenting need no hint invalidation.
+    let slot = vm.dom_nodes[c_idx].sibling_hint.to_u64()
+    if vm.dom_nodes[c_idx].parent_key == parent_key &&
+        slot < vm.dom_nodes[p_idx].children.len() && vm.dom_nodes[p_idx].children[slot] == child_key { return }
     let old_parent = vm.dom_nodes[c_idx].parent_key.clone()
     if !old_parent.is_empty() && old_parent != parent_key {
         if dom_find_node_idx(vm, old_parent) is .Some(op_idx) {
@@ -181,14 +191,14 @@ priv fn dom_link_child_in_registry(mut vm: Vm, parent_key: str, child_key: str) 
         }
     }
     vm.dom_nodes[c_idx].parent_key = parent_key.clone()
-    let already = for ch in vm.dom_nodes[p_idx].children {
-        if ch == child_key { break true }
-    } else {
-        false
+    let count = vm.dom_nodes[p_idx].children.len()
+    let position = if fresh && old_parent.is_empty() { count } else {
+        for i in 0..count {
+            if vm.dom_nodes[p_idx].children[i] == child_key { break i }
+        } else { count }
     }
-    if !already {
-        vm.dom_nodes[p_idx].children.push(child_key.clone())
-    }
+    if position == count { vm.dom_nodes[p_idx].children.push(child_key.clone()) }
+    vm.dom_nodes[c_idx].sibling_hint = position.to_u32()
 }
 
 priv fn new_element_object(mut vm: Vm, key: str, tag: str, attached: bool) -> crimson.core.ObjId {
@@ -678,6 +688,13 @@ priv fn dom_remove_element_op(mut vm: Vm, target_oid: crimson.core.ObjId) needs 
 /// and `node_id`s) into this session so `querySelector`, `querySelectorAll`, `dataset`, and
 /// `<canvas>` dimensions/node IDs reflect the live host document.
 pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>) {
+    // If the registry starts without edges, a child without a parent
+    // cannot already be in a sibling list. Repeated ids still check both ends.
+    let fresh = if sess.vm.has_seeded_tree { false } else {
+        for node in sess.vm.dom_nodes {
+            if !node.children.is_empty() { break false }
+        } else { true }
+    }
     sess.vm.has_seeded_tree = true
     for n in nodes {
         let key = if !n.id.is_empty() {
@@ -726,8 +743,9 @@ pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>)
             let (ak, av) = pair
             vm_dom_set_attr(mut sess.vm, key, ak, av)
         }
-        if !n.parent_id.is_empty() {
-            dom_link_child_in_registry(mut sess.vm, n.parent_id, key)
+        if !n.parent_id.is_empty() && n.parent_id != key {
+            let parent = dom_ensure_node(mut sess.vm, n.parent_id, n.parent_id, "", .AttachedExisting)
+            dom_link_edge(mut sess.vm, parent, n.parent_id, idx, key, fresh)
         }
     }
 }

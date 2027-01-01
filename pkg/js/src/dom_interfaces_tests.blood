@@ -222,3 +222,34 @@ test "a stylesheet-hidden element can be revealed by checking its unset inline d
     assert result.error.is_none()
     assert result.value == "block|block"
 }
+
+test "seeding siblings after insert, removal and reparent preserves unique links" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "left", tag: "ul" },
+        DomNodeSnapshot { id: "right", tag: "ul" },
+        DomNodeSnapshot { id: "a", tag: "li", parent_id: "left" },
+        DomNodeSnapshot { id: "a", tag: "li", parent_id: "left" },
+        DomNodeSnapshot { id: "b", tag: "li", parent_id: "left" },
+        DomNodeSnapshot { id: "c", tag: "li", parent_id: "left" }
+    ])
+    let changed = sess.eval("""
+        const left = document.getElementById('left'), right = document.getElementById('right');
+        const a = document.getElementById('a'), b = document.getElementById('b'), c = document.getElementById('c');
+        left.insertBefore(c, a);
+        left.removeChild(b);
+        const order = () => left.children.map(n => n.id).join('') + '|' + right.children.map(n => n.id).join('');
+        order()
+    """)
+    assert changed.value == "ca|"
+    for i in 0..2u64 {
+        sess.seed_dom_tree([
+            DomNodeSnapshot { id: "a", tag: "li", parent_id: "left" },
+            DomNodeSnapshot { id: "b", tag: "li", parent_id: "right" },
+            DomNodeSnapshot { id: "c", tag: "li", parent_id: "left" }
+        ])
+        assert sess.eval("order()").value == "ca|b"
+    }
+    sess.seed_dom_tree([DomNodeSnapshot { id: "c", tag: "li", parent_id: "right" }])
+    assert sess.eval("order()").value == "a|bc"
+}
