@@ -52,6 +52,14 @@ release-gate:
 
 test-release-gate:
 	@$(PYTHON) tests/release_gate.py
+	@$(PYTHON) tests/reuse_gate.py
+
+# The live process check uses only pinned files from the local benchmark.
+REACT_ASSETS ?= $(patsubst %/evidence,%,$(patsubst %/,%,$(EVIDENCE)))/cache/apps
+.PHONY: reuse-gate
+reuse-gate:
+	@test -n "$(CANDIDATE)" && test -d "$(REACT_ASSETS)" || { echo 'Set CANDIDATE and REACT_ASSETS or EVIDENCE' >&2; exit 2; }
+	@$(PYTHON) scripts/reuse_gate.py "$(CANDIDATE)" "$(REACT_ASSETS)"
 
 # Stage a private copy before validation. Test and archive those exact bytes.
 .PHONY: package
@@ -62,6 +70,7 @@ package: test-release-gate
 	trap 'rm -rf "$$stage"' EXIT; \
 	cp "$(CANDIDATE)" "$$stage/crimson"; \
 	$(MAKE) release-gate CANDIDATE="$$stage/crimson"; \
+	$(MAKE) reuse-gate CANDIDATE="$$stage/crimson"; \
 	$(MAKE) test; \
 	$(MAKE) integration CB="$$stage/crimson"; \
 	tar -czf "$$stage/crimson.tar.gz" LICENSE SECURITY.md notices -C "$$stage" crimson; \
