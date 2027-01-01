@@ -486,6 +486,8 @@ If the candidate reports `script_limit`, it discards the interrupted page. Check
 
 ## Connect an agent
 
+**Source candidate** · [Verify a list edit with `commit`](docs/COMMIT.md). Works over MCP and JSONL with a matching candidate build.
+
 The built-in MCP server exposes a `browse` tool over standard input and output. The commands below register the installed preview and grant it access to `https://example.com`. For inline HTML only, omit `--origin` and its value.
 
 ```sh
