@@ -321,6 +321,7 @@ priv fn key_down(mut page: Page, key: str, fonts: crimson.font.FontSet, allow_fo
     sent
 }
 
+@derive(Copy)
 pub enum KeyPhase {
     Down
     Up
