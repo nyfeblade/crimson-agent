@@ -1,5 +1,366 @@
 # Crimson Agent benchmark results
 
+## January 1, 2027 · Crimson Agent c21d47f
+
+**Crimson 954/1,000 · Blood Browser 904/1,000 · Package gate blocked.** [Task ledger](c21d47f-results.csv) · [Candidate c21d47f](https://github.com/nyfeblade/crimson-agent/commit/c21d47fae30f1106b23f80e1fefc0f4312655b25) · [Control 18a2892](https://github.com/nyfeblade/crimson-agent/commit/18a2892eea52114f7596bac9272c2d8e51406d7d) · [Release rules](RELEASE-GATE.md)
+
+Measured on Apple M1 Pro, macOS 27.2.1, with Blood Browser 0.1.12, Playwright 1.66.1 and Chromium 161.0.8219.4. The candidate is 7,284,278 bytes. The sessions use disposable local identities. The tests exclude agent inference and real accounts.
+
+### Head-to-head benchmark · c21d47f
+
+The frozen suite has 600 public HTTPS reads without scripts across 378 URLs on 61 hosts, 300 local application workflows and 100 local authenticated sessions. It accepts either complete normalized reference. Sessions also require the expected server-side sequence. These recurring development examples cannot establish accuracy on unseen sites.
+
+| Workload | Crimson | Blood Browser | Both | Crimson ms | Blood Browser ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HTTPS | 554/600 | 505/600 | 504 | 164.91 / 509.73 | 436.94 / 802.96 |
+| Local apps | 300/300 | 299/300 | 299 | 20.53 / 124.87 | 84.04 / 186.26 |
+| Local sessions | 100/100 | 100/100 | 100 | 3.08 / 4.37 | 9.81 / 68.31 |
+| Saved HTML, separate | 600/600 | 560/600 | 560 | 7.56 / 16.11 | 11.34 / 30.25 |
+
+Crimson finished first on 875/903 shared passes. Blood Browser finished first on 28. Timings are median / p95 among shared passes. Cold HTTPS includes startup, transfer, source serialization for offline checks and exit. The local clock runs from after MCP initialization through the final read. Verification follows. Saved HTML is unscored.
+
+| Reference | Crimson | Blood Browser |
+| --- | ---: | ---: |
+| Either complete answer | 954/1,000 | 904/1,000 |
+| DOM | 954/1,000 | 762/1,000 |
+| Visible text | 801/1,000 | 902/1,000 |
+
+On 600 attempts, 597 matched Chromium on the same response, two had no matching selector and one timed out. The original scores stand. Independent transfers succeeded on 378/378 URLs with median / p95 of 153.54 / 498.25 ms. On identical transferred HTML, the candidate agreed with the control on 600/600 answers. It agreed with the archived control on 400/400 local workflows.
+
+### What changed on the live web · c21d47f
+
+Of the 46 Crimson misses against frozen public answers, 43 agreed with Chromium on the HTML received during this run. One request timed out. Neither Crimson nor Chromium found the two remaining selectors. The IDs used for those tables disappeared. As a diagnostic, we used the frozen captions and first header rows with `tableCaption` and `tableHeaders`. Each identified one table. All 8 and 15 rows respectively matched Chromium. Neither diagnostic counts as a pass. The package requires 599/600 exact comparisons, and the test still uses the two original IDs.
+
+[Read the same-response comparison](c21d47f-current.csv). We replayed the 599 captured HTTPS responses over loopback to both engines, alternating the order, with scripts and external styles disabled. The table compares normalized visible answers. Chromium supplied the reference on each captured response. The CSV marks the one missing capture for both engines. That task is excluded from this secondary replay and remains a failure for Crimson in the original 1,000 tasks.
+
+| Reference | Crimson with `visible` | Blood Browser |
+| --- | ---: | ---: |
+| Current HTML | 597 | 555 |
+| Original visible answer | 554 | 515 |
+
+Crimson flagged missing styles on 594 replies. Matching static HTML says little about how the page would look with downloaded assets, user state and JavaScript. Only the live run above contributes to the original score.
+
+Only one Crimson outcome changed against the [previous run](18a2892-results.csv). For `5646a85c546a-links`, a navigation link extraction on Chinese Wikipedia, Crimson timed out after 4.03 s. Blood Browser answered correctly after 6.38 s. There is no response body from this attempt to compare. Crimson’s [HTTPS deadline](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/apps/crimson-agent/https.c#L49) is four seconds. A later independent curl request returned HTTP 200 in 193 ms. It cannot tell us how long the original request needed. The benchmark retains the original timeout.
+
+### Transfer and local read time · c21d47f
+
+A separate curl pass returned usable HTML on 378/378 URLs. The median / p95 transfer time was 153.54 / 498.25 ms. We replayed those captures locally and timed each browser from process launch through exit, including output. Of 600 tasks, both passed 519. Those shared passes used inline HTML on 452 tasks and loopback HTTP on 67. The table gives median / p95 for shared passes. The two passes use separate requests, so subtracting their medians would give a misleading estimate of engine cost.
+
+| Cold read | Wall time, ms | Process CPU, ms |
+| --- | ---: | ---: |
+| Crimson | 8.47 / 17.15 | 5.39 / 13.39 |
+| Blood Browser | 10.68 / 30.22 | 7.83 / 27.39 |
+
+**Where Blood Browser finished first.** Crimson lost on 27 public reads and one local logout workflow. Twelve of the 27 public losses were on PostgreSQL documentation. When both engines received the same HTML over loopback, Crimson finished first on 25 of those 27 reads. PostgreSQL records and definitions were still slower. The replay uses independent captures, so both network conditions and page changes could affect the comparison. The logout workflow has no equivalent static replay. Each time is one observation in milliseconds.
+
+| Task | Scored Crimson | Scored Blood Browser | Replay Crimson | Replay Blood Browser |
+| --- | ---: | ---: | ---: | ---: |
+| docs.github.com · `322d31448100-links` | 419.00 | 402.81 | 18.85 | 69.78 |
+| www.postgresql.org · `8ae4314797db-images` | 2246.32 | 835.62 | 5.03 | 6.52 |
+| go.dev · `3f4be4138e86-outline` | 692.52 | 544.89 | 10.50 | 11.25 |
+| linear.app · `032b60677813-links` | 509.73 | 451.23 | 11.22 | 18.87 |
+| www.postgresql.org · `7bb6f68ef52e-crossrefs` | 2386.87 | 796.29 | 6.78 | 9.17 |
+| nodejs.org · `2e6a97d061db-examples` | 1115.98 | 375.58 | 11.37 | 19.39 |
+| www.sqlite.org · `a1ebb4cb1d11-navigation` | 1184.93 | 897.62 | 18.11 | 62.81 |
+| linear.app · `0d09434b854f-navigation` | 1272.04 | 416.63 | 12.97 | 18.38 |
+| www.postgresql.org · `e3c399bb0979-records` | 2260.11 | 861.22 | 9.90 | 8.29 |
+| www.postgresql.org · `8ae4314797db-navigation` | 2281.30 | 794.70 | 5.88 | 8.02 |
+| www.usa.gov · `03211df74242-metadata` | 374.38 | 368.07 | 5.86 | 7.31 |
+| www.postgresql.org · `26ef8d126461-crossrefs` | 2316.97 | 745.05 | 6.93 | 8.15 |
+| www.postgresql.org · `4815e89fefef-table1` | 2349.51 | 2033.47 | 5.98 | 8.16 |
+| www.postgresql.org · `6b86314dd7dc-table1` | 2255.32 | 565.08 | 7.60 | 10.12 |
+| www.gov.uk · `9a76aca4212b-list` | 622.04 | 508.39 | 6.32 | 9.96 |
+| pkg.go.dev · `4cfb8b94dcaa-table1` | 684.58 | 439.27 | 10.37 | 10.38 |
+| stripe.com · `e559114825bc-metadata` | 784.77 | 421.57 | 10.26 | 15.71 |
+| www.postgresql.org · `230b60e145cf-definitions` | 2403.38 | 734.72 | 7.26 | 8.03 |
+| www.mozilla.org · `f41c5f627808-metadata` | 441.77 | 366.83 | 6.59 | 8.11 |
+| www.postgresql.org · `3847ecf138ad-links` | 2311.08 | 752.61 | 6.80 | 7.91 |
+| vercel.com · `ffdc467f0839-links` | 426.70 | 421.13 | 11.28 | 22.55 |
+| www.postgresql.org · `7bb6f68ef52e-definitions` | 2463.64 | 625.71 | 10.54 | 9.19 |
+| www.mozilla.org · `f41c5f627808-images` | 459.49 | 341.63 | 5.79 | 6.90 |
+| www.postgresql.org · `450468fb18a0-outline` | 2325.18 | 550.34 | 9.24 | 10.72 |
+| www.postgresql.org · `3847ecf138ad-dates` | 2336.85 | 576.53 | 5.64 | 7.52 |
+| docs.github.com · `5cb5301d0f45-navigation` | 397.04 | 374.49 | 7.42 | 9.31 |
+| pkg.go.dev · `280b2212d911-metadata` | 614.69 | 454.00 | 7.70 | 9.33 |
+| cookie-logout · `flow-355` | 12.17 | 8.94 | Separate workflow | Separate workflow |
+
+
+### Visible text on identical inputs · c21d47f
+
+[Compare the 1,000 answers and refusals](c21d47f-visible.csv). For this independent replay we served the same 378 saved documents and repeated the same 400 workflows. Each Crimson build used `visible: true` on the final read. Blood Browser used the same extraction path as in the original run. The strict columns add `requireSettled: true`. The previous strict column comes from the [previous run](18a2892-visible.csv) against the same pinned references. The other visible results are fresh.
+
+| Workload | Tasks | Previous visible | New visible | Blood Browser | Previous strict | New strict |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Saved web pages | 600 | 600 | 600 | 558 | 1 | 1 |
+| App workflows | 300 | 300 | 300 | 300 | 300 | 300 |
+| Synthetic sessions | 100 | 100 | 100 | 100 | 100 | 100 |
+| Total | 1,000 | 1,000 | 1,000 | 958 | 401 | 401 |
+
+Strict mode returned 401 answers, all of which matched the references. The previous build answered the same tasks. Among the 156 tasks where DOM and visible answers differed, Crimson matched 156 visible answers, Blood Browser matched 145 and strict Crimson returned 84.
+
+**The main gap is still public web coverage.** The HTML archive omits linked CSS. Strict reads withheld 478 results for unavailable styles and 121 for hidden targets, including 58 metadata queries. Only one of 600 web requests yielded a strict result. In non-strict visible mode, 595 replies carried a warning and 405 matched without a warning, pending work or an empty flag. All 1,000 projections reported `verified: false`. A match here is an external test result.
+
+| Visible replay | Crimson faster / shared matches | Crimson ms | Blood Browser ms |
+| --- | ---: | ---: | ---: |
+| Saved web pages | 550/558 | 7.65 / 17.35 | 11.06 / 29.57 |
+| App workflows | 300/300 | 20.68 / 124.31 | 80.17 / 180.78 |
+| Synthetic sessions | 100/100 | 2.84 / 4.01 | 9.19 / 66.47 |
+
+Crimson finished first on 950/958 shared matches. Times are median / p95. Saved reads include startup and loopback transport. Local workflows start after MCP initialization. The extra strict pass only checks correctness.
+
+### Recalculate visible matches · c21d47f
+
+Run from the repository root. The first row compares exact visible answers on the saved inputs. The second compares both engines against Chromium on the 599 captured public responses. The missing capture stays in the ledger. The third counts saved-input Crimson matches without a stylesheet warning, pending work or an empty flag. The last row gives strict answers returned, matches and refusals.
+
+```sh
+python3 - <<'PY'
+import csv
+from pathlib import Path
+
+def rows(suffix):
+    with Path(f"docs/c21d47f-{suffix}.csv").open() as file:
+        return list(csv.DictReader(file))
+
+saved = rows("visible")
+current = [r for r in rows("current") if r["html_sha256"]]
+for data, keys in [(saved, ("candidate_visible_match", "blood_visible_match")),
+                   (current, ("crimson_current_match", "blood_current_match"))]:
+    print(len(data), *(sum(int(r[k]) for r in data) for k in keys))
+print(sum(r["candidate_visible_match"] == "1" and not r["candidate_warning"]
+          and r["candidate_pending"] == r["candidate_empty"] == "0" for r in saved))
+print(sum(int(r['strict_result_present']) for r in saved),
+      sum(int(r['strict_visible_match']) for r in saved),
+      sum(bool(r['strict_refusal']) for r in saved))
+PY
+```
+
+Both builds matched 100 and withheld 18 of 118 CSS cases, with zero wrong answers. The separate readiness check returned eight correct answers and 56 refusals on each of two transports. In eight style-dependent startup cases the candidate matched all eight after `inspect` and five after lazy `open`, withholding three when styles were still unavailable.
+
+### Enter and React performance · c21d47f
+
+The CPU comparison used 18 rounds of 20 local React browsers per build, with eight fill, Enter and read operations per browser. A separate 24-pair comparison verified each resulting ordered list. The warm test used 729 saved tasks in three rotated rounds. All builds used the same allocator settings within each comparison.
+
+| Measurement | 18a2892 | c21d47f |
+| --- | ---: | ---: |
+| Median CPU ms per edit | 2.855 | 2.870 |
+| Mean CPU ms per edit | 2.865 | 2.862 |
+| Editing, % of one core | 29.862 | 30.937 |
+| Loading, % of one core | 30.893 | 30.092 |
+| Median edit latency, ms | 6.681 | 6.492 |
+| p95 edit latency, ms | 11.617 | 11.097 |
+| Median batch load, ms | 60.118 | 59.233 |
+| Largest individual React footprint, MiB | 16.657 | 16.704 |
+| React load CPU per browser, ms | 18.190 | 17.908 |
+| Wall time for eight edits per browser, CPU run, ms | 78.436 | 72.928 |
+| Wall time for eight edits per browser, latency run, ms | 64.721 | 62.349 |
+| Loaded footprint per browser, MiB | 13.601 | 13.552 |
+| Sampled peak per browser, MiB | 14.913 | 14.876 |
+| p95 process peak, MiB | 15.813 | 15.891 |
+| Median warm read, ms | 2.512 | 2.526 |
+| p95 warm read, ms | 9.170 | 9.059 |
+| Warm reads per second | 288.204 | 289.761 |
+| Median warm RSS, MiB | 17.188 | 17.094 |
+
+On a separate 72-run jQuery control, Crimson completed 72/72 workflows correctly and won 72/72 timing pairs. Median / p95 elapsed times were 33.84 / 142.57 ms versus 84.36 / 192.05 ms for Blood Browser.
+
+### Where edit time goes · c21d47f
+
+[Per-session CPU, latency and memory](c21d47f-edits.csv) · The CSV separates CPU rounds from latency and memory rounds. Each row is one browser. Round wall times repeat across all 20 browsers in a round. The eight individual time columns are measured in the latency runs only.
+
+One edit fills the input, presses Enter and checks the complete ordered list. The CPU distribution uses the average of eight edits per process. The latency distribution uses individual wall times. At 20 browsers the absolute limits are 1.8 ms for both CPU measures and less than 10 ms for both latency measures. Utilization is process CPU time divided by wall time per browser. It can rise when a batch finishes sooner.
+
+A separate 96-edit trace attributed 90.3% of measured action CPU to Enter, 8.6% to filling the field and 1.1% to reading labels. Enter includes the app’s JavaScript and its DOM work. The six one-browser rounds measured 2.337 ms median CPU per edit. The release decision uses 20 simultaneous browsers.
+
+We repeated the 18 CPU rounds with the opposite starting order and repeated the 24 latency and memory pairs. Each build verified another 2,880 edits in the CPU test and 3,840 in the latency test. The gate still uses the first complete run.
+
+| Repeat | `18a2892` | `c21d47f` |
+| --- | ---: | ---: |
+| Median / mean CPU per edit, ms | 2.913 / 2.908 | 2.865 / 2.896 |
+| Median / p95 edit latency, ms | 6.928 / 12.353 | 6.902 / 12.464 |
+| Largest process footprint, MiB | 16.532 | 16.704 |
+
+
+### CPU by action with 20 browsers · c21d47f
+
+We ran another 12 rounds per build, reversing the build order each round. Each round ran 20 processes and validated the full ordered list after each of eight edits, for 1,920 edits per build. The driver sampled the browser process CPU immediately before and after each command. These means measure work inside the calls. Extra sampling can change scheduling, so the release calculation still uses whole batches.
+
+| Build | Fill, ms | Enter, ms | Read, ms | Sum, ms | Enter share |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 18a2892 | 0.343 | 2.499 | 0.038 | 2.879 | 86.8% |
+| c21d47f | 0.339 | 2.499 | 0.038 | 2.876 | 86.9% |
+
+[Download the 3,840 action samples](c21d47f-actions.csv). The browser number records first-observed order within each round. It is independent of the session number in the gate data.
+
+**Enter CPU was effectively unchanged in the paired test.** A 46% reduction from 2.499 ms would require 1.349 ms or less. We measured 2.499 ms. The median difference between paired rounds was +0.031 ms, ranging from -0.364 to +0.292 ms. Each pair shares machine load across its browsers.
+
+The [earlier test](18a2892-actions.csv) recorded 2.595 ms on battery with Low Power Mode enabled. This session ran on AC with Low Power Mode off. The old binary itself used 3.7% less Enter CPU in this session than in that earlier test. The paired measurements above use the same power settings for both binaries.
+
+Enter used less CPU on the candidate in 6 of the 12 paired rounds. Here is the mean by position across 240 browsers per build at each list length.
+
+| Enter CPU ms | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 18a2892 | 3.29 | 2.68 | 2.52 | 2.44 | 2.35 | 2.27 | 2.25 | 2.20 |
+| c21d47f | 3.35 | 2.69 | 2.57 | 2.43 | 2.33 | 2.26 | 2.26 | 2.10 |
+
+At the observed fill and read costs, a 1.8 ms mean budget leaves **1.423 ms for Enter** before any work between calls. That would require approximately 43% less CPU in Enter alone if the other two actions stay unchanged.
+
+### How consistent was the CPU result? · c21d47f
+
+Mean CPU per edit fell in **4 of six comparisons**. Each line covers two consecutive groups of six rounds, with 20 browsers per round and eight verified edits per browser. That gives 960 edits per build on each line. The repeat reverses which build ran first. Browsers in the same round share system load, so the individual samples are correlated. A negative change means lower CPU on the candidate.
+
+| Group | First build | 18a2892, ms | c21d47f, ms | Change, ms |
+| --- | --- | ---: | ---: | ---: |
+| Scored 1 | c21d47f | 2.886 | 2.882 | -0.005 |
+| Scored 2 | 18a2892 | 2.801 | 2.909 | +0.109 |
+| Scored 3 | c21d47f | 2.908 | 2.794 | -0.114 |
+| Repeat 1 | 18a2892 | 2.853 | 2.837 | -0.016 |
+| Repeat 2 | c21d47f | 2.927 | 2.961 | +0.034 |
+| Repeat 3 | 18a2892 | 2.944 | 2.890 | -0.053 |
+
+Neither build averaged below 1.8 ms of CPU per edit in any of its 720 sessions at 20 browsers. Each session averaged eight edits.
+
+Across both runs, each build completed 5,760 verified edits in the CPU tests. Their means were 2.8865 ms on `18a2892` and 2.8789 ms on `c21d47f`. The observed change in mean CPU was -0.26%. The repeat also recorded 30.14% of a core per browser during editing and 29.72% during loading. These percentages depend on the elapsed time of the batch.
+
+### Verified list edits and Enter · c21d47f
+
+Both builds support [a single MCP or JSONL request for a list edit](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/docs/COMMIT.md). `commit` checks whether filling a field already caused exactly one insertion. If so, it skips Enter. Otherwise `addItem` permits at most one Enter on the same eligible input. Uncertain actions can fail after a mutation. This check concerns the normalized text of selected DOM nodes. It cannot confirm persistence on a server.
+
+**80/80 ordered additions** matched on ten local TodoMVC apps. We checked the receipt and independently read the complete list after each of eight consecutive edits per app. The JavaScript ES6 app used a prepend expectation and the other nine used append. These tests are separate from the scored tasks.
+
+**Enter against Chromium 161.0.8219.4.** The same 35 [offline pages](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/tests/enter-probe.cjs) exercise event order, cancellation, implicit submission, editing hosts and controls without a relevant handler. We compare the resulting text marker after each operation. A refusal is counted separately even if the final text agrees.
+
+| Plain Enter after optional fill | Matching successes | Refused | Success with wrong text |
+| --- | ---: | ---: | ---: |
+| `18a2892` | 33 | 2 | 0 |
+| `c21d47f` | 33 | 2 | 0 |
+
+[All 79 route comparisons](c21d47f-enter.csv) include combined fill and Enter, and button clicks where applicable. There were 75 matching successes and four explicit refusals across those overlapping tests. An input-only page and a listener attached to an unrelated field returned `key_not_handled` on both keyboard routes. These probes do not establish general web compatibility. Required-field checks, basic editing and key phases cover only a subset of native browser behavior.
+
+### Does commit save CPU? · c21d47f
+
+On the same candidate, another 18 alternating pairs used 20 processes and eight edits each. Both routes verified **2,880/2,880** full ordered lists through independent extraction. The verified route also checked the receipt. All 2,880 of its edits still required Enter on this React app. The agent issued two calls per edit including the extra audit read, compared with three on the original path. The original path remains the release workload.
+
+| Route | Median CPU ms | Mean CPU ms | Median latency ms | p95 latency ms | Largest sampled batch MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fill, press, read | 2.867 | 2.886 | 8.314 | 15.130 | 303.274 |
+| Commit, read | 2.823 | 2.815 | 7.383 | 12.716 | 304.383 |
+
+[Per-session samples](c21d47f-routes.csv) include all eight wall times in milliseconds. Batch footprint covers all 20 processes together and repeats on their rows. The CPU statistic averages the eight edits per process. The mean CPU difference across paired rounds was -0.071 ms per edit. The verified route used less CPU in 10/18 pairs. That split gives little evidence of a consistent CPU advantage. The app still runs its JavaScript on both routes.
+
+Both builds matched Node on 192 closure and scope probes, 576 comparison cases and 18 array-cycle cases. They also matched 2,291 HTML entity cases. Both matched all 95 object literal cases.
+
+**Switch execution.** The [offline Node comparison](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/tests/switch_dispatch.py) checks the order of case expressions, breaks and fallthrough when a default clause can appear anywhere. Correct results rose from **150/392 to 392/392**. These generated cases exercise a specific compiler bug. They carry no weight in the 1,000-task score.
+
+**Data movement.** The HTML parser transfers decoded body text directly into new DOM text nodes. Inline layout reuses container styles and moves text runs into their final boxes. The JavaScript bridge borrows attributes during a synchronous DOM update and checks current values before reusing them. These changes still execute the page’s handlers and perform layout.
+
+[Check the event cases](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/tests/key_protocol.py) and [the outcome contract](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/tests/commit.py). The same build passed the Playwright CDP locator and keyboard checks and matched the previous build on 960 JavaScript expressions. All 95 replies in 23 keyboard scenarios agreed with the previous build, including their event receipts.
+
+
+### Browser count and idle time · c21d47f
+
+The machine was running on AC power with Low Power Mode disabled at the start of validation. In a separate test we rotated four conditions over 12 rounds each. The pause happened before the edit timer started. The gate always uses 20 browsers with the pause.
+
+| Browsers | After load | Verified edits | Median CPU ms/edit | Mean CPU ms/edit |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | No added pause | 96 | 1.762 | 1.778 |
+| 1 | 500 ms | 96 | 2.452 | 2.388 |
+| 20 | No added pause | 1,920 | 2.486 | 2.492 |
+| 20 | 500 ms | 1,920 | 2.943 | 2.930 |
+
+### What the smaller experiments showed · c21d47f
+
+We tried several changes separately before building the profiled candidate. These development binaries used Blood 0.0.25 with runtime scrubbing and no profile guidance. Other work was running on the machine. Compare the two measurements within a row. None of these samples count toward the release gate.
+
+The inline layout and DOM changes each avoid copying data that already exists on the page. We tested the two changes together against `18a2892` on generated pages with an Enter listener that updates a text node. Each page ran in 48 alternating pairs of fresh sessions with 24 verified Enter and read cycles per session. CPU time includes the read. Peak includes the initial load. Both columns give medians across sessions.
+
+| Page | CPU ms per cycle, before → after | Peak MiB, before → after |
+| --- | ---: | ---: |
+| 200 paragraphs with nested labels | 0.593 → 0.529 | 5.97 → 5.76 |
+| 180 inline spans | 0.462 → 0.370 | 6.20 → 5.55 |
+| 200 rows with multiple attributes | 0.780 → 0.620 | 6.16 → 5.94 |
+
+Across 36 synthetic pages at two viewport sizes all 72 screenshots matched the control byte for byte. On the React fixture, the same changes took 2.831 ms median CPU per full edit versus 2.818 ms in the control over 144 paired sessions. The gains on the simpler pages did not carry over reliably to React.
+
+**Two rejected experiments help explain the remaining cost.**
+
+- Combining several interpreter instructions reduced dispatch work, but at 20 browsers median CPU per React edit was 2.993 ms versus 2.922 ms with the switch fix alone. Each build completed 960 edits. We dropped the combined instructions.
+- Storing less common JS object data separately reduced median peak footprint from 15.12 to 14.80 MiB across eight rounds of 20 browsers. In a stress test creating promises, regular expressions and bound functions, median CPU per click rose from 0.274–0.280 to 0.319 ms. We kept the original object layout.
+
+### Memory by local JavaScript workload · c21d47f
+
+These are process-tree RSS snapshots after each workflow, taken before closing the client. Median and maximum are in MiB. The count in parentheses shows how many Blood Browser snapshots were available. The 300 app tasks are already included in the 1,000-task score. These samples measure memory after interaction and can miss earlier peaks.
+
+| App | Crimson passed | Crimson below 64 MiB | Crimson median / max | Blood Browser median / max (count) |
+| --- | ---: | ---: | ---: | ---: |
+| backbone | 12/12 | 12/12 | 14.14 / 14.52 | 217.86 / 223.47 (12) |
+| htmx-inventory | 60/60 | 60/60 | 9.60 / 9.89 | 205.74 / 209.08 (60) |
+| javascript-es5 | 12/12 | 12/12 | 8.16 / 8.39 | 213.91 / 220.91 (12) |
+| javascript-es6 | 12/12 | 12/12 | 7.59 / 8.09 | 215.58 / 221.83 (12) |
+| jquery | 12/12 | 12/12 | 17.62 / 18.58 | 219.46 / 227.19 (12) |
+| playwright | 12/12 | 12/12 | 18.66 / 20.03 | 220.39 / 226.94 (12) |
+| preact | 12/12 | 12/12 | 8.63 / 9.11 | 212.57 / 221.25 (12) |
+| react | 12/12 | 12/12 | 14.28 / 14.59 | 216.82 / 223.91 (12) |
+| react-redux | 12/12 | 12/12 | 14.81 / 15.14 | 218.50 / 223.00 (12) |
+| simple-datatables | 60/60 | 60/60 | 15.46 / 16.19 | 208.06 / 213.11 (60) |
+| svelte | 12/12 | 12/12 | 12.09 / 14.98 | 215.21 / 220.03 (12) |
+| vue | 12/12 | 12/12 | 18.75 / 19.94 | 216.85 / 221.50 (12) |
+| vue-catalog | 60/60 | 60/60 | 17.21 / 18.05 | 207.05 / 212.36 (60) |
+| All app tasks | 300/300 | 300/300 | 15.06 / 20.03 | 209.01 / 227.19 (300) |
+
+### Hydrogen storefront · c21d47f
+
+Crimson matched 40/40 first attempts on four live public routes. Of those matches, 40 carried a pending-work signal. We checked initialization, route, normalized text, headings, title, link destinations and applicable price or policy fields. No cart changes or purchases were attempted.
+
+| Route | Matches | Crimson cold ms | Chromium cold ms | Crimson RSS MiB | Chromium RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Home | 10/10 | 1,522.69 | 461.52 | 51.60 | 313.52 |
+| Products | 10/10 | 1,520.68 | 420.76 | 50.51 | 311.19 |
+| Snowboard | 10/10 | 1,579.92 | 438.98 | 54.84 | 318.51 |
+| Privacy policy | 10/10 | 1,536.75 | 487.08 | 51.95 | 301.73 |
+
+Boot and route checks passed on 40/40 attempts. Crimson reported errors on 0 attempts. Recorded cold times exceeded five seconds on 0 attempts and reached 1,868 ms. Times and RSS are medians over usable responses. RSS snapshots cover the browser process tree after the read. Across the 40 Crimson snapshots, 40 fell below 64 MiB, with the largest at 55.97 MiB. Snapshots cannot establish the maximum during execution. Chromium used DOMContentLoaded. Crimson checked application initialization and the requested route.
+
+### Offline JavaScript memory and speed · c21d47f
+
+A separate loopback server replayed three saved captures of each of the four routes with local modules. Each capture ran twice per build with reversed order. The builds returned identical field values, sorted destinations and warning lists in 24/24 pairs after initialization and route checks. Only 0 pairs matched without warnings. External styles were unavailable in this local replay. The live Chromium check above supplies the external reference.
+
+| Browser | Returned | CSS warnings | Pending | Peak RSS below 64 MiB | Highest RSS MiB | CPU ms | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 18a2892 | 24/24 | 24 | 24 | 24/24 | 35.61 | 50.75 / 55.34 | 58.48 / 62.66 |
+| c21d47f | 24/24 | 24 | 24 | 24/24 | 34.59 | 50.67 / 53.93 | 58.05 / 63.38 |
+
+RSS is the high-water mark from macOS wait4 at process exit. Median / p95 CPU includes browser startup and teardown. Cold elapsed time runs from process creation through reading links. Timing compares pairs with identical outputs and warnings, including provisional results. These local replays omit public DNS, TLS and network delays.
+
+### Release decision · c21d47f
+
+[Machine-readable gate](c21d47f-gate.json) · [Previous gate](18a2892-gate.json)
+
+Of the 14 previous failures, 4 cleared and 10 persisted. The p95 process footprint also regressed, bringing the total to 11. Each regression check compares against the previous binary measured again under the same conditions. Comparing those checks across runs can reflect timing noise.
+
+| Status | Checks |
+| --- | --- |
+| Cleared | `batch_edit_ms regression`, `mean_edit_cpu_ms regression`, `reads_per_second regression`, `warm_rss_mib regression` |
+| Still failing | `cpu_batch_load_ms regression`, `edit_cpu_ms`, `edit_cpu_ms regression`, `edit_cpu_pct`, `edit_p95_ms`, `live`, `load_cpu_pct`, `mean_edit_cpu_ms`, `peak_max_mib regression`, `warm_p50_ms regression` |
+| Newly failing | `peak_p95_mib regression` |
+
+The live check stopped at the missing capture. Two absent selectors also leave the cohort below the 599/600 minimum. The live memory target is tracked separately.
+
+- `live: 5646a85c546a-links missing or mismatched live capture`
+- `edit_cpu_pct 30.9372 must be <= 18`
+- `load_cpu_pct 30.0916 must be <= 20`
+- `edit_cpu_ms 2.87048 must be <= 1.8`
+- `mean_edit_cpu_ms 2.86185 must be <= 1.8`
+- `edit_p95_ms 11.097 must be < 10`
+- `warm_p50_ms regressed from 2.51154 to 2.52558`
+- `edit_cpu_ms regressed from 2.85535 to 2.87048`
+- `cpu_batch_load_ms regressed from 59.4405 to 61.2915`
+- `peak_p95_mib regressed from 15.8129 to 15.891`
+- `peak_max_mib regressed from 16.6567 to 16.7035`
+
+- Candidate SHA-256 `ebf08b758e6a7b5981f9afa5b2439f41dcdd290c4b236a68d46e8fa9d2190118`
+- Control SHA-256 `0e9619e7138a31d411531b25641474108196b097b47f7d9df1790e6927537c59`
+- Blood Browser SHA-256 `99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84`
+
 ## January 1, 2027 · Crimson Agent 18a2892
 
 **Crimson 955/1,000 · Blood Browser 905/1,000 · Package gate blocked.** [Task ledger](18a2892-results.csv) · [Candidate 18a2892](https://github.com/nyfeblade/crimson-agent/commit/18a2892eea52114f7596bac9272c2d8e51406d7d) · [Control 500e1ca](https://github.com/nyfeblade/crimson-agent/commit/500e1ca14d14d48b632b8e73e3640b7a7a671675) · [Release rules](RELEASE-GATE.md)

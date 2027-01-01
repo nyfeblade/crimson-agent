@@ -1,0 +1,77 @@
+{
+  "hashes": {
+    "previous": "0e9619e7138a31d411531b25641474108196b097b47f7d9df1790e6927537c59",
+    "current": "ebf08b758e6a7b5981f9afa5b2439f41dcdd290c4b236a68d46e8fa9d2190118"
+  },
+  "metrics": {
+    "previous": {
+      "warm_p50_ms": 2.511542,
+      "warm_p95_ms": 9.169667,
+      "warm_rss_mib": 17.1875,
+      "reads_per_second": 288.20383695759733,
+      "edit_cpu_ms": 2.855348958333334,
+      "mean_edit_cpu_ms": 2.8651666377314813,
+      "edit_cpu_pct": 29.862498679931,
+      "cpu_batch_edit_ms": 78.436,
+      "load_cpu_ms": 18.190104166666664,
+      "mean_load_cpu_ms": 18.429897569444446,
+      "load_cpu_pct": 30.893432790900988,
+      "cpu_batch_load_ms": 59.4405,
+      "edit_p50_ms": 6.6815,
+      "edit_p95_ms": 11.617,
+      "batch_load_ms": 60.1185,
+      "batch_edit_ms": 64.721,
+      "loaded_mib": 13.601196670532227,
+      "sampled_peak_mib": 14.912525939941407,
+      "peak_p50_mib": 14.859798431396484,
+      "peak_p95_mib": 15.812934875488281,
+      "peak_max_mib": 16.656661987304688,
+      "peaks_at_or_over_20": 0
+    },
+    "current": {
+      "warm_p50_ms": 2.525583,
+      "warm_p95_ms": 9.058667,
+      "warm_rss_mib": 17.09375,
+      "reads_per_second": 289.7610393678824,
+      "edit_cpu_ms": 2.8704843749999998,
+      "mean_edit_cpu_ms": 2.8618458622685186,
+      "edit_cpu_pct": 30.937165608850528,
+      "cpu_batch_edit_ms": 72.92750000000001,
+      "load_cpu_ms": 17.90789583333333,
+      "mean_load_cpu_ms": 18.229108333333333,
+      "load_cpu_pct": 30.09159562304853,
+      "cpu_batch_load_ms": 61.2915,
+      "edit_p50_ms": 6.4915,
+      "edit_p95_ms": 11.097,
+      "batch_load_ms": 59.233000000000004,
+      "batch_edit_ms": 62.3495,
+      "loaded_mib": 13.551585578918457,
+      "sampled_peak_mib": 14.876196098327636,
+      "peak_p50_mib": 14.781661987304688,
+      "peak_p95_mib": 15.891036987304688,
+      "peak_max_mib": 16.703536987304688,
+      "peaks_at_or_over_20": 0
+    }
+  },
+  "failures": [
+    "live: 5646a85c546a-links missing or mismatched live capture",
+    "edit_cpu_pct 30.9372 must be <= 18",
+    "load_cpu_pct 30.0916 must be <= 20",
+    "edit_cpu_ms 2.87048 must be <= 1.8",
+    "mean_edit_cpu_ms 2.86185 must be <= 1.8",
+    "edit_p95_ms 11.097 must be < 10",
+    "warm_p50_ms regressed from 2.51154 to 2.52558",
+    "edit_cpu_ms regressed from 2.85535 to 2.87048",
+    "cpu_batch_load_ms regressed from 59.4405 to 61.2915",
+    "peak_p95_mib regressed from 15.8129 to 15.891",
+    "peak_max_mib regressed from 16.6567 to 16.7035"
+  ],
+  "accuracy": {
+    "saved": 600,
+    "interactive": 400,
+    "same_input": 1000,
+    "fresh_exact": 598
+  },
+  "live": null,
+  "passed": false
+}
