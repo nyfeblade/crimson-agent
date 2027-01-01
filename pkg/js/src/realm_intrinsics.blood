@@ -25,19 +25,26 @@ priv const NAT_ARRAY_CONCAT: u32 = 4619u32
 priv const NAT_LANGUAGE_LAST: u32 = 4619u32
 
 priv fn vm_make_closure(mut vm: Vm, fid: u32, env: u32) -> crimson.core.ObjId {
+    let index = fid.to_u64()
+    if vm.chunks[index].pending_link { link_chunk(mut vm, index) }
     let oid = vm.heap.alloc_fn_object(fid, env, vm.func_proto_oid)
-    let fname = vm.chunks[fid.to_u64()].name.clone()
-    let nv = vm.heap.intern_str(if fname == "<arrow>" { "" } else { fname })
-    let count = vm.chunks[fid.to_u64()].arity ?? vm.chunks[fid.to_u64()].param_count
+    // Closure identity is fresh even when its immutable metadata is shared.
+    if vm.chunks[index].closure_name_id == NO_TARGET {
+        let key = if vm.chunks[index].name == "<arrow>" { intern_key(mut vm.heap, "") }
+            else { intern_key(mut vm.heap, vm.chunks[index].name) }
+        vm.chunks[index].closure_name_id = key
+    }
+    let nv = JsVal.Str { id: vm.chunks[index].closure_name_id }
+    let count = vm.chunks[index].arity ?? vm.chunks[index].param_count
     let arity = count.to_f64()
     // Most closures only get name and length. Additional properties, including
     // a lazily created prototype, grow the same vector on demand.
     vm.heap.objects[oid.index()].props = Vec.with_capacity<PropEntry>(2u64)
-    let key_id = intern_key(mut vm.heap, "name")
+    let key_id = vm.name_id
     vm.heap.objects[oid.index()].props.push(PropEntry {
         key_id, val: nv, enumerable: false, writable: false
     })
-    let key_id = intern_key(mut vm.heap, "length")
+    let key_id = vm.length_id
     vm.heap.objects[oid.index()].props.push(PropEntry {
         key_id, val: .Num { v: arity }, enumerable: false, writable: false
     })

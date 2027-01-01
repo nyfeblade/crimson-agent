@@ -636,10 +636,14 @@ priv fn pass_thread_jumps(mut chunk: FnChunk, mut stats: OptimizerStats) -> bool
 /// Optimize a single `FnChunk` in place via fixpoint peephole constant folding,
 /// dead-code elimination, jump-threading, and superop fusion.
 pub fn optimize_chunk(mut chunk: FnChunk) -> OptimizerStats {
+    optimize_one(mut chunk, false)
+}
+
+priv fn optimize_one(mut chunk: FnChunk, single_pass: bool) -> OptimizerStats {
     let n = chunk.code.len() + 1u64
     let targets = Vec.filled<bool>(n, false)
     let mapping = Vec.filled<u32>(n, 0u32)
-    optimize_with_scratch(mut chunk, mut targets, mut mapping)
+    optimize_with_scratch(mut chunk, mut targets, mut mapping, single_pass)
 }
 
 // Both compaction passes only shrink the instruction stream. Reuse their

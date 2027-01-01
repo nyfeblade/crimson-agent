@@ -181,6 +181,8 @@ pub struct FnChunk {
     // Runtime chunks use session string IDs for parameters and hoisted names.
     priv local_ids: Vec<u32> = []
     priv param_count: u64 = 0u64
+    priv pending_link: bool = false
+    priv closure_name_id: u32 = NO_TARGET
     priv recycle_frame: bool = false
     priv stack_frame: bool = false
     // Only the linker arms the counter for eligible stack frames.
@@ -244,6 +246,7 @@ priv struct Compiler {
     tokens: Vec<TokenRef>
     lexemes: Vec<str>
     name_ids: Vec<u32> = []
+    code_buffer: Vec<Op> = []
     hints: TokenHints
     pos: u64
     heap: JsHeap
@@ -878,7 +881,7 @@ priv fn comp_compile_function_body(mut c: Compiler, spec: FnCompileSpec) -> u32 
         name: spec.name.clone()
         params: []
         rest_param: .None
-        code: []
+        code: std.mem.take(mut c.code_buffer)
         consts: []
         is_arrow: spec.is_arrow
         is_named_expr: spec.is_named_expr
@@ -972,6 +975,14 @@ priv fn comp_compile_function_body(mut c: Compiler, spec: FnCompileSpec) -> u32 
         let _ = comp_emit(mut c, .Return)
     }
 
+    // Give the next sibling a reusable growable scratch buffer. Only the
+    // exact instruction sequence belongs to the compiled function.
+    if c.chunks[c.cur_chunk].code.cap() > c.chunks[c.cur_chunk].code.len() &&
+        c.chunks[c.cur_chunk].code.cap() >= c.code_buffer.cap() && c.chunks[c.cur_chunk].code.cap() <= 4096u64 {
+        let body = c.chunks[c.cur_chunk].code.clone()
+        c.code_buffer = std.mem.replace(mut c.chunks[c.cur_chunk].code, move body)
+        c.code_buffer.clear()
+    }
     if spec.is_arrow && c.chunks[c.cur_chunk].uses_arguments {
         c.chunks[parent_chunk].uses_arguments = true
     }

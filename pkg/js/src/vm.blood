@@ -69,6 +69,12 @@ priv struct Vm {
     heap: JsHeap
     chunks: Vec<FnChunk>
     global_env_id: u32
+    eval_id: u32
+    name_id: u32
+    length_id: u32
+    proto_id: u32
+    receiver_id: u32
+    arguments_id: u32
     // Global variable and function restrictions come from property descriptors.
     // Only lexical declarations need independent tracking.
     script_lexical: Set<u64> = Set.new<u64>()
@@ -480,6 +486,7 @@ priv fn vm_exec_chunk_entry(
     classic: bool = false
 ) -> JsVal needs { ScriptLayout } {
     if vm_exceeded_depth(mut vm, depth) || chunk_id >= vm.chunks.len() { return .Undefined }
+    if vm.chunks[chunk_id].pending_link { link_chunk(mut vm, chunk_id) }
     if vm.chunks[chunk_id].stack_frame {
         let count = vm.chunks[chunk_id].param_count
         let base = if stack_base != 0u64 { stack_base - 1u64 } else { vm.stack.len() }
@@ -507,11 +514,11 @@ priv fn vm_exec_chunk_entry(
     if !is_top_script {
         if !vm.chunks[chunk_id].is_arrow {
             let receiver = call_receiver(mut vm, chunk_id, this_val)
-            vm.heap.env_define(fn_env, "this", receiver)
+            bind_id(mut vm.heap, fn_env, vm.receiver_id, receiver, false)
             // Materialize only when referenced. Arrow functions inherit this binding.
             if vm.chunks[chunk_id].uses_arguments {
                 let values = arguments_object(mut vm, args)
-                vm.heap.env_define(fn_env, "arguments", values)
+                bind_id(mut vm.heap, fn_env, vm.arguments_id, values, false)
             }
         }
         if vm.chunks[chunk_id].is_named_expr && !vm.chunks[chunk_id].name.is_empty() {
@@ -548,7 +555,8 @@ priv fn vm_exec_chunk_entry(
     // Declaration instantiation precedes execution and preserves function identity.
     if classic || (eval_lexical != 0u32 && fn_env == vm.global_env_id) {
         for name in vm.chunks[chunk_id].local_ids { install_global(mut vm, name, .None, !classic) }
-        for fid in vm.chunks[chunk_id].declarations {
+        for di in 0..vm.chunks[chunk_id].declarations.len() {
+            let fid = vm.chunks[chunk_id].declarations[di]
             let f = vm_make_closure(mut vm, fid, lexical)
             if vm.heap.intern_str(vm.chunks[fid.to_u64()].name) is .Str { id } {
                 install_global(mut vm, id, .Some(.Obj { id: f }), !classic)

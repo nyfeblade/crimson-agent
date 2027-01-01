@@ -109,3 +109,57 @@ test "stack linking keeps captured parameters, declarations, eval and lexical re
         }
     }
 }
+
+priv fn many_siblings() -> str {
+    let source = "function unused(){"
+    for i in 0..130u64 { source.push("function spare${i}(x){return x+${i};}") }
+    source.push("return spare129(1);}")
+    move source
+}
+
+test "large scripts prepare nested functions once and keep each closure distinct" {
+    let s = JsSession.new()
+    let src = many_siblings()
+    src.push("function make(a){return function inner(b,c=4){return a+b+c;};} make.length")
+    assert s.eval(src).value == "1"
+    let waiting = 0u64
+    for ch in s.vm.chunks { if ch.pending_link { waiting += 1u64 } }
+    assert waiting == 131u64
+    assert s.eval("var f=make(1), g=make(8); [f.name,f.length,f===g,f(2),g(3,2)].join('|')").value == "inner|1|false|7|13"
+    let remaining = 0u64
+    for ch in s.vm.chunks {
+        if ch.pending_link { remaining += 1u64 }
+        if ch.name == "inner" { assert !ch.pending_link && !ch.ic_slots.is_empty() }
+    }
+    assert remaining == waiting - 1u64
+    assert s.eval("unused()+f(3)+g(1)").value == "151"
+}
+
+test "unused function syntax errors still reject a whole large script before effects" {
+    let s = JsSession.new()
+    assert s.eval("var effect=0; function prior(n){return n+1}").error.is_none()
+    let count = s.vm.chunks.len()
+    let src = many_siblings()
+    src.push("effect=1; function bad(){'use strict';with({}){}}")
+    assert s.eval(src).error.is_some()
+    assert s.vm.chunks.len() == count
+    assert s.eval("prior(5)+effect").value == "6"
+}
+
+test "deferred functions keep direct eval, arguments, receivers and captured bindings" {
+    let src = many_siblings()
+    src.push(r#"
+        function make(x) {
+            return function read(y) {
+                var z = this.n;
+                return eval('x+y+z') + arguments.length;
+            }
+        }
+        var read = make(3);
+        [read.call({n:4},5,6), make(10).call({n:1},2), read.call({n:1},1)].join('|')
+    "#)
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "14|14|6"
+    assert result.value == eval_unoptimized(src).value
+}

@@ -1444,8 +1444,7 @@ priv fn vm_try_ic_get_prop(
     let oi = id.index()
     if vm.heap.objects[oi].is_array && vm.heap.objects[oi].obj_kind == OBJ_PLAIN &&
         vm.heap.objects[oi].dom_kind == 0u8 && vm.heap.objects[oi].dom_id.is_empty() &&
-        vm.heap.objects[oi].owner_oid.is_none() && name_id.to_u64() < vm.heap.strings.len() &&
-        vm.heap.strings[name_id.to_u64()] == "length" {
+        vm.heap.objects[oi].owner_oid.is_none() && name_id == vm.length_id {
         return .Some(.Num { v: vm.heap.objects[oi].elements.len().to_f64() })
     }
     if !can_read_named(vm, id, name_id) { return .None }
@@ -1515,7 +1514,7 @@ priv fn read_site(mut vm: Vm, chunk: u64, pc: u64, oi: u64, name: u32, shape: Sh
 priv fn can_read_named(vm: Vm, id: crimson.core.ObjId, name: u32) -> bool {
     id != vm.doc_oid && id != vm.location_oid &&
         id != vm.history_oid && id != vm.crypto_oid && heap_is_fast_shape_obj(vm.heap, id.index()) &&
-        name.to_u64() < vm.heap.strings.len() && vm.heap.strings[name.to_u64()] != "__proto__"
+        name.to_u64() < vm.heap.strings.len() && name != vm.proto_id
 }
 
 // A computed key can change at every step. Share the ordinary-object

@@ -504,18 +504,19 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
     c.tokens = []
     c.lexemes = []
     c.name_ids = []
-    if vm.enable_optimizer {
-        // Page scripts pay for one fold and dead-code pass up front. Repeated
-        // folding and jump threading stay available to the offline optimizer.
+    // Parsing and declaration checks cover every function. In a large
+    // bundle only finalize a nested execution plan when its closure is
+    // created. The script must be linked before global instantiation.
+    let added = vm.chunks.len() - first
+    let defer_plans = vm.enable_optimizer && added >= 128u64
+    if defer_plans {
+        let _ = optimize_one(mut vm.chunks[first], true)
+    } else if vm.enable_optimizer {
         let _ = optimize_chunk_range(mut vm.chunks, first, true)
     }
     vm.next_brand_id = c.next_brand_id
     vm.tmp_counter = c.tmp_counter
 
-    let added = vm.chunks.len() - first
-    let eval_id = match vm.heap.intern_str("eval") { .Str { id } => id, _ => NO_TARGET }
-    let receiver = match vm.heap.intern_str("this") { .Str { id } => id, _ => NO_TARGET }
-    let arguments_id = match vm.heap.intern_str("arguments") { .Str { id } => id, _ => NO_TARGET }
     // Large bundles create many closure objects and prototypes on startup.
     // Grow the object arena once, before the first instruction, rather than
     // repeatedly relocating all the live objects while staging the page.
@@ -531,16 +532,29 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
         }
     }
     for index in first..vm.chunks.len() {
-        link_chunk(mut vm.chunks, index, mut vm.heap, vm.enable_optimizer, eval_id, receiver, arguments_id)
+        if defer_plans && index != first {
+            vm.chunks[index].pending_link = true
+        } else {
+            link_chunk(mut vm, index)
+        }
     }
     .Ok(first)
 }
 
-priv fn link_chunk(mut chunks: Vec<FnChunk>, index: u64, mut heap: JsHeap, optimize: bool, eval_id: u32, receiver: u32, arguments_id: u32) {
+priv fn link_chunk(mut vm: Vm, index: u64) {
+    if vm.chunks[index].pending_link {
+        let _ = optimize_one(mut vm.chunks[index], true)
+        vm.chunks[index].pending_link = false
+    }
+    link_frame(mut vm.chunks, index, mut vm.heap, vm.enable_optimizer, vm.eval_id, vm.receiver_id, vm.arguments_id)
+}
+
+priv fn link_frame(mut chunks: Vec<FnChunk>, index: u64, mut heap: JsHeap, optimize: bool, eval_id: u32, receiver: u32, arguments_id: u32) {
     let ch = chunks[index]
     let recycle = !ch.is_script && !ch.is_generator && !ch.is_async && ch.declarations.is_empty()
     let can_link = optimize && recycle && ch.rest_param.is_none() && ch.lexical_entry.is_empty() && !ch.is_arrow
-    let locals: Vec<u32> = Vec.with_capacity<u32>(ch.params.len() + ch.var_names.len())
+    let tail = if !can_link { 0u64 } else if ch.uses_arguments { 2u64 } else { 1u64 }
+    let locals: Vec<u32> = Vec.with_capacity<u32>(ch.params.len() + ch.var_names.len() + tail)
     for p in ch.params {
         if heap.intern_str(p) is .Str { id } { locals.push(id) }
     }

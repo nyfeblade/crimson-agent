@@ -437,7 +437,19 @@ priv fn vm_new() -> Vm {
     heap.env_define(global_env_id, "Infinity", .Num { v: std.f64.INFINITY })
     heap.env_define(global_env_id, "undefined", .Undefined)
 
+    let eval_id = intern_key(mut heap, "eval")
+    let name_id = intern_key(mut heap, "name")
+    let length_id = intern_key(mut heap, "length")
+    let proto_id = intern_key(mut heap, "__proto__")
+    let receiver_id = intern_key(mut heap, "this")
+    let arguments_id = intern_key(mut heap, "arguments")
     let vm = Vm {
+        eval_id
+        name_id
+        length_id
+        proto_id
+        receiver_id
+        arguments_id
         heap: move heap
         chunks: []
         global_env_id
