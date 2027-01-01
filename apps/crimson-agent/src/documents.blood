@@ -94,15 +94,18 @@ priv struct LoadedStyle {
 // Styles never inherit credentials and cannot upgrade their origin to a
 // script, navigation or form grant. Unavailable resources remain observable.
 priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool = false) needs { Https, http.Client, std.sys.Clock } {
-    b.styles_checked = true
+    b.style_scan_revision = doc.revision
+    b.css_unavailable = false
     b.styles_width = 0u64
     b.styles_revision = doc.revision
     let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
     let origin = if local { b.live_origin.clone() } else { b.style_origin.clone() }
-    let count = 0u64
     let bytes = 0u64
+    for saved in b.loaded_styles { bytes += saved.source.len() }
     for href in sheets {
-        if origin.is_empty() || b.live_origin.is_empty() || count >= 8u64 { b.css_unavailable = true; break }
+        if origin.is_empty() || b.live_origin.is_empty() { b.css_unavailable = true; break }
+        if b.style_requests.contains(href) { continue }
+        if b.style_requests.len() >= 8u64 { b.css_unavailable = true; break }
         // Interactive loopback sessions can load anonymous sheets from the
         // granted app. Check the exact port before and after CSP upgrades.
         let prepared = if local {
@@ -111,7 +114,9 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
         } else { b.policy.prepare_resource(href, .Stylesheet) }
         let .Ok(url) = prepared else { b.css_unavailable = true; continue }
         if !permitted(origin, url) { b.css_unavailable = true; continue }
-        count += 1u64
+        // Remember failed transfers too. Removing and reinserting a link
+        // cannot retry a failed request or replenish the page budget.
+        b.style_requests.push(href.clone())
         let jar = crimson.net.CookieJar.with_max(1u64)
         let .Ok(res) = get(origin, url, mut jar) else { b.css_unavailable = true; continue }
         let mime = crimson.core.ascii_lower(res.content_type)
@@ -166,7 +171,7 @@ priv fn check_projection(mut b: Browser, doc: crimson.dom.Document, r: Request, 
     if !changed && b.styles_width == r.width && b.styles_height == r.height { return }
     let w = r.width.to_f32()
     let h = r.height.to_f32()
-    if !b.loaded_styles.is_empty() { check_linked_styles(mut b, doc, w, h) }
+    if !b.loaded_styles.is_empty() || !b.style_requests.is_empty() || b.css_unavailable { check_linked_styles(mut b, doc, w, h) }
     else if changed || b.styles_width != 0u64 {
         b.styles_revision = doc.revision
         b.css_unavailable = !crimson.engine.document_stylesheets(doc, doc.base_url).is_empty()

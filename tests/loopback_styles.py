@@ -109,6 +109,51 @@ with ThreadingHTTPServer(('127.0.0.1', 0), App) as app, ThreadingHTTPServer(('12
         explicit, = ask(read('/'), args=('--style-origin', 'https://cdn.example.org'))
         refused(explicit)
         assert app.log == [('/', None)] and not other.log, (app.log, other.log)
+
+        # A late link must be discovered after actions and after the read's own
+        # timers. Repeated URLs and failed attempts consume only one slot each.
+        def change(revision):
+            return dict(op='click', target='button', revision=revision)
+        def swap(paths):
+            links = json.dumps([link(path) if path else '' for path in paths])
+            return f"""<button>Change</button><script>
+                const links = {links}
+                let i=0
+                document.querySelector('button').onclick=()=>{{
+                    document.head.innerHTML=links[i++]
+                }}
+            </script>"""
+        pages['/late'] = swap(['/late.css', '', '/late.css'])
+        initial, _, added, _, removed, _, reused = ask(
+            read('/late'), change(1), query, change(2), query, change(3), query)
+        assert initial.get('result') == removed.get('result') == '$90$24', (initial, removed)
+        assert added.get('result') == reused.get('result') == '$24', (added, reused)
+        assert app.log == [('/late', None), ('/late.css', None)], app.log
+
+        pages['/failed'] = swap(['/html.css', '', '/html.css'])
+        _, _, bad, _, _, _, still_bad = ask(read('/failed'), change(1), query, change(2), query, change(3), query)
+        refused(bad)
+        refused(still_bad)
+        assert app.log == [('/failed', None), ('/html.css', None)], app.log
+
+        pages['/budget'] = swap([f'/lazy{i}.css' for i in range(9)])
+        sequence = [part for i in range(9) for part in (change(i + 1), query)]
+        answers = ask(read('/budget'), *sequence)
+        assert all(x.get('result') == '$24' for x in answers[2:-1:2]), answers
+        refused(answers[-1])
+        assert app.log == [('/budget', None)] + [(f'/lazy{i}.css', None) for i in range(8)], app.log
+        pages['/timer'] = """<script>setTimeout(()=>{
+            document.head.innerHTML='<link rel="stylesheet" href="/clock.css">'
+            document.querySelector('main').className='ready'
+        }, 450)</script>"""
+        timed, = ask(read('/timer', wait='main.ready'))
+        assert timed.get('result') == '$24', timed
+        assert app.log == [('/timer', None), ('/clock.css', None)], app.log
+        pages['/moved'] = swap([other_url + '/never.css'])
+        policies['/moved'] = "style-src *"
+        _, _, denied = ask(read('/moved'), change(1), query)
+        refused(denied)
+        assert app.log == [('/moved', None)] and not other.log, (app.log, other.log)
     finally:
         app.shutdown()
         other.shutdown()

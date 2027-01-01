@@ -36,7 +36,8 @@ priv struct Browser {
     public_modules: ModuleCache = ModuleCache {}
     style_order: Vec<crimson.dom.LinkedStyle> = []
     css_unavailable: bool = false
-    styles_checked: bool = false
+    style_scan_revision: u64 = 0u64
+    style_requests: Vec<str> = []
     styles_revision: u64 = 0u64
     loaded_styles: Vec<LoadedStyle> = []
     styles_width: u64 = 0u64
@@ -90,7 +91,8 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     }
     b.style_order.clear()
     b.loaded_styles.clear()
-    b.styles_checked = false
+    b.style_scan_revision = 0u64
+    b.style_requests.clear()
     b.styles_applied = false
     b.css_unavailable = false
     b.document_mode = r.mode == "document"
@@ -262,6 +264,8 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
         b.document_mode = false
         b.style_order.clear()
         b.loaded_styles.clear()
+        b.style_requests.clear()
+        b.style_scan_revision = 0u64
         b.css_unavailable = false
         b.live_origin = ""
         b.tab = .Empty
@@ -279,7 +283,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
     match move tab {
         .Empty => .Err("no_document")
         .Static { doc } => {
-            if !b.styles_checked && (b.projected || b.document_mode) { document_styles(mut b, doc) }
+            if b.style_scan_revision == 0u64 && (b.projected || b.document_mode) { document_styles(mut b, doc) }
             if b.projected || b.document_mode && action { check_projection(mut b, doc, r, true) }
             if action && b.document_mode {
                 let epoch = b.document_id
@@ -294,7 +298,6 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             result
         }
         .Live { page } => {
-            if !b.styles_checked && b.projected { document_styles(mut b, page.doc, b.loopback_styles) }
             // Projected reads already compute text visibility. Only a subsequent
             // interaction, snapshot or capture needs the full layout tree.
             let needs_layout = action || r.op == "snapshot" || is_render(r.op)
@@ -365,7 +368,14 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 if err == "not_ready" { b.tab = .Live { page: move page } }
                 return .Err(err.clone())
             }
-            if b.projected { check_projection(mut b, page.doc, r, false) }
+            if b.projected {
+                // A timer or action can add or replace a stylesheet. Discover
+                // links after settling, with the same page-wide request budget.
+                if b.style_scan_revision != page.doc.revision {
+                    document_styles(mut b, page.doc, b.loopback_styles)
+                }
+                check_projection(mut b, page.doc, r, false)
+            }
             let result = if r.op == "inspect" {
                 controls(b, page.doc, r, false)
             } else if r.op == "snapshot" {
