@@ -1148,3 +1148,45 @@ test "compound selectors match complete ASCII-separated class tokens after edits
     assert !doc.matches_selector(node, "p#note.first")
     assert doc.matches_selector(node, "#note.replaced")
 }
+
+test "iframe queries track attachment, clone, removal and foreign tag casing" {
+    let doc = Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    assert doc.find_all_tag("iframe").is_empty()
+    let frame = doc.create_element("IFRAME")
+    assert doc.find_all_tag("iframe").is_empty()
+    doc.append_child(body, frame)
+    let copy = doc.clone_node(frame, true)
+    assert doc.find_all_tag("iframe").len() == 1u64
+    doc.append_child(body, copy)
+    assert doc.find_all_tag("iframe").len() == 2u64
+    assert doc.remove_child(body, frame)
+    let remaining = doc.find_all_tag("iframe")
+    assert remaining.len() == 1u64 && remaining[0u64] == copy
+
+    let foreign = Document.new()
+    let nested = foreign.create_foreign_element("iFrame")
+    foreign.append_child(foreign.root, nested)
+    assert foreign.find_all_tag("iframe").len() == 1u64
+}
+
+test "text content retains a snapshot across direct and mixed child changes" {
+    let doc = Document.new()
+    let label = doc.create_element("label")
+    let text = doc.create_text("selected")
+    assert doc.text_content(label) == ""
+    doc.append_child(label, text)
+    let snapshot = doc.text_content(label)
+    doc.set_text_content(text, "updated")
+    assert snapshot == "selected"
+    assert doc.text_content(text) == "updated"
+    assert doc.text_content(label) == "updated"
+    let comment = doc.create_comment("omit")
+    let next = doc.create_text("!")
+    doc.append_child(label, comment)
+    doc.append_child(label, next)
+    assert doc.text_content(label) == "updated!"
+    doc.clear_children(label)
+    assert doc.text_content(label) == ""
+}

@@ -360,42 +360,38 @@ priv fn seed_js_dom_snapshot(doc: crimson.dom.Document, title: str, mut sess: cr
             let tag = doc.nodes[i].tag
             if !active_document_node(doc, nid) { continue }
             let id_opt = doc.get_attr(nid, "id")
+            if i >= max_tree && tag != "canvas" && tag != "style" && tag != "script" && tag != "iframe" && id_opt.is_none() { continue }
             let is_ctrl = tag == "input" || tag == "textarea" || tag == "select"
-            let key = sess.created_node_key(i) ?? node_js_key(doc, nid)
-            if id_opt is .Some(el_id) {
-                if !el_id.is_empty() {
-                    if is_ctrl {
-                        id_values.push((key.clone(), doc.input_value(nid)))
-                    } else {
-                        id_texts.push((key.clone(), doc.text_content(nid)))
-                    }
-                    if doc.get_attr(nid, "class") is .Some(cls) {
-                        id_classes.push((key.clone(), cls))
-                    }
-                }
+            let el_id = id_opt ?? ""
+            let key = sess.created_node_key(i) ?? (if !el_id.is_empty() { el_id.clone() } else { "__dom_${i}" })
+            let text = if is_ctrl { "" } else { doc.text_content(nid) }
+            let value = if is_ctrl { doc.input_value(nid) } else { "" }
+            let classes = doc.get_attr(nid, "class")
+            if !el_id.is_empty() {
+                if is_ctrl { id_values.push((key.clone(), value.clone())) }
+                else { id_texts.push((key.clone(), text.clone())) }
+                if classes is .Some(cls) { id_classes.push((key.clone(), cls.clone())) }
             }
-            if i < max_tree || tag == "canvas" || tag == "style" || tag == "script" || tag == "iframe" || id_opt.is_some() {
-                let pid = doc.nodes[i].parent
-                let pkey = if doc.is_valid(pid) && doc.nodes[pid.index()].kind is .Element {
-                    sess.created_node_key(pid.index()) ?? node_js_key(doc, pid)
-                } else {
-                    ""
-                }
-                let attrs_copy: Vec<(str, str)> = []
-                for a in doc.nodes[i].attrs {
-                    attrs_copy.push((a.name.clone(), a.value.clone()))
-                }
-                tree_nodes.push(crimson.js.DomNodeSnapshot {
-                    id: key
-                    node_id: i
-                    tag: tag.clone()
-                    parent_id: pkey
-                    text: if is_ctrl { "" } else { doc.text_content(nid) }
-                    value: if is_ctrl { doc.input_value(nid) } else { "" }
-                    classes: doc.get_attr(nid, "class") ?? ""
-                    attrs: move attrs_copy
-                })
+            let pid = doc.nodes[i].parent
+            let pkey = if doc.is_valid(pid) && doc.nodes[pid.index()].kind is .Element {
+                sess.created_node_key(pid.index()) ?? node_js_key(doc, pid)
+            } else {
+                ""
             }
+            let attrs_copy: Vec<(str, str)> = []
+            for a in doc.nodes[i].attrs {
+                attrs_copy.push((a.name.clone(), a.value.clone()))
+            }
+            tree_nodes.push(crimson.js.DomNodeSnapshot {
+                id: key
+                node_id: i
+                tag: tag.clone()
+                parent_id: pkey
+                text: move text
+                value: move value
+                classes: classes ?? ""
+                attrs: move attrs_copy
+            })
         }
     }
     sess.seed_dom_snapshot(id_texts, id_values, id_classes)

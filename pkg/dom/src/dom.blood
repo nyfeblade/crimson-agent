@@ -59,6 +59,9 @@ pub struct Document {
     priv last_value_node: crimson.core.NodeId = crimson.core.NodeId.none()
     priv last_value_revision: u64 = 0u64
     live_values: Map<u64, str> = Map.new<u64, str>()
+    // A negative hint stays valid across arbitrary reparenting. Once an
+    // iframe exists in the arena (even detached), use normal traversal.
+    priv has_iframe: bool = false
     pub has_duplicate_ids: bool = false
     pub shadow_root_count: u64 = 0u64
 }
@@ -119,6 +122,7 @@ pub fn Document.create_element(mut doc: Document, tag: str) -> crimson.core.Node
     let idx = doc.nodes.len()
     let id = crimson.core.NodeId.from_index(idx)
     let lower_tag = crimson.core.ascii_lower(tag)
+    if lower_tag == "iframe" { doc.has_iframe = true }
     doc.nodes.push(Node {
         id
         kind: .Element
@@ -137,6 +141,7 @@ pub fn Document.create_element(mut doc: Document, tag: str) -> crimson.core.Node
 
 /// Create an element preserving exact tag casing (used for foreign SVG and MathML elements).
 pub fn Document.create_foreign_element(mut doc: Document, tag: str) -> crimson.core.NodeId {
+    if same_ascii_name(tag, "iframe") { doc.has_iframe = true }
     let idx = doc.nodes.len()
     let id = crimson.core.NodeId.from_index(idx)
     doc.nodes.push(Node {
@@ -1068,6 +1073,15 @@ priv fn collect_text(doc: Document, id: crimson.core.NodeId, mut out: std.bytes.
 }
 
 pub fn Document.text_content(doc: Document, id: crimson.core.NodeId) -> str {
+    if !doc.is_valid(id) { return "" }
+    let node = doc.nodes[id.index()]
+    if node.kind is .Text { return node.text.clone() }
+    if !doc.is_valid(node.first_child) { return "" }
+    // Labels, scripts and styles commonly contain just one text node.
+    // Keep its string directly instead of copying through a byte buffer.
+    if node.first_child == node.last_child && doc.nodes[node.first_child.index()].kind is .Text {
+        return doc.nodes[node.first_child.index()].text.clone()
+    }
     let out = std.bytes.Bytes.new()
     collect_text(doc, id, mut out, 0u64)
     out.to_str() ?? ""
@@ -1146,6 +1160,7 @@ priv fn collect_tag_dfs(doc: Document, id: crimson.core.NodeId, lower_tag: str, 
 }
 
 pub fn Document.find_all_tag(doc: Document, tag: str) -> Vec<crimson.core.NodeId> {
+    if !doc.has_iframe && tag == "iframe" { return [] }
     let lower = crimson.core.ascii_lower(tag)
     let out: Vec<crimson.core.NodeId> = []
     collect_tag_dfs(doc, doc.root, lower, false, mut out, 0u64)
