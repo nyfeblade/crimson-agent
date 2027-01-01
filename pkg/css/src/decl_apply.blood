@@ -986,17 +986,21 @@ priv fn apply_decl(
                 }
             }
         }
-    } else if prop == "grid-template-columns" {
+    } else if prop == "grid-template-columns" || prop == "grid-auto-columns" {
         let (tracks, cols, min_px, nranges, nlines) = parse_grid_template_tracks_named(val, elem_font_px, root_font_px, vp_w, vp_h, mut arena)
-        st.grid_cols = cols
-        st.grid_min_col_px = min_px
+        let track_id = 0u32
         if !tracks.is_empty() {
             arena.col_tracks.push(move tracks)
             arena.col_named_ranges.push(move nranges)
             arena.col_named_lines.push(move nlines)
-            st.grid_col_tracks_id = arena.col_tracks.len().to_u32()
+            track_id = arena.col_tracks.len().to_u32()
+        }
+        if prop == "grid-auto-columns" {
+            st.grid_auto_col_tracks_id = track_id
         } else {
-            st.grid_col_tracks_id = 0u32
+            st.grid_cols = cols
+            st.grid_min_col_px = min_px
+            st.grid_col_tracks_id = track_id
         }
     } else if prop == "grid-template-rows" {
         let (tracks, _, _, nranges, nlines) = parse_grid_template_tracks_named(val, elem_font_px, root_font_px, vp_w, vp_h, mut arena)
@@ -1048,6 +1052,7 @@ priv fn apply_decl(
             st.grid_area_name_id = intern_style_name(mut arena, val.trim())
         }
     } else if prop == "grid-auto-flow" {
+        st.grid_auto_flow_column = lv.contains("column")
         st.grid_auto_flow_dense = lv.contains("dense")
     } else if prop == "justify-items" {
         if lv == "center" { st.justify_items = .Center }

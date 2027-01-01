@@ -531,6 +531,8 @@ pub struct ComputedStyle {
     pub pointer_events_none: bool = false
     pub user_select_none: bool = false
     pub border_collapse: bool = false
+    pub grid_auto_col_tracks_id: u32 = 0u32
+    pub grid_auto_flow_column: bool = false
     pub grid_auto_flow_dense: bool = false
     pub grid_area_name_id: u32 = 0u32
     pub grid_template_areas_id: u32 = 0u32

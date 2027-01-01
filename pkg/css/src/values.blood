@@ -1284,7 +1284,11 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "cursor" { st.cursor = src.cursor }
     else if prop == "pointer-events" { st.pointer_events_none = src.pointer_events_none }
     else if prop == "user-select" { st.user_select_none = src.user_select_none }
-    else if prop == "grid-auto-flow" { st.grid_auto_flow_dense = src.grid_auto_flow_dense }
+    else if prop == "grid-auto-columns" { st.grid_auto_col_tracks_id = src.grid_auto_col_tracks_id }
+    else if prop == "grid-auto-flow" {
+        st.grid_auto_flow_column = src.grid_auto_flow_column
+        st.grid_auto_flow_dense = src.grid_auto_flow_dense
+    }
     else if prop == "grid-area" { st.grid_area_name_id = src.grid_area_name_id }
     else if prop == "grid-template-areas" { st.grid_template_areas_id = src.grid_template_areas_id }
     else if prop == "justify-items" { st.justify_items = src.justify_items }

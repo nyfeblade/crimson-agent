@@ -3080,3 +3080,45 @@ test "agent slots preserve shadow and slotted inheritance even at high node IDs"
     for node in doc.nodes { assert packed.get(node.id) == dense.get(node.id) }
     assert packed.get(light).color == packed.get(slot).color
 }
+
+test "escaped selector punctuation survives indexing, breakpoints and specificity" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("html")
+    let child = doc.create_element("article")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, child)
+    doc.set_attr(child, "class", "hide wide:flex w-1/2 gap-1.5 x[2] hint:before light+dark a,b")
+    doc.set_attr(child, "id", "2main")
+    let sh = parse_stylesheet(r##"
+        .hide {display:none}
+        @media(min-width:64em) { .wide\:flex {display:flex} }
+        .w-1\/2.gap-1\.5.x\[2\] {gap:7px}
+        .hint\:before {padding:10px}
+        .light\+dark {padding:11px}
+        .a\,b, .absent {margin:6px}
+        #\32 main {color:red}
+    "##)
+    let sheets: Vec<Stylesheet> = [move sh]
+    let small = compute_styles_vp(doc, sheets, 1023.0, 700.0)
+    assert small.get(child).display is .None
+    let large = compute_styles_vp(doc, sheets, 1024.0, 700.0)
+    let st = large.get(child)
+    assert st.display is .Flex
+    assert st.gap == 7.0 && st.padding_top == 11.0
+    assert st.color == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    let .Some(spec) = matches_selector(doc, child, r##".wide\:flex.gap-1\.5"##) else { assert false; return }
+    assert spec.class_attr == 2u32 && spec.tag == 0u32
+    assert matches_selector(doc, child, r##".a\,b"##).is_some()
+    assert matches_selector(doc, child, ".wide:flex").is_none()
+}
+
+test "escaped punctuation cannot swallow following rules inside a layer" {
+    let sheet = parse_stylesheet(r##"@layer utilities {
+        .content-\[\'\'\] { color:red }
+        .x\{a\} {padding:2px}
+        .after {display:grid}
+    } .final {display:flex}"##)
+    assert sheet.rules.len() == 4u64
+    assert sheet.rules[2u64].selectors[0u64] == ".after"
+    assert sheet.rules[3u64].selectors[0u64] == ".final"
+}

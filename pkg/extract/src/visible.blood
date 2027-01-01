@@ -22,28 +22,6 @@ pub struct VisibleText {
     scripting_disabled: bool
 }
 
-/// Preserve escaped punctuation in a single CSS class selector. The normal
-/// matcher accepts the equivalent class token test without misreading a colon.
-priv fn token_selector(selector: str) -> str {
-    if !selector.starts_with(".") || !selector.contains("\\") { return selector.clone() }
-    let out = std.bytes.Bytes.new()
-    let i = 1u64
-    while i < selector.len() {
-        let b = selector.byte(i)
-        if b == 92u8 && i + 1u64 < selector.len() {
-            i += 1u64
-            b = selector.byte(i)
-            if crimson.core.is_ascii_hex(b) || b == 34u8 || b == 92u8 { return selector.clone() }
-        } else if !(crimson.core.is_ascii_alnum(b) || b == 45u8 || b == 95u8) {
-            return selector.clone()
-        }
-        out.push_byte(b)
-        i += 1u64
-    }
-    let token = out.to_str() ?? ""
-    "[class~=\"${token}\"]"
-}
-
 /// Keep only the properties this projection can resolve.
 priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
     let sheet = crimson.css.parse_stylesheet(source)
@@ -57,7 +35,7 @@ priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
         }
         if declarations.is_empty() { continue }
         let selectors: Vec<str> = []
-        for selector in rule.selectors { selectors.push(token_selector(selector)) }
+        for selector in rule.selectors { selectors.push(selector.clone()) }
         rules.push(crimson.css.Rule { selectors: move selectors, declarations: move declarations, media_query: rule.media_query.clone() })
     }
     crimson.css.Stylesheet { rules: move rules }

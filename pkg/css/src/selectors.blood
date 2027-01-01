@@ -176,6 +176,58 @@ priv fn split_nth_of_selector(raw_arg: str) -> (str, str) {
     (s, "")
 }
 
+// CSS Syntax §4.3.7. Return the first byte after an escape, including
+// an optional hex terminator. Structural scans must not see this whitespace.
+priv fn escape_end(s: str, slash: u64) -> u64 {
+    let i = slash + 1u64
+    if i >= s.len() { return i }
+    if !crimson.core.is_ascii_hex(s.byte(i)) { return i + 1u64 }
+    while i < s.len() && i <= slash + 6u64 && crimson.core.is_ascii_hex(s.byte(i)) { i += 1u64 }
+    if i < s.len() && crimson.core.is_ascii_whitespace(s.byte(i)) {
+        if s.byte(i) == 13u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 10u8 { i += 1u64 }
+        i += 1u64
+    }
+    i
+}
+
+priv fn name_end(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == 46u8 || c == 35u8 || c == 58u8 || c == 91u8 { break }
+        i = if c == 92u8 { escape_end(s, i) } else { i + 1u64 }
+    }
+    i
+}
+
+// Unescape at the lookup boundary only. Index keys and the matcher must
+// agree, while escaped punctuation stays opaque during selector parsing.
+priv fn selector_name(move raw: str) -> str {
+    if !raw.contains("\\") { return move raw }
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i = 0u64
+    while i < raw.len() {
+        if raw.byte(i) != 92u8 || i + 1u64 == raw.len() {
+            out.push_byte(raw.byte(i))
+            i += 1u64
+            continue
+        }
+        let end = escape_end(raw, i)
+        i += 1u64
+        if crimson.core.is_ascii_hex(raw.byte(i)) {
+            let cp = 0u32
+            while i < end && crimson.core.is_ascii_hex(raw.byte(i)) {
+                cp = cp * 16u32 + crimson.core.hex_val(raw.byte(i)).to_u32()
+                i += 1u64
+            }
+            if cp == 0u32 || cp > 0x10ffffu32 || (cp >= 0xd800u32 && cp <= 0xdfffu32) { cp = 0xfffdu32 }
+            out.push_str(std.text.from_scalar(cp))
+        } else { out.push_byte(raw.byte(i)) }
+        i = end
+    }
+    out.into_str() ?? ""
+}
+
 /// Extract a trailing pseudo-element (`::before`, `:before`, `::after`, `:after`, or `::other`) from a selector.
 /// Returns `(base_selector, pseudo_name)` where `pseudo_name` is `""`, `"before"`, `"after"`, or `"other"`.
 pub fn split_trailing_pseudo_element(raw_sel: str) -> (str, str) {
@@ -188,8 +240,11 @@ pub fn split_trailing_pseudo_element(raw_sel: str) -> (str, str) {
     let paren: i32 = 0
     let bracket: i32 = 0
     let quote: u8 = 0u8
+    let skip = 0u64
     for i in 0..n {
+        if i < skip { continue }
         let b = s.byte(i)
+        if b == 92u8 { skip = escape_end(s, i); continue }
         if quote != 0u8 {
             if b == quote { quote = 0u8 }
         } else if b == 34u8 || b == 39u8 {
@@ -214,6 +269,7 @@ pub fn split_trailing_pseudo_element(raw_sel: str) -> (str, str) {
     let cq: u8 = 0u8
     while ci < n {
         let b = s.byte(ci)
+        if b == 92u8 { ci = escape_end(s, ci); continue }
         if cq != 0u8 {
             if b == cq { cq = 0u8 }
             ci += 1u64
@@ -412,6 +468,11 @@ priv fn tokenize_complex_selector(selector: str) -> Vec<str> {
             i += 1u64
             continue
         }
+        if b == 92u8 {
+            let end = escape_end(selector, i)
+            while i < end { buf.push_byte(selector.byte(i)); i += 1u64 }
+            continue
+        }
         if paren == 0 && bracket == 0 {
             if crimson.core.is_ascii_whitespace(b) {
                 if !buf.is_empty() {
@@ -458,11 +519,11 @@ priv fn compound_specificity(raw_simple: str, depth: u64) -> Specificity {
         let b = s.byte(i)
         if b == 35u8 {
             i += 1u64
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
+            i = name_end(s, i)
             spec.id += 1u32
         } else if b == 46u8 {
             i += 1u64
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
+            i = name_end(s, i)
             spec.class_attr += 1u32
         } else if b == 91u8 {
             i += 1u64
@@ -536,7 +597,7 @@ priv fn compound_specificity(raw_simple: str, depth: u64) -> Specificity {
             }
         } else {
             let tstart = i
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
+            i = name_end(s, i)
             let tag = s[tstart..i].trim()
             if !tag.is_empty() && tag != "*" { spec.tag += 1u32 }
         }
@@ -803,8 +864,8 @@ priv fn matches_simple_depth_scoped(
             // #id
             i += 1u64
             let start = i
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
-            let want_id = s[start..i].clone()
+            i = name_end(s, i)
+            let want_id = selector_name(s[start..i].clone())
             spec.id += 1u32
             let .Some(got) = doc.get_attr(id, "id") else { return (false, spec) }
             if got != want_id { return (false, spec) }
@@ -812,8 +873,8 @@ priv fn matches_simple_depth_scoped(
             // .class
             i += 1u64
             let start = i
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
-            let want_cls = s[start..i].clone()
+            i = name_end(s, i)
+            let want_cls = selector_name(s[start..i].clone())
             spec.class_attr += 1u32
             if !doc.has_class(id, want_cls) { return (false, spec) }
         } else if b == 91u8 {
@@ -1034,8 +1095,8 @@ priv fn matches_simple_depth_scoped(
         } else {
             // Tag name
             let start = i
-            while i < n && s.byte(i) != 46u8 && s.byte(i) != 35u8 && s.byte(i) != 58u8 && s.byte(i) != 91u8 { i += 1u64 }
-            let want_tag = crimson.core.ascii_lower(s[start..i].clone())
+            i = name_end(s, i)
+            let want_tag = crimson.core.ascii_lower(selector_name(s[start..i].clone()))
             if want_tag != "*" {
                 spec.tag += 1u32
                 if doc.nodes[idx].tag != want_tag { return (false, spec) }
@@ -1159,17 +1220,13 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
         if b == 35u8 {
             i += 1u64
             let start = i
-            while i < n && compound.byte(i) != 46u8 && compound.byte(i) != 35u8 && compound.byte(i) != 58u8 && compound.byte(i) != 91u8 {
-                i += 1u64
-            }
-            if found_id.is_empty() && i > start { found_id = compound[start..i].clone() }
+            i = name_end(compound, i)
+            if found_id.is_empty() && i > start { found_id = selector_name(compound[start..i].clone()) }
         } else if b == 46u8 {
             i += 1u64
             let start = i
-            while i < n && compound.byte(i) != 46u8 && compound.byte(i) != 35u8 && compound.byte(i) != 58u8 && compound.byte(i) != 91u8 {
-                i += 1u64
-            }
-            if found_class.is_empty() && i > start { found_class = compound[start..i].clone() }
+            i = name_end(compound, i)
+            if found_class.is_empty() && i > start { found_class = selector_name(compound[start..i].clone()) }
         } else if b == 91u8 {
             i += 1u64
             let q: u8 = 0u8
@@ -1202,10 +1259,8 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
             }
         } else {
             let start = i
-            while i < n && compound.byte(i) != 46u8 && compound.byte(i) != 35u8 && compound.byte(i) != 58u8 && compound.byte(i) != 91u8 {
-                i += 1u64
-            }
-            let t = crimson.core.ascii_lower(compound[start..i].clone())
+            i = name_end(compound, i)
+            let t = crimson.core.ascii_lower(selector_name(compound[start..i].clone()))
             if found_tag.is_empty() && !t.is_empty() && t != "*" { found_tag = t }
         }
     }

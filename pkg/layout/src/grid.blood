@@ -331,6 +331,12 @@ priv fn place_grid_items(
     if automatic {
         let items: Vec<GridPlacement> = []
         items.reserve(vn)
+        if st.grid_auto_flow_column {
+            for i in 0..vn {
+                items.push(GridPlacement { node_idx: i, col_start: i / explicit_row_count, col_span: 1u64, row_start: i % explicit_row_count, row_span: 1u64 })
+            }
+            return (move items, explicit_row_count)
+        }
         for i in 0..vn {
             items.push(GridPlacement { node_idx: i, col_start: i % num_cols, col_span: 1u64, row_start: i / num_cols, row_span: 1u64 })
         }
@@ -577,7 +583,7 @@ priv fn layout_grid_container(
     } else if st.grid_col_tracks_id > 0u32 {
         col_tracks = styles.col_tracks(st.grid_col_tracks_id)
     }
-    if col_tracks.is_empty() {
+    if col_tracks.is_empty() && (st.grid_cols > 0u8 || tpl_cols > 0u64 || (!st.grid_auto_flow_column && st.grid_auto_col_tracks_id == 0u32)) {
         let cnt: u64 = if st.grid_cols > 0u8 {
             st.grid_cols.to_u64()
         } else if tpl_cols > 0u64 {
@@ -595,12 +601,24 @@ priv fn layout_grid_container(
         }
     }
 
-    let num_cols = col_tracks.len()
     let row_tracks = styles.row_tracks(st.grid_row_tracks_id)
     let explicit_row_count: u64 = 1
     if row_tracks.len() > explicit_row_count { explicit_row_count = row_tracks.len() }
     if tpl_rows > explicit_row_count { explicit_row_count = tpl_rows }
 
+    // Auto-placed items fill the explicit rows first in column flow.
+    // Repeat the implicit sizing pattern only after the explicit tracks.
+    let required = if automatic && st.grid_auto_flow_column { 1u64 + (vn - 1u64) / explicit_row_count } else { 1u64 }
+    if col_tracks.len() < required {
+        let pattern = styles.col_tracks(st.grid_auto_col_tracks_id)
+        let start = col_tracks.len()
+        for i in start..required {
+            if pattern.is_empty() {
+                col_tracks.push(crimson.css.GridTrack { kind: .Auto, value: 0.0, max_value: 0.0, max_is_fr: false })
+            } else { col_tracks.push(pattern[(i - start) % pattern.len()]) }
+        }
+    }
+    let num_cols = col_tracks.len()
     let (placements, num_rows) = place_grid_items(styles, st, visible_kids, tpl_opt, num_cols, explicit_row_count, automatic)
 
     // Resolve column widths (Px, Percent, intrinsic min/max-content Auto, MinMax, Fr)

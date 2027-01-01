@@ -4518,3 +4518,25 @@ test "mixed inline groups retain nested pseudo styles and textarea placeholder c
     let .Some(input) = find_box_for_node(tree, field) else { assert false; return }
     assert tree.boxes[input].text_runs[0u64].color == crimson.core.Color.rgb(130u8, 130u8, 140u8)
 }
+
+test "grid column flow fills explicit rows then repeats implicit column sizes" {
+    let doc = crimson.dom.Document.new()
+    let grid = doc.create_element("div")
+    doc.append_child(doc.root, grid)
+    doc.set_attr(grid, "style", "display:grid;width:300px;grid-template-rows:30px 40px;grid-auto-flow:column;grid-auto-columns:70px 80px;gap:5px")
+    let kids: Vec<crimson.core.NodeId> = []
+    for _ in 0..5u64 {
+        let k = doc.create_element("div")
+        doc.append_child(grid, k)
+        kids.push(k)
+    }
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = layout_document(doc, styles, 800.0, 600.0)
+    let .Some(a) = tree.get_bounding_client_rect(kids[0u64]) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(kids[1u64]) else { assert false; return }
+    let .Some(c) = tree.get_bounding_client_rect(kids[2u64]) else { assert false; return }
+    let .Some(e) = tree.get_bounding_client_rect(kids[4u64]) else { assert false; return }
+    assert a.w == 70.0 && b.x == a.x && b.y == a.y + 35.0
+    assert c.w == 80.0 && c.x == a.x + 75.0 && c.y == a.y
+    assert e.w == 70.0 && e.x == a.x + 160.0
+}

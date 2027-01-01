@@ -83,6 +83,7 @@ priv fn split_top_level(s: str, sep: u8) -> Vec<str> {
     let i: u64 = 0
     while i < n {
         let b = s.byte(i)
+        if quote == 0u8 && b == 92u8 { i = escape_end(s, i); continue }
         if quote != 0u8 {
             if b == 92u8 && i + 1u64 < n {
                 i += 2u64
@@ -223,11 +224,8 @@ priv fn scan_balanced_block(src: str, start: u64) -> u64 {
     let quote: u8 = 0u8
     while i < n && depth > 0u64 {
         let b = src.byte(i)
+        if b == 92u8 { i = escape_end(src, i); continue }
         if quote != 0u8 {
-            if b == 92u8 && i + 1u64 < n {
-                i += 2u64
-                continue
-            }
             if b == quote { quote = 0u8 }
         } else if b == 34u8 || b == 39u8 {
             quote = b
@@ -559,11 +557,8 @@ priv fn parse_rule_body_nested(
         let stop_byte: u8 = 0u8
         while i < n {
             let b = body.byte(i)
+            if b == 92u8 { i = escape_end(body, i); continue }
             if quote != 0u8 {
-                if b == 92u8 && i + 1u64 < n {
-                    i += 2u64
-                    continue
-                }
                 if b == quote { quote = 0u8 }
             } else if b == 34u8 || b == 39u8 {
                 quote = b
@@ -698,11 +693,8 @@ priv fn parse_stylesheet_block(
             let quote: u8 = 0u8
             while i < n {
                 let b = src.byte(i)
+                if b == 92u8 { i = escape_end(src, i); continue }
                 if quote != 0u8 {
-                    if b == 92u8 && i + 1u64 < n {
-                        i += 2u64
-                        continue
-                    }
                     if b == quote { quote = 0u8 }
                 } else if b == 34u8 || b == 39u8 {
                     quote = b
@@ -816,11 +808,8 @@ priv fn parse_stylesheet_block(
         let q: u8 = 0u8
         while i < n {
             let b = src.byte(i)
+            if b == 92u8 { i = escape_end(src, i); continue }
             if q != 0u8 {
-                if b == 92u8 && i + 1u64 < n {
-                    i += 2u64
-                    continue
-                }
                 if b == q { q = 0u8 }
             } else if b == 34u8 || b == 39u8 {
                 q = b

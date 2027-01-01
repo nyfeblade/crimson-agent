@@ -146,7 +146,7 @@ priv fn is_known_css_property(p: str) -> bool {
         || p == "list-style" || p == "list-style-type" || p == "list-style-position" || p == "grid-template-columns" || p == "grid-template-rows"
         || p == "grid-template-areas" || p == "grid-column" || p == "grid-column-start" || p == "grid-column-end"
         || p == "grid-row" || p == "grid-row-start" || p == "grid-row-end" || p == "grid-area"
-        || p == "grid-auto-flow" || p == "justify-items" || p == "align-content" || p == "flex" || p == "flex-direction"
+        || p == "grid-auto-flow" || p == "grid-auto-columns" || p == "justify-items" || p == "align-content" || p == "flex" || p == "flex-direction"
         || p == "justify-content" || p == "align-items" || p == "align-self" || p == "flex-wrap" || p == "flex-grow"
         || p == "flex-shrink" || p == "flex-basis" || p == "order" || p == "gap" || p == "row-gap" || p == "column-gap"
         || p == "top" || p == "left" || p == "right" || p == "bottom" || p == "inset"
