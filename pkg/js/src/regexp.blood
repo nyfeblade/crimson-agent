@@ -90,11 +90,30 @@ priv fn cached_string_test(
                 input: 0u32, matched: false, valid: false
             })
         }
-        let slot = id.to_u64() & 15u64
-        let entry = tests[i].results[slot]
-        if entry.valid && entry.input == id { return .Some(.Bool { v: entry.matched }) }
+        // Interned strings can share low ID bits. Keep the small
+        // result set together and promote a hit with at most one swap.
+        let slot = 0u64
+        while slot < 16u64 && tests[i].results[slot].valid && tests[i].results[slot].input != id {
+            slot += 1u64
+        }
+        if slot < 16u64 && tests[i].results[slot].valid {
+            let entry = tests[i].results[slot]
+            if slot != 0u64 {
+                let earlier = slot / 2u64
+                let prior = tests[i].results[earlier]
+                tests[i].results[earlier] = entry
+                tests[i].results[slot] = prior
+            }
+            return .Some(.Bool { v: entry.matched })
+        }
         let matched = re_test(tests[i].program, input)
-        tests[i].results[slot] = StringTest { input: id, matched, valid: true }
+        if slot == 16u64 { slot -= 1u64 }
+        while slot > 0u64 {
+            let previous = tests[i].results[slot - 1u64]
+            tests[i].results[slot] = previous
+            slot -= 1u64
+        }
+        tests[i].results[0u64] = StringTest { input: id, matched, valid: true }
         return .Some(.Bool { v: matched })
     }
     .None

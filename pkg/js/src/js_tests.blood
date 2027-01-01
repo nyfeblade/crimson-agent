@@ -4038,3 +4038,33 @@ test "non-enumerable definitions reuse an existing indexed property" {
     assert h.objects[record.index()].props.len() == 63u64
     assert !h.is_truthy(h.get_own_prop(record, "k30") ?? .Undefined)
 }
+
+test "one regex can retain sixteen distinct inputs with identical low atom bits" {
+    let s = JsSession.new()
+    let pattern = "^ok"
+    let re = s.vm.heap.alloc_regexp_object(pattern, "", s.vm.regexp_proto_oid)
+    let _ = test_pattern(mut s.vm, pattern, "", "warm")
+    let ids: Vec<u32> = []
+    for i in 0u64..256u64 {
+        let text = if i % 32u64 == 0u64 { "ok-value-$i" } else { "other-value-$i" }
+        let id = intern_key(mut s.vm.heap, text)
+        if i % 16u64 == 0u64 { ids.push(id) }
+    }
+    for pass in 0u64..3u64 {
+        for j in 0u64..ids.len() {
+            let i = (j + pass) % ids.len()
+            let id = ids[i]
+            assert id % 16u32 == ids[0u64] % 16u32
+            let result = cached_string_test(mut s.vm.tests, s.vm.heap.objects[re.index()], id, s.vm.heap.strings[id.to_u64()])
+            assert result is .Some(.Bool { v }) && v == (i % 2u64 == 0u64)
+        }
+    }
+    assert s.vm.tests.len() == 1u64 && s.vm.tests[0u64].results.len() == 16u64
+    for id in ids {
+        let found = false
+        for entry in s.vm.tests[0u64].results {
+            if entry.valid && entry.input == id { found = true }
+        }
+        assert found
+    }
+}
