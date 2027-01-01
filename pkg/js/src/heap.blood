@@ -1128,14 +1128,11 @@ pub fn JsHeap.set_sym_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, s
 pub fn JsHeap.set_prop_non_enum(mut heap: JsHeap, oid: crimson.core.ObjId, key: str, val: JsVal) {
     if oid.is_none() || oid.index() >= heap.objects.len() { return }
     let idx = oid.index()
-    let pn = heap.objects[idx].props.len()
-    for i in 0..pn {
-        if !heap.objects[idx].props[i].is_symbol && heap.strings[heap.objects[idx].props[i].key_id.to_u64()] == key {
-            heap.objects[idx].props[i].val = val
-            heap.objects[idx].props[i].enumerable = false
-            prop_clear_accessor(mut heap.objects[idx], i)
-            return
-        }
+    if named_slot(heap, idx, key) is .Some(i) {
+        heap.objects[idx].props[i].val = val
+        heap.objects[idx].props[i].enumerable = false
+        prop_clear_accessor(mut heap.objects[idx], i)
+        return
     }
     heap_record_prop_add(mut heap, idx, key)
     let key_id = intern_key(mut heap, key)

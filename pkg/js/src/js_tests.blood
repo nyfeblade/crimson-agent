@@ -4024,3 +4024,17 @@ test "for in falls back for inherited keys and snapshots larger than the scratch
     assert js.vm.for_keys.is_empty()
     assert r.value == eval_unoptimized(src).value
 }
+
+test "non-enumerable definitions reuse an existing indexed property" {
+    let h = JsHeap.new()
+    let record = h.alloc_object(false)
+    for i in 0..64u64 { h.set_prop_non_enum(record, "k$i", .Bool { v: false }) }
+    h.set_prop_non_enum(record, "k30", .Bool { v: true })
+    assert h.objects[record.index()].props.len() == 64u64
+    assert !h.objects[record.index()].props[30u64].enumerable
+    assert h.is_truthy(h.get_own_prop(record, "k30") ?? .Undefined)
+    assert h.delete_own_prop(record, "k1")
+    h.set_prop_non_enum(record, "k30", .Bool { v: false })
+    assert h.objects[record.index()].props.len() == 63u64
+    assert !h.is_truthy(h.get_own_prop(record, "k30") ?? .Undefined)
+}
