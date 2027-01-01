@@ -112,6 +112,26 @@ for original, setup in [
     assert normalized.get('error') == 'value_mismatch', normalized
 
 
+# A changed HTML id must not retarget an existing handle. Shadow mutations
+# still need to reach the document on the same turn as the value write.
+for setup, event, target, observed, expected in [
+    ("x.id='changed'", '', '#changed', "document.querySelector('#changed').value", 'new'),
+    ("x.remove(); y.id='x'", '', '#x', "y.value+'/'+x.value", 'base/new'),
+    ("const root=h.attachShadow({mode:'open'})", "root.innerHTML='<i>a</i>'",
+     '#x', "x.value+'/'+root.innerHTML", 'new/<i>a</i>'),
+]:
+    markup = f"""<input id=x value=old><input id=y value=base><div id=h></div><p></p>
+    <script>
+    const x=document.querySelector('#x'), y=document.querySelector('#y'), h=document.querySelector('#h');
+    {setup};
+    const current=document.querySelector('{target}');
+    current.addEventListener('keydown',()=>{{x.value='new';{event}}});
+    current.addEventListener('keyup',()=>{{document.querySelector('p').textContent={observed}}});
+    </script>"""
+    _, key, seen = session(dict(start, html=markup), dict(op='press', target=target, value='Enter', revision=1), read)
+    assert 'error' not in key and seen.get('result') == expected, (key, seen)
+
+
 def call(i, req):
     return dict(jsonrpc='2.0', id=i, method='tools/call', params=dict(name='browse', arguments=req))
 
