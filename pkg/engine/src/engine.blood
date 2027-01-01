@@ -1188,8 +1188,20 @@ priv fn apply_eval_result_to_page(mut page: Page, move res: crimson.js.EvalResul
         page.js_errors.push(err.clone())
         changed = true
     }
-    let next_title = apply_js_mutations(mut page.doc, mut page.script_queue, mut page.js_session, page.title.clone(), res.mutations)
-    page.title = next_title
+    // A live value cannot change attributes, children or script bindings.
+    // Other mutations and unbound handles still take the full replay path.
+    let value_only = false
+    if res.mutations.len() == 1u64 && res.mutations[0u64] is .SetInputValue { element_id, value } {
+        let target = page.js_session.input_write_target(element_id)
+        if page.doc.is_valid(target) {
+            page.doc.set_input_value(target, value)
+            value_only = true
+        }
+    }
+    if !value_only && !res.mutations.is_empty() {
+        let next_title = apply_js_mutations(mut page.doc, mut page.script_queue, mut page.js_session, page.title.clone(), res.mutations)
+        page.title = next_title
+    }
     let had_shadow = sync_js_shadow_updates(mut page.doc, mut page.js_session)
     if had_shadow { changed = true }
     if has_canvas {
@@ -1197,7 +1209,7 @@ priv fn apply_eval_result_to_page(mut page: Page, move res: crimson.js.EvalResul
         let _ = replay_canvas_batches(page.doc, res.canvas_batches, mut cf, mut page.images)
         for b in res.canvas_batches { page.canvas_batches.push(clone_canvas_batch(b)) }
     }
-    if has_muts || had_shadow {
+    if (has_muts && !value_only) || had_shadow {
         seed_js_dom_snapshot(page.doc, page.title, mut page.js_session)
     }
     changed

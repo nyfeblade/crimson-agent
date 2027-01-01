@@ -89,6 +89,29 @@ _, no_key = session(dict(start, html='<input id=q>'), edit)
 assert no_key['error'] == 'key_not_handled', no_key
 
 
+# A lone value write is already mirrored by the VM. Check that the next event
+# sees it, that the default attribute survives, and that a later host edit
+# observes the live value. Include a bound handle from an earlier turn.
+for original, setup in [
+    ('<input id="x" value="old">', 'const input = document.querySelector("#x");'),
+    ('', 'const input = document.createElement("input"); input.id="x"; '
+         'input.setAttribute("value", "old"); document.body.appendChild(input);'),
+]:
+    form_html = original + '<p></p><script>' + setup + """
+    input.addEventListener('input', () => { input.value = 'normalized' });
+    input.addEventListener('keydown', () => { input.value = 'changed' });
+    input.addEventListener('keyup', () => {
+        const x = document.querySelector('#x');
+        document.querySelector('p').textContent = x.value + '/' + x.getAttribute('value');
+    });
+    </script>"""
+    _, key, seen, normalized = session(
+        dict(start, html=form_html), dict(op='press', target='#x', value='Enter', revision=1),
+        read, dict(op='fill', target='#x', value='raw', revision=2))
+    assert 'error' not in key and seen.get('result') == 'changed/old', (key, seen)
+    assert normalized.get('error') == 'value_mismatch', normalized
+
+
 def call(i, req):
     return dict(jsonrpc='2.0', id=i, method='tools/call', params=dict(name='browse', arguments=req))
 

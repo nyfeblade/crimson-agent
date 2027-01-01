@@ -535,6 +535,15 @@ pub fn JsSession.created_node_key(sess: JsSession, index: u64) -> Option<str> {
     sess.vm.style_surface.created_keys.lookup(index)
 }
 
+/// A property write already updates the VM's live control value. Keep the
+/// binding intact and invalidate geometry without rebuilding the node registry.
+pub fn JsSession.input_write_target(mut sess: JsSession, key: str) -> crimson.core.NodeId {
+    let index = dom_lookup_node_id(sess.vm, key)
+    if index == 0u64 { return crimson.core.NodeId.none() }
+    invalidate_style_cache(mut sess.vm)
+    crimson.core.NodeId.from_index(index)
+}
+
 pub fn JsSession.bound_dom_handles(sess: JsSession) -> Map<str, crimson.core.NodeId> {
     current_handles(sess.vm)
 }
