@@ -29,8 +29,20 @@ Set `EVIDENCE` to the run folder or its `evidence/` subfolder. Keep both directo
 
 The 600 live answers have two checks. The report always counts frozen reference misses. The release check compares each live answer with the offline reference browser on the same captured HTML. Require at least 599 exact answers, matching the prior preview. The only permitted exception is one selector absent in both browsers. Missing captures, network failures and answer disagreements block the package. A changing public answer alone cannot block a build. An incomplete same-input control does block it. The gate checks evidence from a trusted measurement runner. It cannot authenticate who gathered the data or guarantee that a different workload will meet these limits.
 
+## Repeated worker use
+
+The score checker above validates the recorded run. Packaging also runs a separate macOS memory check on the staged executable. To run that check alone, use
+
+```sh
+make -s reuse-gate CANDIDATE=/path/to/crimson EVIDENCE=/path/to/run > reuse.json
+```
+
+The check serves five pinned React TodoMVC files from `cache/apps` on loopback. Set `REACT_ASSETS` to use another local directory. The script accepts file names from its `ASSETS` table or their SHA-256 digests and verifies the bytes before starting any worker. Missing or changed assets stop the check. The script does not download dependencies.
+
+Twenty native MCP workers stay open through 40 cycles of loading the page, making eight edits and resetting. Each edit must return the complete ordered list. The check samples all processes after loading, editing and resetting. Its JSON records physical footprint, lifetime peak and resident size in bytes for each worker. It fails if **any lifetime physical peak reaches 20 MiB**, including during the final reset. RSS is reported separately. The test clears the launchers’ allocator preferences and sets runtime scrubbing. It never restarts a worker to reduce its measured peak.
+
 ## Packaging
 
-`make package EVIDENCE=/path/to/run BASE=/path/to/reference CANDIDATE=/path/to/candidate` stages a private copy of the executable, checks that copy against the measurements and runs the unit and integration suites. Only a passing build produces a new `.build/release/crimson.tar.gz` and `SHA256SUMS`. Check the exit status before using those files. A previous successful archive may still exist after a blocked attempt.
+`make package EVIDENCE=/path/to/run BASE=/path/to/reference CANDIDATE=/path/to/candidate` stages a private copy of the executable and validates it against the measurements. It then runs the repeated worker check and the unit and integration suites. Only a passing build produces a new `.build/release/crimson.tar.gz` and `SHA256SUMS`. Check the exit status before using those files. A previous successful archive may still exist after a blocked attempt.
 
 The package target is local and publishes nothing. This measurement suite uses macOS physical memory and CPU accounting. Its results apply to the measured executable and machine only.
