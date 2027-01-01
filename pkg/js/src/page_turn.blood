@@ -9,6 +9,8 @@ pub enum PageTurn {
     Timers { now: u64 }
     Dispatch { target: view str, event: view str }
     Key { target: view str, event: view str, key: view str }
+    Edit { target: view str, event: view str, input_type: view str }
+    Submit { target: view str, submitter: view str }
     Fragment { url: view str }
     ScriptResult { key: view str, success: bool }
     Message { worker: u64, source: u64, origin: view str, payload: view str, failed: bool }
@@ -63,6 +65,8 @@ priv fn execute_turn(mut sess: JsSession, turn: PageTurn) -> EvalResult needs { 
         .Timers { now } => tick_timers_turn(mut sess, now)
         .Dispatch { target, event } => dispatch_event_turn(mut sess, target.to_owned(), event.to_owned(), "")
         .Key { target, event, key } => dispatch_event_turn(mut sess, target.to_owned(), event.to_owned(), key.to_owned())
+        .Edit { target, event, input_type } => dispatch_event_turn(mut sess, target.to_owned(), event.to_owned(), "", input_type.to_owned())
+        .Submit { target, submitter } => dispatch_event_turn(mut sess, target.to_owned(), "submit", "", "", submitter.to_owned())
         .Fragment { url } => change_fragment_turn(mut sess, url.to_owned())
         .ScriptResult { key, success } => dispatch_script_result_turn(mut sess, key.to_owned(), success)
         .Message { worker, source, origin, payload, failed } => deliver_realm_event_turn(mut sess, worker, source, origin.to_owned(), payload.to_owned(), failed)

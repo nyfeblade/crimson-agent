@@ -13,6 +13,7 @@ priv fn dom_capture_option(heap: JsHeap, args: Vec<JsVal>) -> bool {
 // Additions advance the serial, removals shrink the registry. Read target
 // keys and callbacks live, since neither edit changes these bounds.
 priv struct DispatchWindow {
+    invoked: bool = false
     serial: u64 = 0u64
     count: u64 = 0u64
     first: u64 = 0u64
@@ -66,6 +67,7 @@ priv fn dom_listener_phase(
             } else { .None }
         }
         if live is .Some(i) {
+            window.invoked = true
             let cb = vm.event_listeners[i].callback
             let once = vm.event_listeners[i].once
             let saved = vm.temp_roots.len()
@@ -85,7 +87,7 @@ priv fn dom_listener_phase(
 
 priv fn dom_dispatch_path(
     mut vm: Vm, key: str, event: crimson.core.ObjId, name: str, bubbles: bool, depth: u64
-) -> JsVal needs { ScriptLayout } {
+) -> (JsVal, bool) needs { ScriptLayout } {
     let path: Vec<str> = []
     let target = if key.is_empty() { "document" } else { key.clone() }
     if target != "document" {
@@ -106,7 +108,7 @@ priv fn dom_dispatch_path(
     while remaining > 0u64 {
         remaining -= 1u64
         let _ = dom_listener_phase(mut vm, mut window, path[remaining], event, name, true, false, depth)
-        if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { return .Undefined }
+        if vm.has_exception || vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) { return (.Undefined, window.invoked) }
     }
     let result = dom_listener_phase(mut vm, mut window, target, event, name, true, true, depth)
     if !vm.has_exception && !vm.heap.is_truthy(vm.heap.get_prop(event, "__stopped")) {
@@ -120,7 +122,7 @@ priv fn dom_dispatch_path(
         }
         let _ = vm.temp_roots.pop() ?? .Undefined
     }
-    result
+    (result, window.invoked)
 }
 
 // A host-dispatched window event includes the microtask checkpoint after its

@@ -253,3 +253,31 @@ test "seeding siblings after insert, removal and reparent preserves unique links
     sess.seed_dom_tree([DomNodeSnapshot { id: "c", tag: "li", parent_id: "right" }])
     assert sess.eval("order()").value == "a|bc"
 }
+
+test "host key and submit events distinguish callbacks from unrelated listeners" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "field", tag: "input" },
+        DomNodeSnapshot { id: "send", tag: "button" },
+        DomNodeSnapshot { id: "form", tag: "form" }
+    ])
+    assert sess.eval("""
+        const button=document.getElementById('send'), trace=[];
+        const input=document.getElementById('field');
+        button.addEventListener('keydown', () => trace.push('other'));
+        input.addEventListener('keypress', e => trace.push(e.charCode, e.composed, e.shiftKey));
+        input.addEventListener('beforeinput', e => {trace.push(e.inputType); e.preventDefault()});
+        input.addEventListener('change', e => {trace.push(e.cancelable); e.preventDefault()});
+        document.addEventListener('invalid', () => trace.push('unexpected'));
+        document.getElementById('form').addEventListener('submit', e => trace.push(e.submitter===button));
+    """).error.is_none()
+    provide { ScriptLayout.Current(.None) } {
+        assert !execute_turn(mut sess, .Key {target: "field", event: "keydown", key: "Enter"}).listener_invoked
+        assert execute_turn(mut sess, .Key {target: "field", event: "keypress", key: "Enter"}).listener_invoked
+        assert execute_turn(mut sess, .Edit {target: "field", event: "beforeinput", input_type: "insertLineBreak"}).default_prevented
+        assert !execute_turn(mut sess, .Dispatch {target: "field", event: "change"}).default_prevented
+        assert !execute_turn(mut sess, .Dispatch {target: "field", event: "invalid"}).listener_invoked
+        assert execute_turn(mut sess, .Submit {target: "form", submitter: "send"}).listener_invoked
+    }
+    assert sess.eval("trace.join(',')").value == "13,true,false,insertLineBreak,false,true"
+}

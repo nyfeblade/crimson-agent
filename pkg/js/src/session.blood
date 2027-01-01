@@ -773,7 +773,10 @@ pub fn JsSession.dispatch_event(mut sess: JsSession, target_id: str, event_type:
     }
 }
 
-priv fn dispatch_event_turn(mut sess: JsSession, target_id: str, event_type: str, key: str) -> EvalResult needs { ScriptLayout } {
+priv fn dispatch_event_turn(
+    mut sess: JsSession, target_id: str, event_type: str, key: str,
+    input_type: str = "", submitter: str = ""
+) -> EvalResult needs { ScriptLayout } {
     sess.vm.logs.clear()
     sess.vm.mutations.clear()
     sess.vm.turn_canvas_batches.clear()
@@ -804,14 +807,33 @@ priv fn dispatch_event_turn(mut sess: JsSession, target_id: str, event_type: str
         sess.vm.heap.set_prop(ev_oid, "code", label)
         sess.vm.heap.set_prop(ev_oid, "which", code)
         sess.vm.heap.set_prop(ev_oid, "keyCode", code)
+        sess.vm.heap.set_prop(ev_oid, "charCode", if event_type == "keypress" { code } else { .Num { v: 0.0 } })
+        sess.vm.heap.set_prop(ev_oid, "location", .Num { v: 0.0 })
+        sess.vm.heap.set_prop(ev_oid, "altKey", .Bool { v: false })
+        sess.vm.heap.set_prop(ev_oid, "ctrlKey", .Bool { v: false })
+        sess.vm.heap.set_prop(ev_oid, "metaKey", .Bool { v: false })
+        sess.vm.heap.set_prop(ev_oid, "shiftKey", .Bool { v: false })
         sess.vm.heap.set_prop(ev_oid, "repeat", .Bool { v: false })
         sess.vm.heap.set_prop(ev_oid, "isComposing", .Bool { v: false })
     }
+    if !input_type.is_empty() {
+        let kind = sess.vm.heap.intern_str(input_type)
+        sess.vm.heap.set_prop(ev_oid, "inputType", kind)
+        sess.vm.heap.set_prop(ev_oid, "data", .Null)
+        sess.vm.heap.set_prop(ev_oid, "isComposing", .Bool { v: false })
+    }
+    if event_type == "submit" {
+        let button: JsVal = if submitter.is_empty() { .Null } else { .Obj { id: dom_make_element_handle(mut sess.vm, submitter) } }
+        sess.vm.heap.set_prop(ev_oid, "submitter", button)
+    }
     sess.vm.heap.set_prop(ev_oid, "target", target_obj)
     sess.vm.heap.set_prop(ev_oid, "currentTarget", target_obj)
-    sess.vm.heap.set_prop(ev_oid, "bubbles", .Bool { v: true })
-    sess.vm.heap.set_prop(ev_oid, "cancelable", .Bool { v: true })
-    sess.vm.heap.set_prop(ev_oid, "composed", .Bool { v: false })
+    let bubbles = event_type != "invalid"
+    let cancelable = event_type != "change" && event_type != "input"
+    let composed = !key.is_empty() || event_type == "input" || event_type == "beforeinput" || event_type == "click"
+    sess.vm.heap.set_prop(ev_oid, "bubbles", .Bool { v: bubbles })
+    sess.vm.heap.set_prop(ev_oid, "cancelable", .Bool { v: cancelable })
+    sess.vm.heap.set_prop(ev_oid, "composed", .Bool { v: composed })
     sess.vm.heap.set_prop(ev_oid, "defaultPrevented", .Bool { v: false })
     sess.vm.heap.set_prop_non_enum(ev_oid, "__stopped", .Bool { v: false })
     sess.vm.heap.set_prop_non_enum(ev_oid, "__stoppedImmediate", .Bool { v: false })
@@ -820,7 +842,7 @@ priv fn dispatch_event_turn(mut sess: JsSession, target_id: str, event_type: str
     sess.vm.temp_roots.push(target_obj)
     sess.vm.temp_roots.push(.Obj { id: ev_oid })
 
-    let last_val = dom_dispatch_path(mut sess.vm, target_id, ev_oid, event_type, true, 0u64)
+    let (last_val, invoked) = dom_dispatch_path(mut sess.vm, target_id, ev_oid, event_type, bubbles, 0u64)
     sess.vm.heap.set_prop(ev_oid, "currentTarget", .Null)
     sess.vm.heap.set_prop(ev_oid, "eventPhase", .Num { v: 0.0 })
 
@@ -831,7 +853,8 @@ priv fn dispatch_event_turn(mut sess: JsSession, target_id: str, event_type: str
         vm_drain_microtasks(mut sess.vm)
     }
     let result = finish_turn_result(mut sess.vm, last_val, .None, gc_runs_before, gc_reclaimed_before)
-    result.default_prevented = cancelled
+    result.default_prevented = cancelable && cancelled
+    result.listener_invoked = invoked
     move result
 }
 

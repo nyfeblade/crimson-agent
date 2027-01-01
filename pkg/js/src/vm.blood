@@ -32,6 +32,8 @@ pub enum DomMutation {
 
 pub struct EvalResult {
     pub default_prevented: bool = false
+    /// At least one listener ran on the actual event path.
+    pub listener_invoked: bool = false
     /// Script evaluation sampled its result before a nonempty microtask checkpoint.
     pub microtasks_after_eval: bool = false
     pub value: str
