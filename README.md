@@ -121,6 +121,15 @@ printf '%s' '<ul><li><a>Atlas</a><b>$12</b></li><li><a>Birch</a></li></ul>' |
 
 The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use static HTML unless you add `--live`. **Screenshots and PDFs run scripts by default.** JSONL, MCP and `/browse` default to `auto`, which can run scripts. To keep a read static, send `"mode":"static"` with the initial HTML or URL. Support for modern JavaScript, CSS and browser APIs is partial.
 
+**On the experimental rendering branch**, one-shot PNG and PDF captures finish supported finite CSS animations. Use `--animations start` to sample the initial CSS frame. These commands can now save a partial frame when a script fails or a resource is unavailable. Check stderr, or add `--strict` to withhold output for detected script, stylesheet, image or timer problems. A strict success still cannot prove visual accuracy or hydration. Reads and interactive protocols keep their existing error behavior.
+
+```sh
+crimson screenshot https://example.org/ -o page.png --strict
+crimson screenshot https://shop.example/ -o shop.png --style-origin https://static.example
+```
+
+The optional HTTPS origin grants anonymous stylesheet requests only. The [rendering benchmark](docs/visual-capture.md) separates live results, controlled replays and partial frames.
+
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
 ## Benchmarks
