@@ -1,0 +1,91 @@
+"""Verify raster results against equivalent documents and check HTTP grants."""
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+def capture(doc, *flags, error='', warning='', pdf=False):
+    with tempfile.TemporaryDirectory() as folder:
+        dest = Path(folder) / 'frame'
+        url = doc.startswith('http://')
+        args = [sys.argv[1], 'pdf' if pdf else 'screenshot', doc if url else '-',
+                '--width', '100', '--height', '80', '-o', str(dest), *flags]
+        run = subprocess.run(args, input='' if url else doc, text=True, capture_output=True, timeout=10)
+        if error:
+            assert run.returncode and error in run.stderr and not dest.exists(), run
+            return
+        assert not run.returncode and not run.stdout, run
+        if warning:
+            assert 'partial frame' in run.stderr and warning in run.stderr, run
+        else:
+            assert not run.stderr, run.stderr
+        data = dest.read_bytes()
+        assert data.startswith(b'%PDF-' if pdf else b'\x89PNG'), data[:12]
+        return data
+
+
+red = '<style>body{background:red}</style>'
+blue = '<style>body{background:blue}</style>'
+reference = capture(red)
+assert reference != capture(blue)
+broken = red + '<script>throw new Error("test")</script>'
+assert capture(broken, warning='script_error') == reference
+capture(broken, '--strict', error='script_error')
+assert capture(broken, warning='script_error', pdf=True) == capture(red, pdf=True)
+# A failed dependency graph must not execute even the valid prefix.
+blocked = red + """<script>document.body.style.background='blue'</script>
+    <script src="https://unapproved.invalid/missing.js"></script>"""
+assert capture(blocked, warning='script_unavailable') == reference
+capture(blocked, '--strict', error='script_unavailable')
+capture(red, '--style-origin', 'http://127.0.0.1:4567', error='expected a public HTTPS')
+animated = '''<style>body{margin:0}div{width:100px;height:80px;background:red;
+    opacity:0;animation:1s 1s forwards arrive}@keyframes arrive{from{opacity:0}to{opacity:1}}</style><div></div>'''
+assert capture(animated) == reference
+assert capture(animated, '--animations', 'start') != reference
+svg = '<img width="40" height="40" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2040%27%3E%3Crect%20width=%2740%27%20height=%2740%27%20fill=%27red%27/%3E%3C/svg%3E">'
+assert capture(svg, '--strict') != capture('<img width="40" height="40">')
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        requests.append((self.path, self.headers.get('Cookie')))
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/css' if self.path == '/a.css' else 'text/html')
+        self.send_header('Set-Cookie', 'hidden=secret; Path=/')
+        if self.path == '/blocked':
+            self.send_header('Content-Security-Policy', "img-src 'none'; style-src 'none'")
+        self.end_headers()
+        self.wfile.write(pages.get(self.path, '').encode())
+
+    def log_message(self, *args):
+        pass
+
+
+with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(('127.0.0.1', 0), Handler) as other:
+    origin = f'http://127.0.0.1:{app.server_port}'
+    foreign = f'http://127.0.0.1:{other.server_port}'
+    link = '<link rel="stylesheet" href="/a.css">'
+    requests = []
+    pages = {'/first': link + red, '/last': link + red + link, '/a.css': 'body{background:blue}',
+             '/blocked': link + svg, '/denied': f'<img src="{foreign}/secret">',
+             '/wrong': f'<link rel="stylesheet" href="{foreign}/a.css">'}
+    for server in (app, other):
+        threading.Thread(target=server.serve_forever, args=(.01,), daemon=True).start()
+    try:
+        assert capture(origin + '/first', '--strict') == reference
+        assert capture(origin + '/last', '--strict') == capture(blue)
+        assert requests == [('/first', None), ('/a.css', None), ('/last', None), ('/a.css', None)], requests
+        requests.clear()
+        capture(origin + '/blocked', warning='image_unavailable')
+        capture(origin + '/blocked', '--strict', error='stylesheet_unavailable')
+        capture(origin + '/denied', '--strict', error='image_unavailable')
+        capture(origin + '/wrong', '--strict', error='stylesheet_unavailable')
+        assert requests == [('/blocked', None), ('/blocked', None), ('/denied', None), ('/wrong', None)], requests
+    finally:
+        app.shutdown()
+        other.shutdown()
+
+print('PASS capture pixels, CSS ordering, animation, partial frames, strict errors and origin isolation')

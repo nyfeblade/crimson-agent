@@ -19,6 +19,8 @@ pub struct PreparedDocument {
     // Layout-only hosts can keep SVG geometry without allocating pixels.
     // Call Page.prepare_inline_svgs before the first paint.
     pub defer_inline_svgs: bool = false
+    // Display the parsed document when the host cannot supply its scripts.
+    pub inert: bool = false
     priv has_modules: bool = false
     priv host_tasks: bool = false
     priv response_csp: str = ""

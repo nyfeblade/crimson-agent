@@ -99,17 +99,22 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
     b.styles_width = 0u64
     b.styles_revision = doc.revision
     let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
-    let origin = if local { b.live_origin.clone() } else { b.style_origin.clone() }
+    let same = local || b.exporting
+    let loopback = same && b.live_origin.starts_with("http://127.0.0.1:")
+    let request_limit = if b.exporting { 96u64 } else { 8u64 }
+    let byte_limit = if b.exporting { 8388608u64 } else { 2097152u64 }
     let bytes = 0u64
     for saved in b.loaded_styles { bytes += saved.source.len() }
     for href in sheets {
-        if origin.is_empty() || b.live_origin.is_empty() { b.css_unavailable = true; break }
+        if (!same && b.style_origin.is_empty()) || b.live_origin.is_empty() { b.css_unavailable = true; break }
         if b.style_requests.contains(href) { continue }
-        if b.style_requests.len() >= 8u64 { b.css_unavailable = true; break }
+        if b.style_requests.len() >= request_limit { b.css_unavailable = true; break }
         // Interactive loopback sessions can load anonymous sheets from the
         // granted app. Check the exact port before and after CSP upgrades.
-        let prepared = if local {
-            if !permitted(origin, href) { b.css_unavailable = true; continue }
+        let own = same && permitted(b.live_origin, href)
+        let origin = if own { b.live_origin.clone() } else { b.style_origin.clone() }
+        if origin.is_empty() { b.css_unavailable = true; continue }
+        let prepared = if own && loopback {
             b.policy.prepare_request_url(href, .Stylesheet)
         } else { b.policy.prepare_resource(href, .Stylesheet) }
         let .Ok(url) = prepared else { b.css_unavailable = true; continue }
@@ -120,7 +125,7 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
         let jar = crimson.net.CookieJar.with_max(1u64)
         let .Ok(res) = get(origin, url, mut jar) else { b.css_unavailable = true; continue }
         let mime = crimson.core.ascii_lower(res.content_type)
-        if res.status != 200u16 || res.body.len() + bytes > 2097152u64 ||
+        if res.status != 200u16 || res.body.len() + bytes > byte_limit ||
             (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
         bytes += res.body.len()
         b.loaded_styles.push(LoadedStyle { url: href.clone(), source: res.body_text() })
@@ -133,17 +138,19 @@ priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f3
     b.styles_revision = doc.revision
     b.css_unavailable = false
     let order: Vec<crimson.dom.LinkedStyle> = []
+    let request_limit = if b.exporting { 96u64 } else { 8u64 }
+    let byte_limit = if b.exporting { 8388608u64 } else { 2097152u64 }
     let before = 0u64
     let bytes = 0u64
     for id in doc.query_selector_all("style,link") {
         if doc.nodes[id.index()].tag == "style" { before += 1u64; continue }
         let url = crimson.engine.projected_stylesheet_url(doc, id, width, height)
         if url.is_empty() { continue }
-        if order.len() >= 8u64 { b.css_unavailable = true; break }
+        if order.len() >= request_limit { b.css_unavailable = true; break }
         let found = false
         for sheet in b.loaded_styles {
             if sheet.url != url { continue }
-            if bytes + sheet.source.len() > 2097152u64 { break }
+            if bytes + sheet.source.len() > byte_limit { break }
             order.push(crimson.dom.LinkedStyle { before, source: sheet.source.clone() })
             bytes += sheet.source.len()
             found = true

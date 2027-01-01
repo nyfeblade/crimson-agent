@@ -34,7 +34,7 @@ priv fn index_animated_boxes(mut page: Page) {
 
 /// Hosts can stop scheduling finished animations. Explicit sampling remains
 /// seekable, including backwards across the start or end of a finite effect.
-pub fn Page.tick_css_animations(mut page: Page, elapsed_ms: f64, fonts: crimson.font.FontSet) -> bool {
+pub fn Page.tick_css_animations(mut page: Page, elapsed_ms: f64, fonts: crimson.font.FontSet, finish_finite: bool = false) -> bool {
     if page.animations.is_empty() { return false }
     let changed = false
     let needs_layout = false
@@ -42,11 +42,10 @@ pub fn Page.tick_css_animations(mut page: Page, elapsed_ms: f64, fonts: crimson.
     let running = false
     for target in page.animations {
         let base = target.base
-        if base.animation_infinite || elapsed_ms < base.animation_delay_ms.to_f64()
-            + base.animation_duration_ms.to_f64() * base.animation_iteration_count.to_f64() {
-            running = true
-        }
-        let next = crimson.css.sample_keyframes(base, page.keyframes[target.rule], elapsed_ms)
+        let end = base.animation_delay_ms.to_f64() + base.animation_duration_ms.to_f64() * base.animation_iteration_count.to_f64()
+        let at = if finish_finite && !base.animation_infinite && end > elapsed_ms { end } else { elapsed_ms }
+        if base.animation_infinite || at < end { running = true }
+        let next = crimson.css.sample_keyframes(base, page.keyframes[target.rule], at)
         let prev = page.styles.styles[target.slot]
         if prev == next { continue }
         changed = true

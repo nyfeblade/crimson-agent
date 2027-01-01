@@ -31,6 +31,14 @@ priv struct Browser {
     // Set only at process launch. Navigation and reset never restore this grant.
     post_once: str = ""
     form_once: str = ""
+    // Only a one-shot CLI export can return a partial frame. Never opt a
+    // persistent session, read or action into this policy.
+    exporting: bool = false
+    strict_export: bool = false
+    finish_css: bool = true
+    export_bytes: Vec<u8> = []
+    script_warning: str = ""
+    image_unavailable: bool = false
     style_origin: str = ""
     loopback_styles: bool = false
     module_origin: str = ""
@@ -157,7 +165,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     }
     b.policy = crimson.net.SecurityContext.for_child(url, policy)
     // A projected navigation needs linked styles before the first script.
-    if b.projected && !b.live_origin.is_empty() && (b.loopback_styles || !b.style_origin.is_empty()) {
+    if b.exporting || (b.projected && !b.live_origin.is_empty() && (b.loopback_styles || !b.style_origin.is_empty())) {
         crimson.engine.set_document_base(mut doc, url)
         document_styles(mut b, doc, b.loopback_styles)
         check_projection(mut b, doc, r, false)
@@ -173,9 +181,15 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     source.set_content_security_policy(policy)
     let scripts = match prepare_scripts(mut b, mut source) {
         .Ok(texts) => texts
-        .Err(reason) => return .Err(reason)
+        .Err(reason) => {
+            if !partial_frame(b, reason) { return .Err(reason) }
+            // Never run a prefix of an incomplete dependency graph.
+            source.inert = true
+            b.script_warning = reason
+            []
+        }
     }
-    let sheets = if is_render(r.op) || b.channel == "--cdp" || b.channel == "--webdriver" {
+    let sheets = if (!b.exporting && is_render(r.op)) || b.channel == "--cdp" || b.channel == "--webdriver" {
         appearance(mut b, source)
     } else { [] }
     let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
@@ -300,7 +314,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
     if r.revision > 0u64 && r.revision != b.revision { return .Err("stale_revision") }
     if r.op == "commit" && b.document_mode { return .Err("live_required") }
     if r.op == "check" { return check_global(mut b, r) }
-    let fonts = crimson.font.FontSet.empty()
+    let fonts = if is_render(r.op) { capture_fonts() } else { crimson.font.FontSet.empty() }
     if r.html.is_some() || !r.url.is_empty() {
         if load(mut b, r, fonts) is .Err(e) { return .Err(e) }
     }
@@ -404,8 +418,12 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 b.receipt = "{\"action\":\"${r.op}\",\"domRevisionChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
             }
             if status is .Err(err) {
-                if err == "not_ready" { b.tab = .Live { page: move page } }
-                return .Err(err.clone())
+                if partial_frame(b, err) {
+                    b.script_warning = err.clone()
+                } else {
+                    if err == "not_ready" { b.tab = .Live { page: move page } }
+                    return .Err(err.clone())
+                }
             }
             if b.projected {
                 // A timer or action can add or replace a stylesheet. Discover
@@ -421,7 +439,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             } else if r.op == "snapshot" {
                 .Ok(snapshot(page))
             } else if is_render(r.op) {
-                capture(mut b, mut page, r)
+                capture(mut b, mut page, r, mut fonts)
             } else { read_doc(page.doc, r, "", crimson.core.Point.new(page.scroll_x, page.scroll_y), true, b.style_order) }
             b.tab = .Live { page: move page }
             result

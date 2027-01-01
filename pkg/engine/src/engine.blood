@@ -451,7 +451,7 @@ pub fn Page.from_document(
 ) -> Page {
     let url = move source.url
     let doc = move source.doc
-    let scheduled = script_schedule(doc, source.scripts)
+    let scheduled = if source.inert { [] } else { script_schedule(doc, source.scripts) }
     let script_queue = ScriptQueue {}
     let title = doc.title()
     if title.is_empty() { title = url.clone() }
@@ -464,7 +464,7 @@ pub fn Page.from_document(
     js_session.set_ready_state("loading")
     seed_js_dom_snapshot(doc, title, mut js_session)
     let realms = start_window_runtime(doc, url, title, source.response_csp, mut js_session)
-    if source.host_tasks { schedule_host_scripts(doc, realms.tree.frames[0u64], mut script_queue) }
+    if !source.inert && source.host_tasks { schedule_host_scripts(doc, realms.tree.frames[0u64], mut script_queue) }
     js_session.init_style_surface(external_css, viewport_w, viewport_h)
     if !linked.is_empty() { install_linked_styles(mut js_session, doc, "", linked) }
     let console_logs: Vec<str> = []
@@ -561,6 +561,7 @@ pub fn Page.from_document(
     }
     bind_animations(mut page)
     index_animated_boxes(mut page)
+    if source.inert { return move page }
     if !source.host_tasks && !activation_interrupted(page, 0u64) { finish_document(mut page, fonts) }
     if !activation_interrupted(page, 0u64) { let _ = deliver_layout_changes(mut page, fonts) }
     if !activation_interrupted(page, 0u64) { let _ = page.pump_contexts(fonts) }
