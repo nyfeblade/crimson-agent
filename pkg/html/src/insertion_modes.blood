@@ -840,6 +840,12 @@ priv fn tb_mode_in_body_end(mut tb: TreeBuilder, tok: Token, lower_name: str) ->
     .Done
 }
 
+priv fn tb_body_text(mut tb: TreeBuilder, move text: str) {
+    tb_reconstruct_active_formatting(mut tb)
+    if !is_all_ascii_ws(text) { tb.frameset_ok = false }
+    tb_insert_owned_text(mut tb, move text)
+}
+
 priv fn tb_mode_in_body(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
     match tok {
         .NullChar => {
@@ -847,11 +853,7 @@ priv fn tb_mode_in_body(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             .Done
         }
         .Text(s) => {
-            tb_reconstruct_active_formatting(mut tb)
-            tb_insert_text(mut tb, s)
-            if !is_all_ascii_ws(s) {
-                tb.frameset_ok = false
-            }
+            tb_body_text(mut tb, s.clone())
             .Done
         }
         .Comment(c) => {

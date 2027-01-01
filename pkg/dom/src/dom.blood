@@ -180,13 +180,18 @@ pub fn Document.create_doctype(mut doc: Document, name: str) -> crimson.core.Nod
 }
 
 pub fn Document.create_text(mut doc: Document, text: str) -> crimson.core.NodeId {
+    doc.create_owned_text(text.clone())
+}
+
+/// Accept ownership of text that has already been decoded by the tokenizer.
+pub fn Document.create_owned_text(mut doc: Document, move text: str) -> crimson.core.NodeId {
     let idx = doc.nodes.len()
     let id = crimson.core.NodeId.from_index(idx)
     doc.nodes.push(Node {
         id
         kind: .Text
         tag: "#text"
-        text: text.clone()
+        text: move text
         attrs: []
         parent: crimson.core.NodeId.none()
         first_child: crimson.core.NodeId.none()

@@ -748,7 +748,7 @@ priv fn tb_insert_node(mut tb: TreeBuilder, node_id: crimson.core.NodeId, overri
     tb.doc.append_child(target, node_id)
 }
 
-priv fn tb_append_text_into_parent(mut tb: TreeBuilder, parent: crimson.core.NodeId, text: str) {
+priv fn tb_append_text_into_parent(mut tb: TreeBuilder, parent: crimson.core.NodeId, move text: str) {
     if text.is_empty() || !tb.doc.is_valid(parent) { return }
     let last = tb.doc.nodes[parent.index()].last_child
     if last.is_some() && tb.doc.is_valid(last) && tb.doc.nodes[last.index()].kind is .Text {
@@ -756,12 +756,16 @@ priv fn tb_append_text_into_parent(mut tb: TreeBuilder, parent: crimson.core.Nod
         tb.doc.revision += 1u64
         return
     }
-    let tid = tb.doc.create_text(text)
+    let tid = tb.doc.create_owned_text(move text)
     tb.doc.append_child(parent, tid)
 }
 
 /// Insert text at the appropriate place (merges adjacent `.Text` nodes including before foster-parented `<table>`).
 priv fn tb_insert_text(mut tb: TreeBuilder, text: str) {
+    if !text.is_empty() { tb_insert_owned_text(mut tb, text.clone()) }
+}
+
+priv fn tb_insert_owned_text(mut tb: TreeBuilder, move text: str) {
     if text.is_empty() { return }
     let target = tb_current_node_id(tb)
     if tb_is_foster_location(tb, target) {
@@ -773,13 +777,13 @@ priv fn tb_insert_text(mut tb: TreeBuilder, text: str) {
                 .Some(tbi) => ti > tbi
             }
             if tmpl_wins {
-                tb_append_text_into_parent(mut tb, tb.open_stack[ti].id, text)
+                tb_append_text_into_parent(mut tb, tb.open_stack[ti].id, move text)
                 return
             }
         }
         if last_tbl is .None {
             let root_target = if !tb.open_stack.is_empty() { tb.open_stack[0u64].id } else { tb.doc.root }
-            tb_append_text_into_parent(mut tb, root_target, text)
+            tb_append_text_into_parent(mut tb, root_target, move text)
             return
         }
         if last_tbl is .Some(tbi) {
@@ -792,16 +796,16 @@ priv fn tb_insert_text(mut tb: TreeBuilder, text: str) {
                     tb.doc.revision += 1u64
                     return
                 }
-                let tid = tb.doc.create_text(text)
+                let tid = tb.doc.create_owned_text(move text)
                 let _ = tb.doc.insert_before(table_parent, tid, table_id)
                 return
             }
             let prev_elem = if tbi > 0u64 { tb.open_stack[tbi - 1u64].id } else { tb.doc.root }
-            tb_append_text_into_parent(mut tb, prev_elem, text)
+            tb_append_text_into_parent(mut tb, prev_elem, move text)
             return
         }
     }
-    tb_append_text_into_parent(mut tb, target, text)
+    tb_append_text_into_parent(mut tb, target, move text)
 }
 
 priv fn tb_insert_comment(mut tb: TreeBuilder, data: str, target_override: Option<crimson.core.NodeId>) {

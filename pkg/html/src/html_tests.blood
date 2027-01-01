@@ -1303,3 +1303,15 @@ test "short named references still honor exact spelling and attribute boundaries
     assert doc.nodes[node.index()].tag == "custom-box"
     assert (doc.get_attr(node, "data-name") ?? "") == "&"
 }
+
+test "in-body text reconstruction preserves decoded runs and tokenizer boundaries" {
+    let doc = parse("<p><b>before</p>a&amp;b<em>after</em></b><pre>\nfirst\nsecond</pre><div>x\0y &lt; z</div>")
+    let bold = doc.find_all_tag("b")
+    assert bold.len() == 2u64
+    assert doc.text_content(bold[0u64]) == "before"
+    assert doc.text_content(bold[1u64]) == "a&bafter"
+    assert doc.text_content(doc.find_all_tag("pre")[0u64]) == "first\nsecond"
+    let div = doc.find_all_tag("div")[0u64]
+    assert doc.text_content(div) == "xy < z"
+    assert doc.nodes[div.index()].first_child == doc.nodes[div.index()].last_child
+}

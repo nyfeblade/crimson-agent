@@ -234,6 +234,13 @@ priv fn tb_run(mut tb: TreeBuilder, head_only: bool = false) {
     while !tb.stop_parsing {
         let cdata = tb_cdata_mode(tb)
         let tok = tokenizer_next_token(mut tb.tok, cdata)
+        // Body text never needs reprocessing. Transfer the tokenizer's
+        // allocation into the DOM, including when formatting is reconstructed.
+        if tok is .Text(_) && tb.mode is .InBody && cdata is .Disabled && !tb.ignore_next_lf {
+            let .Text(s) = move tok else { continue }
+            tb_body_text(mut tb, move s)
+            continue
+        }
         let is_eof = tok is .Eof
         tb_dispatch_token(mut tb, move tok, head_only)
         if is_eof {
