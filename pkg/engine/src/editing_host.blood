@@ -1,0 +1,46 @@
+namespace crimson.engine
+
+// The agent can position a caret only at the end of a simple editing host.
+// Leave rich documents alone until selection and block splitting are available.
+priv fn edit_paragraph(mut page: Page, node: crimson.core.NodeId, fonts: crimson.font.FontSet) -> bool {
+    if page.doc.focused_node != node || !page.doc.is_valid(node) || !visible_focus(page) { return false }
+    let kind = crimson.core.ascii_lower(page.doc.get_attr(node, "contenteditable") ?? "false")
+    if kind != "true" && !kind.is_empty() { return false }
+    let tag = page.doc.nodes[node.index()].tag
+    if tag != "div" && tag != "section" && tag != "article" && tag != "body" { return false }
+    let first = page.doc.nodes[node.index()].first_child
+    let cursor = first
+    while page.doc.is_valid(cursor) {
+        let child = page.doc.nodes[cursor.index()]
+        if !(child.kind is .Text) && child.tag != "div" && child.tag != "br" { return false }
+        cursor = child.next_sibling
+    }
+    let count = if first.is_none() { 2u64 } else { 1u64 }
+    for _ in 0u64..count {
+        let block = page.doc.create_element("div")
+        let line = page.doc.create_element("br")
+        page.doc.append_child(block, line)
+        page.doc.append_child(node, block)
+    }
+    seed_js_dom_snapshot(page.doc, page.title, mut page.js_session)
+    relayout_after_dom_change(mut page, fonts)
+    if page.js_session.has_listener("input") && page.doc.is_valid(node) {
+        let target = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
+        let result = page_turn(mut page, fonts, .Edit { target, event: "input", input_type: "insertParagraph" })
+        commit_key_turn(mut page, node, move result, fonts)
+    }
+    true
+}
+
+test "paragraph editing preserves text and publishes the mutation before input" {
+    let page = Page.load_html("https://example.org/", """
+        <div id="host" contenteditable="true">draft</div>
+        <script>const h=document.getElementById('host');
+        h.addEventListener('input',e=>{document.title=e.inputType+':'+h.querySelectorAll('br').length})</script>
+        """, [], 640.0, 480.0)
+    let .Some(node) = page.doc.find_by_id("host") else { assert false; return }
+    page.doc.set_focused(node)
+    assert edit_paragraph(mut page, node, crimson.font.FontSet.empty())
+    assert page.doc.serialize_inner_html(node) == "draft<div><br></div>"
+    assert page.title == "insertParagraph:1"
+}
