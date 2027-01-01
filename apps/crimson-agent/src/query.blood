@@ -12,6 +12,14 @@ priv struct Column {
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
+priv struct CommitExpectation {
+    selector: str
+    change: str
+    text: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
 priv struct Request {
     op: str
     width: u64 = 1280u64
@@ -26,6 +34,8 @@ priv struct Request {
     tableHeaders: Option<Vec<str>> = .None
     selector: str = ""
     fields: Vec<Column> = []
+    intent: str = ""
+    expect: Option<CommitExpectation> = .None
     target: str = ""
     value: str = ""
     revision: u64 = 0u64
@@ -54,6 +64,7 @@ priv fn missing_value(r: Request, input: std.json.Cursor) -> bool {
 
 priv fn validate(r: Request) -> bool {
     // Reject before navigation or action dispatch. A failed read cannot undo a write.
+    if r.op != "commit" && (!r.intent.is_empty() || r.expect.is_some()) { return false }
     if r.requireSettled && r.op != "text" && r.op != "extract" && r.op != "links" &&
         r.op != "html" && r.op != "markdown" && r.op != "inspect" { return false }
     if !r.observe.is_empty() && (!is_action(r.op) || r.observe.len() > 512u64) { return false }
@@ -81,6 +92,7 @@ priv fn validate(r: Request) -> bool {
             r.revision > 0u64 && r.html.is_none() && r.url.is_empty() && r.fields.is_empty() &&
             r.wait.is_empty() && r.selector.is_empty() && (r.mode == "live" || r.mode == "auto")
     }
+    if r.op == "commit" { return valid_commit(r) }
     if r.op == "fillAndEnter" {
         if r.target.is_empty() || r.target.len() > 512u64 || r.value.is_empty() || r.revision == 0u64 ||
             r.html.is_some() || !r.url.is_empty() || (r.mode != "auto" && r.mode != "live") { return false }

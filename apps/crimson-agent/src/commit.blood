@@ -1,0 +1,161 @@
+/// A commit verifies a transition in ordered DOM text. No event delivery
+/// or local mutation proves that a server accepted a write.
+namespace crimson.agent
+
+@derive(std.Json)
+priv struct CommitReceipt {
+    action: str = "commit"
+    intent: str
+    phase: str = "preflight"
+    route: str = "none"
+    delivered: bool = false
+    defaultPrevented: bool = false
+    effectObserved: bool = false
+    settled: bool = false
+    pending: bool = false
+    pendingTimers: u64 = 0u64
+    remoteConfirmation: Option<bool> = .None
+    beforeCount: Option<u64> = .None
+    afterCount: Option<u64> = .None
+    previousItemsUnchanged: bool = false
+    prepended: Option<str> = .None
+    appended: Option<str> = .None
+}
+
+// A malformed selector returning zero nodes is indistinguishable from
+// an empty list. Accept a narrow grammar before making any changes.
+priv fn commit_selector(selector: str) -> bool {
+    if selector.is_empty() || selector.len() > 512u64 { return false }
+    let part = false
+    let name = false
+    let gap = false
+    for i in 0..selector.len() {
+        let c = selector.byte(i)
+        if crimson.core.is_ascii_whitespace(c) {
+            if name { return false }
+            gap = true
+        } else if c == 62u8 {
+            if name || !part { return false }
+            part = false
+        } else if c == 35u8 || c == 46u8 {
+            if name { return false }
+            name = true
+        } else if crimson.core.is_ascii_alpha(c) || c == 95u8 || c == 45u8 ||
+            crimson.core.is_ascii_digit(c) && part && !name && !gap {
+            part = true
+            name = false
+            gap = false
+        } else { return false }
+    }
+    part && !name
+}
+
+priv fn valid_commit(r: Request) -> bool {
+    let .Some(expect) = r.expect else { return false }
+    (r.intent == "addItem" || r.intent == "fillOnly") &&
+        (expect.change == "appendExactlyOne" || expect.change == "prependExactlyOne") &&
+        commit_selector(expect.selector) &&
+        !expect.text.trim().is_empty() && expect.text.len() <= 4096u64 &&
+        r.revision > 0u64 && r.target.len() <= 512u64 &&
+        (r.target.starts_with("@n") || r.target.starts_with("@e") || commit_selector(r.target)) &&
+        !r.value.trim().is_empty() && r.value.len() <= 4096u64 && !r.value.contains("\n") && !r.value.contains("\r") &&
+        r.html.is_none() && r.url.is_empty() && (r.mode == "auto" || r.mode == "live") &&
+        r.fields.is_empty() && r.selector.is_empty() && r.wait.is_empty() && r.observe.is_empty()
+}
+
+priv fn commit_list(doc: crimson.dom.Document, selector: str) -> Result<Vec<str>, str> {
+    let rows = doc.query_selector_all(selector)
+    if rows.len() > 4096u64 { return .Err("row_limit") }
+    let size = 0u64
+    let values: Vec<str> = []
+    for row in rows {
+        let text = query_text(doc, row, false)
+        size += text.len()
+        if size > 1048576u64 { return .Err("output_limit") }
+        values.push(move text)
+    }
+    .Ok(move values)
+}
+
+priv fn safe_editor(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
+    if !doc.is_valid(node) { return false }
+    let kind = fill_target_type(doc, node)
+    (kind == "text" || kind == "search") && !doc.has_attribute(node, "readonly") &&
+        !doc.has_attribute(node, "list") && !doc.has_attribute(node, "form") && doc.closest(node, "form").is_none() &&
+        !doc.has_attribute(node, "aria-controls") && !doc.has_attribute(node, "aria-autocomplete") &&
+        (doc.get_attr(node, "role") ?? "") != "combobox"
+}
+
+priv fn commit_pending(page: crimson.engine.Page, mut evidence: CommitReceipt) -> bool {
+    evidence.pendingTimers = page.js_session.pending_timer_count()
+    evidence.pending = evidence.pendingTimers > 0u64 || page.has_pending_fetches() ||
+        busy_scope(page.doc, page.doc.root, true)
+    evidence.pending
+}
+
+priv fn commit_item(mut b: Browser, mut page: crimson.engine.Page, node: crimson.core.NodeId, r: Request,
+                    fonts: crimson.font.FontSet, mut evidence: CommitReceipt) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let .Some(expect) = r.expect else { return .Err("invalid_request") }
+    if !safe_editor(page.doc, node) { return .Err("unsafe_target") }
+    if commit_pending(page, mut evidence) { return .Err("not_ready") }
+    let original_type = fill_target_type(page.doc, node)
+    let prior = match commit_list(page.doc, expect.selector) { .Ok(values) => values, .Err(e) => return .Err(e) }
+    evidence.beforeCount = .Some(prior.len())
+    if prior.len() >= 4096u64 { return .Err("row_limit") }
+    let prepend = expect.change == "prependExactlyOne"
+    let wanted = crimson.core.collapse_whitespace(expect.text).trim()
+    let had_grant = !b.post_once.is_empty()
+    for step in 0..2u64 {
+        let key = step == 1u64
+        if key {
+            b.now += 1u64
+            page.js_session.advance_clock(b.now)
+        }
+        evidence.route = if key { "enter" } else { "input" }
+        evidence.phase = "dispatch"
+        evidence.settled = false
+        evidence.delivered = false
+        evidence.afterCount = .None
+        evidence.previousItemsUnchanged = false
+        let command = if key { Request { op: "press", value: "Enter" } }
+            else { Request { op: "fill", value: r.value.clone() } }
+        let applied = apply_to_node(mut page, node, command, fonts)
+        if interrupted_turn(page) { evidence.phase = "settling"; return .Err("script_limit") }
+        // An input handler can append the item and clear its own editor.
+        if applied is .Err(e) && (key || e != "value_mismatch") { return .Err(e.clone()) }
+        evidence.delivered = true
+        evidence.phase = "settling"
+        let requested = page.has_pending_fetches()
+        let status = settle(mut b, mut page, "", fonts, true)
+        let pending = commit_pending(page, mut evidence)
+        if status is .Err(e) { return .Err(e.clone()) }
+        if pending { return .Err("not_ready") }
+        evidence.settled = true
+        evidence.phase = "verify"
+        let after = match commit_list(page.doc, expect.selector) { .Ok(values) => values, .Err(e) => return .Err(e) }
+        evidence.afterCount = .Some(after.len())
+        if after.len() < prior.len() || after.len() > prior.len() + 1u64 { return .Err("unexpected_change") }
+        let offset = if prepend && after.len() > prior.len() { 1u64 } else { 0u64 }
+        for i in 0..prior.len() {
+            if after[i + offset] != prior[i] { return .Err("unexpected_change") }
+        }
+        evidence.previousItemsUnchanged = true
+        if after.len() > prior.len() {
+            let added = if prepend { 0u64 } else { prior.len() }
+            if after[added] != wanted { return .Err("unexpected_change") }
+            evidence.effectObserved = true
+            if prepend { evidence.prepended = .Some(wanted.clone()) }
+            else { evidence.appended = .Some(wanted.clone()) }
+            evidence.phase = "verified"
+            return .Ok("true")
+        }
+        // Never replay an uncertain action, switch controls or submit a form.
+        if key || r.intent == "fillOnly" { return .Err("effect_not_observed") }
+        if requested || had_grant && b.post_once.is_empty() { return .Err("effect_uncertain") }
+        if applied.is_err() || page.doc.focused_node != node || action_node(page, r.target, b.document_id) != .Some(node) ||
+            !safe_editor(page.doc, node) || page.doc.input_value(node) != r.value || fill_target_type(page.doc, node) != original_type {
+            return .Err("target_changed")
+        }
+    }
+    .Err("effect_not_observed")
+}

@@ -283,6 +283,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
     }
     let action = is_action(r.op)
     if r.revision > 0u64 && r.revision != b.revision { return .Err("stale_revision") }
+    if r.op == "commit" && b.document_mode { return .Err("live_required") }
     if r.op == "check" { return check_global(mut b, r) }
     let fonts = crimson.font.FontSet.empty()
     if r.html.is_some() || !r.url.is_empty() {
@@ -332,6 +333,17 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 let .Some(node) = action_node(page, r.target, b.document_id) else {
                     b.tab = .Live { page: move page }
                     return .Err("target_missing_or_ambiguous")
+                }
+                if r.op == "commit" {
+                    let evidence = CommitReceipt { intent: r.intent.clone() }
+                    let result = commit_item(mut b, mut page, node, r, fonts, mut evidence)
+                    b.receipt = std.json.encode(evidence)
+                    // As with ordinary actions, abandon a page whose script or
+                    // fetch turn failed partway through processing effects.
+                    if result.is_ok() || evidence.phase != "settling" || result is .Err("not_ready") {
+                        b.tab = .Live { page: move page }
+                    }
+                    return move result
                 }
                 let original_type = if r.op == "fillAndEnter" { fill_target_type(page.doc, node) } else { "" }
                 if apply_to_node(mut page, node, r, fonts) is .Err(err) {
