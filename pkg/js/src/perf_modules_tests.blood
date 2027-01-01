@@ -2119,3 +2119,22 @@ test "array primitive conversion observes join once and honors its receiver" {
     assert result.value == "true|true|1,2|true|read|12|read|true|ok|[object Object]|stop|TypeError"
     assert eval_unoptimized(code).value == result.value
 }
+
+test "array string conversion suppresses only active cycles and unwinds on exceptions" {
+    let code = r#"
+        const a = [], b = [], trace = [];
+        a.push(1,b,2); b.push(3,a,4);
+        trace.push(a.join('-'), String(a));
+        const repeated = [7], outer = [repeated, repeated];
+        trace.push(String(outer));
+        repeated.join = () => { throw 42 };
+        try { outer.join() } catch(e) { trace.push(e) }
+        repeated.join = () => 'ok';
+        trace.push(outer.join('/'));
+        trace.join('|')
+    "#
+    let result = eval(code)
+    assert result.error.is_none()
+    assert result.value == "1-3,,4-2|1,3,,4,2|7,7|42|ok/ok"
+    assert eval_unoptimized(code).value == result.value
+}

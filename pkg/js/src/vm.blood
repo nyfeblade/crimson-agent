@@ -78,6 +78,7 @@ priv struct Vm {
     primitive_protos: Vec<crimson.core.ObjId> = []
     stack: Vec<JsVal>
     method_args: Vec<JsVal> = []
+    joining_arrays: Vec<crimson.core.ObjId> = []
     for_keys: Vec<u32> = []
     active_envs: Vec<u32>
     temp_roots: Vec<JsVal>

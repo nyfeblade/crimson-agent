@@ -68,6 +68,7 @@ priv fn vm_maybe_gc(mut vm: Vm) {
     let roots = Vec.with_capacity<JsVal>(80u64 + vm.stack.len() + vm.temp_roots.len() + vm.event_listeners.len())
     for v in vm.stack { roots.push(v) }
     for v in vm.temp_roots { roots.push(v) }
+    for id in vm.joining_arrays { roots.push(.Obj { id }) }
     if vm.has_exception { roots.push(vm.exception_val) }
     for p in vm.primitive_protos { roots.push(.Obj { id: p }) }
     roots.push(.Obj { id: vm.global_oid })

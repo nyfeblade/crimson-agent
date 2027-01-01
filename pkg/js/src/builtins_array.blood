@@ -292,6 +292,12 @@ priv fn call_array_method(
             vm_to_string_strict(mut vm, args[0u64], depth + 1u64)
         }
         if vm.has_exception { return .Undefined }
+        // Only suppress a back edge. Siblings can reference the same array,
+        // and element conversions can call user code or throw.
+        for active in vm.joining_arrays {
+            if active == oid { return vm.heap.intern_str("") }
+        }
+        vm.joining_arrays.push(oid)
         let out = ""
         for i in 0..n {
             if i > 0u64 { out.push(sep) }
@@ -299,13 +305,11 @@ priv fn call_array_method(
             if i >= vm.heap.objects[idx].elements.len() { continue }
             let el = vm.heap.objects[idx].elements[i]
             if el is .Undefined || el is .Null { continue }
-            if el is .Obj { id } && id.is_some() && vm.heap.objects[id.index()].is_array {
-                out.push(vm.heap.val_to_string(el))
-            } else {
-                out.push(vm_to_string_strict(mut vm, el, depth + 1u64))
-                if vm.has_exception { return .Undefined }
-            }
+            out.push(vm_to_string_strict(mut vm, el, depth + 1u64))
+            if vm.has_exception { break }
         }
+        vm.joining_arrays.truncate(vm.joining_arrays.len() - 1u64)
+        if vm.has_exception { return .Undefined }
         return vm.heap.intern_str(out)
     }
     if method == "indexOf" {
