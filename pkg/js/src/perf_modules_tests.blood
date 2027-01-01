@@ -2096,3 +2096,26 @@ test "dispatch failures clear operands and resume the right lexical environment"
     assert session.vm.stack.is_empty() && session.vm.active_envs.is_empty()
     assert session.vm.try_frames.is_empty() && session.vm.temp_roots.is_empty()
 }
+
+test "array primitive conversion observes join once and honors its receiver" {
+    let code = r#"
+        const trace=[], list=[1,2];
+        trace.push([]==0, [1]==1, [1,2]+'', [2]<'3');
+        Object.defineProperty(list,"join",{get(){
+            trace.push('read');
+            return function(){return this[1]+10};
+        }});
+        trace.push(list.toString());
+        trace.push(list==12);
+        const show=Array.prototype.toString;
+        trace.push(show.call({join(){return this.x},x:'ok'}));
+        trace.push(show.call({join:1}));
+        try {show.call({get join(){throw 'stop'}})} catch(e){trace.push(e)}
+        try {show.call(null)} catch(e){trace.push(e.name)}
+        trace.join('|')
+    "#
+    let result = eval(code)
+    assert result.error.is_none()
+    assert result.value == "true|true|1,2|true|read|12|read|true|ok|[object Object]|stop|TypeError"
+    assert eval_unoptimized(code).value == result.value
+}

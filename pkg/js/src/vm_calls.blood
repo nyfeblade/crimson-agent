@@ -1267,7 +1267,7 @@ priv fn vm_dispatch_method_on(
                         return call_url_search_params_method(mut vm, id, method, call_args, depth)
                     }
                 }
-                if vm.heap.objects[oi].is_array && method != "map" && method != "filter" {
+                if vm.heap.objects[oi].is_array && method != "map" && method != "filter" && method != "toString" {
                     // Check own override first, then built-in array method, then prototype chain
                     let own_m = vm.heap.get_own_prop(id, method)
                     if own_m is .Some(fn_v) && vm.heap.is_callable(fn_v) {

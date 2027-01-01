@@ -284,9 +284,9 @@ priv fn call_array_method(
         }
         return .Obj { id: res_oid }
     }
-    if method == "join" || method == "toString" {
+    if method == "join" {
         let n = vm.heap.objects[idx].elements.len()
-        let sep = if method == "toString" || args.is_empty() || (args[0u64] is .Undefined) {
+        let sep = if args.is_empty() || (args[0u64] is .Undefined) {
             ","
         } else {
             vm_to_string_strict(mut vm, args[0u64], depth + 1u64)

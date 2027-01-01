@@ -1,6 +1,7 @@
 /// Language intrinsics shared by ordinary scripts and the optional CLI test host.
 namespace crimson.js
 
+priv const NAT_ARRAY_TO_STRING: u32 = 4599u32
 priv const NAT_FUNCTION: u32 = 4600u32
 priv const NAT_EVAL: u32 = 4601u32
 priv const NAT_EVAL_ERROR: u32 = 4602u32
@@ -107,6 +108,7 @@ priv fn install_language_intrinsics(mut vm: Vm) {
     vm.heap.set_prop_non_enum(vm.array_proto_oid, "concat", .NativeFn { id: NAT_ARRAY_CONCAT })
     vm.heap.set_prop_non_enum(vm.array_proto_oid, "push", .NativeFn { id: NAT_ARRAY_PUSH })
     vm.heap.set_prop_non_enum(vm.array_proto_oid, "join", .NativeFn { id: NAT_ARRAY_JOIN })
+    vm.heap.set_prop_non_enum(vm.array_proto_oid, "toString", .NativeFn { id: NAT_ARRAY_TO_STRING })
     vm.heap.set_prop_non_enum(vm.math_oid, "random", .NativeFn { id: NAT_MATH_RANDOM })
     vm.heap.set_prop_non_enum(vm.math_oid, "max", .NativeFn { id: NAT_MATH_MAX })
     vm.heap.set_prop_non_enum(vm.math_oid, "clz32", .NativeFn { id: NAT_MATH_CLZ32 })
@@ -158,6 +160,27 @@ priv fn call_language_intrinsic(mut vm: Vm, nid: u32, this_val: JsVal, args: Vec
         return .Undefined
     }
     if nid == NAT_MATH_MAX { return call_math_method(mut vm, "max", args) }
+    if nid == NAT_ARRAY_TO_STRING {
+        if this_val is .Null || this_val is .Undefined {
+            vm_throw_error(mut vm, "TypeError", "Expected an array receiver")
+            return .Undefined
+        }
+        // Array.prototype.toString is generic. Read join once, including
+        // inherited getters, and use the intrinsic object tag for noncalls.
+        let oid = vm_box_primitive(mut vm, this_val)
+        if vm.has_exception || oid.is_none() { return .Undefined }
+        let receiver = JsVal.Obj { id: oid }
+        let saved = vm.temp_roots.len()
+        vm.temp_roots.push(receiver)
+        let join = vm_get_property(mut vm, receiver, PropKey.from_str("join"), receiver, depth + 1u64)
+        let result = if vm.has_exception { JsVal.Undefined }
+            else if vm.heap.is_callable(join) {
+                vm.temp_roots.push(join)
+                vm_invoke_val(mut vm, join, receiver, [], depth + 1u64)
+            } else { call_native_fn(mut vm, NAT_OBJ_TO_STRING, receiver, [], depth + 1u64) }
+        vm_truncate_temp_roots(mut vm, saved)
+        return result
+    }
     if nid == NAT_ARRAY_CONCAT {
         if this_val is .Null || this_val is .Undefined {
             vm_throw_error(mut vm, "TypeError", "Expected a concat receiver")
@@ -330,6 +353,7 @@ priv fn create_child_realm(mut vm: Vm) -> JsVal {
     vm.heap.set_prop_non_enum(fp, "call", .NativeFn { id: NAT_FN_CALL })
     vm.heap.set_sym_prop_non_enum(ap, SYM_ITERATOR, .NativeFn { id: NAT_ARRAY_ITER })
     vm.heap.set_prop_non_enum(ap, "join", .NativeFn { id: NAT_ARRAY_JOIN })
+    vm.heap.set_prop_non_enum(ap, "toString", .NativeFn { id: NAT_ARRAY_TO_STRING })
     vm.heap.set_prop_non_enum(ap, "slice", .NativeFn { id: NAT_ARRAY_SLICE })
     vm.heap.set_prop_non_enum(ap, "concat", .NativeFn { id: NAT_ARRAY_CONCAT })
     vm.heap.set_prop_non_enum(ap, "push", .NativeFn { id: NAT_ARRAY_PUSH })

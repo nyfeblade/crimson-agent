@@ -499,7 +499,7 @@ priv fn call_native_fn(
     if id >= NAT_EXT_RUNTIME_SEND && id <= NAT_EXT_RESPOND {
         return call_extension_native(mut vm, id, args)
     }
-    if id >= NAT_FUNCTION && id <= NAT_LANGUAGE_LAST {
+    if id >= NAT_ARRAY_TO_STRING && id <= NAT_LANGUAGE_LAST {
         return call_language_intrinsic(mut vm, id, this_val, args, depth)
     }
     if id >= STORAGE_GET && id <= STORAGE_KEY { return call_storage_method(mut vm, this_val, id, args) }
