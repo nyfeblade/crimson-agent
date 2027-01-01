@@ -1,0 +1,77 @@
+{
+  "hashes": {
+    "previous": "af33caffd01592ff0887e347634004c5424efb2beceaf98bf2e99cec1128eec2",
+    "current": "93c919df72bccc5f63eb7a21c023ca2b0a5a016a193338a504a615e88a772378"
+  },
+  "metrics": {
+    "previous": {
+      "warm_p50_ms": 2.350917,
+      "warm_p95_ms": 10.121167,
+      "warm_rss_mib": 16.546875,
+      "reads_per_second": 284.4835968521931,
+      "edit_cpu_ms": 3.148390625,
+      "mean_edit_cpu_ms": 3.1598310185185183,
+      "edit_cpu_pct": 32.32698322377884,
+      "cpu_batch_edit_ms": 78.69900000000001,
+      "load_cpu_ms": 16.723708333333335,
+      "mean_load_cpu_ms": 17.43920902777778,
+      "load_cpu_pct": 30.186065222563904,
+      "cpu_batch_load_ms": 57.581999999999994,
+      "edit_p50_ms": 5.732,
+      "edit_p95_ms": 10.546,
+      "batch_load_ms": 54.9645,
+      "batch_edit_ms": 55.3935,
+      "loaded_mib": 13.513304901123046,
+      "sampled_peak_mib": 14.872678756713867,
+      "peak_p50_mib": 14.828536987304688,
+      "peak_p95_mib": 15.969184875488281,
+      "peak_max_mib": 16.641036987304688,
+      "peaks_at_or_over_20": 0
+    },
+    "current": {
+      "warm_p50_ms": 2.254167,
+      "warm_p95_ms": 9.009875,
+      "warm_rss_mib": 17.109375,
+      "reads_per_second": 307.34767373301423,
+      "edit_cpu_ms": 3.1677864583333335,
+      "mean_edit_cpu_ms": 3.182411299189815,
+      "edit_cpu_pct": 32.543640758959484,
+      "cpu_batch_edit_ms": 78.89850000000001,
+      "load_cpu_ms": 16.709833333333336,
+      "mean_load_cpu_ms": 17.405005324074075,
+      "load_cpu_pct": 31.764629959178293,
+      "cpu_batch_load_ms": 54.641,
+      "edit_p50_ms": 6.1129999999999995,
+      "edit_p95_ms": 9.892,
+      "batch_load_ms": 54.043,
+      "batch_edit_ms": 56.391,
+      "loaded_mib": 13.482053184509276,
+      "sampled_peak_mib": 14.849635314941406,
+      "peak_p50_mib": 14.797286987304688,
+      "peak_p95_mib": 15.953559875488281,
+      "peak_max_mib": 16.48480987548828,
+      "peaks_at_or_over_20": 0
+    }
+  },
+  "failures": [
+    "live: live exact coverage below 599/600 or misreported",
+    "edit_cpu_pct 32.5436 must be <= 18",
+    "load_cpu_pct 31.7646 must be <= 20",
+    "edit_cpu_ms 3.16779 must be <= 1.8",
+    "mean_edit_cpu_ms 3.18241 must be <= 1.8",
+    "warm_rss_mib regressed from 16.5469 to 17.1094",
+    "edit_cpu_ms regressed from 3.14839 to 3.16779",
+    "mean_edit_cpu_ms regressed from 3.15983 to 3.18241",
+    "cpu_batch_edit_ms regressed from 78.699 to 78.8985",
+    "edit_p50_ms regressed from 5.732 to 6.113",
+    "batch_edit_ms regressed from 55.3935 to 56.391"
+  ],
+  "accuracy": {
+    "saved": 600,
+    "interactive": 400,
+    "same_input": 1000,
+    "fresh_exact": 598
+  },
+  "live": null,
+  "passed": false
+}
