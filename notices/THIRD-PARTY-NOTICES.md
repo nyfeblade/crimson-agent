@@ -532,3 +532,9 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## AVIF decoding
+
+Crimson Agent uses the [AVIF package from Blood Browser 0.1.12](https://github.com/context-dot-dev/blood-browser/tree/a14972a33970b607dfe22ae0657918fe6bc9c643/pkg/avif).
+Copyright (c) 2026 Context.dev and Blood Browser contributors. See the
+[MIT license](AVIF-LICENSE.txt) and the [Alliance for Open Media notice](AV1-NOTICE.txt) for the AV1 numeric tables.

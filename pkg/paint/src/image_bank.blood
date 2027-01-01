@@ -58,8 +58,23 @@ pub fn ImageBank.add_rgba(mut bank: ImageBank, key: str, w: u32, h: u32, move rg
 
 /// Decode without borrowing the destination bank or its page.
 pub fn decode_encoded(bytes: [u8]) -> Option<DecodedImage> {
-    if bytes.len() == 0u64 { return .None }
-    let .Ok(img) = move (try image.decode(bytes, image.Caps.default())) else { return .None }
+    decode_capped(bytes, image.Caps.default().max_pixels)
+}
+
+/// Apply the remaining pixel budget before the decoder allocates its raster.
+pub fn decode_capped(bytes: [u8], pixels: u64) -> Option<DecodedImage> {
+    if bytes.len() == 0u64 || pixels == 0u64 { return .None }
+    let caps = image.Caps.default()
+    if pixels < caps.max_pixels { caps.max_pixels = pixels }
+    let img = if bytes.len() >= 12u64 && bytes[4u64..8u64].eq(b"ftyp") {
+        let .Some(info) = avif.probe_web(bytes) else { return .None }
+        if info.w.to_u64() * info.h.to_u64() > caps.max_pixels { return .None }
+        let .Some(frame) = move avif.decode_web(bytes) else { return .None }
+        move frame
+    } else {
+        let .Ok(frame) = move (try image.decode(bytes, caps)) else { return .None }
+        move frame
+    }
     .Some(DecodedImage { w: img.w, h: img.h, rgba: move img.pixels })
 }
 
