@@ -1927,3 +1927,105 @@ test "atom reads respect symbols, getters, deletion and the large-object transit
     assert result.value == "35|35|35|35|35|35|35"
     assert result.value == eval_unoptimized(code).value
 }
+
+test "direct linked calls restore slots, this, and key snapshots on all exits" {
+    let code = r#"
+        function sloppy(a,b) { var c; return [this===globalThis,a,typeof b,typeof c].join(':') }
+        function strict() { "use strict"; return this===undefined }
+        function withArgs(a){ return arguments.length + ':' + arguments[1] }
+        function early(o){ for (var k in o) { if(o[k])return k; throw k } }
+        function run(i) { return sloppy(i) }
+        var first = early({ok:true}), caught;
+        try{early({error:false})}catch(e){ caught=e; }
+        [run(1),sloppy(2,3,4),strict(),withArgs(5,6),first,caught,run(7)].join('|')
+    "#
+    let s = JsSession.new()
+    let result = s.eval(code)
+    assert result.error.is_none()
+    assert result.value == "true:1:undefined:undefined|true:2:number:undefined|true|2:6|ok|error|true:7:undefined:undefined"
+    assert result.value == eval_unoptimized(code).value
+    assert s.vm.stack.is_empty() && s.vm.temp_roots.is_empty() && s.vm.for_keys.is_empty()
+    assert s.vm.active_envs.is_empty() && s.vm.try_frames.is_empty()
+}
+
+test "linked recursion keeps locals and captures across collection and a depth error" {
+    let code = r#"
+        function factory(obj) {
+            return function(n) {
+                var keep = {n:n}, r = n === 0 ? obj.value : step(n-1);
+                return r + keep.n;
+            }
+        }
+        var step = factory({value:2});
+        var sum=0;
+        for(var i=0;i<120;i++)sum+=step(25);
+        var caught;
+        try { step(160) } catch(e) { caught=e.name }
+        [sum,caught,step(1)].join('|')
+    "#
+    let s = JsSession.new()
+    let result = s.eval(code)
+    assert result.error.is_none()
+    assert result.value == "39240|RangeError|3"
+    assert result.value == eval_unoptimized(code).value
+    assert s.vm.heap.gc_runs > 0u64
+    assert s.vm.stack.is_empty() && s.vm.active_envs.is_empty()
+}
+
+test "abandoned linked key scans do not leak into a following turn" {
+    let s = JsSession.new()
+    let exhausted = s.eval("function scan(o){for(var key in o){while(true){}}}scan({x:1})")
+    assert exhausted.error == .Some(TURN_BUDGET_EXCEEDED)
+    let linked = false
+    for chunk in s.vm.chunks {
+        if chunk.name == "scan" { linked = chunk.stack_frame }
+    }
+    assert linked
+    assert s.vm.for_keys.is_empty() && s.vm.stack.is_empty() && s.vm.active_envs.is_empty()
+    assert s.eval("scan({}); 2+3").value == "5"
+}
+
+test "static method slots recheck receivers, descriptors and own callable values" {
+    let code = r#"
+        function invoke(c) { return c.f(4) }
+        function A() {} function B() {}
+        A.x=3; B.x=8;
+        A.z=0; A.f=function(n){return this.x+n};
+        B.f=function(n){return this.x-n};
+        var out=[invoke(A),invoke(B)];
+        delete A.z;
+        out.push(invoke(A));
+        A.f=B.f;
+        out.push(invoke(A));
+        var calls=0;
+        Object.defineProperty(A,'f',{get(){calls++;return function(n){ return n*2 }},configurable:true});
+        out.push(invoke(A),invoke(A),calls);
+        delete A.f; Object.setPrototypeOf(A,{f:function(n){return this.x*n}});
+        out.push(invoke(A));
+        B.f=42;
+        try {invoke(B)}catch(e){out.push(e.name)}
+        out.join('|')
+    "#
+    let s = JsSession.new()
+    let result = s.eval(code)
+    assert result.error.is_none()
+    assert result.value == "7|4|7|-1|8|8|2|12|TypeError"
+    assert result.value == eval_unoptimized(code).value
+}
+
+test "adjacent argument reads respect closure slots and global accessors" {
+    let code = r#"
+        function join(a,b){return a+':'+b}
+        function make(fn){return function(a,b){return fn(a,b)}}
+        var f=make(join), g=make(function(a,b){return join(b,a)});
+        var n=0;
+        Object.defineProperty(globalThis,'pick',{get:function(){n++;return n<2?f:g},configurable:true});
+        function run(a,b){return pick(a,b)}
+        [run(1,2),run(3,4),n,f(5,6),g(7,8)].join('|')
+    "#
+    let s = JsSession.new()
+    let result = s.eval(code)
+    assert result.error.is_none()
+    assert result.value == "1:2|4:3|2|5:6|8:7"
+    assert result.value == eval_unoptimized(code).value
+}

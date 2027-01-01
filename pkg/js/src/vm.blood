@@ -241,13 +241,36 @@ priv fn probe_own_call(vm: Vm, name: u32, count: u64) -> Option<bool> {
     .Some(atom_slot(vm.heap, i, key).is_some())
 }
 
+// A static method on a function is read before the special call/apply
+// logic. Cache only the slot number, never a receiver or a function value.
+priv fn own_static_method(mut vm: Vm, cid: u64, pc: u64, recv: JsVal, name: u32) -> Option<JsVal> {
+    let .Obj { id } = recv else { return .None }
+    let i = id.index()
+    if id.is_none() || i >= vm.heap.objects.len() || name.to_u64() >= vm.heap.strings.len() { return .None }
+    let kind = vm.heap.objects[i].obj_kind
+    if (kind != OBJ_FN && kind != OBJ_NATIVE_FN && kind != OBJ_BOUND_FN) ||
+        vm.heap.objects[i].dom_kind != 0u8 || !vm.heap.objects[i].dom_id.is_empty() ||
+        vm.heap.objects[i].owner_oid.is_some() || vm.heap.objects[i].is_array { return .None }
+    let slot = vm.chunks[cid].ic_slots[pc].to_u64()
+    if slot >= vm.heap.objects[i].props.len() || vm.heap.objects[i].props[slot].is_symbol
+        || vm.heap.objects[i].props[slot].key_id != name {
+        let .Some(found) = atom_slot(vm.heap, i, name) else { return .None }
+        slot = found
+        vm.chunks[cid].ic_slots[pc] = slot.to_u32()
+    }
+    if vm.heap.objects[i].props[slot].is_accessor() { return .None }
+    let method = vm.heap.objects[i].props[slot].val
+    if vm.heap.is_callable(method) { return .Some(method) }
+    .None
+}
+
 // Keep all call operands on the traced stack during both getter lookup
 // and invocation. Nested calls take their own buffer until this one returns.
-priv fn dispatch_stack_method(mut vm: Vm, name_id: u32, argc: u32, depth: u64) -> JsVal needs { ScriptLayout } {
+priv fn dispatch_stack_method(mut vm: Vm, cid: u64, pc: u64, name_id: u32, argc: u32, depth: u64) -> JsVal needs { ScriptLayout } {
     let n = vm.stack.len()
     let count = argc.to_u64()
-    let name = vm.heap.get_str(name_id)
     if count >= n {
+        let name = vm.heap.get_str(name_id)
         let missing = pop_args(mut vm, argc)
         return vm_call_method_on(mut vm, .Undefined, name, missing, depth)
     }
@@ -255,7 +278,12 @@ priv fn dispatch_stack_method(mut vm: Vm, name_id: u32, argc: u32, depth: u64) -
     let receiver = vm.stack[start - 1u64]
     let args = std.mem.take(mut vm.method_args)
     for i in start..n { args.push(vm.stack[i]) }
-    let result = vm_dispatch_method_on(mut vm, receiver, name, args, depth)
+    let result = if vm.enable_optimizer && own_static_method(mut vm, cid, pc, receiver, name_id) is .Some(method) {
+        vm_invoke_val(mut vm, method, receiver, args, depth + 1u64)
+    } else {
+        let name = vm.heap.get_str(name_id)
+        vm_dispatch_method_on(mut vm, receiver, name, args, depth)
+    }
     vm_truncate_stack(mut vm, start - 1u64)
     if count <= 16u64 {
         args.clear()
@@ -304,6 +332,12 @@ priv fn call_from_stack(mut vm: Vm, argc: u32, depth: u64) -> JsVal needs { Scri
                 let parent = vm.heap.objects[i].env_id
                 if cid < vm.chunks.len() && !vm.chunks[cid].is_script &&
                     !vm.chunks[cid].uses_arguments && vm.chunks[cid].rest_param.is_none() {
+                    if vm.chunks[cid].stack_frame {
+                        let receiver: JsVal = if vm.chunks[cid].strict { .Undefined } else { .Obj { id: vm.global_oid } }
+                        vm.stack[base - 1u64] = receiver
+                        vm_truncate_stack(mut vm, base + vm.chunks[cid].param_count)
+                        return run_stack_call(mut vm, cid, parent, depth, base - 1u64)
+                    }
                     return vm_exec_chunk_entry(mut vm, cid, parent, .Undefined, [], depth, base)
                 }
             }
@@ -348,6 +382,38 @@ priv fn vm_exceeded_depth(mut vm: Vm, depth: u64) -> bool {
     true
 }
 
+// Synchronous linked functions share the parent environment. Prepare the
+// operand slots and both active roots once without an async resume frame.
+priv fn run_stack_call(
+    mut vm: Vm
+    cid: u64
+    parent: u32
+    depth: u64
+    base: u64
+    args: Vec<JsVal> = []
+) -> JsVal needs { ScriptLayout } {
+    let end = base + 1u64 + vm.chunks[cid].local_ids.len()
+    if vm.stack.len() < end {
+        vm.stack.reserve(end - vm.stack.len())
+        while vm.stack.len() < end { vm.stack.push(.Undefined) }
+    }
+    if vm.chunks[cid].uses_arguments {
+        let values = arguments_object(mut vm, args)
+        vm.stack[end - 1u64] = values
+    }
+    let envs = vm.active_envs.len()
+    let keys = vm.for_keys.len()
+    let roots = vm.temp_roots.len()
+    vm.active_envs.push(parent)
+    vm.active_envs.push(parent)
+    let result = vm_exec_chunk_loop_inner(mut vm, cid, 0u64, parent, parent, .None, .None,
+        depth, end, vm.try_frames.len(), envs, envs + 1u64)
+    vm_truncate_temp_roots(mut vm, roots)
+    if vm.for_keys.len() > keys { vm.for_keys.truncate(keys) }
+    vm_truncate_stack(mut vm, base)
+    result
+}
+
 priv fn vm_exec_chunk_entry(
     mut vm: Vm
     chunk_id: u64
@@ -376,21 +442,7 @@ priv fn vm_exec_chunk_entry(
                 vm.stack.push(args[i])
             }
         }
-        let end = base + 1u64 + vm.chunks[chunk_id].local_ids.len()
-        if vm.stack.len() < end {
-            vm.stack.reserve(end - vm.stack.len())
-            while vm.stack.len() < end { vm.stack.push(.Undefined) }
-        }
-        if vm.chunks[chunk_id].uses_arguments {
-            let values = arguments_object(mut vm, args)
-            vm.stack[end - 1u64] = values
-        }
-        // A return, throw or interrupted turn can leave a key snapshot open.
-        let key_base = vm.for_keys.len()
-        let result = vm_exec_chunk_loop(mut vm, chunk_id, 0u64, parent_env, parent_env, .None, depth)
-        if vm.for_keys.len() > key_base { vm.for_keys.truncate(key_base) }
-        vm_truncate_stack(mut vm, base)
-        return result
+        return run_stack_call(mut vm, chunk_id, parent_env, depth, base, args)
     }
     let is_top_script = vm.chunks[chunk_id].is_script
     let fn_env = if is_top_script {
@@ -805,28 +857,55 @@ priv fn vm_exec_chunk_loop_inner(
                 if keep { vm.stack.push(value) }
             }
             .LoadVar { name_id } => {
-                let lookup = cached_binding(mut vm, chunk_id, op_pc, cur_env, name_id, depth)
-                if lookup.is_none() || vm.has_exception {
-                    if !vm.has_exception {
-                        let name = vm.heap.get_str(name_id)
-                        vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
+                // Fast lexical reads never run script. Recheck the name and
+                // descriptor because a recycled environment can reuse a slot.
+                let hint = vm.chunks[chunk_id].ic_slots[op_pc].to_u64()
+                let value: JsVal = .Undefined
+                if cur_env > 0u32 && cur_env.to_u64() <= vm.heap.envs.len()
+                    && hint < vm.heap.envs[cur_env.to_u64() - 1u64].bindings.len()
+                    && vm.heap.envs[cur_env.to_u64() - 1u64].bindings[hint].name == name_id
+                    && !vm.heap.envs[cur_env.to_u64() - 1u64].bindings[hint].pending_initialization
+                    && vm.heap.envs[cur_env.to_u64() - 1u64].bindings[hint].global_slot == 0u16 {
+                    value = vm.heap.envs[cur_env.to_u64() - 1u64].bindings[hint].val
+                } else {
+                    let lookup = resolve_binding(mut vm, chunk_id, op_pc, cur_env, name_id, hint, depth)
+                    if lookup.is_none() || vm.has_exception {
+                        if !vm.has_exception {
+                            let name = vm.heap.get_str(name_id)
+                            vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
+                        }
+                        let err = vm.exception_val
+                        vm.has_exception = false
+                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
+                            cur_env = vm.active_envs[cur_env_slot]
+                            pc = target
+                            continue
+                        }
+                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                     }
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
+                    value = lookup ?? .Undefined
                 }
-                let v = lookup ?? .Undefined
-                vm.stack.push(v)
-                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .LoadLocal { offset } {
-                    let arg = vm.stack[bp - offset.to_u64()]
-                    vm.stack.push(arg)
-                    pc += 1u64
-                    vm.steps += 1u64
+                vm.stack.push(value)
+                if pc < code_len && vm.steps < 2000000u64 {
+                    match vm.chunks[chunk_id].code[pc] {
+                        .LoadLocal { offset } => {
+                            let arg = vm.stack[bp - offset.to_u64()]
+                            vm.stack.push(arg)
+                            pc += 1u64
+                            vm.steps += 1u64
+                        }
+                        .LocalPair { first, second } => {
+                            if vm.steps <= 1999998u64 {
+                                let a = vm.stack[bp - first.to_u64()]
+                                let b = vm.stack[bp - second.to_u64()]
+                                vm.stack.push(a)
+                                vm.stack.push(b)
+                                pc += 2u64
+                                vm.steps += 2u64
+                            }
+                        }
+                        _ => {}
+                    }
                 }
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
@@ -986,7 +1065,7 @@ priv fn vm_exec_chunk_loop_inner(
                     pc = receive_call(mut vm, chunk_id, pc, code_len, bp, .Bool { v: found })
                     continue
                 }
-                let ret = dispatch_stack_method(mut vm, name_id, argc, depth)
+                let ret = dispatch_stack_method(mut vm, chunk_id, op_pc, name_id, argc, depth)
                 if vm.has_exception {
                     let err = vm.exception_val
                     vm.has_exception = false
@@ -1111,20 +1190,6 @@ priv fn lookup_binding(mut vm: Vm, env: u32, name: u32, depth: u64) -> Option<Js
 
 // The cache stores a slot suggestion. Always search inner frames first,
 // and check the full ID to tolerate shifted slots and recycled frames.
-@inline(always)
-priv fn cached_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
-    let hint = vm.chunks[cid].ic_slots[pc].to_u64()
-    if env != 0u32 && env.to_u64() <= vm.heap.envs.len() {
-        let i = (env - 1u32).to_u64()
-        if hint < vm.heap.envs[i].bindings.len() && vm.heap.envs[i].bindings[hint].name == name {
-            if vm.heap.envs[i].bindings[hint].pending_initialization { return .None }
-            if vm.heap.envs[i].bindings[hint].global_slot != 0u16 { return read_global(mut vm, name, vm.heap.envs[i].bindings[hint].global_slot, depth) }
-            return .Some(vm.heap.envs[i].bindings[hint].val)
-        }
-    }
-    resolve_binding(mut vm, cid, pc, env, name, hint, depth)
-}
-
 priv fn resolve_binding(mut vm: Vm, cid: u64, pc: u64, env: u32, name: u32, hint: u64, depth: u64) -> Option<JsVal> needs { ScriptLayout } {
     if resolve_slot(vm.heap, env, name, hint) is .Some((idx, slot)) {
         if vm.heap.envs[idx].bindings[slot].pending_initialization { return .None }
