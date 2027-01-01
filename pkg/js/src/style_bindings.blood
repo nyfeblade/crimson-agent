@@ -19,6 +19,7 @@ priv struct LiveSheet {
 }
 
 priv struct StyleSurface {
+    uses_computed_style: bool = false
     enabled: bool = false
     created_keys: Map<u64, str> = Map.new<u64, str>()
     width: f32 = 0.0
@@ -466,8 +467,14 @@ priv fn rebuild_computed_cache(mut vm: Vm) {
     vm.style_surface.cached_styles = .Some(move styles)
 }
 
+/// Let a host schedule pending linked styles for the next interaction.
+pub fn JsSession.uses_computed_style(sess: JsSession) -> bool {
+    sess.vm.style_surface.uses_computed_style
+}
+
 priv fn get_live_computed_style(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
     if !args.is_empty() && args[0u64] is .Obj { id } && vm.heap.objects[id.index()].dom_kind == 1u8 {
+        vm.style_surface.uses_computed_style = true
         let node = dom_effective_id(vm, id)
         let pseudo = if args.len() > 1u64 && args[1u64] != .Null && args[1u64] != .Undefined {
             vm.heap.val_to_string(args[1u64])

@@ -73,6 +73,25 @@ with ThreadingHTTPServer(('127.0.0.1', 0), App) as app, ThreadingHTTPServer(('12
              '/order': link('/app.css') + '<style>.old{display:inline}</style>' + link('/app.css'),
              '/two': link('/app.css') + link('/extra.css'),
              '/limit': ''.join(link(f'/{i}.css') for i in range(9))}
+    pages['/events'] = link('/app.css') + """
+    <input id="q"><div class="old" id="offer">offer</div>
+    <script>
+    document.querySelector('#q').addEventListener('input', () => {
+        const offer = document.querySelector('#offer');
+        if (window.getComputedStyle(offer).display === 'none') {
+            offer.style.display = 'block';
+            offer.textContent = 'sale';
+        }
+    });
+    </script>"""
+    pages['/indirect'] = pages['/events'].replace(
+        '<script>', """<script>
+        const computed = window['get' + 'ComputedStyle'];
+        computed(document.querySelector('#q'));
+        """).replace('window.getComputedStyle(offer)', 'computed(offer)')
+    pages['/plain'] = link('/app.css') + """
+    <input id="q">
+    <script>/* getComputedStyle */const info = "getComputedStyle is unused";</script>"""
     for case in ('html', 'moved', 'import', 'large'):
         pages['/' + case] = link('/' + case + '.css')
     for server in (app, other):
@@ -97,6 +116,16 @@ with ThreadingHTTPServer(('127.0.0.1', 0), App) as app, ThreadingHTTPServer(('12
         denied, = ask(read('/limit'))
         refused(denied)
         assert len(app.log) == 9 and all(path != '/8.css' for path, _ in app.log), app.log
+
+        # First action may need computed styles, before inspect or a visible read.
+        edit = dict(op='fill', target='#q', value='new', revision=1)
+        start = dict(op='open', mode='live')
+        for path in ('/events', '/indirect'):
+            _, changed, visible = ask(dict(start, url=origin + path), edit, dict(query, selector='#offer'))
+            assert visible.get('result') == 'sale', (changed, visible)
+            assert app.log == [(path, None), ('/app.css', None)], app.log
+        _, changed = ask(dict(start, url=origin + '/plain'), edit)
+        assert 'error' not in changed and app.log == [('/plain', None)], (changed, app.log)
 
         # Only a network-backed live tab carries the local app's style grant.
         inline, = ask(dict(query, base=origin + '/', html=link('/app.css') + '<main>inline</main>'))

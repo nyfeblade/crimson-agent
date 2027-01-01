@@ -298,6 +298,11 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             result
         }
         .Live { page } => {
+            // A handler can ask for computed style before the first visible read.
+            if action && b.loopback_styles && b.style_scan_revision != page.doc.revision &&
+                page.js_session.uses_computed_style() {
+                document_styles(mut b, page.doc, true)
+            }
             // Projected reads already compute text visibility. Only a subsequent
             // interaction, snapshot or capture needs the full layout tree.
             let needs_layout = action || r.op == "snapshot" || is_render(r.op)

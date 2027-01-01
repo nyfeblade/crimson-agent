@@ -493,6 +493,12 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
         rollback_literals(mut vm.heap, strings, bigints)
         return .Err(err_msg)
     }
+    // An event listener may need linked styles on its very first call.
+    // Check emitted name IDs before releasing the compiler's intern table.
+    if vm.style_surface.enabled && !vm.style_surface.uses_computed_style &&
+        vm.heap.str_intern.get_view_str("getComputedStyle") is .Some(id) && c.name_ids.contains(id.to_owned()) {
+        vm.style_surface.uses_computed_style = true
+    }
     // The linker needs only the compiled instructions and interned names.
     // Release the token buffer before allocating any inline caches.
     c.tokens = []
