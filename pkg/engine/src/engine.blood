@@ -382,10 +382,6 @@ priv fn seed_js_dom_snapshot(doc: crimson.dom.Document, title: str, mut sess: cr
             } else {
                 ""
             }
-            let attrs_copy: Vec<(str, str)> = []
-            for a in doc.nodes[i].attrs {
-                attrs_copy.push((a.name.clone(), a.value.clone()))
-            }
             tree_nodes.push(crimson.js.DomNodeSnapshot {
                 id: key
                 node_id: i
@@ -394,12 +390,11 @@ priv fn seed_js_dom_snapshot(doc: crimson.dom.Document, title: str, mut sess: cr
                 text: move text
                 value: move value
                 classes: classes ?? ""
-                attrs: move attrs_copy
             })
         }
     }
     sess.seed_dom_snapshot(id_texts, id_values, id_classes)
-    sess.seed_dom_tree(tree_nodes)
+    sess.seed_dom_tree(tree_nodes, .Some(doc))
     sess.sync_style_dom()
     sess.set_dom_value("document", "title", title)
 }

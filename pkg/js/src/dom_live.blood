@@ -126,7 +126,7 @@ priv fn dom_is_removed_id(vm: Vm, id: str) -> bool {
 }
 
 priv fn dom_unmark_removed_id(mut vm: Vm, id: str) {
-    if vm.removed_dom_ids.is_empty() { return }
+    if !dom_is_removed_id(vm, id) { return }
     let next: Vec<str> = []
     for r in vm.removed_dom_ids {
         if r != id { next.push(r.clone()) }
@@ -684,10 +684,43 @@ priv fn dom_remove_element_op(mut vm: Vm, target_oid: crimson.core.ObjId) needs 
     }
 }
 
+// Stable attributes usually dominate a DOM replay. Compare the whole
+// sequence against the VM's current state in one lookup. A changed sequence
+// must still go through reflection, including script async bookkeeping.
+priv fn same_host_attrs(vm: Vm, key: str, node: crimson.dom.Node) -> bool {
+    if node.attrs.is_empty() { return true }
+    if node.tag == "script" { return false }
+    let .Some(previous) = vm.dom_attrs.get_view_str(key) else { return false }
+    if node.attrs.len() != previous.len() { return false }
+    for i in 0..node.attrs.len() {
+        let (name, value) = previous[i]
+        if name != node.attrs[i].name || value != node.attrs[i].value { return false }
+    }
+    true
+}
+
+// Compare actual tokens: classList can diverge from the raw class attribute.
+// Duplicates or any mismatch fall back to the regular token parser.
+priv fn matches_class_tokens(vm: Vm, key: str, raw: str) -> bool {
+    let .Some(current) = vm.dom_classes.get_view_str(key) else { return false }
+    let end = 0u64
+    for token in current {
+        while end < raw.len() && crimson.core.is_ascii_whitespace(raw.byte(end)) { end += 1u64 }
+        let start = end
+        while end < raw.len() && !crimson.core.is_ascii_whitespace(raw.byte(end)) { end += 1u64 }
+        if start == end || raw[start..end] != token { return false }
+    }
+    end == raw.len()
+}
+
 /// Seed a full live DOM element tree (tags, parent-child links, classes, attributes, text, values,
 /// and `node_id`s) into this session so `querySelector`, `querySelectorAll`, `dataset`, and
 /// `<canvas>` dimensions/node IDs reflect the live host document.
-pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>) {
+/// Borrowing the host's attributes for this synchronous pass avoids a
+/// temporary list allocation for each element.
+pub fn JsSession.seed_dom_tree(
+    mut sess: JsSession, nodes: Vec<DomNodeSnapshot>, source: Option<view crimson.dom.Document> = .None
+) {
     // If the registry starts without edges, a child without a parent
     // cannot already be in a sibling list. Repeated ids still check both ends.
     let fresh = if sess.vm.has_seeded_tree { false } else {
@@ -716,12 +749,18 @@ pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>)
         }
         let html_id = if key.starts_with("__dom_") || key.starts_with("__el_")
             || sess.vm.style_surface.created_keys.lookup(n.node_id).is_some() {
-            let actual = ""
-            for pair in n.attrs {
-                let (name, value) = pair
-                if name == "id" { actual = value.clone(); break }
+            if source is .Some(doc) && n.node_id < doc.nodes.len() {
+                for attr in doc.nodes[n.node_id].attrs {
+                    if attr.name == "id" { break attr.value.clone() }
+                } else { "" }
+            } else {
+                let actual = ""
+                for pair in n.attrs {
+                    let (name, value) = pair
+                    if name == "id" { actual = value.clone(); break }
+                }
+                actual
             }
-            actual
         } else { n.id.clone() }
         sess.vm.dom_nodes[idx].html_id = html_id
         sess.vm.dom_nodes[idx].attached = true
@@ -735,13 +774,21 @@ pub fn JsSession.seed_dom_tree(mut sess: JsSession, nodes: Vec<DomNodeSnapshot>)
         if !n.value.is_empty() {
             sess.vm.dom_values.insert(key.clone(), n.value.clone())
         }
-        if !n.classes.is_empty() {
+        if !n.classes.is_empty() && !matches_class_tokens(sess.vm, key, n.classes) {
             let tokens = parse_class_tokens(n.classes)
             sess.vm.dom_classes.insert(key.clone(), move tokens)
         }
-        for pair in n.attrs {
-            let (ak, av) = pair
-            vm_dom_set_attr(mut sess.vm, key, ak, av)
+        if source is .Some(doc) && n.node_id < doc.nodes.len() {
+            if !same_host_attrs(sess.vm, key, doc.nodes[n.node_id]) {
+                for attr in doc.nodes[n.node_id].attrs {
+                    vm_dom_set_attr(mut sess.vm, key, attr.name, attr.value)
+                }
+            }
+        } else {
+            for pair in n.attrs {
+                let (ak, av) = pair
+                vm_dom_set_attr(mut sess.vm, key, ak, av)
+            }
         }
         if !n.parent_id.is_empty() && n.parent_id != key {
             let parent = dom_ensure_node(mut sess.vm, n.parent_id, n.parent_id, "", .AttachedExisting)

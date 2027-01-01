@@ -182,3 +182,29 @@ test "an interrupted submit listener cannot fall through to inline submit or nav
     assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
     assert page.console_logs.is_empty()
 }
+
+test "reseeded host attributes retain element identity across repeated key turns" {
+    let page = Page.load_html("about:attrs", """
+        <input id=q><p class="single" data-x="old" title="tip"></p>
+        <script>
+        const p=document.querySelector("p");
+        document.getElementById("q").addEventListener("keydown", () => {
+          p.textContent=p.className+"|"+p.getAttribute("data-x")+"|"+p.getAttribute("title");
+        });
+        </script>
+        """, [], 640.0, 480.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("q") else { assert false; return }
+    let .Some(row) = page.doc.query_selector("p") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.doc.text_content(row) == "single|old|tip"
+    page.doc.set_attr(row, "class", "fresh next")
+    page.doc.set_attr(row, "data-x", "new")
+    let _ = page.eval_in_session("document.getElementById('q').setAttribute('placeholder','a')", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.doc.text_content(row) == "fresh next|new|tip"
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.doc.text_content(row) == "fresh next|new|tip"
+    assert page.js_errors.is_empty()
+}
