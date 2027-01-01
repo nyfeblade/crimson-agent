@@ -304,10 +304,10 @@ test "Enter submits through the first associated button after mutations and spli
     let fonts = crimson.font.FontSet.empty()
     let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
     page.doc.set_focused(q)
-    assert page.dispatch_control_key_phase("Enter", fonts, true, false)
+    assert page.dispatch_control_key_phase("Enter", fonts, .Down)
     assert page.title == "KCexternal"
     assert !page.key_action_denied && page.key_default_prevented
-    assert page.dispatch_control_key_phase("Enter", fonts, false, true)
+    assert page.dispatch_control_key_phase("Enter", fonts, .Up)
     assert page.title == "KCexternalU"
     assert page.js_errors.is_empty()
 }
@@ -401,4 +401,74 @@ test "Enter activates an inline link without following it or activating a hidden
     page.doc.set_focused(t)
     assert !page.dispatch_control_key("Enter", fonts)
     assert page.title == "q"
+}
+
+test "inline cancellation and detached forms cannot fall through to navigation" {
+    let fonts = crimson.font.FontSet.empty()
+    for attributes in ["onclick='return false'", "onclick='event.preventDefault()'", "onclick='document.getElementById(\"f\").remove()'"] {
+        let page = Page.load_html("https://example.org/", """
+            <form id=f action=/send onsubmit="document.title='sent'"><input id=q><button $attributes>Go</button></form>
+            """, [], 480.0, 300.0)
+        let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+        page.doc.set_focused(q)
+        assert page.dispatch_control_key("Enter", fonts)
+        assert page.title != "sent" && !page.key_action_denied
+        assert page.js_errors.is_empty()
+    }
+    let page = Page.load_html("https://example.org/", """
+        <form id=f onsubmit="document.title=event.submitter.id; event.preventDefault()">
+        <input id=q><button id=send>Send</button></form>
+        """, [], 480.0, 300.0)
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "send" && page.key_default_prevented && !page.key_action_denied
+}
+
+test "all candidates in a required radio group are invalid until one is checked" {
+    let page = Page.load_html("https://example.org/", """
+        <form><input id=q><input name=t id=a type=radio required><input name=t id=b type=radio></form>
+        <script>document.title=''; document.addEventListener('invalid',e=>document.title+=e.target.id,true)</script>
+        """, [], 480.0, 300.0)
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", crimson.font.FontSet.empty())
+    assert page.title == "ab" && !page.key_action_denied
+}
+
+test "keypress follows safe focus transitions but never submits the replacement form" {
+    let fonts = crimson.font.FontSet.empty()
+    for allowed in [true, false] {
+        let page = Page.load_html("https://example.org/", """
+            <input id=a><form><input id=b><button>Send</button></form>
+            <script>
+            document.title='';
+            const b=document.getElementById('b');
+            document.getElementById('a').addEventListener('keydown',e=>{document.title+='K'; b.focus()});
+            b.addEventListener('keypress',e=>document.title+='P');
+            b.addEventListener('beforeinput',e=>document.title+='B');
+            b.addEventListener('keyup',e=>document.title+='U');
+            document.addEventListener('submit',e=>document.title+='S');
+            </script>
+            """, [], 480.0, 300.0)
+        let .Some(a) = page.doc.find_by_id("a") else { assert false; return }
+        page.doc.set_focused(a)
+        assert page.dispatch_control_key("Enter", fonts, allowed)
+        assert page.key_retargeted && !page.key_action_denied
+        assert page.title == (if allowed { "KPBU" } else { "K" })
+    }
+}
+
+test "a failed keydown cannot fall through to submission or keyup" {
+    let page = Page.load_html("https://example.org/", """
+        <form><input id=q></form>
+        <script>
+        document.addEventListener('keydown',e=>{throw new Error('stop')});
+        document.addEventListener('keyup',e=>console.log('after'));
+        </script>
+        """, [], 480.0, 300.0)
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", crimson.font.FontSet.empty())
+    assert !page.js_errors.is_empty() && page.console_logs.is_empty() && !page.key_action_denied
 }

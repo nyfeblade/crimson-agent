@@ -49,7 +49,7 @@ priv fn activate_button(mut page: Page, node: crimson.core.NodeId, mut cancelled
     cancelled = dispatch_click(mut page, target, node, crimson.core.NodeId.none(), mut changed, fonts)
     if changed { relayout_after_dom_change(mut page, fonts) }
     if activation_interrupted(page, before) { return .Mutated }
-    if !cancelled && !page.doc.is_disabled(node) {
+    if !cancelled && page.doc.is_connected(node) && !page.doc.is_disabled(node) {
         if is_submit_button(page.doc, node) && page.doc.form_owner(node) is .Some(form) {
             return submit_control_form(mut page, form, node, mut cancelled, fonts)
         }
@@ -65,28 +65,34 @@ priv fn activate_button(mut page: Page, node: crimson.core.NodeId, mut cancelled
 priv fn validate_controls(mut page: Page, form: crimson.core.NodeId, fonts: crimson.font.FontSet) -> bool {
     let controls = page.doc.form_controls(form)
     let checked: Map<str, bool> = Map.new<str, bool>()
+    let required_group: Map<str, bool> = Map.new<str, bool>()
     let invalid: Vec<crimson.core.NodeId> = []
     for node in controls {
-        if page.doc.nodes[node.index()].tag == "input" && page.doc.is_checked(node) &&
+        if page.doc.nodes[node.index()].tag == "input" &&
             crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "radio" &&
             page.doc.get_attr(node, "name") is .Some(name) && !name.is_empty() {
-            checked.insert(name, true)
+            if page.doc.is_checked(node) { checked.insert(name.clone(), true) }
+            if page.doc.has_attribute(node, "required") { required_group.insert(name, true) }
         }
     }
     for node in controls {
-        if !page.doc.has_attribute(node, "required") || page.doc.is_disabled(node) { continue }
+        if page.doc.is_disabled(node) { continue }
+        let required = page.doc.has_attribute(node, "required")
         let tag = page.doc.nodes[node.index()].tag
         if tag == "button" { continue }
         if tag == "input" {
             let kind = crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "")
             if kind == "checkbox" || kind == "radio" {
-                if !page.doc.is_checked(node) && (kind == "checkbox" ||
-                    checked.lookup(page.doc.get_attr(node, "name") ?? "").is_none()) { invalid.push(node) }
+                if page.doc.is_checked(node) { continue }
+                let name = page.doc.get_attr(node, "name") ?? ""
+                if kind == "radio" && !name.is_empty() {
+                    if required_group.lookup(name).is_some() && checked.lookup(name).is_none() { invalid.push(node) }
+                } else if required { invalid.push(node) }
                 continue
             }
             if !blocks_implicit_submission(page.doc, node) && kind != "file" { continue }
         }
-        if tag != "select" && page.doc.has_attribute(node, "readonly") { continue }
+        if !required || (tag != "select" && page.doc.has_attribute(node, "readonly")) { continue }
         if page.doc.input_value(node).is_empty() { invalid.push(node) }
     }
     if invalid.is_empty() { return true }
@@ -100,4 +106,22 @@ priv fn validate_controls(mut page: Page, form: crimson.core.NodeId, fonts: crim
         }
     }
     false
+}
+
+// Attribute handlers have two cancellation paths. Check CSP against the
+// original bytes and quote element identities before evaluating the wrapper.
+priv fn inline_activation(mut page: Page, handler: str, key: str,
+    submitter: Option<str>, mut cancelled: bool, fonts: crimson.font.FontSet) -> bool {
+    if !inline_script_allowed(page.realms.tree.frames[0u64], .Attribute, "", handler) { return false }
+    let name = std.json.encode(key)
+    let event = if submitter.is_some() { "submit" } else { "click" }
+    let init = if submitter is .Some(id) {
+        if id.is_empty() { "event.submitter=null;" }
+        else { "event.submitter=document.getElementById(${std.json.encode(id)});" }
+    } else { "" }
+    let prior = if cancelled { "event.preventDefault();" } else { "" }
+    let code = "(function(event){event.target=document.getElementById($name);event.currentTarget=event.target;$init$prior return (function(event){\n$handler\n}).call(event.target,event)===false || event.defaultPrevented;})(new Event('$event',{bubbles:true,cancelable:true}))"
+    let result = page_turn(mut page, fonts, .Evaluate { code })
+    if result.value == "true" { cancelled = true }
+    apply_eval_result_to_page(mut page, move result)
 }

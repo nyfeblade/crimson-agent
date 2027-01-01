@@ -237,6 +237,10 @@ pub fn Document.create_document_fragment(mut doc: Document) -> crimson.core.Node
     id
 }
 
+pub fn Document.is_connected(doc: Document, id: crimson.core.NodeId) -> bool {
+    doc.is_valid(id) && is_connected_to_root(doc, id)
+}
+
 priv fn is_connected_to_root(doc: Document, id: crimson.core.NodeId) -> bool {
     if !doc.is_valid(id) { return false }
     let cur = id
@@ -1374,7 +1378,13 @@ pub fn Document.is_disabled(doc: Document, id: crimson.core.NodeId) -> bool {
     while cur.is_some() && doc.is_valid(cur) && steps < 128u64 {
         let c_idx = cur.index()
         if doc.nodes[c_idx].kind is .Element && doc.nodes[c_idx].tag == "fieldset" && doc.has_attribute(cur, "disabled") {
-            return true
+            // Descendants of the fieldset's first legend are exempt only
+            // from this fieldset. An outer disabled ancestor still applies.
+            let legend = doc.nodes[c_idx].first_child
+            while doc.is_valid(legend) && doc.nodes[legend.index()].tag != "legend" {
+                legend = doc.nodes[legend.index()].next_sibling
+            }
+            if !doc.is_valid(legend) || !is_ancestor_of(doc, legend, id) { return true }
         }
         cur = doc.nodes[c_idx].parent
         steps += 1u64
@@ -1568,7 +1578,7 @@ priv fn collect_form_controls(doc: Document, id: crimson.core.NodeId, form: crim
 pub fn Document.form_controls(doc: Document, form: crimson.core.NodeId) -> Vec<crimson.core.NodeId> {
     let controls: Vec<crimson.core.NodeId> = []
     if doc.is_valid(form) && doc.nodes[form.index()].tag == "form" {
-        let root = if is_connected_to_root(doc, form) { doc.root } else { form }
+        let root = if doc.has_attribute(form, "id") && is_connected_to_root(doc, form) { doc.root } else { form }
         collect_form_controls(doc, root, form, mut controls, 0u64)
     }
     move controls

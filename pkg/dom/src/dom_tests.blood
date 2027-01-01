@@ -1211,3 +1211,17 @@ test "form ownership follows explicit references, tree order and submitter ident
     assert doc.form_owner(input).is_none()
     assert doc.serialize_form_urlencoded(form, button) == "action=find"
 }
+
+test "only the first legend escapes a disabled fieldset" {
+    let doc = Document.new()
+    let fieldset = doc.create_element("fieldset")
+    doc.set_attr(fieldset, "disabled", "")
+    doc.append_child(doc.root, fieldset)
+    for expected in [false, true] {
+        let legend = doc.create_element("legend")
+        let edit = doc.create_element("input")
+        doc.append_child(fieldset, legend)
+        doc.append_child(legend, edit)
+        assert doc.is_disabled(edit) == expected
+    }
+}

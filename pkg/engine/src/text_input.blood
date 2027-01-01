@@ -249,7 +249,7 @@ priv fn enter_default(mut page: Page, node: crimson.core.NodeId, fonts: crimson.
     if paragraph || ((text || textarea) && !page.doc.has_attribute(node, "readonly")) {
         let input_type = if paragraph { "insertParagraph" } else { "insertLineBreak" }
         sent = control_event(mut page, "beforeinput", "", input_type, fonts)
-        if page.key_default_prevented || page.key_retargeted || activation_interrupted(page, before) { return sent }
+        if page.key_default_prevented || page.key_retargeted || page.js_errors.len() != before { return sent }
         if paragraph { return edit_paragraph(mut page, node, fonts) }
         if textarea {
             if !editable_control(page.doc, node) { return sent }
@@ -263,10 +263,11 @@ priv fn enter_default(mut page: Page, node: crimson.core.NodeId, fonts: crimson.
     let cancelled = false
     let action: ClickAction = .None
     if text {
+        if !blocks_implicit_submission(page.doc, node) { return sent }
         if node == page.pending_change {
             page.pending_change = crimson.core.NodeId.none()
             if control_event(mut page, "change", "", "", fonts) { sent = true }
-            if page.key_retargeted || activation_interrupted(page, before) { return sent }
+            if page.key_retargeted || page.js_errors.len() != before { return sent }
         }
         if !blocks_implicit_submission(page.doc, node) { return sent }
         let .Some(form) = page.doc.form_owner(node) else { return sent }
@@ -283,37 +284,62 @@ priv fn enter_default(mut page: Page, node: crimson.core.NodeId, fonts: crimson.
     true
 }
 
-/// A single gesture or separate protocol phases share the same default actions.
-/// Key-up is independent of cancellation and cannot repeat a native default.
-pub fn Page.dispatch_control_key_phase(mut page: Page, key: str, fonts: crimson.font.FontSet, down: bool, up: bool, allow_form_default: bool = true) -> bool {
-    if down {
-        page.key_action_denied = false
-        page.key_default_prevented = false
-        page.key_retargeted = false
-    }
-    if (key != "Enter" && key != "Escape") || !visible_focus(page) { return false }
+// Retargeting can deliver events, never an implicit default or an edit.
+// Restricted list commits must stay on the original element throughout.
+priv fn keyboard_recipient(page: Page, allow_retarget: bool) -> bool {
+    if !page.key_retargeted { return true }
+    if !allow_retarget || !visible_focus(page) { return false }
+    let node = page.doc.focused_node
+    !page.doc.has_attribute(node, "inert") && (page.doc.get_attr(node, "aria-disabled") ?? "") != "true" &&
+        crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") != "password"
+}
+
+priv fn key_down(mut page: Page, key: str, fonts: crimson.font.FontSet, allow_form_default: bool) -> bool {
+    page.key_action_denied = false
+    page.key_default_prevented = false
+    page.key_retargeted = false
+    if !visible_focus(page) { return false }
     let initial = page.doc.focused_node
     let before = page.js_errors.len()
-    let sent = false
-    if down {
-        sent = control_event(mut page, "keydown", key, "", fonts)
-        if activation_interrupted(page, before) { return sent }
-        if key == "Enter" && !page.key_default_prevented && !page.key_retargeted {
-            if control_event(mut page, "keypress", key, "", fonts) { sent = true }
-            if activation_interrupted(page, before) { return sent }
-            if !page.key_default_prevented && !page.key_retargeted {
-                if enter_default(mut page, initial, fonts, allow_form_default) { sent = true }
-                if activation_interrupted(page, before) { return sent }
-                if initial != page.doc.focused_node || !visible_focus(page) { page.key_retargeted = true }
+    let sent = control_event(mut page, "keydown", key, "", fonts)
+    if key != "Enter" || page.js_errors.len() != before || page.key_default_prevented ||
+        !keyboard_recipient(page, allow_form_default) { return sent }
+    if control_event(mut page, "keypress", key, "", fonts) { sent = true }
+    if page.js_errors.len() != before || page.key_default_prevented { return sent }
+    if page.key_retargeted {
+        if keyboard_recipient(page, allow_form_default) {
+            let node = page.doc.focused_node
+            if editing_host(page.doc, node) || editable_control(page.doc, node) {
+                let kind = if editing_host(page.doc, node) { "insertParagraph" } else { "insertLineBreak" }
+                if control_event(mut page, "beforeinput", "", kind, fonts) { sent = true }
             }
         }
+        return sent
     }
-    if up && (!page.key_retargeted || visible_focus(page)) {
-        if control_event(mut page, "keyup", key, "", fonts) { sent = true }
-    }
+    if enter_default(mut page, initial, fonts, allow_form_default) { sent = true }
+    if initial != page.doc.focused_node || !visible_focus(page) { page.key_retargeted = true }
     sent
 }
 
+pub enum KeyPhase {
+    Down
+    Up
+}
+
+/// Key-up is independent of cancellation and cannot repeat a native default.
+pub fn Page.dispatch_control_key_phase(mut page: Page, key: str, fonts: crimson.font.FontSet, phase: KeyPhase) -> bool {
+    if key != "Enter" && key != "Escape" { return false }
+    if phase is .Down { return key_down(mut page, key, fonts, true) }
+    visible_focus(page) && keyboard_recipient(page, true) && control_event(mut page, "keyup", key, "", fonts)
+}
+
 pub fn Page.dispatch_control_key(mut page: Page, key: str, fonts: crimson.font.FontSet, allow_form_default: bool = true) -> bool {
-    page.dispatch_control_key_phase(key, fonts, true, true, allow_form_default)
+    if key != "Enter" && key != "Escape" { return false }
+    let before = page.js_errors.len()
+    let sent = key_down(mut page, key, fonts, allow_form_default)
+    if page.js_errors.len() == before && keyboard_recipient(page, allow_form_default) &&
+        page.js_session.has_listener("keyup") && visible_focus(page) && control_event(mut page, "keyup", key, "", fonts) {
+        sent = true
+    }
+    sent
 }

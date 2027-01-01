@@ -1307,6 +1307,7 @@ priv fn activation_interrupted(page: Page, before: u64) -> bool {
 // The host still decides whether a returned navigation is permitted.
 priv fn submit_control_form(mut page: Page, form_id: crimson.core.NodeId, button: crimson.core.NodeId,
     mut cancelled: bool, fonts: crimson.font.FontSet) -> ClickAction {
+    if !page.doc.is_connected(form_id) { return .None }
     if !page.doc.has_attribute(form_id, "novalidate") && !page.doc.has_attribute(button, "formnovalidate") &&
         !validate_controls(mut page, form_id, fonts) { return .None }
     let submitter = if button.is_some() { control_key(page, button) } else { "" }
@@ -1316,17 +1317,12 @@ priv fn submit_control_form(mut page: Page, form_id: crimson.core.NodeId, button
     cancelled = res.default_prevented
     let changed = apply_eval_result_to_page(mut page, move res)
     if activation_interrupted(page, before) { return .Mutated }
-    if page.doc.get_attr(form_id, "onsubmit") is .Some(handler) &&
-        inline_script_allowed(page.realms.tree.frames[0u64], .Attribute, "", handler) {
-        let name = std.json.encode(key)
-        let code = "(function(event){\n$handler\n}).call(document.getElementById($name), new Event('submit')) === false"
-        let evaluated = page_turn(mut page, fonts, .Evaluate { code: code })
-        if evaluated.value == "true" { cancelled = true }
-        if apply_eval_result_to_page(mut page, move evaluated) { changed = true }
+    if page.doc.get_attr(form_id, "onsubmit") is .Some(handler) {
+        if inline_activation(mut page, handler, key, .Some(submitter), mut cancelled, fonts) { changed = true }
         if activation_interrupted(page, before) { return .Mutated }
     }
     if changed { relayout_after_dom_change(mut page, fonts) }
-    if cancelled || activation_interrupted(page, before) { return if changed { .Mutated } else { .None } }
+    if cancelled || !page.doc.is_connected(form_id) || activation_interrupted(page, before) { return if changed { .Mutated } else { .None } }
     build_form_submit_action(page.doc, form_id, button, effective_base_url(page))
 }
 
@@ -1436,9 +1432,9 @@ priv fn dispatch_click(mut page: Page, key: str, node: crimson.core.NodeId, hit:
     if apply_eval_result_to_page(mut page, move res) { changed = true }
     if !activation_interrupted(page, before) {
         let handler = if hit.is_some() { find_enclosing_onclick(page.doc, hit) } else { page.doc.get_attr(node, "onclick") }
-        if handler is .Some(code) && run_event_script(mut page, code, .Attribute, fonts) { changed = true }
+        if handler is .Some(code) && inline_activation(mut page, code, key, .None, mut cancelled, fonts) { changed = true }
     }
-    if checkbox && activation_interrupted(page, before) {
+    if checkbox && (cancelled || activation_interrupted(page, before)) {
         page.js_session.sync_checked(key, previous)
         page.doc.set_checked(node, previous)
     }
