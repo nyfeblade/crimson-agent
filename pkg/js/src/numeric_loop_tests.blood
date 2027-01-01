@@ -203,3 +203,21 @@ test "declaration instantiation does not leak shadow names across function calls
     assert result.value == "90|30|11325"
     assert sess.vm.fast_loop_iterations > 110u64
 }
+
+test "backedge profiling stays local for one loop and tracks at most 32 sites" {
+    let first = BackEdge { pc: 0u64, hits: 0u64 }
+    let rest: Vec<BackEdge> = []
+    for n in 1u64..11u64 {
+        let hot = edge_is_hot(mut first, mut rest, 40u64)
+        assert hot == (n == 8u64)
+    }
+    assert rest.cap() == 0u64
+    for n in 1u64..11u64 {
+        for pc in 0u64..32u64 {
+            let hot = edge_is_hot(mut first, mut rest, pc)
+            assert hot == (pc < 31u64 && n == 8u64)
+        }
+    }
+    assert rest.len() == 31u64
+    assert !edge_is_hot(mut first, mut rest, 40u64)
+}

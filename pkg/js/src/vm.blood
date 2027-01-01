@@ -813,6 +813,7 @@ priv fn vm_exec_chunk_loop_inner(
     if vm.chunks[chunk_id].ic_slots.is_empty() && code_len != 0u64 {
         vm.chunks[chunk_id].ic_slots = Vec.filled<u32>(code_len, IC_NO_SLOT)
     }
+    let first_edge = BackEdge { pc: 0u64, hits: 0u64 }
     let edges: Vec<BackEdge> = []
     let optimize_loops = vm.enable_optimizer && vm.enable_numeric_loops
     // A for-loop normally has two backedges. Avoid repeated profile lookups
@@ -997,7 +998,7 @@ priv fn vm_exec_chunk_loop_inner(
             .Jump { target } => {
                 pc = target.to_u64()
                 if pc < op_pc && optimize_loops && op_pc != last_edge && op_pc != previous_edge
-                    && vm.stack.len() == bp && edge_is_hot(mut edges, op_pc) {
+                    && vm.stack.len() == bp && edge_is_hot(mut first_edge, mut edges, op_pc) {
                     previous_edge = last_edge
                     last_edge = op_pc
                     pc = run_number_loop(mut vm, chunk_id, pc, cur_env)
