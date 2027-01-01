@@ -204,8 +204,8 @@ priv fn shift_contents(mut boxes: Vec<LayoutBox>, idx: u64, dx: f32, dy: f32) {
         boxes[idx].text_runs[i].x += dx
         boxes[idx].text_runs[i].y += dy
     }
-    let kids = boxes[idx].children.clone()
-    for k in kids {
+    for i in 0..boxes[idx].children.len() {
+        let k = boxes[idx].children[i]
         shift_subtree(mut boxes, k, dx, dy)
     }
 }
@@ -518,7 +518,7 @@ priv fn layout_node_with_floats(
             let trailing_break = show_txt.ends_with("\n")
             let t_st = st
             if is_ph { t_st.color = crimson.core.Color.rgb(130u8, 130u8, 140u8) }
-            let items: Vec<InlineItem> = [InlineItem { kind: .Text, node: node_id, text: show_txt, style: t_st }]
+            let items: Vec<InlineItem> = [InlineItem { kind: .Text, node: node_id, text: show_txt, container_style: true }]
             let empty_fl: Vec<FloatRect> = []
             let runs: Vec<TextFragment> = []
             let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, final_w, avail_h, t_st, mut pending, depth, mut runs)

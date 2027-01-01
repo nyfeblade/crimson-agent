@@ -239,7 +239,7 @@ priv fn estimate_pseudo_min_max(fonts: crimson.font.FontSet, pst: crimson.css.Co
         return (ew, ew)
     }
     let (tmin, tmax) = measure_text_min_max(fonts, raw_content, pst)
-    if pseudo_needs_box(pst) || pseudo_is_block_level(pst) {
+    if pseudo_needs_box(pst) || block_display(pst) {
         (tmin + extra, tmax + extra)
     } else {
         (tmin, tmax)
@@ -322,7 +322,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             if styles.before_style(id) is .Some(bst) {
                 if styles.before_content(id) is .Some(bcont) {
                     let (pmin, pmax) = estimate_pseudo_min_max(fonts, bst, bcont)
-                    if pseudo_is_block_level(bst) {
+                    if block_display(bst) {
                         if pmin > best_min { best_min = pmin }
                         if pmax > best_max { best_max = pmax }
                     } else if pmax > 0.0 {
@@ -379,7 +379,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         flex_row_min += kmin
                     }
                     flex_vis_cnt += 1u64
-                } else if is_block_level(doc, styles, k) || inline_contains_block(doc, styles, k, 0u64) {
+                } else if breaks_inline_flow(doc, styles, k, kst, 0u64) {
                     if inline_max_acc > best_max { best_max = inline_max_acc }
                     if inline_min_acc > best_min { best_min = inline_min_acc }
                     inline_max_acc = 0.0
@@ -401,7 +401,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             if styles.after_style(id) is .Some(ast) {
                 if styles.after_content(id) is .Some(acont) {
                     let (pmin, pmax) = estimate_pseudo_min_max(fonts, ast, acont)
-                    if pseudo_is_block_level(ast) {
+                    if block_display(ast) {
                         if inline_max_acc > best_max { best_max = inline_max_acc }
                         if inline_min_acc > best_min { best_min = inline_min_acc }
                         inline_max_acc = 0.0

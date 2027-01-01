@@ -5,41 +5,31 @@ priv fn is_out_of_flow(st: crimson.css.ComputedStyle) -> bool {
     st.position is .Absolute || st.position is .Fixed
 }
 
-priv fn inline_contains_block(doc: crimson.dom.Document, styles: crimson.css.StyleTable, id: crimson.core.NodeId, depth: u64) -> bool {
-    if !doc.is_valid(id) || depth > 8u64 { return false }
-    let idx = id.index()
-    if !(doc.nodes[idx].kind is .Element) { return false }
-    let st = styles.get(id)
-    if !(st.display is .Inline) || is_out_of_flow(st) || !(st.float_mode is .None) { return false }
-    let tag = doc.nodes[idx].tag
+// Both layout and intrinsic sizing have already resolved the child's style.
+// Reuse it when an inline ancestor must split around block descendants.
+priv fn breaks_inline_flow(
+    doc: crimson.dom.Document, styles: crimson.css.StyleTable, id: crimson.core.NodeId,
+    st: crimson.css.ComputedStyle, depth: u64
+) -> bool {
+    if !(doc.nodes[id.index()].kind is .Element) { return false }
+    if !st.inline_level && block_display(st) { return true }
+    if depth > 8u64 || !(st.display is .Inline) || is_out_of_flow(st) || !(st.float_mode is .None) { return false }
+    let tag = doc.nodes[id.index()].tag
     if tag == "br" || is_inline_atomic_tag(tag) { return false }
     for k in doc.flat_tree_children(id) {
-        if !doc.is_valid(k) { continue }
-        if !(doc.nodes[k.index()].kind is .Element) { continue }
+        if !doc.is_valid(k) || !(doc.nodes[k.index()].kind is .Element) { continue }
         let kst = styles.get(k)
         if kst.display is .None || is_out_of_flow(kst) || !(kst.float_mode is .None) { continue }
-        if is_block_level(doc, styles, k) || inline_contains_block(doc, styles, k, depth + 1u64) {
-            return true
-        }
+        if breaks_inline_flow(doc, styles, k, kst, depth + 1u64) { return true }
     }
     false
 }
 
-priv fn is_block_level(doc: crimson.dom.Document, styles: crimson.css.StyleTable, id: crimson.core.NodeId) -> bool {
-    if !doc.is_valid(id) { return false }
-    if !(doc.nodes[id.index()].kind is .Element) { return false }
-    let st = styles.get(id)
-    if st.inline_level { return false }
-    match st.display {
-        .Block => true
-        .Flex => true
-        .Grid => true
-        .Table => true
-        .TableRow => true
-        .TableCell => true
-        .ListItem => true
-        _ => false
-    }
+// Most boxes contain a single inline group. Transfer that buffer directly.
+// Mixed block/inline content and outside markers still append in paint order.
+priv fn append_runs(mut target: Vec<TextFragment>, move runs: Vec<TextFragment>) {
+    if target.is_empty() { target = move runs }
+    else { for r in move runs { target.push(move r) } }
 }
 
 priv fn has_non_ws_inline_items(items: Vec<InlineItem>) -> bool {
@@ -154,15 +144,14 @@ priv fn layout_pseudo_box(
             kind: .Text
             node: origin_node
             text: txt
-            style: pst
-            pseudo_tag: ""
+            container_style: true
         }]
         let empty_fl: Vec<FloatRect> = []
         let runs: Vec<TextFragment> = []
         let res = layout_inline_items(doc, styles, fonts, mut boxes, items, mut empty_fl, cx, cy, cw, avail_h, pst, mut pending, depth, mut runs)
         content_h = res.height
         max_used_w = res.max_w
-        for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
+        append_runs(mut boxes[box_id.index()].text_runs, move runs)
     }
 
     let final_w = if ov.has_forced_bw {
@@ -429,7 +418,7 @@ priv fn layout_block_flow(
     if st.list_bullet {
         let text = st.marker_text()
         if st.list_inside {
-            pending_inline.push(InlineItem { kind: .Marker, node: node_id, text: move text, style: st })
+            pending_inline.push(InlineItem { kind: .Marker, node: node_id, text: move text, container_style: true })
         } else {
             // Reserve the first run for painting, outside the line breaker.
             // Anchor it after width resolution and child baseline alignment.
@@ -454,7 +443,7 @@ priv fn layout_block_flow(
                         if fw > max_used_w { max_used_w = fw }
                         boxes[box_id.index()].children.push(fb)
                     }
-                } else if pseudo_is_block_level(bst) {
+                } else if block_display(bst) {
                     let cleared_y = clear_floats_y(active_floats, cursor_y, bst.clear_mode)
                     if cleared_y > cursor_y { cursor_y = cleared_y }
                     let pb = layout_pseudo_box(doc, styles, fonts, mut boxes, node_id, "::before", bst, bcont, cx, cursor_y, cw, avail_h, ShrinkMode.Fill, mut pending, LayoutOverrides {}, depth + 1u64)
@@ -503,11 +492,10 @@ priv fn layout_block_flow(
                     kind: .FloatBox
                     node: k
                     text: ""
-                    style: kst
                 })
                 continue
             }
-            pending_inline = []
+            pending_inline.clear()
             let fb = place_float_child(doc, styles, fonts, mut boxes, k, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
             if fb.is_some() {
                 let rect = boxes[fb.index()].margin_rect
@@ -521,18 +509,18 @@ priv fn layout_block_flow(
             continue
         }
 
-        if is_block_level(doc, styles, k) || inline_contains_block(doc, styles, k, 0u64) {
+        if breaks_inline_flow(doc, styles, k, kst, 0u64) {
             // Flush pending inline items first
             if !pending_inline.is_empty() {
                 let runs: Vec<TextFragment> = []
                 let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
-                pending_inline = []
+                pending_inline.clear()
                 if res.max_w > max_used_w { max_used_w = res.max_w }
                 for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
                 if res.height > 0.0 {
                     cursor_y += res.height
                     margins = MarginStrut {}
-                    for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
+                    append_runs(mut boxes[box_id.index()].text_runs, move runs)
                     for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
                 }
             }
@@ -617,13 +605,13 @@ priv fn layout_block_flow(
                     if !pending_inline.is_empty() {
                         let runs: Vec<TextFragment> = []
                         let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
-                        pending_inline = []
+                        pending_inline.clear()
                         if res.max_w > max_used_w { max_used_w = res.max_w }
                         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
                         if res.height > 0.0 {
                             cursor_y += res.height
                             margins = MarginStrut {}
-                            for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
+                            append_runs(mut boxes[box_id.index()].text_runs, move runs)
                             for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
                         }
                     }
@@ -633,17 +621,17 @@ priv fn layout_block_flow(
                         if fw > max_used_w { max_used_w = fw }
                         boxes[box_id.index()].children.push(fb)
                     }
-                } else if pseudo_is_block_level(ast) {
+                } else if block_display(ast) {
                     if !pending_inline.is_empty() {
                         let runs: Vec<TextFragment> = []
                         let res = layout_inline_items(doc, styles, fonts, mut boxes, pending_inline, mut active_floats, cx, cursor_y, cw, avail_h, st, mut pending, depth, mut runs)
-                        pending_inline = []
+                        pending_inline.clear()
                         if res.max_w > max_used_w { max_used_w = res.max_w }
                         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
                         if res.height > 0.0 {
                             cursor_y += res.height
                             margins = MarginStrut {}
-                            for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
+                            append_runs(mut boxes[box_id.index()].text_runs, move runs)
                             for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
                         }
                     }
@@ -678,7 +666,7 @@ priv fn layout_block_flow(
         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
         if res.height > 0.0 {
             cursor_y += res.height
-            for r in move runs { boxes[box_id.index()].text_runs.push(move r) }
+            append_runs(mut boxes[box_id.index()].text_runs, move runs)
             for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
         }
     }

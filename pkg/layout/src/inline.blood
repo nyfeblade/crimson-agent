@@ -443,7 +443,9 @@ priv struct InlineItem {
     kind: InlineKind
     node: crimson.core.NodeId
     text: str
-    style: crimson.css.ComputedStyle
+    // The style table is immutable during line layout. Keep only the
+    // source of each style to avoid copying it into every queued item.
+    container_style: bool = false
     pseudo_tag: str = ""
     spacer_px: f32 = 0.0
 }
@@ -458,7 +460,7 @@ priv fn pseudo_needs_box(pst: crimson.css.ComputedStyle) -> bool {
     false
 }
 
-priv fn pseudo_is_block_level(pst: crimson.css.ComputedStyle) -> bool {
+priv fn block_display(pst: crimson.css.ComputedStyle) -> bool {
     match pst.display {
         .Block => true
         .Flex => true
@@ -490,12 +492,11 @@ priv fn push_inline_pseudo_item(
 ) {
     if pst.display is .None || is_out_of_flow(pst) || !(pst.float_mode is .None) { return }
     let txt = prepare_pseudo_text(raw_content, pst)
-    if pseudo_needs_box(pst) || pseudo_is_block_level(pst) {
+    if pseudo_needs_box(pst) || block_display(pst) {
         out.push(InlineItem {
             kind: .PseudoBox
             node: node_id
             text: raw_content.clone()
-            style: pst
             pseudo_tag: pseudo_tag.clone()
         })
     } else if !txt.is_empty() {
@@ -503,7 +504,6 @@ priv fn push_inline_pseudo_item(
             kind: .Text
             node: node_id
             text: txt
-            style: pst
             pseudo_tag: pseudo_tag.clone()
         })
     }
@@ -636,7 +636,6 @@ priv fn collect_inline_items(
                     kind: .Text
                     node: node_id
                     text: txt
-                    style: st
                 })
             }
         }
@@ -650,7 +649,6 @@ priv fn collect_inline_items(
                     kind: .FloatBox
                     node: node_id
                     text: ""
-                    style: st
                 })
                 return
             }
@@ -660,7 +658,6 @@ priv fn collect_inline_items(
                     kind: .LineBreak
                     node: node_id
                     text: ""
-                    style: st
                 })
                 return
             }
@@ -669,7 +666,6 @@ priv fn collect_inline_items(
                     kind: .AtomicBox
                     node: node_id
                     text: ""
-                    style: st
                 })
                 return
             }
@@ -679,7 +675,6 @@ priv fn collect_inline_items(
                     kind: .Spacer
                     node: node_id
                     text: ""
-                    style: st
                     spacer_px: lead_sp
                 })
             }
@@ -703,7 +698,6 @@ priv fn collect_inline_items(
                     kind: .Spacer
                     node: node_id
                     text: ""
-                    style: st
                     spacer_px: trail_sp
                 })
             }
@@ -1133,10 +1127,14 @@ priv fn layout_inline_items(
     let any_content = false
 
     for item in items {
-        let font = item.style.font_spec()
-        let ls = item.style.letter_spacing
-        let lh = if item.style.line_height >= 0.0 {
-            item.style.line_height
+        let item_style = if item.container_style { container_st }
+            else if item.pseudo_tag == "::before" { styles.before_style(item.node) ?? container_st }
+            else if item.pseudo_tag == "::after" { styles.after_style(item.node) ?? container_st }
+            else { styles.get(item.node) }
+        let font = item_style.font_spec()
+        let ls = item_style.letter_spacing
+        let lh = if item_style.line_height >= 0.0 {
+            item_style.line_height
         } else {
             fonts.line_height_px(font)
         }
@@ -1150,8 +1148,8 @@ priv fn layout_inline_items(
             let (used_w, fin_lh) = finalize_inline_line(fonts, mut boxes, mut runs, mut line_atomics, line_start_idx, line_x, line_max_w, cur_x - line_x, line_h, container_st, .HardOrFinal)
             if used_w > max_line_w { max_line_w = used_w }
             cur_y += if fin_lh > 0.0 { fin_lh } else { lh }
-            if !(item.style.clear_mode is .None) {
-                let cleared = clear_floats_y(floats, cur_y, item.style.clear_mode)
+            if !(item_style.clear_mode is .None) {
+                let cleared = clear_floats_y(floats, cur_y, item_style.clear_mode)
                 if cleared > cur_y { cur_y = cleared }
             }
             let (nx, nr) = float_band_bounds(floats, cur_y, lh, container_x, container_w)
@@ -1166,7 +1164,7 @@ priv fn layout_inline_items(
         }
 
         if item.kind is .FloatBox {
-            let kst = item.style
+            let kst = item_style
             let is_left = kst.float_mode is .Left
             let shrink = kst.width.is_auto()
             let empty_fl: Vec<FloatRect> = []
@@ -1240,7 +1238,7 @@ priv fn layout_inline_items(
         }
 
         if item.kind is .AtomicBox || item.kind is .PseudoBox {
-            let kst = item.style
+            let kst = item_style
             let shrink = kst.width.is_auto() || (kst.display is .Inline) || kst.inline_level
             let empty_floats: Vec<FloatRect> = []
             let kb = if item.kind is .PseudoBox {
@@ -1299,16 +1297,16 @@ priv fn layout_inline_items(
         }
 
         if item.kind is .Marker {
-            let mw = marker_advance(fonts, item.style, item.text)
+            let mw = marker_advance(fonts, item_style, item.text)
             runs.push(TextFragment {
                 node: item.node
                 text: item.text.clone()
                 x: cur_x
                 y: cur_y
                 marker_advance: mw
-                w: if item.style.symbolic_marker() { mw - font.size_px - 1.0 } else { mw }
+                w: if item_style.symbolic_marker() { mw - font.size_px - 1.0 } else { mw }
                 h: lh
-                color: item.style.color
+                color: item_style.color
                 font
                 underline: false
                 strike: false
@@ -1320,7 +1318,7 @@ priv fn layout_inline_items(
         }
 
         // white-space: pre (preserve all spaces & newlines, never auto-wrap)
-        if item.style.white_space is .Pre {
+        if item_style.white_space is .Pre {
             let lines = item.text.split("\n")
             let ln_count = lines.len()
             for li in 0..ln_count {
@@ -1334,10 +1332,10 @@ priv fn layout_inline_items(
                         y: cur_y
                         w: mw
                         h: lh
-                        color: item.style.color
+                        color: item_style.color
                         font
-                        underline: item.style.text_underline
-                        strike: item.style.text_strike
+                        underline: item_style.text_underline
+                        strike: item_style.text_strike
                     })
                     cur_x += mw
                     if lh > line_h { line_h = lh }
@@ -1361,7 +1359,7 @@ priv fn layout_inline_items(
         }
 
         // white-space: pre-wrap (preserve all spaces & newlines, AND wrap lines when exceeding line_right)
-        if item.style.white_space is .PreWrap {
+        if item_style.white_space is .PreWrap {
             let lines = item.text.split("\n")
             let ln_count = lines.len()
             for li in 0..ln_count {
@@ -1382,7 +1380,7 @@ priv fn layout_inline_items(
                         line_h = 0.0
                         line_start_idx = runs.len()
                     }
-                    emit_text_chunk(mut runs, line_start_idx, item.node, tok, 0u64, tok.len(), cur_x, cur_y, tw, lh, item.style, font, false, 0.0)
+                    emit_text_chunk(mut runs, line_start_idx, item.node, tok, 0u64, tok.len(), cur_x, cur_y, tw, lh, item_style, font, false, 0.0)
                     cur_x += tw
                     if lh > line_h { line_h = lh }
                     any_content = true
@@ -1406,15 +1404,15 @@ priv fn layout_inline_items(
 
         // Normal, NoWrap, and PreLine word-wrapping flow
         let space_w = fonts.glyph_advance_px(32u32, font) + ls
-        let no_wrap = (item.style.white_space is .NoWrap) || (container_st.white_space is .NoWrap)
+        let no_wrap = (item_style.white_space is .NoWrap) || (container_st.white_space is .NoWrap)
         // Normal whitespace has already been collapsed. Borrow that run
         // directly instead of allocating a one-line vector for every node.
-        let pre_line = item.style.white_space is .PreLine
+        let pre_line = item_style.white_space is .PreLine
         let nl_lines: Vec<str> = if pre_line { item.text.split("\n") } else { [] }
         let nlc = if pre_line { nl_lines.len() } else { 1u64 }
         for nli in 0..nlc {
             let line_txt = if pre_line { nl_lines[nli] } else { item.text }
-            let cursor = wrap_cursor(line_txt, item.style, !no_wrap)
+            let cursor = wrap_cursor(line_txt, item_style, !no_wrap)
             while cursor.offset < line_txt.len() {
                 let start = cursor.offset
                 let end = next_word_end(mut cursor, line_txt)
@@ -1432,13 +1430,13 @@ priv fn layout_inline_items(
 
                 // Allow half a 1/64 px layout unit for fractional rounding.
                 if !no_wrap && cur_x > line_x && cur_x + prefix_w + word_w > line_right + 1.0 / 128.0 {
-                    if item.style.word_break is .BreakAll {
+                    if item_style.word_break is .BreakAll {
                         let rem_w = line_right - (cur_x + prefix_w)
                         if rem_w > fonts.glyph_advance_px(109u32, font) {
                             let (head, tail, hw) = split_word_prefix(fonts, line_txt[start..end], font, ls, rem_w, false)
                             if !head.is_empty() {
                                 cur_x += prefix_w
-                                emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item.style, font, prefix_w > 0.0, space_w)
+                                emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item_style, font, prefix_w > 0.0, space_w)
                                 cur_x += hw
                                 if lh > line_h { line_h = lh }
                                 any_content = true
@@ -1477,13 +1475,13 @@ priv fn layout_inline_items(
                 }
 
                 // Handle mid-word breaks when word_break is BreakAll or BreakWord and word exceeds line_max_w
-                if !no_wrap && start < end && ((item.style.word_break is .BreakAll) || (item.style.word_break is .BreakWord)) && word_w > line_max_w + 0.5 && line_max_w > 1.0 {
+                if !no_wrap && start < end && ((item_style.word_break is .BreakAll) || (item_style.word_break is .BreakWord)) && word_w > line_max_w + 0.5 && line_max_w > 1.0 {
                     let rem = line_txt[start..end].clone()
                     let break_guard: u64 = 0
                     while !rem.is_empty() && break_guard < 256u64 {
                         let rem_w = measure_text_ls(fonts, rem, font, ls)
                         if cur_x + rem_w <= line_right + 0.5 {
-                            emit_text_chunk(mut runs, line_start_idx, item.node, rem, 0u64, rem.len(), cur_x, cur_y, rem_w, lh, item.style, font, false, space_w)
+                            emit_text_chunk(mut runs, line_start_idx, item.node, rem, 0u64, rem.len(), cur_x, cur_y, rem_w, lh, item_style, font, false, space_w)
                             cur_x += rem_w
                             if lh > line_h { line_h = lh }
                             any_content = true
@@ -1491,7 +1489,7 @@ priv fn layout_inline_items(
                         }
                         let (head, tail, hw) = split_word_prefix(fonts, rem, font, ls, crimson.core.max_f32(1.0, line_right - cur_x), cur_x == line_x)
                         if !head.is_empty() {
-                            emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item.style, font, false, space_w)
+                            emit_text_chunk(mut runs, line_start_idx, item.node, head, 0u64, head.len(), cur_x, cur_y, hw, lh, item_style, font, false, space_w)
                             cur_x += hw
                             if lh > line_h { line_h = lh }
                             any_content = true
@@ -1516,7 +1514,7 @@ priv fn layout_inline_items(
                 if start < end {
                     cur_x += prefix_w
                     let allow_coalesce = prefix_w > 0.0 && !(effective_text_align(container_st) is .Justify)
-                    emit_text_chunk(mut runs, line_start_idx, item.node, line_txt, start, end, cur_x, cur_y, word_w, lh, item.style, font, allow_coalesce, space_w)
+                    emit_text_chunk(mut runs, line_start_idx, item.node, line_txt, start, end, cur_x, cur_y, word_w, lh, item_style, font, allow_coalesce, space_w)
                     cur_x += word_w
                     if lh > line_h { line_h = lh }
                     any_content = true
@@ -1538,7 +1536,7 @@ priv fn layout_inline_items(
         }
         // Preserve trailing space for subsequent inline sibling (e.g. `hello <a href>world</a>`),
         // without double-counting whitespace-only text nodes already spaced in the word loop above.
-        if !(item.style.white_space is .PreLine) && item.text.ends_with(" ") && !item.text.trim().is_empty() && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
+        if !(item_style.white_space is .PreLine) && item.text.ends_with(" ") && !item.text.trim().is_empty() && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
             cur_x += space_w
         }
     }
