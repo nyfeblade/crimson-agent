@@ -117,6 +117,9 @@ priv struct TreeBuilder {
     original_mode: Mode
     template_modes: Vec<Mode>
     open_stack: Vec<OpenEntry>
+    // A paragraph can be open on both sides of a button or table boundary.
+    // The count only proves absence. Positive cases still use HTML scope.
+    open_paragraphs: u64 = 0u64
     afe: Vec<AfeEntry>
     head_element: crimson.core.NodeId
     form_element: crimson.core.NodeId

@@ -529,6 +529,7 @@ priv fn tb_should_use_foreign_rules(tb: TreeBuilder, tok: Token) -> bool {
 
 priv fn tb_pop_open(mut tb: TreeBuilder) {
     if !tb.open_stack.is_empty() {
+        if tb.open_paragraphs > 0u64 && tb_current_is_html(tb, "p") { tb.open_paragraphs -= 1u64 }
         let _ = tb.open_stack.pop() ?? OpenEntry { id: crimson.core.NodeId.none(), ns: .Html }
     }
 }
@@ -612,6 +613,8 @@ priv fn tb_find_open_idx_by_id(tb: TreeBuilder, target_id: crimson.core.NodeId) 
 priv fn tb_remove_open_at(mut tb: TreeBuilder, idx: u64) {
     let n = tb.open_stack.len()
     if idx >= n { return }
+    let removed = tb.open_stack[idx]
+    if removed.ns is .Html && tb.doc.nodes[removed.id.index()].tag == "p" { tb.open_paragraphs -= 1u64 }
     let next_stack: Vec<OpenEntry> = []
     for i in 0..n {
         if i != idx {
@@ -628,6 +631,7 @@ priv fn tb_insert_open_at(mut tb: TreeBuilder, idx: u64, entry: OpenEntry) {
     for i in 0..clamped {
         next_stack.push(tb.open_stack[i])
     }
+    if entry.ns is .Html && tb.doc.nodes[entry.id.index()].tag == "p" { tb.open_paragraphs += 1u64 }
     next_stack.push(entry)
     for i in clamped..n {
         next_stack.push(tb.open_stack[i])
@@ -836,6 +840,7 @@ priv fn tb_insert_html_element(mut tb: TreeBuilder, lower_tag: str, attrs: TagAt
     tb_apply_attrs(mut tb, elem_id, .Html, attrs)
     tb_insert_node(mut tb, elem_id, .None)
     if push_mode is .Push {
+        if lower_tag == "p" { tb.open_paragraphs += 1u64 }
         tb.open_stack.push(OpenEntry { id: elem_id, ns: .Html })
     }
     elem_id

@@ -254,7 +254,9 @@ priv fn tb_reset_insertion_mode(mut tb: TreeBuilder) {
 }
 
 priv fn tb_close_p_in_button_scope(mut tb: TreeBuilder) {
-    if tb_in_scope(tb, "p", .Button) {
+    // Most block starts have no paragraph to close. Avoid walking the
+    // entire stack for each of n nested blocks in that common case.
+    if tb.open_paragraphs > 0u64 && tb_in_scope(tb, "p", .Button) {
         tb_generate_implied_end_tags(mut tb, "p", .Standard)
         if !tb_current_is_html(tb, "p") {
             tb.parse_errors += 1u64

@@ -1284,3 +1284,12 @@ test "token attributes survive foreign integration and HTML reprocessing" {
     assert doc.get_attr(input, "type") is .Some("hidden")
     assert doc.get_attr(input, "name") is .Some("field")
 }
+
+test "paragraph closure still observes outer scope after nested p and implicit pops" {
+    let doc = parse("<p>outer<button><p>inner</button>end<section>after</section><p>tail")
+    assert body_inner(doc) == "<p>outer<button><p>inner</p></button>end</p><section>after</section><p>tail</p>"
+    let text = "<main>start</main>"
+    for i in 0..2048u64 { let _ = i; text.push("<div>") }
+    let deep = parse(text)
+    assert deep.nodes.len() == 2054u64
+}
