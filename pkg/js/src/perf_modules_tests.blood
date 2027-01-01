@@ -2068,3 +2068,31 @@ test "indexed access honors inherited descriptors and unwinds nested exceptions"
     assert r.value == eval_unoptimized(code).value
     assert s.vm.stack.is_empty() && s.vm.try_frames.is_empty()
 }
+
+test "dispatch failures clear operands and resume the right lexical environment" {
+    let code = r#"
+        const trace=[], key='x';
+        function fail() { throw 'call' }
+        function exercise(o) {
+            let tag='outer', saved=7;
+            try { let tag='inner'; saved=missing; } catch(e){ trace.push(tag,e.name) }
+            try { saved=missing.x } catch(e){ trace.push(e.name) }
+            try { saved=o.x } catch(e){ trace.push(e) }
+            try { saved=(o.x=3) } catch(e){ trace.push(e) }
+            try { saved=o[key] } catch(e){ trace.push(e) }
+            try { saved=(o[key]=4) } catch(e){ trace.push(e) }
+            try { saved=fail() } catch(e){ trace.push(e) }
+            try { saved=o.fail() } catch(e){ trace.push(e) }
+            finally { trace.push(saved) }
+        }
+        exercise({get x(){throw 'read'},set x(v){throw v},fail(){throw 'method'}});
+        trace.join('|')
+    "#
+    let session = JsSession.new()
+    let result = session.eval(code)
+    assert result.error.is_none()
+    assert result.value == "outer|ReferenceError|ReferenceError|read|3|read|4|call|method|7"
+    assert result.value == eval_unoptimized(code).value
+    assert session.vm.stack.is_empty() && session.vm.active_envs.is_empty()
+    assert session.vm.try_frames.is_empty() && session.vm.temp_roots.is_empty()
+}

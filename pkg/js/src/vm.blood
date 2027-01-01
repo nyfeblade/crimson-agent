@@ -821,6 +821,7 @@ priv fn vm_exec_chunk_loop_inner(
     let previous_edge = code_len
     while pc < code_len && vm.steps < 2000000u64 {
         vm.steps += 1u64
+        let raised = false
         let op_pc = pc
         pc += 1u64
         // Match in place. The extended path alone needs a copy of the opcode.
@@ -923,54 +924,40 @@ priv fn vm_exec_chunk_loop_inner(
                             let name = vm.heap.get_str(name_id)
                             vm_throw_error(mut vm, "ReferenceError", "$name is not defined")
                         }
-                        let err = vm.exception_val
-                        vm.has_exception = false
-                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                            cur_env = vm.active_envs[cur_env_slot]
-                            pc = target
-                            continue
-                        }
-                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
+                        raised = true
                     }
                     value = lookup ?? .Undefined
                 }
-                vm.stack.push(value)
-                if pc < code_len && vm.steps < 2000000u64 {
-                    match vm.chunks[chunk_id].code[pc] {
-                        .LoadLocal { offset } => {
-                            let arg = vm.stack[bp - offset.to_u64()]
-                            vm.stack.push(arg)
-                            pc += 1u64
-                            vm.steps += 1u64
-                        }
-                        .LocalPair { first, second } => {
-                            if vm.steps <= 1999998u64 {
-                                let a = vm.stack[bp - first.to_u64()]
-                                let b = vm.stack[bp - second.to_u64()]
-                                vm.stack.push(a)
-                                vm.stack.push(b)
-                                pc += 2u64
-                                vm.steps += 2u64
+                if !raised {
+                    vm.stack.push(value)
+                    if pc < code_len && vm.steps < 2000000u64 {
+                        match vm.chunks[chunk_id].code[pc] {
+                            .LoadLocal { offset } => {
+                                let arg = vm.stack[bp - offset.to_u64()]
+                                vm.stack.push(arg)
+                                pc += 1u64
+                                vm.steps += 1u64
                             }
+                            .LocalPair { first, second } => {
+                                if vm.steps <= 1999998u64 {
+                                    let a = vm.stack[bp - first.to_u64()]
+                                    let b = vm.stack[bp - second.to_u64()]
+                                    vm.stack.push(a)
+                                    vm.stack.push(b)
+                                    pc += 2u64
+                                    vm.steps += 2u64
+                                }
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
             }
             .StoreVar { name_id } | .StorePopVar { name_id } => {
                 let val = vm.stack.pop() ?? .Undefined
                 store_binding(mut vm, cur_env, name_id, val, depth, vm.chunks[chunk_id].strict, chunk_id, op_pc)
-                if vm.has_exception {
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                }
-                if vm.chunks[chunk_id].code[op_pc] is .StoreVar { .. } { vm.stack.push(val) }
+                if vm.has_exception { raised = true }
+                else if vm.chunks[chunk_id].code[op_pc] is .StoreVar { .. } { vm.stack.push(val) }
             }
             .LoadGetProp { var_id, prop_id } | .LoadLocalProp { offset: var_id, prop_id } => {
                 let lookup: Option<JsVal> = if vm.chunks[chunk_id].code[op_pc] is .LoadLocalProp { .. } {
@@ -981,39 +968,25 @@ priv fn vm_exec_chunk_loop_inner(
                         let var_name = vm.heap.get_str(var_id)
                         vm_throw_error(mut vm, "ReferenceError", "$var_name is not defined")
                     }
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
+                    raised = true
                 }
-                let obj = lookup ?? .Undefined
-                if vm_try_ic_get_prop(mut vm, chunk_id, op_pc, obj, prop_id) is .Some(fast_v) {
-                    if pc < code_len && vm.steps < 2000000u64 &&
-                        vm.chunks[chunk_id].code[pc] is .StoreLocal { offset, keep } && !keep {
-                        vm.stack[bp - offset.to_u64()] = fast_v
-                        pc += 1u64
-                        vm.steps += 1u64
-                        continue
-                    }
-                    vm.stack.push(fast_v)
-                } else {
-                    let k = PropKey.from_val(vm.heap, .Str { id: prop_id })
-                    let res = vm_get_property(mut vm, obj, k, obj, depth)
-                    if vm.has_exception {
-                        let err = vm.exception_val
-                        vm.has_exception = false
-                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                            cur_env = vm.active_envs[cur_env_slot]
-                            pc = target
+                if !raised {
+                    let obj = lookup ?? .Undefined
+                    if vm_try_ic_get_prop(mut vm, chunk_id, op_pc, obj, prop_id) is .Some(fast_v) {
+                        if pc < code_len && vm.steps < 2000000u64 &&
+                            vm.chunks[chunk_id].code[pc] is .StoreLocal { offset, keep } && !keep {
+                            vm.stack[bp - offset.to_u64()] = fast_v
+                            pc += 1u64
+                            vm.steps += 1u64
                             continue
                         }
-                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
+                        vm.stack.push(fast_v)
+                    } else {
+                        let k = PropKey.from_val(vm.heap, .Str { id: prop_id })
+                        let res = vm_get_property(mut vm, obj, k, obj, depth)
+                        if vm.has_exception { raised = true }
+                        else { vm.stack.push(res) }
                     }
-                    vm.stack.push(res)
                 }
             }
             .StrictEq | .StrictNeq => {
@@ -1048,17 +1021,8 @@ priv fn vm_exec_chunk_loop_inner(
                     let obj = vm.stack.pop() ?? .Undefined
                     let k = PropKey.from_val(vm.heap, .Str { id: name_id })
                     let res = vm_get_property(mut vm, obj, k, obj, depth)
-                    if vm.has_exception {
-                        let err = vm.exception_val
-                        vm.has_exception = false
-                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                            cur_env = vm.active_envs[cur_env_slot]
-                            pc = target
-                            continue
-                        }
-                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                    }
-                    vm.stack.push(res)
+                    if vm.has_exception { raised = true }
+                    else { vm.stack.push(res) }
                 }
             }
             .GetIndex | .SetIndex => {
@@ -1073,16 +1037,7 @@ priv fn vm_exec_chunk_loop_inner(
                         vm.steps += 1u64
                     }
                 }
-                if vm.has_exception {
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                }
+                raised = vm.has_exception
             }
             .SetProp { name_id } => {
                 let (obj, val) = pop_pair(mut vm)
@@ -1101,31 +1056,13 @@ priv fn vm_exec_chunk_loop_inner(
                 } else if obj is .Null || obj is .Undefined {
                     vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
                 }
-                if vm.has_exception {
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                }
-                vm.stack.push(val)
+                if vm.has_exception { raised = true }
+                else { vm.stack.push(val) }
             }
             .Call { argc } => {
                 let res = call_from_stack(mut vm, argc, depth + 1u64)
-                if vm.has_exception {
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                }
-                pc = receive_call(mut vm, chunk_id, pc, code_len, bp, res)
+                if vm.has_exception { raised = true }
+                else { pc = receive_call(mut vm, chunk_id, pc, code_len, bp, res) }
             }
             .CallMethod { name_id, argc } => {
                 // Keep argument slots alive through lookup. Both forms
@@ -1138,17 +1075,8 @@ priv fn vm_exec_chunk_loop_inner(
                     continue
                 }
                 let ret = dispatch_stack_method(mut vm, chunk_id, op_pc, name_id, argc, depth)
-                if vm.has_exception {
-                    let err = vm.exception_val
-                    vm.has_exception = false
-                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                        cur_env = vm.active_envs[cur_env_slot]
-                        pc = target
-                        continue
-                    }
-                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                }
-                pc = receive_call(mut vm, chunk_id, pc, code_len, bp, ret)
+                if vm.has_exception { raised = true }
+                else { pc = receive_call(mut vm, chunk_id, pc, code_len, bp, ret) }
             }
             .Return => {
                 if vm.try_frames.len() == base_try && async_promise.is_none() && gen_oid.is_none() && vm.stack.len() > bp {
@@ -1195,18 +1123,21 @@ priv fn vm_exec_chunk_loop_inner(
                 match signal {
                     .Next => ()
                     .Exit { value } => return value
-                    .Raised => {
-                        let err = vm.exception_val
-                        vm.has_exception = false
-                        if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
-                            cur_env = vm.active_envs[cur_env_slot]
-                            pc = target
-                            continue
-                        }
-                        return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
-                    }
+                    .Raised => raised = true
                 }
             }
+        }
+        // Resume caught exceptions in this frame. Only a failed lookup
+        // or operation takes this path, including resumable instructions.
+        if raised {
+            let err = vm.exception_val
+            vm.has_exception = false
+            if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
+                cur_env = vm.active_envs[cur_env_slot]
+                pc = target
+                continue
+            }
+            return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
         }
     }
 
