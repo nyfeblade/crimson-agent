@@ -1,5 +1,92 @@
 # Crimson Agent benchmark results
 
+## January 1, 2027 · Crimson Agent d4c2a18
+
+[CPU, bytecode and repeated-session memory](d4c2a18-profile.md) · [Release metrics](d4c2a18-gate.json) · [40-cycle memory data](d4c2a18-reuse.csv)
+
+**Crimson 956/1,000 · Blood Browser 905/1,000 · Package gate blocked.** [Task ledger](d4c2a18-results.csv) · [Candidate d4c2a18](https://github.com/nyfeblade/crimson-agent/commit/d4c2a185601e300cabaff5125b5026971eb6e6fe) · [Control e46fceb](https://github.com/nyfeblade/crimson-agent/commit/e46fceb756e917913f336cee7020ed20537bdd8c) · [Release rules](RELEASE-GATE.md)
+
+Measured on Apple M1 Pro, macOS 27.2.1, with Blood Browser 0.1.12, Playwright 1.66.1 and Chromium 161.0.8219.4. The candidate is 7,300,854 bytes. The laptop ran on battery with Low Power Mode enabled. Compare the two binaries within this run. The sessions use disposable local identities. The tests exclude agent inference and real accounts.
+
+### Head-to-head benchmark · d4c2a18
+
+The frozen suite has 600 public HTTPS reads without scripts across 378 URLs on 61 hosts, 300 local application workflows and 100 local authenticated sessions. It accepts either complete normalized reference. Sessions also require the expected server-side sequence. These recurring development examples cannot establish accuracy on unseen sites.
+
+| Workload | Crimson | Blood Browser | Both | Crimson ms | Blood Browser ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HTTPS | 556/600 | 505/600 | 505 | 155.66 / 360.96 | 500.56 / 784.45 |
+| Local apps | 300/300 | 300/300 | 300 | 25.34 / 122.57 | 97.86 / 203.61 |
+| Local sessions | 100/100 | 100/100 | 100 | 3.77 / 5.70 | 12.47 / 81.34 |
+| Saved HTML, separate | 600/600 | 560/600 | 560 | 9.03 / 19.62 | 13.29 / 36.80 |
+
+Crimson finished first on 901/905 shared passes. Blood Browser finished first on 4. Timings are median / p95 among shared passes. Cold HTTPS includes startup, transfer, source serialization for offline checks and exit. The local clock runs from after MCP initialization through the final read. Verification follows. Saved HTML is unscored.
+
+| Reference | Crimson | Blood Browser |
+| --- | ---: | ---: |
+| Either complete answer | 956/1,000 | 905/1,000 |
+| DOM | 956/1,000 | 763/1,000 |
+| Visible text | 803/1,000 | 903/1,000 |
+
+Chromium matched 598/600 DOM answers on Crimson’s actual response bodies. Of the 44 frozen misses, Chromium agreed with 42 changed answers. The other two selectors were absent in both engines. The original scores stand. Independent transfers succeeded on 378/378 URLs with median / p95 of 127.35 / 386.64 ms. On identical transferred HTML, the candidate agreed with the control on 600/600 answers. It agreed with the archived control on 400/400 local workflows.
+
+### Enter and React performance · d4c2a18
+
+The CPU comparison used 18 rounds of 20 local React browsers per build, with eight fill, Enter and read operations per browser. A separate 24-pair comparison verified each resulting ordered list. The warm test used 729 saved tasks in three rotated rounds. All builds used the same allocator settings within each comparison.
+
+| Measurement | e46fceb | d4c2a18 |
+| --- | ---: | ---: |
+| Mean CPU ms per load | 20.329 | 18.476 |
+| Median CPU ms per edit | 2.938 | 2.960 |
+| Mean CPU ms per edit | 2.947 | 2.956 |
+| Editing, % of one core | 31.531 | 29.188 |
+| Loading, % of one core | 31.396 | 29.357 |
+| Median edit latency, ms | 7.494 | 7.231 |
+| p95 edit latency, ms | 13.532 | 13.132 |
+| Median batch load, ms | 69.458 | 64.180 |
+| Largest fresh React footprint, MiB | 16.704 | 15.797 |
+| Median warm read, ms | 2.724 | 2.768 |
+| p95 warm read, ms | 10.439 | 10.363 |
+| Warm reads per second | 260.482 | 259.209 |
+| Median warm RSS, MiB | 17.172 | 17.094 |
+
+On a separate 72-run jQuery control, Crimson completed 72/72 workflows correctly and won 72/72 timing pairs. Median / p95 elapsed times were 37.78 / 146.16 ms versus 89.48 / 195.13 ms for Blood Browser.
+
+### Hydrogen storefront on saved inputs · d4c2a18
+
+A separate loopback server replayed three saved captures of each of the four routes with local modules. Each capture ran twice per build with reversed order. The builds returned identical field values, sorted destinations and warning lists in 24/24 pairs after initialization and route checks. All 24 pairs reported pending work and unavailable external styles. The 64 MiB target held on the saved pages. We did not run the live Hydrogen suite for this build.
+
+| Browser | Returned | CSS warnings | Pending | Peak RSS below 64 MiB | Highest RSS MiB | CPU ms | Cold ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| e46fceb | 24/24 | 24 | 24 | 24/24 | 37.00 | 58.02 / 63.46 | 64.72 / 70.62 |
+| d4c2a18 | 24/24 | 24 | 24 | 24/24 | 34.58 | 57.41 / 62.63 | 64.36 / 69.63 |
+
+RSS is the high-water mark from macOS wait4 at process exit. Median / p95 CPU includes browser startup and teardown. Cold elapsed time runs from process creation through reading links. Timing compares pairs with identical outputs and warnings, including provisional results. These local replays omit public DNS, TLS and network delays.
+
+### Release decision · d4c2a18
+
+**Release blocked.** The original checker recorded 12 failures. The separate [repeated-use check](RELEASE-GATE.md#repeated-worker-use) also failed. In the isolated repeat all 20 candidate workers crossed the 20 MiB limit, with a maximum lifetime footprint of 28.98 MiB over 40 cycles. Each worker completed all 320 edits correctly.
+
+The live check requires 599 exact answers. The measured 598 appear under `accuracy.fresh_exact` in the JSON. The checker returns `null` for the separate `live` field when that check fails.
+
+- `live: live exact coverage below 599/600 or misreported`
+- `edit_cpu_pct 29.1879 must be <= 18`
+- `load_cpu_pct 29.3573 must be <= 20`
+- `edit_cpu_ms 2.9596 must be <= 1.8`
+- `mean_edit_cpu_ms 2.9564 must be <= 1.8`
+- `edit_p95_ms 13.132 must be < 10`
+- `warm_p50_ms regressed from 2.72363 to 2.76821`
+- `reads_per_second regressed from 260.482 to 259.209`
+- `edit_cpu_ms regressed from 2.93776 to 2.9596`
+- `mean_edit_cpu_ms regressed from 2.94693 to 2.9564`
+- `cpu_batch_edit_ms regressed from 75.647 to 79.9145`
+- `batch_edit_ms regressed from 70.0645 to 70.423`
+
+### Executable hashes · d4c2a18
+
+- Candidate SHA-256 `707b12f65ddc12fe8d49e309c6aa23447fd6d11e8f50851a7c86f24a4a1e6ee1`
+- Control SHA-256 `2eee4589a6b4b907f3262f135efc4a9e5e10cb85ef0f21d65ef8065955a09713`
+- Blood Browser SHA-256 `99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84`
+
 ## January 1, 2027 · Crimson Agent e46fceb
 
 [Follow-up CPU and memory profile](e46fceb-resources.md) · Includes interpreter samples, compiler activity and 40 cycles in each of 20 reused workers.

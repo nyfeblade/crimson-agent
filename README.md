@@ -125,6 +125,42 @@ The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use stat
 
 ## Benchmarks
 
+### January 1, 2027 · JavaScript load cost and worker reuse
+
+**Crimson passed 956/1,000 tasks and Blood Browser passed 905/1,000.** Crimson finished first on 901 of the 905 tasks both passed. The suite accepts either the complete DOM answer or the visible reference. For **visible text alone**, Blood Browser led 903 to 803 on the default requests.
+
+| First attempts | Crimson | Blood Browser |
+| --- | ---: | ---: |
+| Public HTTPS reads, scripts off | 556/600 | 505/600 |
+| Local application workflows | 300/300 | 300/300 |
+| Local authenticated sessions | 100/100 | 100/100 |
+
+These are recurring tests. The 600 public reads cover 378 URLs on 61 hosts. The 100 authenticated sessions use synthetic identities. On Crimson’s actual response bodies, Chromium agreed on **598/600** DOM answers, including 42 that differed from the saved references. The other two selectors were absent in both engines.
+
+[Source `d4c2a18`](https://github.com/nyfeblade/crimson-agent/tree/d4c2a185601e300cabaff5125b5026971eb6e6fe) · [Full comparison](docs/benchmarks.md#january-1-2027--crimson-agent-d4c2a18) · [Task ledger](docs/d4c2a18-results.csv) · [CPU and memory measurements](docs/d4c2a18-profile.md)
+
+#### Performance with 20 concurrent React browsers
+
+The candidate defers optimization of nested JavaScript functions in large scripts and reuses temporary compiler storage. **Mean load CPU fell 9.1%**. Mean CPU per edit rose 0.32%. Enter accounted for 86.2% of edit CPU in a [separate trace](docs/d4c2a18-actions.csv).
+
+| Measured on the same M1 Pro | `e46fceb` | `d4c2a18` | Goal |
+| --- | ---: | ---: | ---: |
+| Mean CPU per load | 20.329 ms | 18.476 ms | No increase |
+| Mean CPU per edit | 2.947 ms | 2.956 ms | ≤1.8 ms |
+| Editing, share of one core per browser | 31.53% | 29.19% | ≤18% |
+| Loading, share of one core per browser | 31.40% | 29.36% | ≤20% |
+| Median edit latency | 7.494 ms | 7.231 ms | <10 ms |
+| p95 edit latency | 13.532 ms | 13.132 ms | <10 ms |
+| Peak footprint through eight edits | 16.70 MiB | 15.80 MiB | <20 MiB |
+| Peak footprint across 40 cycles | 30.64 MiB | 28.98 MiB | <20 MiB |
+
+Every fresh worker stayed under the memory limit. **All 20 reused workers exceeded it** in the [40-cycle repeat](docs/d4c2a18-reuse.csv), despite completing 6,400 edits correctly. An earlier run that overlapped other work reached 33.06 MiB. The median in the isolated repeat after the last edit was 27.97 MiB per worker.
+
+**Release blocked.** [Twelve checks failed](docs/benchmarks.md#release-decision--d4c2a18), and the new [repeated-use check](docs/RELEASE-GATE.md#repeated-worker-use) also failed. The installer still delivers `0.4.5-preview`.
+
+<details>
+<summary>Previous comparison · e46fceb · Adaptive register execution</summary>
+
 ### January 1, 2027 · Adaptive register execution
 
 [Source `e46fceb`](https://github.com/nyfeblade/crimson-agent/tree/e46fceb756e917913f336cee7020ed20537bdd8c) · [Full report](docs/benchmarks.md#january-1-2027--crimson-agent-e46fceb) · [1,000 tasks](docs/e46fceb-results.csv) · [Edit samples](docs/e46fceb-edits.csv) · [Release checks](docs/e46fceb-gate.json)
@@ -158,6 +194,8 @@ Crimson passed **955/1,000** tasks and Blood Browser passed **905/1,000**. Crims
 The saved replay asked Crimson for visible text. Blood Browser used its original extraction path. Crimson reported 595 warnings. Requiring settled content returned **401 correct answers** and withheld 599. The archive lacks external styles and some targets are hidden.
 
 Two [frozen table selectors](docs/e46fceb-selectors.csv) found no rows in either Crimson or Chromium. All 40 live Hydrogen reads matched the requested fields and reported pending work. [Review the failed checks](docs/benchmarks.md#release-decision--e46fceb).
+
+</details>
 
 <details>
 <summary>Previous comparison · c21d47f · Enter performance at 20 browsers</summary>
