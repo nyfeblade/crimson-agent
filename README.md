@@ -125,6 +125,41 @@ The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use stat
 
 ## Benchmarks
 
+### January 1, 2027 · Adaptive register execution
+
+[Source `e46fceb`](https://github.com/nyfeblade/crimson-agent/tree/e46fceb756e917913f336cee7020ed20537bdd8c) · [Full report](docs/benchmarks.md#january-1-2027--crimson-agent-e46fceb) · [1,000 tasks](docs/e46fceb-results.csv) · [Edit samples](docs/e46fceb-edits.csv) · [Release checks](docs/e46fceb-gate.json)
+
+**13 checks still block release.** Two of the previous 11 cleared, nine remain and four additional checks failed. The installer still delivers `0.4.5-preview`.
+
+At 20 concurrent browsers, **Enter CPU fell 3.34%**, from 2.505 to 2.422 ms. The goal was a 46% drop to 1.353 ms using this paired baseline. Each build completed 1,920 verified edits in the [first trace](docs/e46fceb-actions.csv) and another 1,920 in the [reverse-order repeat](docs/e46fceb-actions-repeat.csv). The improvement narrowed from 4.98% to 1.69%. The interpreter executed [12.16% fewer dispatches](docs/e46fceb-registers.csv) on the React release fixture.
+
+The table shows the first full-edit run, which determines the release decision. Across [both full-edit runs](docs/benchmarks.md#cpu-by-action-with-20-browsers--e46fceb), mean CPU per edit fell 1.18%. The p95 latency missed the 10 ms target twice.
+
+| 20 concurrent React browsers | `c21d47f` | `e46fceb` | Target |
+| --- | ---: | ---: | ---: |
+| Mean CPU per edit | 2.906 ms | 2.872 ms | ≤1.8 ms |
+| Median CPU per edit | 2.891 ms | 2.864 ms | ≤1.8 ms |
+| Editing, one core | 30.158% | 30.276% | ≤18% |
+| Loading, one core | 30.742% | 30.237% | ≤20% |
+| Median latency | 7.140 ms | 7.097 ms | <10 ms |
+| p95 latency | 13.973 ms | 12.248 ms | <10 ms |
+| Largest peak | 16.500 MiB | 16.516 MiB | <20 MiB |
+
+Crimson passed **955/1,000** tasks and Blood Browser passed **905/1,000**. Crimson was faster on 898 of 905 shared passes. The scoring accepts either a complete DOM answer or the visible reference.
+
+| Accuracy check | Crimson | Blood Browser |
+| --- | ---: | ---: |
+| Default output matched visible reference in scored run | 802/1,000 | 903/1,000 |
+| [Visible-text replay on saved inputs and local tasks](docs/e46fceb-visible.csv) | 1,000/1,000 | 957/1,000 |
+| [Visible text on fresh HTML compared with Chromium](docs/e46fceb-current.csv) | 598/600 | 556/600 |
+
+The saved replay asked Crimson for visible text. Blood Browser used its original extraction path. Crimson reported 595 warnings. Requiring settled content returned **401 correct answers** and withheld 599. The archive lacks external styles and some targets are hidden.
+
+Two [frozen table selectors](docs/e46fceb-selectors.csv) found no rows in either Crimson or Chromium. All 40 live Hydrogen reads matched the requested fields and reported pending work. [Review the failed checks](docs/benchmarks.md#release-decision--e46fceb).
+
+<details>
+<summary>Previous comparison · c21d47f · Enter performance at 20 browsers</summary>
+
 ### January 1, 2027 · Enter performance at 20 browsers
 
 [Source `c21d47f`](https://github.com/nyfeblade/crimson-agent/tree/c21d47fae30f1106b23f80e1fefc0f4312655b25) · [Full report](docs/benchmarks.md#january-1-2027--crimson-agent-c21d47f) · [1,000 tasks](docs/c21d47f-results.csv) · [Edit samples](docs/c21d47f-edits.csv) · [Release checks](docs/c21d47f-gate.json)
@@ -161,9 +196,11 @@ The visible replay uses `visible: true`. With `requireSettled: true` added, 401 
 
 All 40 live Hydrogen reads matched Playwright. All 40 still reported pending work. The largest post-read RSS was 55.97 MiB. The test checks storefront fields and links without making purchases.
 
+</details>
+
 ### December 30, 2026 · Preview and earlier candidate
 
-[Preview report](docs/benchmarks.md#045-preview--30-december-2026) · [Preview CSV](docs/results.csv) · [Candidate report](docs/benchmarks.md#december-30-2026--crimson-agent-6c17860) · [Candidate CSV](docs/rill-results.csv) · [All runs](docs/benchmarks.md) · [25 runs and score calculator](#check-the-numbers)
+[Preview report](docs/benchmarks.md#045-preview--30-december-2026) · [Preview CSV](docs/results.csv) · [Candidate report](docs/benchmarks.md#december-30-2026--crimson-agent-6c17860) · [Candidate CSV](docs/rill-results.csv) · [All runs](docs/benchmarks.md) · [26 runs and score calculator](#check-the-numbers)
 
 **Apple M1 Pro · macOS 27.2.1 · Blood 0.0.25 · Blood Browser 0.1.12**
 
@@ -235,7 +272,7 @@ Subtracting independent medians would give a misleading estimate of engine time.
 
 ### What the agent actually reads
 
-The table below covers the December 30 candidate. For the new build, see [the visible-text run](docs/benchmarks.md#visible-text-on-identical-inputs--c21d47f).
+The table below covers the December 30 candidate. For the new build, see [the visible-text run](docs/benchmarks.md#visible-text-on-identical-inputs--e46fceb).
 
 Consider `<main><i hidden>$98</i><b>$24</b></main>`. Both prices are in the page’s document tree (DOM). Only **$24** is visible. A preview JSONL read of `main` returns `$98$24` without warning, even with `"visible":true`. The preview can ignore unknown options. For this markup, `main b` returns `$24`. On a live app, also check that the price has finished updating.
 
@@ -351,12 +388,13 @@ The CPU series ran 18 rounds of 20 browsers. One fully occupied logical core is 
 ### Check the numbers
 
 <details>
-<summary><strong>All 25 published 1,000-task runs</strong> · Scores, speed wins and raw data</summary>
+<summary><strong>All 26 published 1,000-task runs</strong> · Scores, speed wins and raw data</summary>
 
 Each row links to its report and one CSV. Scores are out of 1,000. The speed column counts Crimson wins over shared passes. These runs reuse questions, so adding them together would overstate coverage.
 
 | Report | Crimson | Blood Browser | Crimson faster | Data |
 | --- | ---: | ---: | ---: | --- |
+| [e46fceb](docs/benchmarks.md#january-1-2027--crimson-agent-e46fceb) | 955 | 905 | 898/905 | [CSV](docs/e46fceb-results.csv) |
 | [c21d47f](docs/benchmarks.md#january-1-2027--crimson-agent-c21d47f) | 954 | 904 | 875/903 | [CSV](docs/c21d47f-results.csv) |
 | [18a2892](docs/benchmarks.md#january-1-2027--crimson-agent-18a2892) | 955 | 905 | 902/905 | [CSV](docs/18a2892-results.csv) |
 | [500e1ca](docs/benchmarks.md#january-1-2027--crimson-agent-500e1ca) | 955 | 904 | 892/904 | [CSV](docs/500e1ca-results.csv) |
@@ -399,7 +437,7 @@ python3 - <<'PY'
 import csv
 from statistics import median
 
-for name in ("results", "rill-results", "5bc6626-results", "9ec5c97-results", "5a6f273-results", "c002b9a-results", "d6d22ae-results", "500e1ca-results", "18a2892-results", "c21d47f-results"):
+for name in ("results", "rill-results", "5bc6626-results", "9ec5c97-results", "5a6f273-results", "c002b9a-results", "d6d22ae-results", "500e1ca-results", "18a2892-results", "c21d47f-results", "e46fceb-results"):
     with open(f"docs/{name}.csv", newline="") as file:
         rows = list(csv.DictReader(file))
     assert len(rows) == len({r["id"] for r in rows}) == 1000
@@ -419,11 +457,13 @@ for name in ("results", "rill-results", "5bc6626-results", "9ec5c97-results", "5
 PY
 ```
 
-The most recent run should print **954 vs 904** and **875/903 faster** for `c21d47f-results`. Compare the other files with the rows in the archive above. The ledgers let you audit scores and task times. Repeating the full campaign also requires the original fixtures, recorded responses and measurement harness. Those materials are outside this checkout.
+The most recent run should print **955 vs 905** and **898/905 faster** for `e46fceb-results`. Compare the other files with the rows in the archive above. The ledgers let you audit scores and task times. Repeating the full campaign also requires the original fixtures, recorded responses and measurement harness. Those materials are outside this checkout.
 
 </details>
 
 ## Tests
+
+[Candidate `e46fceb`](docs/benchmarks.md#january-1-2027--crimson-agent-e46fceb) passed **1,778/1,778** tests with runtime scrubbing, integration and Playwright CDP checks. Its [register comparison](https://github.com/nyfeblade/crimson-agent/blob/e46fceb756e917913f336cee7020ed20537bdd8c/tests/register_matrix.py) matched Node on 15,884 expression and input pairs with register execution enabled and disabled. Both paths charged the same step count on all 44 scripts.
 
 [Candidate `c21d47f`](docs/benchmarks.md#january-1-2027--crimson-agent-c21d47f) passed **1,768/1,768** tests with runtime scrubbing. Its profiled binary also passed integration and Playwright CDP checks. See the [keyboard, WebDriver and list edit checks](docs/benchmarks.md#verified-list-edits-and-enter--c21d47f).
 
@@ -469,7 +509,7 @@ These candidate checks reuse some inputs. Each row answers a different question.
 
 `make test-release-gate` exercises the [checker](tests/release_gate.py) with test data. To evaluate a real build, [`make release-gate`](docs/RELEASE-GATE.md) requires the measurement bundle and both original executables. Passing the checker’s own tests cannot qualify a browser for release.
 
-The [118-case visible-text check](tests/visible_text.cjs) uses Playwright Core with a local Chromium installation. Run `CB=/path/to/c21d47f BASE=/path/to/18a2892 node tests/visible_text.cjs` from this checkout. Both paths must point to built executables. Set `PW` to the Playwright Core package path if it is outside the project.
+The [118-case visible-text check](tests/visible_text.cjs) uses Playwright Core with a local Chromium installation. Run `CB=/path/to/e46fceb BASE=/path/to/c21d47f node tests/visible_text.cjs` from this checkout. Both paths must point to built executables. Set `PW` to the Playwright Core package path if it is outside the project.
 
 Optional [migration tests](tests/compat.py) use `CB=./bin/crimson BB=blood-browser python3 tests/compat.py` with Blood Browser 0.1.12. The [Playwright and price checks](#automation-compatibility-on-main) run separately.
 
@@ -483,7 +523,8 @@ Run `crimson --version`. Multiple source builds can report `0.4.6-dev`, so recor
 | --- | --- | --- |
 | `0.4.5-preview` | Installer, npx, downloads or Docker | Read known fields from trusted static pages. Hidden text and placeholders can appear in successful replies. |
 | `main` | [Build from source](#work-on-the-engine) | Try [CSS-aware extraction, readiness checks and action receipts](docs/AGENT-READS.md). Check warnings and verify the effect of each action. |
-| `c21d47f` | [Build this exact candidate](#try-the-measured-candidate) | Compare Enter CPU and switch execution. This build failed the release gate. |
+| `e46fceb` | [Build this exact candidate](#try-the-measured-candidate) | Test guarded register execution and numeric remainder. This build failed the release gate. |
+| `c21d47f` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/c21d47fae30f1106b23f80e1fefc0f4312655b25) | Compare Enter CPU and switch execution. This build failed the release gate. |
 | `18a2892` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/18a2892eea52114f7596bac9272c2d8e51406d7d) | Try verified list edits and form handling. This build failed the release gate. |
 | `500e1ca` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/500e1ca14d14d48b632b8e73e3640b7a7a671675) | Test the JavaScript execution changes. This build failed the release gate. |
 | `d6d22ae` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/d6d22aefe899cf384cff56eb09549b4ad3751616) | Test input updates and array conversion. This build failed the release gate. |
@@ -493,7 +534,7 @@ Run `crimson --version`. Multiple source builds can report `0.4.6-dev`, so recor
 | `5bc6626` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/5bc6626aee16d9bb3ccccd79c08677c522b2e775) | Test lower SVG memory use and VM changes. This build failed the release gate. |
 | `6c17860` | [Earlier source](https://github.com/nyfeblade/crimson-agent/tree/6c1786010d84a3279aff4e8a8769d8c013b32ded) | Withhold provisional reads and test script limits. This build failed the release gate. |
 
-**The nine development candidates support strict reads.** Pair [`--visible` and `--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/README.md#reject-a-provisional-result) or use [`"visible":true` and `"requireSettled":true`](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/docs/AGENT-READS.md#check-a-result-before-using-it) over JSONL or MCP. Treat `not_ready` and `stylesheet_unavailable` as an unknown value. These options grant no additional network access.
+**The ten development candidates support strict reads.** Pair [`--visible` and `--require-settled`](https://github.com/nyfeblade/crimson-agent/blob/c21d47fae30f1106b23f80e1fefc0f4312655b25/README.md#reject-a-provisional-result) or use [`"visible":true` and `"requireSettled":true`](https://github.com/nyfeblade/crimson-agent/blob/e46fceb756e917913f336cee7020ed20537bdd8c/docs/AGENT-READS.md#check-a-result-before-using-it) over JSONL or MCP. Treat `not_ready` and `stylesheet_unavailable` as an unknown value. These options grant no additional network access.
 
 If the candidate reports `script_limit`, it discards the interrupted page. Check for external effects before retrying. A success reply alone cannot prove a price is current or a transaction completed.
 
@@ -611,12 +652,12 @@ Use `./bin/crimson` for source examples. `make build` leaves the installed previ
 
 ### Try the measured candidate
 
-The candidate and main share a version label. To try the exact source from the [latest comparison](docs/benchmarks.md#january-1-2027--crimson-agent-c21d47f), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
+The candidate and main share a version label. To try the exact source from the [latest comparison](docs/benchmarks.md#january-1-2027--crimson-agent-e46fceb), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
 
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach c21d47fae30f1106b23f80e1fefc0f4312655b25
+git switch --detach e46fceb756e917913f336cee7020ed20537bdd8c
 make profiled
 ./bin/crimson-profiled --version
 ```
