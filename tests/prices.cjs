@@ -30,10 +30,19 @@ async function main(){
   for(const d of docs)assert.equal((await page.locator(d.selector).innerText()).trim(),d.price)
  }finally{await browser.close()}
  const results={}
- for(const role of ['PUB','BASE','CB','WAIT']){
-  const exe=role==='WAIT'?process.env.CB:process.env[role]
+ for(const role of ['PUB','BASE','CB','WAIT','PUB_TARGETED','CB_TARGETED']){
+  // Keep targeted reads separate. They require knowing which element
+  // the application marks ready and cannot rescue a failed general read.
+  const targeted=role.endsWith('_TARGETED')
+  const exe=role==='WAIT'?process.env.CB:process.env[role.replace(/_TARGETED$/,'')]
   if(!exe && !['CB','WAIT'].includes(role))continue
-  const input=docs.map(({html,selector})=>JSON.stringify({op:'text',mode:'live',html,selector,visible:true,wait:role==='WAIT'?'.ready':''})).join('\n')+'\n'
+  const input=docs.map(({html,selector})=>{
+   if(targeted){
+    const field=selector+' b.ready'
+    return JSON.stringify({op:'text',mode:'live',html,selector:field,wait:field})
+   }
+   return JSON.stringify({op:'text',mode:'live',html,selector,visible:true,wait:role==='WAIT'?'.ready':''})
+  }).join('\n')+'\n'
   const p=spawnSync(exe,process.platform==='darwin'?['--offline-sandbox']:[],{encoding:'utf8',input,timeout:20000})
   assert.equal(p.status,0,p.stderr)
   const rows=p.stdout.trim().split('\n').map(JSON.parse)
@@ -49,8 +58,12 @@ async function main(){
   console.error(role,count)
  }
  console.log(JSON.stringify(results,null,2))
- assert.equal(results.CB.count.matched + (results.CB.count.signaled || 0),100)
- assert.ok(results.CB.count.matched>=80)
+ const {matched=0,signaled=0}=results.CB.count
+ assert.equal(matched + signaled,docs.length,
+  'Candidate returned an incorrect, refused or missing price without a pending signal. Use CB for the source build and PUB for the preview.')
+ assert.ok(matched>=80)
  assert.equal(results.WAIT.count.matched,100)
+ assert.equal(results.CB_TARGETED.count.matched,100)
+ if(results.PUB_TARGETED)assert.equal(results.PUB_TARGETED.count.matched,100)
 }
 main().catch(err=>{console.error(err);process.exitCode=1})

@@ -1,0 +1,1001 @@
+id,category,scope,kind,first,outcome,crimson_status,blood_status,crimson_ms,blood_ms,crimson_cpu_ms,blood_cpu_ms,crimson_dom_match,crimson_visible_match,blood_dom_match,blood_visible_match
+322d31448100-links,web,docs.github.com,links,crimson,Faster,ok,ok,159.777541,573.9945,18.072000000000116,102.14400000000023,1,1,1,1
+fa7519abceb3-index,web,pandas.pydata.org,index,blood,Faster,ok,ok,728.977334,1232.763417,43.5079999999989,115.17099999999937,1,1,1,1
+136b52398987-anchors,web,docs.rs,anchors,crimson,Blood Browser only,timeout,ok,12013.853625,515.066167,25.794000000001688,95.19300000000294,0,0,1,1
+25e711bed228-links,web,developer.mozilla.org,links,blood,Neither,network_timeout,process_exit,4204.915083,6020.897875,16.195999999999913,128.3889999999992,0,0,0,0
+3cbb6d8ffee8-links,web,docs.docker.com,links,crimson,Slower,ok,ok,546.296125,545.913375,17.945999999999913,97.03299999999945,1,1,1,1
+bf0550a0f505-resources,web,docs.julialang.org,resources,blood,Neither,timeout,process_exit,12011.06075,6028.3125,19.018999999996595,120.50499999999738,0,0,0,0
+46f5fb0985f4-crossrefs,web,www.rfc-editor.org,crossrefs,crimson,Neither,timeout,process_exit,12008.380667,6025.798541,14.628999999998996,115.21200000000135,0,0,0,0
+26ef8d126461-table1,web,www.postgresql.org,table1,blood,Slower,ok,ok,1697.832,788.88,39.33499999999549,113.57600000000457,1,1,1,1
+bf6ceb007592-metadata,web,www.raycast.com,metadata,crimson,Slower,ok,ok,1288.861916,769.581625,16.875000000003638,112.8630000000012,1,1,1,1
+1f5798b5e951-links,web,pkg.go.dev,links,blood,Blood Browser only,network_timeout,ok,4030.904542,9507.824375,38.07600000000093,140.47999999999865,0,0,1,1
+be0aba82d5ef-table1,web,formulae.brew.sh,table1,crimson,Neither,network_timeout,process_exit,4023.02675,6018.481959,25.483000000001994,103.16399999999885,0,0,0,0
+0b13eece1c04-outline,web,www.usps.com,outline,blood,Faster,ok,ok,342.973542,698.731167,24.978000000002794,98.8849999999984,1,1,1,1
+e592a8e68182-outline,web,nodejs.org,outline,crimson,Neither,network_timeout,process_exit,4019.919208,6030.318042,16.465999999999894,120.75500000000011,0,0,0,0
+35f6be2d3886-product,web,books.toscrape.com,product,blood,Neither,network_timeout,process_exit,7398.358,6016.6495,15.001999999998588,107.58700000000135,0,0,0,0
+50fba4de7f6f-records,web,books.toscrape.com,records,crimson,Faster,ok,ok,368.285666,495.291792,16.14100000000002,108.06599999999992,1,1,1,1
+74721b2a7a28-citations,web,nodejs.org,citations,blood,Faster,ok,ok,155.289333,669.985625,27.378999999997177,111.16500000000087,1,1,1,1
+b5e321bf9378-table1,web,de.wikipedia.org,table1,crimson,Neither,network_timeout,process_exit,4021.474083,6019.836917,13.073999999996886,104.0679999999993,0,0,0,0
+4a9248d3444e-definitions,web,docs.python.org,definitions,blood,Neither,network_timeout,process_exit,4029.185708,6022.454375,27.899999999999636,118.22900000000118,0,0,0,0
+a07523fce410-index,web,docs.python.org,index,crimson,Neither,network_timeout,process_exit,4018.05725,6013.627875,13.235999999999876,103.46499999999969,0,0,0,0
+40cc74befa4c-list,web,deno.com,list,blood,Faster,ok,visible,324.078542,716.828709,29.9800000000032,101.74399999999878,1,0,0,1
+6a95242e63d9-links,web,doc.rust-lang.org,links,crimson,Blood Browser only,timeout,ok,12014.204541,481.097625,25.61199999999735,95.12099999999555,0,0,1,1
+31239d03b783-examples,web,www.rfc-editor.org,examples,blood,Neither,network_timeout,process_exit,4749.508625,6020.431625,15.481999999999061,117.4320000000007,0,0,0,0
+ec8e47d9de24-records,web,www.gutenberg.org,records,crimson,Faster,ok,ok,227.338542,490.888875,14.617000000002008,101.14700000000084,1,1,1,1
+7b925d6c0466-records,web,html.spec.whatwg.org,records,blood,Faster,ok,ok,247.367917,901.675542,17.129000000000815,107.49899999999616,1,1,1,1
+dcff5d405c8a-links,web,docs.python.org,links,crimson,Slower,ok,ok,502.693417,407.339792,22.0470000000023,94.15299999999843,1,1,1,1
+a1ebb4cb1d11-list,web,www.sqlite.org,list,blood,Neither,network_timeout,timeout,4024.636584,12005.104458,30.545000000000073,144.5660000000007,0,0,0,0
+a7468c685165-images,web,arxiv.org,images,crimson,Faster,ok,ok,200.877041,675.947917,18.142000000003463,114.38300000000163,1,1,1,1
+b560e3e8312e-index,web,docs.rs,index,blood,Neither,mismatch,mismatch,465.831458,512.803125,27.610000000000582,95.1820000000007,0,0,0,0
+cff8dbaedbf2-list,web,www.scrapethissite.com,list,crimson,Faster,ok,ok,291.414834,525.351167,23.89600000000064,90.66799999999785,1,1,1,1
+c0c745b10eef-images,web,www.figma.com,images,blood,Faster,ok,ok,954.123,1035.623208,41.58600000000297,123.14800000000105,1,1,1,1
+8ae4314797db-images,web,www.postgresql.org,images,crimson,Neither,network_timeout,process_exit,4027.16325,6014.918333,18.233000000000175,109.5230000000006,0,0,0,0
+afd0d2483fbd-list,web,www.unicode.org,list,blood,Crimson only,ok,process_exit,262.095542,6036.240541,27.768000000003667,112.53799999999683,1,1,0,0
+ab5582cd2fa9-media,web,es.wikipedia.org,media,crimson,Crimson only,ok,timeout,3625.381416,12005.278167,38.82400000000234,114.79599999999846,1,0,0,0
+74721b2a7a28-table1,web,nodejs.org,table1,blood,Crimson only,ok,process_exit,1076.76925,6020.933583,71.94300000000112,108.44300000000021,1,0,0,0
+895045272e64-navigation,web,ja.wikipedia.org,navigation,crimson,Neither,mismatch,process_exit,418.386667,6015.987542,35.13400000000365,113.14300000000185,0,0,0,0
+e0099f158da7-table2,web,es.wikipedia.org,table2,blood,Neither,network_timeout,process_exit,4031.427125,6013.223833,18.34100000000035,112.33200000000033,0,0,0,0
+2baa817853e8-list,web,stripe.com,list,crimson,Neither,timeout,process_exit,12009.433125,6021.219333,15.277999999998428,118.34800000000178,0,0,0,0
+27ab79c9ca04-table1,web,doc.rust-lang.org,table1,blood,Faster,ok,ok,572.988667,1507.266083,40.423000000000684,126.8680000000004,1,1,1,1
+6fc12ba5202a-index,web,ourworldindata.org,index,crimson,Faster,ok,ok,184.15975,540.639875,18.115999999998166,94.57299999999668,1,1,1,1
+1377aed1448f-definitions,web,www.w3.org,definitions,blood,Neither,network_timeout,process_exit,4021.558084,6013.177792,10.920000000000073,102.43499999999995,0,0,0,0
+fe28f3920e82-outline,web,en.wikipedia.org,outline,crimson,Slower,ok,ok,716.758416,388.248667,35.2770000000055,105.58799999999974,1,1,1,1
+01581e889434-definitions,web,developer.mozilla.org,definitions,blood,Neither,network_timeout,process_exit,5681.872584,6011.236,10.28599999999983,102.85000000000014,0,0,0,0
+bbecf5d2574c-resources,web,docs.julialang.org,resources,crimson,Faster,ok,ok,259.0905,637.131625,16.72400000000198,100.4220000000023,1,1,1,1
+2b470a6bc853-navigation,web,vercel.com,navigation,blood,Faster,ok,ok,198.25575,937.465625,17.766999999999825,113.45799999999872,1,0,1,0
+d3b79f6bf750-outline,web,www.raycast.com,outline,crimson,Crimson only,ok,process_exit,278.925458,6018.327,17.361000000000786,114.23199999999997,1,0,0,0
+418818e4ba74-navigation,web,www.sqlite.org,navigation,blood,Faster,ok,ok,342.619583,807.623,23.026999999998225,111.0460000000021,1,1,1,1
+57120e50bded-metadata,web,www.figma.com,metadata,crimson,Blood Browser only,network_timeout,ok,7866.229583,965.217583,25.109999999996944,135.2729999999974,0,0,1,1
+4b270f77a1d2-metadata,web,kubernetes.io,metadata,blood,Faster,ok,ok,636.414542,2023.479792,29.788000000000466,143.5689999999995,1,1,1,1
+3f4be4138e86-outline,web,go.dev,outline,crimson,Neither,network_timeout,process_exit,7442.167917,6016.464333,14.628999999998996,102.6880000000001,0,0,0,0
+ab78f6325df1-product,web,books.toscrape.com,product,blood,Crimson only,ok,process_exit,2983.891458,6027.22625,28.126000000000204,125.15899999999965,1,1,0,0
+c6ceb1b3cc7f-table1,web,developer.mozilla.org,table1,crimson,Crimson only,ok,process_exit,255.901667,6016.537125,17.448999999998705,119.00300000000061,1,1,0,0
+fa7519abceb3-sections,web,pandas.pydata.org,sections,blood,Slower,ok,ok,1571.018709,837.358959,33.745999999999185,109.32200000000012,1,1,1,1
+dd75d989f248-outline,web,doc.rust-lang.org,outline,crimson,Faster,ok,ok,231.210791,735.537417,33.958999999995285,158.57700000000114,1,1,1,1
+52a215463a8c-table1,web,ja.wikipedia.org,table1,blood,Crimson only,ok,process_exit,523.452958,6025.271166,36.51100000000224,118.84300000000076,1,1,0,0
+d2342125ff31-metadata,web,nodejs.org,metadata,crimson,Neither,network_timeout,process_exit,4018.136042,6018.019625,9.662000000000262,103.86499999999978,0,0,0,0
+59b0f6834b94-crossrefs,web,packages.debian.org,crossrefs,blood,Crimson only,ok,mismatch,503.838084,827.382084,17.269999999999982,103.04100000000017,1,1,0,0
+02d619bbec9f-sections,web,docs.python.org,sections,crimson,Blood Browser only,network_timeout,ok,4029.826166,8400.506041,22.094999999999345,141.04399999999987,0,0,1,1
+1042cf22670e-sections,web,numpy.org,sections,blood,Slower,ok,ok,1022.895833,635.015667,33.211999999995896,100.76299999999901,1,1,1,1
+dd75d989f248-images,web,doc.rust-lang.org,images,crimson,Blood Browser only,network_timeout,ok,5240.237875,413.723084,20.36200000000099,114.23899999999958,0,0,1,1
+dcff5d405c8a-images,web,docs.python.org,images,blood,Crimson only,ok,process_exit,2844.790708,6010.390959,16.812999999999874,116.47499999999991,1,1,0,0
+14b161dc1f9b-navigation,web,vuejs.org,navigation,crimson,Faster,ok,ok,197.964834,720.433959,19.792999999997846,115.98300000000017,1,1,1,1
+7cd655a77bb3-table1,web,pandas.pydata.org,table1,blood,Neither,network_timeout,process_exit,4039.793583,6017.8125,28.775000000001455,107.26299999999901,0,0,0,0
+4f1e4af8c01a-table1,web,formulae.brew.sh,table1,crimson,Neither,mismatch,mismatch,311.558166,458.021084,17.716999999999985,104.53600000000006,0,0,0,0
+cad8798b37a8-images,web,en.wikivoyage.org,images,blood,Slower,ok,ok,2522.877709,2147.905083,58.857999999999265,136.44400000000132,1,1,1,1
+5e92169ddd79-records,web,es.wikipedia.org,records,crimson,Faster,ok,visible,474.955292,4794.153292,33.3169999999991,154.90299999999843,1,0,0,1
+a17f98e59d07-quotation,web,quotes.toscrape.com,quotation,blood,Slower,ok,ok,3939.0285,1549.232208,31.959000000000742,106.83600000000115,1,1,1,1
+1797f8fddff2-list,web,obsidian.md,list,crimson,Blood Browser only,timeout,visible,12009.772875,494.785291,21.533999999996013,104.96500000000015,0,0,0,1
+ba5df6672944-navigation,web,www.gov.uk,navigation,blood,Faster,ok,ok,346.503542,1123.855167,19.36999999999898,97.78299999999945,1,1,1,1
+68e4915cb81d-citations,web,en.wikipedia.org,citations,crimson,Neither,network_timeout,process_exit,4025.923708,6020.140375,16.416999999999916,107.45600000000013,0,0,0,0
+d142438e884c-list,web,books.toscrape.com,list,blood,Faster,ok,ok,944.624333,2884.09325,39.57100000000173,107.10100000000057,1,1,1,1
+2f187cb4ba14-images,web,packages.debian.org,images,crimson,Crimson only,ok,mismatch,1373.576792,780.46725,20.046000000002095,107.15900000000329,1,1,0,0
+c62048d746e1-records,web,ja.wikipedia.org,records,blood,Neither,network_timeout,process_exit,7686.7985,6018.361166,27.552999999999884,109.95200000000295,0,0,0,0
+b231b316b16a-navigation,web,science.nasa.gov,navigation,crimson,Neither,timeout,process_exit,12007.652917,6015.53075,16.063000000000102,117.71399999999994,0,0,0,0
+1807f6702482-table1,web,packages.debian.org,table1,blood,Crimson only,ok,mismatch,1279.151292,1740.20625,31.49199999999928,99.06800000000021,1,1,0,0
+032b60677813-links,web,linear.app,links,crimson,Neither,timeout,process_exit,12015.010458,6029.939958,26.577000000001135,123.01599999999962,0,0,0,0
+24db4d917c5b-table1,web,packages.debian.org,table1,blood,Crimson only,ok,mismatch,708.869917,915.727958,17.605999999999767,106.79500000000189,1,1,0,0
+4c87018a6bf7-navigation,web,html.spec.whatwg.org,navigation,crimson,Neither,network_timeout,process_exit,4033.283083,6016.540291,20.26600000000053,99.39200000000028,0,0,0,0
+5e41058b64a3-outline,web,www.w3.org,outline,blood,Faster,ok,ok,424.76925,1776.3425,21.98199999999997,110.54899999999998,1,1,1,1
+5b5c202f648f-table1,web,www.unicode.org,table1,crimson,Neither,timeout,process_exit,12011.390584,6022.712125,16.98700000000099,106.58600000000115,0,0,0,0
+23ea10d843f4-images,web,www.usa.gov,images,blood,Slower,ok,ok,761.46825,319.701625,29.730999999999767,95.88600000000224,1,1,1,1
+c2a4376e687a-index,web,www.nobelprize.org,index,crimson,Neither,mismatch,mismatch,184.605959,1313.462542,15.796999999998661,115.67400000000634,0,0,0,0
+90b57f7dd042-outline,web,www.sqlite.org,outline,blood,Faster,ok,ok,705.427083,7748.246167,38.038000000004104,112.40999999999985,1,1,1,1
+9a76aca4212b-outline,web,www.gov.uk,outline,crimson,Faster,ok,ok,800.2605,863.395292,21.529999999998836,93.49200000000201,1,1,1,1
+a7468c685165-records,web,arxiv.org,records,blood,Crimson only,ok,process_exit,307.7595,6026.30075,15.549999999999272,118.73099999999977,1,1,0,0
+0b1b71f4fffa-table2,web,nodejs.org,table2,crimson,Blood Browser only,network_timeout,visible,8715.302459,438.162208,26.622000000006665,98.34499999999753,0,0,0,1
+d59b753b3faf-table2,web,fr.wikipedia.org,table2,blood,Faster,ok,visible,337.082417,541.561916,30.584999999999127,109.13400000000183,1,0,0,1
+8496bf8dba16-records,web,books.toscrape.com,records,crimson,Neither,network_timeout,process_exit,4017.309,6029.528875,13.164999999999964,119.30200000000013,0,0,0,0
+1074bdc4fdf7-crossrefs,web,html.spec.whatwg.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4020.56775,1589.170125,16.4950000000008,110.83299999999872,0,0,1,1
+a12faa686ac9-navigation,web,deno.com,navigation,crimson,Neither,timeout,process_exit,12010.749292,6016.745625,15.004000000000815,107.48500000000058,0,0,0,0
+32bb7a7ae00e-table1,web,docs.python.org,table1,blood,Faster,ok,ok,937.886417,2848.203292,41.23699999999735,137.2479999999996,1,1,1,1
+c9c50a504fb8-records,web,docs.python.org,records,crimson,Neither,network_timeout,process_exit,4610.807041,6022.136792,13.036000000000058,121.2239999999997,0,0,0,0
+7bb6f68ef52e-crossrefs,web,www.postgresql.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4021.794958,645.996291,26.639000000001033,105.52700000000004,0,0,1,1
+0e28dbc96a45-navigation,web,bun.sh,navigation,crimson,Faster,ok,ok,321.97225,442.59575,17.441000000002532,100.75799999999799,1,1,1,1
+68fedf649248-navigation,web,www.figma.com,navigation,blood,Crimson only,ok,timeout,1611.685042,12007.683917,33.2649999999976,119.12700000000041,1,1,0,0
+78f414106c9b-navigation,web,www.usps.com,navigation,crimson,Neither,timeout,process_exit,12013.126875,6023.766167,26.5199999999968,117.74800000000323,0,0,0,0
+7eb0421e3630-crossrefs,web,numpy.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4031.432792,419.11475,22.47700000000077,108.89699999999903,0,0,1,1
+66f8a8dc8769-crossrefs,web,es.wikipedia.org,crossrefs,crimson,Neither,network_timeout,process_exit,4023.960708,6029.778625,16.256000000001222,123.35900000000038,0,0,0,0
+885fee8541e7-anchors,web,www.nobelprize.org,anchors,blood,Slower,ok,ok,1141.526583,457.8015,32.20000000000073,103.86200000000463,1,1,1,1
+ad1f69576c5e-navigation,web,git-scm.com,navigation,crimson,Faster,ok,ok,148.363125,594.34575,18.419000000001688,93.98700000000463,1,1,1,1
+0b13eece1c04-records,web,www.usps.com,records,blood,Slower,ok,visible,661.616333,491.390458,21.167999999997846,100.12700000000405,1,0,0,1
+d6c1d94045ec-records,web,fr.wikipedia.org,records,crimson,Neither,network_timeout,process_exit,4023.347583,6023.648291,14.915999999999258,114.23200000000179,0,0,0,0
+e69caa16f5a2-table1,web,formulae.brew.sh,table1,blood,Neither,network_timeout,process_exit,4025.5045,6013.33375,17.942000000000007,96.76899999999978,0,0,0,0
+67cd30978875-quotation,web,quotes.toscrape.com,quotation,crimson,Crimson only,ok,process_exit,729.605958,6019.783125,29.170000000000073,106.36199999999917,1,1,0,0
+fe28f3920e82-records,web,en.wikipedia.org,records,blood,Neither,network_timeout,process_exit,4021.622458,6010.707583,12.202999999999975,120.96799999999985,0,0,0,0
+e3cdada8551e-links,web,www.mozilla.org,links,crimson,Faster,ok,ok,184.73475,528.039833,16.837999999999738,107.11800000000221,1,1,1,1
+41fcb696b813-metadata,web,openstax.org,metadata,blood,Slower,ok,ok,480.217041,376.483125,14.381999999997788,98.15400000000227,1,1,1,1
+e5c9732bab3f-media,web,ourworldindata.org,media,crimson,Slower,ok,ok,2810.840042,1901.287708,42.068999999999505,116.52700000000186,1,1,1,1
+59972361fe09-metadata,web,obsidian.md,metadata,blood,Faster,ok,ok,291.558542,2396.592916,23.956999999994878,115.19499999999971,1,1,1,1
+3b6327d7dac2-crossrefs,web,numpy.org,crossrefs,crimson,Blood Browser only,timeout,ok,12010.851333,561.763708,17.757000000001426,111.68099999999686,0,0,1,1
+7003cf132bc0-navigation,web,www.notion.com,navigation,blood,Neither,network_timeout,process_exit,7351.253291,6021.56925,17.81499999999869,101.39300000000003,0,0,0,0
+eb33d36da592-navigation,web,docs.python.org,navigation,crimson,Faster,ok,ok,428.255667,5155.055583,18.15900000000147,114.1890000000003,1,1,1,1
+2e6a97d061db-examples,web,nodejs.org,examples,blood,Faster,ok,visible,277.971042,664.18675,21.93999999999994,124.78099999999992,1,0,0,1
+602fcb57c787-images,web,go.dev,images,crimson,Faster,ok,ok,202.610875,663.105916,14.013000000002648,121.0570000000007,1,1,1,1
+30b30ff1e0dd-crossrefs,web,en.wikipedia.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4039.876833,1947.963333,49.9900000000016,138.72600000000148,0,0,1,1
+21e4df057e04-images,web,en.wikipedia.org,images,crimson,Neither,network_timeout,process_exit,4029.590708,6025.6245,17.457000000000335,122.33100000000013,0,0,0,0
+2031333c6ffb-definitions,web,docs.rs,definitions,blood,Crimson only,ok,process_exit,1860.412125,10012.979125,36.07299999999941,114.91700000000037,1,1,0,0
+6e32398e9dda-examples,web,www.rfc-editor.org,examples,crimson,Faster,ok,visible,248.907292,1461.429792,23.842999999998938,119.6210000000001,1,0,0,1
+28e49fd71680-list,web,www.iana.org,list,blood,Faster,ok,ok,303.705625,458.643583,29.658000000003085,112.14900000000125,1,1,1,1
+ad1ee93ed223-examples,web,pypi.org,examples,crimson,Blood Browser only,network_timeout,ok,4039.504916,438.928292,32.36200000000099,128.23400000000038,0,0,1,1
+fdb659874124-metadata,web,fr.wikipedia.org,metadata,blood,Neither,network_timeout,process_exit,4025.414625,6016.858,13.099999999998545,107.7549999999992,0,0,0,0
+acbab30c2f86-examples,web,developer.mozilla.org,examples,crimson,Slower,ok,ok,1388.295834,1183.938875,27.08600000000115,115.40399999999954,1,1,1,1
+e778b23064e7-links,web,arxiv.org,links,blood,Faster,ok,ok,274.286041,585.563375,15.822000000003754,99.56000000000131,1,1,1,1
+333cabc5b9c2-outline,web,www.figma.com,outline,crimson,Crimson only,ok,mismatch,693.799292,876.427917,36.1349999999984,115.70600000000195,1,1,0,0
+d02f06bac391-navigation,web,react.dev,navigation,blood,Crimson only,ok,mismatch,3553.082584,377.538292,54.59200000000419,104.66199999999662,1,0,0,0
+bb76adbd5637-list,web,react.dev,list,crimson,Neither,timeout,process_exit,12011.792708,6010.280583,13.531999999999243,97.65299999999843,0,0,0,0
+5c3fbee31865-metadata,web,en.wikivoyage.org,metadata,blood,Faster,ok,ok,401.73225,1030.853,40.19799999999941,113.78100000000018,1,1,1,1
+230b60e145cf-crossrefs,web,www.postgresql.org,crossrefs,crimson,Crimson only,ok,process_exit,620.086208,6011.342,15.524000000000001,99.35399999999981,1,1,0,0
+b231b316b16a-list,web,science.nasa.gov,list,blood,Neither,network_timeout,process_exit,10005.281375,6020.019667,22.15100000000166,106.2089999999971,0,0,0,0
+46113aae7c49-citations,web,en.wikipedia.org,citations,crimson,Neither,network_timeout,process_exit,4035.059583,6017.510917,25.613999999999578,99.41800000000057,0,0,0,0
+a1ebb4cb1d11-navigation,web,www.sqlite.org,navigation,blood,Slower,ok,ok,2141.427917,1849.882875,56.11099999999715,153.57800000000134,1,1,1,1
+0bb93dadd82d-index,web,pandas.pydata.org,index,crimson,Crimson only,ok,mismatch,305.231166,484.003709,18.110000000000582,101.66100000000006,1,1,0,0
+4377a854246f-table1,web,pkg.go.dev,table1,blood,Neither,network_timeout,process_exit,5045.86375,6015.321625,28.25999999999658,104.56100000000333,0,0,0,0
+94d5473f9930-table1,web,pypi.org,table1,crimson,Crimson only,ok,mismatch,319.4705,424.103667,24.96600000000035,112.4900000000016,1,1,0,0
+25b7ed34cfa8-metadata,web,pkg.go.dev,metadata,blood,Faster,ok,ok,673.004334,5818.179417,21.855999999999767,125.7559999999994,1,1,1,1
+058c8420e891-index,web,developer.mozilla.org,index,crimson,Faster,ok,visible,241.397208,524.357125,17.120000000000005,103.73700000000008,1,0,0,1
+7e33d38adafe-metadata,web,linear.app,metadata,blood,Slower,ok,ok,1633.822875,560.924292,42.95000000000073,113.84599999999773,1,1,1,1
+690c3536bcaf-list,web,obsidian.md,list,crimson,Faster,ok,visible,135.600625,431.056959,15.556000000004133,97.44599999999627,1,0,0,1
+1f500a5e9f74-examples,web,html.spec.whatwg.org,examples,blood,Faster,ok,ok,882.959709,1229.891833,35.00600000000122,99.71500000000106,1,1,1,1
+786617312284-index,web,www.unicode.org,index,crimson,Blood Browser only,network_timeout,ok,4028.131167,8929.887583,19.740999999999076,117.10199999999986,0,0,1,1
+b8df9b1fad22-links,web,www.usa.gov,links,blood,Crimson only,ok,process_exit,339.641958,6026.497916,15.486000000004424,119.34300000000076,1,1,0,0
+40cc74befa4c-outline,web,deno.com,outline,crimson,Faster,ok,ok,377.070417,525.45525,31.144000000000233,101.028999999995,1,1,1,1
+5651c546df0a-definitions,web,packages.debian.org,definitions,blood,Neither,network_timeout,mismatch,4032.446208,950.758666,21.355999999999767,98.99399999999878,0,0,0,0
+a9c3ee32410d-table2,web,formulae.brew.sh,table2,crimson,Neither,mismatch,mismatch,773.714334,1973.486334,38.60999999999876,115.21899999999914,0,0,0,0
+d142438e884c-outline,web,books.toscrape.com,outline,blood,Slower,ok,ok,510.184208,444.108167,17.241999999994732,100.21800000000076,1,1,1,1
+db035b84e308-citations,web,nodejs.org,citations,crimson,Neither,network_timeout,process_exit,5049.397,6022.20625,26.54399999999987,113.53999999999996,0,0,0,0
+c667585f4f99-records,web,packages.debian.org,records,blood,Neither,network_timeout,process_exit,5036.144958,6022.662125,19.188999999998487,106.82900000000154,0,0,0,0
+03f0b40e6f59-links,web,www.nps.gov,links,crimson,Neither,network_timeout,process_exit,6739.615042,6027.848709,15.358000000001994,120.33599999999933,0,0,0,0
+aadda5f765c3-crossrefs,web,aclanthology.org,crossrefs,blood,Faster,ok,ok,411.49,622.849375,18.588000000003376,97.99599999999555,1,1,1,1
+0d09434b854f-navigation,web,linear.app,navigation,crimson,Neither,network_timeout,process_exit,7309.253625,6028.567375,17.881999999999607,118.17500000000291,0,0,0,0
+3b6327d7dac2-sections,web,numpy.org,sections,blood,Neither,network_timeout,process_exit,7638.842916,6025.738208,22.330999999998312,119.18299999999908,0,0,0,0
+ab35267bff89-anchors,web,docs.julialang.org,anchors,crimson,Faster,ok,ok,266.66175,1297.25125,16.93000000000393,124.5769999999975,1,1,1,1
+d2342125ff31-records,web,nodejs.org,records,blood,Blood Browser only,network_timeout,visible,4020.360209,3754.218334,11.825000000000728,114.60899999999856,0,0,0,1
+eb33d36da592-metadata,web,docs.python.org,metadata,crimson,Neither,timeout,process_exit,12010.364,6020.015916,23.660999999999603,101.27999999999884,0,0,0,0
+f7b5aeba0829-outline,web,deno.com,outline,blood,Faster,ok,ok,362.398875,494.627417,19.927999999996246,95.81499999999869,1,1,1,1
+8c161ec5a297-examples,web,html.spec.whatwg.org,examples,crimson,Faster,ok,ok,2644.614916,8162.594417,50.95300000000043,173.7559999999994,1,1,1,1
+ceaf7a08366e-crossrefs,web,developer.mozilla.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4025.1605,8320.241542,17.153000000000247,141.07300000000032,0,0,1,1
+4179564a464b-sections,web,developer.mozilla.org,sections,crimson,Neither,network_timeout,timeout,4032.278709,12005.753292,24.363000000000284,90.71500000000015,0,0,0,0
+ab5582cd2fa9-index,web,es.wikipedia.org,index,blood,Faster,ok,ok,3665.4285,7036.82525,71.71800000000076,192.69400000000132,1,1,1,1
+e3c399bb0979-records,web,www.postgresql.org,records,crimson,Neither,network_timeout,process_exit,4032.160209,6019.259959,33.215999999999894,111.33199999999943,0,0,0,0
+a989e9b16de3-crossrefs,web,formulae.brew.sh,crossrefs,blood,Neither,mismatch,mismatch,307.423958,525.017375,34.53500000000349,98.35799999999654,0,0,0,0
+94d93fcfd938-index,web,ourworldindata.org,index,crimson,Faster,ok,visible,823.476833,1732.078291,40.79600000000028,111.83799999999974,1,0,0,1
+fb6bf4be27e3-anchors,web,docs.rs,anchors,blood,Slower,ok,ok,3481.276792,1107.750125,39.240999999999985,98.27499999999964,1,1,1,1
+e017b3626aac-crossrefs,web,formulae.brew.sh,crossrefs,crimson,Neither,network_timeout,process_exit,4031.316667,6022.753833,30.209000000000742,110.229000000003,0,0,0,0
+317ad816eef0-navigation,web,kubernetes.io,navigation,blood,Crimson only,ok,process_exit,323.613334,6023.957708,22.66400000000067,117.52799999999843,1,1,0,0
+4911e19bdb42-examples,web,www.w3.org,examples,crimson,Neither,network_timeout,process_exit,4033.188333,6015.85775,23.495000000000346,111.94300000000021,0,0,0,0
+c737ad1d2d0c-metadata,web,www.nps.gov,metadata,blood,Slower,ok,ok,1321.454875,396.05325,25.061000000001513,96.54500000000189,1,1,1,1
+59972361fe09-list,web,obsidian.md,list,crimson,Neither,network_timeout,process_exit,4028.445333,6024.552583,21.259000000000015,116.90799999999581,0,0,0,0
+6a808757f54a-records,web,www.usps.com,records,blood,Faster,ok,visible,335.93725,416.522,15.559999999994034,103.13800000000265,1,0,0,1
+8ae4314797db-navigation,web,www.postgresql.org,navigation,crimson,Faster,ok,ok,857.628916,6458.438958,36.39099999999962,118.38000000000102,1,1,1,1
+9c5beb70a1fd-index,web,www.nobelprize.org,index,blood,Neither,network_timeout,process_exit,7991.257541,6019.51525,26.981999999996333,107.0609999999997,0,0,0,0
+d6f0377254e8-records,web,docs.rs,records,crimson,Neither,network_timeout,process_exit,4034.988,6023.6475,43.827000000000226,117.66199999999844,0,0,0,0
+a8d2173201ca-outline,web,bun.sh,outline,blood,Crimson only,ok,process_exit,240.040458,6023.535208,20.49499999999898,112.40300000000207,1,1,0,0
+d9ed7c7bef60-outline,web,en.wikipedia.org,outline,crimson,Neither,network_timeout,process_exit,4019.745625,6011.439667,16.732999999999947,108.95700000000011,0,0,0,0
+ab7de66ee296-anchors,web,www.unicode.org,anchors,blood,Faster,ok,ok,1082.735125,2886.335875,25.65299999999843,124.34100000000035,1,1,1,1
+5e1db97bca39-images,web,en.wikivoyage.org,images,crimson,Faster,ok,ok,451.477041,679.751541,31.26800000000003,109.2970000000023,1,1,1,1
+c423e8988c58-definitions,web,www.w3.org,definitions,blood,Blood Browser only,network_timeout,ok,5041.907833,11777.5085,25.166000000000167,143.67000000000053,0,0,1,1
+9f8caf3c6be6-outline,web,nodejs.org,outline,crimson,Neither,network_timeout,process_exit,5031.629125,6019.781958,16.44300000000112,109.26300000000083,0,0,0,0
+94d93fcfd938-sections,web,ourworldindata.org,sections,blood,Neither,network_timeout,process_exit,11693.272375,6024.012834,23.757999999994354,119.3020000000015,0,0,0,0
+a611f40a7dc2-media,web,ourworldindata.org,media,crimson,Blood Browser only,timeout,ok,12012.764709,532.074083,23.870999999999185,111.65800000000309,0,0,1,1
+0cd8ccf90dd4-navigation,web,www.nps.gov,navigation,blood,Blood Browser only,timeout,ok,12005.313958,590.163292,10.170000000000073,110.18399999999929,0,0,1,1
+836322352f4e-links,web,formulae.brew.sh,links,crimson,Neither,network_timeout,process_exit,4017.335417,6026.682125,10.755000000000564,117.06700000000001,0,0,0,0
+5d6a1b0a19ce-metadata,web,en.wikipedia.org,metadata,blood,Faster,ok,ok,868.004833,915.594625,47.18500000000131,143.0859999999957,1,1,1,1
+9a4a67b4c18b-navigation,web,www.rfc-editor.org,navigation,crimson,Slower,ok,ok,354.947792,350.142417,23.47599999999875,106.28000000000247,1,1,1,1
+5cb5301d0f45-metadata,web,docs.github.com,metadata,blood,Slower,ok,ok,646.850583,455.88175,15.873999999999796,100.62999999999738,1,1,1,1
+786617312284-table2,web,www.unicode.org,table2,crimson,Crimson only,ok,process_exit,291.255167,6017.22975,16.709999999999127,118.28999999999905,1,1,0,0
+5a9eea08fd6b-examples,web,html.spec.whatwg.org,examples,blood,Neither,network_timeout,process_exit,4022.558917,6011.880792,14.925000000000182,120.71000000000004,0,0,0,0
+eceb960849e9-metadata,web,kubernetes.io,metadata,crimson,Neither,network_timeout,process_exit,7557.200166,6021.897042,13.891999999999825,117.83300000000236,0,0,0,0
+f3eb97bcc179-table2,web,www.unicode.org,table2,blood,Neither,network_timeout,timeout,4035.540875,12013.181583,29.488000000000284,123.33100000000104,0,0,0,0
+e5c9732bab3f-sections,web,ourworldindata.org,sections,crimson,Faster,ok,ok,222.41825,1387.945,16.376000000000204,107.395999999997,1,1,1,1
+5844b9f324c4-media,web,books.toscrape.com,media,blood,Crimson only,ok,process_exit,1777.383375,6019.78975,36.349999999999454,121.34499999999935,1,1,0,0
+212dd4a15999-crossrefs,web,docs.julialang.org,crossrefs,crimson,Faster,ok,ok,336.746041,496.73125,20.996000000002823,102.47599999999511,1,1,1,1
+210c042adf85-metadata,web,react.dev,metadata,blood,Blood Browser only,timeout,ok,12005.4655,483.576917,10.43699999999808,115.09100000000035,0,0,1,1
+e0c6dc14c736-crossrefs,web,pkg.go.dev,crossrefs,crimson,Neither,network_timeout,process_exit,4019.283583,6012.579417,19.092999999999847,119.82999999999993,0,0,0,0
+535ffd8d0418-outline,web,developer.mozilla.org,outline,blood,Neither,timeout,process_exit,12010.974125,6011.515083,21.23199999999997,103.92799999999988,0,0,0,0
+2123769ed765-records,web,quotes.toscrape.com,records,crimson,Slower,ok,ok,546.41175,541.915292,29.314000000000306,102.62700000000041,1,1,1,1
+2e6a97d061db-table2,web,nodejs.org,table2,blood,Faster,ok,visible,106.977375,436.399125,18.685000000004948,109.92499999999927,1,0,0,1
+4362c20d0ca3-table2,web,html.spec.whatwg.org,table2,crimson,Neither,network_timeout,process_exit,4032.544416,6022.340417,19.269999999998618,119.42099999999846,0,0,0,0
+99c5fce52982-navigation,web,vuejs.org,navigation,blood,Neither,network_timeout,process_exit,5545.584292,6017.577,20.855000000001382,103.61099999999897,0,0,0,0
+bedd4a7944b3-links,web,stripe.com,links,crimson,Faster,ok,ok,926.566625,3478.947708,49.77900000000045,129.08300000000054,1,1,1,1
+e707fb337e13-records,web,pkg.go.dev,records,blood,Neither,network_timeout,process_exit,5025.861291,6010.754666,9.226999999999862,102.21199999999953,0,0,0,0
+399c77bb7bba-outline,web,www.gov.uk,outline,crimson,Crimson only,ok,process_exit,390.982875,6016.134416,15.249000000001615,113.97600000000057,1,1,0,0
+189e989ca814-identity,web,quotes.toscrape.com,identity,blood,Crimson only,ok,process_exit,973.223542,6011.597834,39.172000000000025,132.695999999999,1,1,0,0
+ed1b25208f34-images,web,www.nasa.gov,images,crimson,Faster,ok,ok,597.546416,811.477583,27.869000000002416,117.1130000000012,1,1,1,1
+ab7de66ee296-table2,web,www.unicode.org,table2,blood,Faster,ok,visible,522.252209,577.136167,25.219999999997526,104.50700000000143,1,0,0,1
+32f3c7d144f0-dates,web,arxiv.org,dates,crimson,Crimson only,ok,process_exit,262.910041,6014.681541,15.59900000000016,115.72000000000116,1,1,0,0
+c604114bc778-index,web,books.toscrape.com,index,blood,Neither,network_timeout,process_exit,4022.883166,6010.329917,17.91599999999994,97.62000000000012,0,0,0,0
+6999b7095969-definitions,web,www.w3.org,definitions,crimson,Crimson only,ok,timeout,599.612208,12005.440916,25.399999999999864,101.27699999999982,1,1,0,0
+b7d4128bfa19-passage,web,www.unicode.org,passage,blood,Faster,ok,ok,549.197,653.763917,37.35299999999552,98.67899999999645,1,1,1,1
+30088197847a-crossrefs,web,docs.python.org,crossrefs,crimson,Neither,timeout,process_exit,12007.300916,6015.002792,12.24499999999989,113.15000000000009,0,0,0,0
+b2c72c6b93f5-images,web,spec.commonmark.org,images,blood,Faster,ok,ok,436.257792,591.226333,24.429000000003725,111.76100000000224,1,1,1,1
+cd8a2f463e2c-outline,web,www.raycast.com,outline,crimson,Faster,ok,visible,610.452541,721.091917,23.79099999999744,94.6150000000016,1,0,0,1
+7aee072da29c-records,web,packages.debian.org,records,blood,Crimson only,ok,mismatch,3273.181167,1745.692083,33.641999999998916,108.40099999999984,1,1,0,0
+036cd5a07f83-links,web,developer.mozilla.org,links,crimson,Faster,ok,ok,255.534667,672.77775,17.680999999999983,108.09899999999999,1,1,1,1
+ed1b25208f34-metadata,web,www.nasa.gov,metadata,blood,Faster,ok,ok,131.517666,4833.7285,19.122999999999593,124.72099999999773,1,1,1,1
+6e32398e9dda-sections,web,www.rfc-editor.org,sections,crimson,Neither,network_timeout,process_exit,4021.606292,6010.214083,19.31300000000192,95.10499999999956,0,0,0,0
+b49a020a4b99-examples,web,git-scm.com,examples,blood,Neither,network_timeout,process_exit,4018.146083,6018.488,14.596999999997934,110.35999999999876,0,0,0,0
+393e202715d9-metadata,web,www.gov.uk,metadata,crimson,Faster,ok,ok,448.039125,1062.922792,21.898000000001048,119.88099999999758,1,1,1,1
+125d77974687-crossrefs,web,docs.djangoproject.com,crossrefs,blood,Neither,network_timeout,process_exit,9430.679333,6022.92825,25.266999999999825,117.89699999999903,0,0,0,0
+b04d19f21678-metadata,web,www.notion.com,metadata,crimson,Blood Browser only,network_timeout,ok,4022.819042,2944.740084,13.537000000002081,120.07500000000073,0,0,1,1
+99c5fce52982-metadata,web,vuejs.org,metadata,blood,Faster,ok,ok,291.567833,395.191917,16.01799999999639,98.39800000000105,1,1,1,1
+cc3802f754d2-navigation,web,docs.python.org,navigation,crimson,Neither,timeout,process_exit,12008.345375,6028.4365,13.29200000000128,115.51300000000265,0,0,0,0
+0bb115b3a86e-records,web,www.scrapethissite.com,records,blood,Faster,ok,ok,188.915916,578.049958,14.477999999999156,97.79199999999764,1,1,1,1
+d29fe119e358-index,web,aclanthology.org,index,crimson,Neither,network_timeout,process_exit,4021.734084,6024.808958,12.45299999999952,114.94700000000739,0,0,0,0
+541e37b07565-images,web,formulae.brew.sh,images,blood,Faster,ok,ok,236.615417,5805.755834,25.648999999999432,123.77300000000014,1,1,1,1
+cdf7022d5939-table1,web,docs.julialang.org,table1,crimson,Neither,network_timeout,process_exit,11909.044208,6027.101833,15.796999999998661,115.31400000000212,0,0,0,0
+37391f203b47-links,web,nodejs.org,links,blood,Neither,mismatch,mismatch,950.105792,795.904292,30.200000000000728,105.43700000000081,0,0,0,0
+3e3b960b30fb-table2,web,www.w3.org,table2,crimson,Slower,ok,ok,1214.762,982.317375,28.617999999999483,118.24499999999989,1,1,1,1
+4634f647a530-crossrefs,web,en.wikivoyage.org,crossrefs,blood,Blood Browser only,network_timeout,ok,4020.039625,502.127792,14.361000000000786,121.34799999999996,0,0,1,1
+25b7ed34cfa8-records,web,pkg.go.dev,records,crimson,Neither,network_timeout,mismatch,4036.06125,3362.482,43.92699999999877,130.79700000000048,0,0,0,0
+541e37b07565-records,web,formulae.brew.sh,records,blood,Crimson only,ok,mismatch,685.061458,1982.910042,22.040000000000873,110.02299999999923,1,0,0,0
+a3b0aa493d7c-images,web,www.w3.org,images,crimson,Neither,network_timeout,process_exit,5030.392209,6012.808791,11.006999999999834,104.93700000000013,0,0,0,0
+98ba139b2295-citations,web,de.wikipedia.org,citations,blood,Faster,ok,ok,471.831375,914.258041,30.49399999999514,131.94100000000253,1,1,1,1
+0b61058ac27a-sections,web,numpy.org,sections,crimson,Faster,ok,ok,323.595542,727.596458,21.700000000004366,101.8230000000076,1,1,1,1
+f7b5aeba0829-records,web,deno.com,records,blood,Neither,timeout,process_exit,12014.23625,6025.999333,27.086999999999534,116.0069999999996,0,0,0,0
+37391f203b47-metadata,web,nodejs.org,metadata,crimson,Neither,timeout,process_exit,12012.829583,6025.014708,19.300999999997657,114.9539999999979,0,0,0,0
+690c3536bcaf-navigation,web,obsidian.md,navigation,blood,Slower,ok,visible,1795.593,1187.159916,39.371000000001004,101.01500000000033,1,0,0,1
+c737ad1d2d0c-navigation,web,www.nps.gov,navigation,crimson,Neither,timeout,process_exit,12008.631541,10008.299959,14.985999999998967,103.24700000000303,0,0,0,0
+f80676024afd-examples,web,docs.djangoproject.com,examples,blood,Blood Browser only,network_timeout,ok,8901.245958,539.218708,16.443999999999505,114.22499999999854,0,0,1,1
+d02ed3883923-crossrefs,web,pkg.go.dev,crossrefs,crimson,Neither,network_timeout,process_exit,4021.146,6022.169542,38.76500000000033,114.60500000000047,0,0,0,0
+03211df74242-metadata,web,www.usa.gov,metadata,blood,Slower,ok,ok,1008.749083,737.943459,27.38799999999901,112.10699999999633,1,1,1,1
+cff8dbaedbf2-navigation,web,www.scrapethissite.com,navigation,crimson,Neither,timeout,process_exit,12012.458334,6028.57425,24.27299999999741,116.86700000000201,0,0,0,0
+6a95242e63d9-list,web,doc.rust-lang.org,list,blood,Faster,ok,ok,209.449042,469.806291,14.593000000004395,96.14799999999741,1,1,1,1
+be0aba82d5ef-crossrefs,web,formulae.brew.sh,crossrefs,crimson,Neither,network_timeout,mismatch,4032.396541,647.720875,23.075999999997293,98.58299999999872,0,0,0,0
+47a66b30ce0b-resources,web,doc.rust-lang.org,resources,blood,Neither,timeout,process_exit,12012.10875,6025.568292,17.479000000002998,122.31999999999971,0,0,0,0
+d6f0377254e8-examples,web,docs.rs,examples,crimson,Faster,ok,ok,277.8985,404.539875,15.53899999999993,103.71600000000001,1,1,1,1
+dc3b28ef9bb1-links,web,pypi.org,links,blood,Crimson only,ok,process_exit,211.140833,6014.285292,16.71100000000024,104.50500000000011,1,1,0,0
+51189ac5f296-navigation,web,www.w3.org,navigation,crimson,Neither,network_timeout,process_exit,4022.621792,6025.240625,17.54200000000128,108.24699999999575,0,0,0,0
+fe360c2a7f49-crossrefs,web,pandas.pydata.org,crossrefs,blood,Faster,ok,ok,298.244667,1699.18475,24.93600000000515,102.33899999999994,1,1,1,1
+8c161ec5a297-definitions,web,html.spec.whatwg.org,definitions,crimson,Blood Browser only,network_timeout,visible,4038.197834,8640.177,41.538000000000466,173.32100000000173,0,0,0,1
+03e51e86e6ba-navigation,web,docs.github.com,navigation,blood,Neither,timeout,process_exit,12013.26925,6024.812417,23.004000000000815,119.65999999999985,0,0,0,0
+10fe7456c2f0-metadata,web,zh.wikipedia.org,metadata,crimson,Faster,ok,ok,635.398083,837.388125,47.73699999999735,151.84599999999773,1,1,1,1
+d1471e27ebcd-hierarchy,web,packages.debian.org,hierarchy,blood,Neither,network_timeout,mismatch,4034.178542,6651.24375,37.297999999999774,107.28599999999915,0,0,0,0
+d29fe119e358-crossrefs,web,aclanthology.org,crossrefs,crimson,Crimson only,ok,process_exit,627.501333,6014.940292,38.02000000000044,111.1720000000023,1,1,0,0
+7cd655a77bb3-sections,web,pandas.pydata.org,sections,blood,Slower,ok,ok,1745.016,1004.237417,34.85399999999936,97.03600000000006,1,1,1,1
+d1471e27ebcd-table1,web,packages.debian.org,table1,crimson,Neither,network_timeout,mismatch,4035.012083,877.215875,35.5590000000002,104.41200000000117,0,0,0,0
+5646a85c546a-links,web,zh.wikipedia.org,links,blood,Faster,ok,ok,286.030917,1179.837708,29.174999999999272,108.29799999999523,1,1,1,1
+bd29a98ea499-records,web,www.gutenberg.org,records,crimson,Faster,ok,ok,224.436542,295.653292,13.774999999997817,95.64099999999962,1,1,1,1
+bedd4a7944b3-metadata,web,stripe.com,metadata,blood,Faster,ok,ok,433.458959,628.371208,27.969999999997526,102.5119999999988,1,1,1,1
+26ef8d126461-crossrefs,web,www.postgresql.org,crossrefs,crimson,Blood Browser only,network_timeout,ok,4024.29325,519.209,19.115999999999985,97.34199999999873,0,0,1,1
+752511d5a6de-examples,web,pkg.go.dev,examples,blood,Slower,ok,ok,1232.442875,689.606625,26.87499999999909,107.04400000000078,1,1,1,1
+5f6e6a555f86-outline,web,doc.rust-lang.org,outline,crimson,Neither,network_timeout,process_exit,9410.20825,6019.75225,20.55500000000029,103.5679999999993,0,0,0,0
+b996b785be2b-anchors,web,books.toscrape.com,anchors,blood,Crimson only,ok,process_exit,246.579166,6024.612542,18.41099999999915,111.53999999999996,1,1,0,0
+c0c745b10eef-links,web,www.figma.com,links,crimson,Neither,network_timeout,process_exit,8485.074625,6019.904708,16.85200000000077,113.40699999999924,0,0,0,0
+a8d2173201ca-links,web,bun.sh,links,blood,Faster,ok,ok,334.38475,517.958958,17.715000000000146,109.76000000000204,1,1,1,1
+4709b3e4272f-citations,web,en.wikipedia.org,citations,crimson,Faster,ok,ok,403.278208,1132.63475,28.075000000000728,117.31199999999808,1,1,1,1
+f18916e4fda2-metadata,web,obsidian.md,metadata,blood,Faster,ok,ok,251.305959,779.506583,21.804999999996653,106.89400000000023,1,1,1,1
+189e989ca814-links,web,quotes.toscrape.com,links,crimson,Faster,ok,ok,271.589084,641.229125,13.646999999997206,101.8859999999986,1,1,1,1
+96817cff2dc8-definitions,web,www.w3.org,definitions,blood,Slower,ok,ok,791.453,715.906625,33.37399999999997,135.597,1,1,1,1
+399c77bb7bba-links,web,www.gov.uk,links,crimson,Neither,network_timeout,process_exit,7787.8475,6017.281667,18.69300000000112,103.65400000000227,0,0,0,0
+69e1c3add684-anchors,web,doc.rust-lang.org,anchors,blood,Faster,ok,ok,678.145917,3159.084125,42.68899999999849,127.47599999999966,1,1,1,1
+d9ed7c7bef60-records,web,en.wikipedia.org,records,crimson,Faster,ok,visible,558.551375,1571.755666,39.09299999999894,150.82499999999982,1,0,0,1
+2076124c357d-links,web,www.gov.uk,links,blood,Neither,timeout,process_exit,12012.454583,6016.878667,24.375,111.43500000000131,0,0,0,0
+b45baa02554c-images,web,en.wikivoyage.org,images,crimson,Neither,network_timeout,process_exit,7246.323917,6027.218833,16.05199999999968,118.73099999999977,0,0,0,0
+5a0aa9a74c14-index,web,de.wikipedia.org,index,blood,Slower,ok,ok,1058.615083,969.524042,48.19599999999991,181.77000000000044,1,1,1,1
+563130ed7804-links,web,www.nps.gov,links,crimson,Faster,ok,ok,198.046458,460.018709,13.776000000001659,94.43000000000393,1,1,1,1
+b04d19f21678-navigation,web,www.notion.com,navigation,blood,Crimson only,ok,mismatch,256.991084,1012.637833,17.179000000003725,118.21199999999953,1,1,0,0
+bd29a98ea499-list,web,www.gutenberg.org,list,crimson,Neither,timeout,process_exit,12010.165042,6028.239583,17.0570000000007,122.1339999999982,0,0,0,0
+466569f66956-list,web,www.sqlite.org,list,blood,Crimson only,ok,process_exit,1015.634459,6027.521,34.51299999999901,113.42900000000373,1,1,0,0
+4815e89fefef-table1,web,www.postgresql.org,table1,crimson,Slower,ok,ok,721.686791,642.004459,24.895000000000437,95.99300000000221,1,1,1,1
+b7d8d39df875-metadata,web,www.notion.com,metadata,blood,Neither,network_timeout,process_exit,6683.567542,6025.08975,11.239000000001397,120.39800000000105,0,0,0,0
+0f073cc77a8a-hierarchy,web,ourworldindata.org,hierarchy,crimson,Faster,ok,ok,390.247709,518.897375,22.706999999998516,95.86000000000058,1,1,1,1
+e41b8a2c1c77-links,web,arxiv.org,links,blood,Blood Browser only,network_timeout,ok,4034.936959,2019.730834,40.341999999998734,115.89099999999962,0,0,1,1
+4b36d233d122-table1,web,docs.python.org,table1,crimson,Faster,ok,ok,241.556833,506.631041,19.726999999998952,106.12099999999919,1,1,1,1
+ef173ef54e21-links,web,www.iana.org,links,blood,Slower,ok,ok,1118.854667,476.469583,68.37799999999697,123.6610000000037,1,1,1,1
+ec8e47d9de24-links,web,www.gutenberg.org,links,crimson,Faster,ok,ok,273.11225,480.457042,15.462999999999738,91.79699999999866,1,1,1,1
+e8f2bb0d321f-index,web,developer.mozilla.org,index,blood,Blood Browser only,network_timeout,visible,4038.089084,1143.785208,33.18899999999849,108.74999999999818,0,0,0,1
+b7d4128bfa19-outline,web,www.unicode.org,outline,crimson,Blood Browser only,network_timeout,ok,4027.723875,708.724417,29.450999999999112,113.40900000000056,0,0,1,1
+5aa1e666364c-images,web,vercel.com,images,blood,Crimson only,ok,process_exit,340.005959,6025.31075,27.354999999999563,116.94999999999709,1,1,0,0
+295e40a64a5a-crossrefs,web,en.wikipedia.org,crossrefs,crimson,Neither,network_timeout,process_exit,4014.729792,6011.03675,10.19399999999996,99.01800000000003,0,0,0,0
+e69caa16f5a2-crossrefs,web,formulae.brew.sh,crossrefs,blood,Neither,mismatch,mismatch,82.721041,372.539625,13.84699999999998,105.3309999999999,0,0,0,0
+cd0401a9890b-navigation,web,docs.docker.com,navigation,crimson,Faster,ok,visible,275.610083,1223.882416,15.237000000004628,115.41999999999825,1,0,0,1
+156dfc4762a8-metadata,web,stripe.com,metadata,blood,Faster,ok,ok,369.068916,702.717041,31.372000000003027,159.60199999999531,1,1,1,1
+64c5c2d5d7a6-navigation,web,react.dev,navigation,crimson,Neither,network_timeout,process_exit,11910.487375,6025.838417,14.689000000000306,115.90399999999863,0,0,0,0
+49fe1287dd10-resources,web,doc.rust-lang.org,resources,blood,Faster,ok,visible,77.884,719.730708,16.69000000000233,124.49699999999939,1,0,0,1
+c4f284cf7ce1-records,web,www.gutenberg.org,records,crimson,Neither,network_timeout,process_exit,4027.805917,6018.238583,17.61499999999978,105.89699999999903,0,0,0,0
+247820ca8ed8-list,web,www.unicode.org,list,blood,Faster,ok,ok,1116.38,1519.363333,32.39799999999832,105.07900000000063,1,1,1,1
+6b86314dd7dc-table1,web,www.postgresql.org,table1,crimson,Neither,network_timeout,process_exit,4022.81675,6016.216333,13.0649999999996,110.16100000000006,0,0,0,0
+52f9c350ba5a-records,web,docs.rs,records,blood,Neither,network_timeout,process_exit,4025.473917,6017.75075,17.29399999999987,108.34400000000096,0,0,0,0
+e3c399bb0979-metadata,web,www.postgresql.org,metadata,crimson,Neither,network_timeout,process_exit,4022.888709,6029.245667,21.20600000000013,121.42099999999846,0,0,0,0
+4966b46722b3-index,web,aclanthology.org,index,blood,Blood Browser only,network_timeout,ok,4027.8215,1248.107167,66.93300000000454,127.96900000000096,0,0,1,1
+c3c957eaceea-crossrefs,web,doc.rust-lang.org,crossrefs,crimson,Crimson only,ok,timeout,414.642,12005.654375,19.801000000001295,112.79999999999927,1,1,0,0
+feac12097c08-outline,web,www.unicode.org,outline,blood,Neither,timeout,process_exit,12013.259166,6025.952791,24.226000000002387,119.06600000000071,0,0,0,0
+f8f0b2693401-media,web,books.toscrape.com,media,crimson,Crimson only,ok,process_exit,2371.063917,6020.149834,30.923000000002503,110.67699999999968,1,1,0,0
+fc67104fc8b2-examples,web,docs.python.org,examples,blood,Crimson only,ok,process_exit,271.900958,6029.3895,17.98500000000422,118.3560000000034,1,1,0,0
+5d82dc9a454d-list,web,go.dev,list,crimson,Blood Browser only,timeout,ok,12015.006542,857.5675,28.3650000000016,109.68499999999767,0,0,1,1
+e3cdada8551e-outline,web,www.mozilla.org,outline,blood,Faster,ok,ok,675.131209,707.367917,26.83599999999933,100.47999999999956,1,1,1,1
+0b61058ac27a-index,web,numpy.org,index,crimson,Slower,ok,ok,1269.181,711.2715,37.077000000002954,111.88100000000122,1,1,1,1
+7f46205192a2-hierarchy,web,docs.djangoproject.com,hierarchy,blood,Faster,ok,ok,317.683917,486.971917,23.02400000000125,111.09100000000035,1,1,1,1
+6b605fc0d792-list,web,de.wikipedia.org,list,crimson,Neither,mismatch,mismatch,1135.076792,467.2315,29.734999999996944,112.48199999999997,0,0,0,0
+2baa817853e8-records,web,stripe.com,records,blood,Neither,timeout,process_exit,12011.4105,6021.2235,16.70499999999811,107.64199999999983,0,0,0,0
+4362c20d0ca3-examples,web,html.spec.whatwg.org,examples,crimson,Faster,ok,ok,554.840292,685.294917,20.52100000000064,110.104000000003,1,1,1,1
+baa0b4311aa2-records,web,www.gutenberg.org,records,blood,Blood Browser only,network_timeout,ok,4049.472583,6168.361333,33.58799999999792,109.98799999999937,0,0,1,1
+0bb115b3a86e-metadata,web,www.scrapethissite.com,metadata,crimson,Faster,ok,ok,278.686708,745.910291,19.305999999996857,111.32800000000134,1,1,1,1
+9463844cff2b-navigation,web,es.wikipedia.org,navigation,blood,Crimson only,ok,process_exit,295.285667,6026.4215,29.001000000000204,117.49699999999939,1,1,0,0
+ebef65c35e5a-navigation,web,bun.sh,navigation,crimson,Neither,network_timeout,process_exit,4022.710917,6022.005,22.55500000000029,113.38500000000022,0,0,0,0
+5a0aa9a74c14-hierarchy,web,de.wikipedia.org,hierarchy,blood,Neither,network_timeout,timeout,4029.006667,12014.333875,25.41400000000067,187.1389999999992,0,0,0,0
+9414781288e9-images,web,science.nasa.gov,images,crimson,Neither,network_timeout,timeout,5048.754875,12014.734125,26.291999999997643,115.47399999999834,0,0,0,0
+eff9f80576c2-links,web,de.wikipedia.org,links,blood,Neither,network_timeout,process_exit,4019.892083,6014.04475,17.92200000000048,103.83799999999974,0,0,0,0
+de6e731393a9-metadata,web,obsidian.md,metadata,crimson,Crimson only,ok,process_exit,323.725708,6018.651583,17.734000000002197,113.66299999999865,1,1,0,0
+be48ef86ff31-examples,web,vuejs.org,examples,blood,Blood Browser only,network_timeout,ok,4021.12725,1959.250667,12.156999999999243,122.03499999999804,0,0,1,1
+2743fe165a7a-crossrefs,web,aclanthology.org,crossrefs,crimson,Blood Browser only,timeout,ok,12010.896083,5895.821375,17.74500000000262,148.6339999999982,0,0,1,1
+9c5319621d41-outline,web,pypi.org,outline,blood,Faster,ok,ok,819.645375,1018.866208,29.488000000001193,113.90900000000147,1,1,1,1
+b996b785be2b-index,web,books.toscrape.com,index,crimson,Faster,ok,ok,1147.365375,1654.125458,37.655000000000655,116.05500000000029,1,1,1,1
+6478dc39d042-records,web,www.iana.org,records,blood,Neither,network_timeout,process_exit,4035.7395,6023.525667,28.477999999999156,118.4910000000018,0,0,0,0
+b560e3e8312e-definitions,web,docs.rs,definitions,crimson,Neither,timeout,process_exit,12008.03175,6018.299708,11.541999999999462,108.50799999999981,0,0,0,0
+8bf539fd264c-sections,web,nodejs.org,sections,blood,Slower,ok,visible,1773.49125,1645.495083,38.07899999999972,119.84499999999844,1,0,0,1
+6037c8d0e936-index,web,en.wikipedia.org,index,crimson,Blood Browser only,network_timeout,ok,4023.514042,10691.725417,16.450999999997293,113.9330000000009,0,0,1,1
+c4f284cf7ce1-metadata,web,www.gutenberg.org,metadata,blood,Crimson only,ok,process_exit,285.739875,6029.743792,17.7770000000055,121.45100000000093,1,1,0,0
+326ee473f646-index,web,numpy.org,index,crimson,Neither,network_timeout,process_exit,4033.185292,6018.767042,21.171000000000276,105.79199999999764,0,0,0,0
+d76039a5929e-list,web,quotes.toscrape.com,list,blood,Crimson only,ok,process_exit,397.7175,6028.154334,23.615999999998166,120.26500000000306,1,1,0,0
+6c33d44f0545-crossrefs,web,formulae.brew.sh,crossrefs,crimson,Neither,mismatch,mismatch,119.976125,567.275667,14.291999999997643,95.46599999999671,0,0,0,0
+57c1f1097c96-metadata,web,bun.sh,metadata,blood,Faster,ok,ok,133.059,796.790292,17.976999999998952,101.70599999999467,1,1,1,1
+633d63f6580b-metadata,web,www.sfmta.com,metadata,crimson,Faster,ok,ok,209.159334,1640.046042,13.505999999997584,112.5769999999975,1,1,1,1
+c3c957eaceea-anchors,web,doc.rust-lang.org,anchors,blood,Neither,timeout,process_exit,12005.091167,6015.981708,13.993999999999687,110.70299999999997,0,0,0,0
+84fe41f08fb6-examples,web,go.dev,examples,crimson,Crimson only,ok,process_exit,178.337708,6013.968459,15.363999999999578,114.49899999999798,1,1,0,0
+2123769ed765-links,web,quotes.toscrape.com,links,blood,Faster,ok,ok,164.964791,510.582625,13.370999999999185,101.0199999999968,1,1,1,1
+625896d8dce6-index,web,pypi.org,index,crimson,Faster,ok,ok,1613.5735,5225.316334,33.28099999999995,117.6150000000016,1,1,1,1
+e559114825bc-records,web,stripe.com,records,blood,Neither,timeout,mismatch,12009.070583,792.7205,13.287999999998647,120.29099999999926,0,0,0,0
+777faabc709c-images,web,en.wikivoyage.org,images,crimson,Slower,ok,ok,2558.21975,1574.594833,43.90700000000106,156.40599999999904,1,1,1,1
+94d5473f9930-definitions,web,pypi.org,definitions,blood,Faster,ok,ok,327.73225,531.194916,36.39099999999962,112.04299999999785,1,1,1,1
+1f8f081fce97-table1,web,en.wikivoyage.org,table1,crimson,Neither,network_timeout,process_exit,5027.852791,6020.107333,16.361000000000786,105.64299999999821,0,0,0,0
+602fcb57c787-title,web,go.dev,title,blood,Faster,ok,ok,362.21375,507.162042,22.61199999999735,92.37100000000282,1,1,1,1
+b53c08444749-resources,web,www.postgresql.org,resources,crimson,Faster,ok,ok,328.004666,865.51825,14.92099999999482,104.42799999999625,1,1,1,1
+3f4be4138e86-navigation,web,go.dev,navigation,blood,Crimson only,ok,mismatch,481.299333,1649.7385,18.579000000001543,110.93000000000029,1,1,0,0
+e66b16458181-navigation,web,docs.python.org,navigation,crimson,Neither,network_timeout,process_exit,6896.870916,6009.652833,9.661000000000058,102.97799999999984,0,0,0,0
+398e7a5cc7bc-list,web,git-scm.com,list,blood,Slower,ok,ok,862.894,510.03075,22.08600000000297,96.85799999999654,1,1,1,1
+9a76aca4212b-list,web,www.gov.uk,list,crimson,Blood Browser only,timeout,ok,12009.886959,918.848708,15.822000000000116,95.5380000000041,0,0,1,1
+c9943f682825-links,web,www.notion.com,links,blood,Faster,ok,ok,226.54175,596.446416,27.581999999998516,98.24500000000262,1,1,1,1
+54189809a845-records,web,quotes.toscrape.com,records,crimson,Faster,ok,ok,308.160375,583.133625,19.856999999996333,93.35599999999977,1,1,1,1
+10fe7456c2f0-images,web,zh.wikipedia.org,images,blood,Faster,ok,ok,585.895541,1078.47,60.8440000000046,189.47299999999814,1,1,1,1
+136b52398987-definitions,web,docs.rs,definitions,crimson,Faster,ok,ok,252.121042,607.231916,25.774999999997817,93.71200000000317,1,1,1,1
+1f52d711d4d0-index,web,docs.rs,index,blood,Neither,network_timeout,mismatch,4019.25,5709.634708,12.225999999998749,110.21700000000055,0,0,0,0
+78f414106c9b-metadata,web,www.usps.com,metadata,crimson,Neither,timeout,process_exit,12003.499667,6017.093375,11.341000000002168,108.25699999999779,0,0,0,0
+3e3b960b30fb-table1,web,www.w3.org,table1,blood,Neither,network_timeout,process_exit,7115.814458,6017.32175,14.572000000000116,112.375,0,0,0,0
+e4ea93531db9-crossrefs,web,pkg.go.dev,crossrefs,crimson,Neither,network_timeout,process_exit,4034.847,6012.689541,46.57099999999946,101.39200000000028,0,0,0,0
+cc732611edae-links,web,html.spec.whatwg.org,links,blood,Neither,network_timeout,process_exit,4034.946875,6017.002583,22.097000000000207,112.76700000000028,0,0,0,0
+1074bdc4fdf7-definitions,web,html.spec.whatwg.org,definitions,crimson,Blood Browser only,network_timeout,ok,4043.517542,622.723666,25.17899999999645,107.89799999999741,0,0,1,1
+b2badc1eec64-table1,web,formulae.brew.sh,table1,blood,Neither,network_timeout,process_exit,6743.1915,6023.988875,24.203999999999724,121.72699999999986,0,0,0,0
+c66735d7cd8b-definitions,web,www.rfc-editor.org,definitions,crimson,Faster,ok,visible,202.817459,346.58275,16.72200000000157,101.15699999999924,1,0,0,1
+48f5e0982c0b-table1,web,pandas.pydata.org,table1,blood,Blood Browser only,network_timeout,ok,4020.781959,428.622875,17.351000000000568,109.47500000000036,0,0,1,1
+fc67104fc8b2-crossrefs,web,docs.python.org,crossrefs,crimson,Faster,ok,ok,1206.196459,3120.918417,30.97099999999955,108.77099999999882,1,1,1,1
+f80676024afd-table1,web,docs.djangoproject.com,table1,blood,Blood Browser only,network_timeout,ok,4035.765292,3267.027958,36.750999999998385,142.05299999999988,0,0,1,1
+f1d284a3e5ba-list,web,www.nps.gov,list,crimson,Faster,ok,ok,231.668084,400.868292,15.963999999999942,95.91700000000128,1,1,1,1
+2d0378819bc9-definitions,web,docs.djangoproject.com,definitions,blood,Faster,ok,ok,335.258167,511.414792,20.750999999996566,99.36699999999837,1,1,1,1
+059b9ea2c788-outline,web,www.notion.com,outline,crimson,Faster,ok,ok,303.010708,516.26975,16.37800000000061,113.95500000000175,1,1,1,1
+15835707307d-list,web,science.nasa.gov,list,blood,Crimson only,ok,mismatch,283.557917,574.592083,23.331000000005588,116.76800000000003,1,0,0,0
+e26f7bf8d3a8-definitions,web,pypi.org,definitions,crimson,Neither,network_timeout,process_exit,4019.324167,6017.84525,17.771999999999025,107.2609999999986,0,0,0,0
+3a5352805fae-media,web,ja.wikipedia.org,media,blood,Neither,network_timeout,process_exit,5049.258333,6013.587125,22.899999999999636,102.10400000000118,0,0,0,0
+b45baa02554c-links,web,en.wikivoyage.org,links,crimson,Faster,ok,ok,336.274625,4964.077792,24.870999999995547,138.04599999999846,1,1,1,1
+374b3a9d66fe-links,web,www.w3.org,links,blood,Neither,network_timeout,process_exit,4030.813041,6015.366458,23.756999999999607,105.28200000000015,0,0,0,0
+032b60677813-outline,web,linear.app,outline,crimson,Neither,network_timeout,process_exit,8372.871542,6011.116417,15.970000000001164,99.77399999999943,0,0,0,0
+50fba4de7f6f-metadata,web,books.toscrape.com,metadata,blood,Faster,ok,ok,284.331792,1423.106084,14.609000000000378,99.21500000000015,1,1,1,1
+d871f6b254eb-records,web,www.gutenberg.org,records,crimson,Crimson only,ok,mismatch,1768.59725,6301.448375,18.30199999999968,97.75799999999981,1,1,0,0
+d76039a5929e-navigation,web,quotes.toscrape.com,navigation,blood,Crimson only,ok,mismatch,3501.892083,6224.949791,41.94699999999921,109.61499999999978,1,1,0,0
+98ba139b2295-crossrefs,web,de.wikipedia.org,crossrefs,crimson,Blood Browser only,timeout,ok,12014.006917,656.874417,22.135999999998603,128.12500000000364,0,0,1,1
+b8059c9321bf-media,web,books.toscrape.com,media,blood,Crimson only,ok,process_exit,310.353291,6020.606916,19.216999999996915,112.06700000000274,1,1,0,0
+feac12097c08-list,web,www.unicode.org,list,crimson,Slower,ok,ok,2675.794916,1670.623459,35.737999999997555,123.28999999999996,1,1,1,1
+f3eb97bcc179-anchors,web,www.unicode.org,anchors,blood,Faster,ok,ok,398.905375,575.250042,17.278000000002066,107.61100000000079,1,1,1,1
+4c1725ce55d1-crossrefs,web,formulae.brew.sh,crossrefs,crimson,Neither,network_timeout,process_exit,4019.850209,6010.427542,11.785000000000082,102.81700000000023,0,0,0,0
+0d09434b854f-outline,web,linear.app,outline,blood,Faster,ok,ok,279.822041,561.064916,22.994999999995343,113.23400000000038,1,1,1,1
+e510f30c84c8-table1,web,html.spec.whatwg.org,table1,crimson,Neither,network_timeout,timeout,4024.084459,12005.058166,12.051000000000158,101.2049999999997,0,0,0,0
+5b59517e9e88-sections,web,docs.djangoproject.com,sections,blood,Crimson only,ok,process_exit,527.560667,6027.261666,31.56999999999607,115.22999999999956,1,1,0,0
+4cfb8b94dcaa-table1,web,pkg.go.dev,table1,crimson,Slower,ok,ok,742.8185,445.094167,21.5,99.68999999999869,1,1,1,1
+e559114825bc-metadata,web,stripe.com,metadata,blood,Slower,ok,ok,3711.04525,524.606041,35.030000000002474,107.66900000000169,1,1,1,1
+fe360c2a7f49-sections,web,pandas.pydata.org,sections,crimson,Faster,ok,ok,513.643917,6582.605417,30.766999999999825,129.03700000000026,1,1,1,1
+9a4a67b4c18b-metadata,web,www.rfc-editor.org,metadata,blood,Faster,ok,ok,220.398625,693.882875,18.685999999997875,105.1939999999995,1,1,1,1
+a32f3bb71f3e-list,web,www.iana.org,list,crimson,Blood Browser only,timeout,ok,12012.515875,447.877208,18.968000000000757,100.41100000000006,0,0,1,1
+face0dea02fe-sections,web,en.wikivoyage.org,sections,blood,Faster,ok,visible,429.05475,2176.559792,38.245999999999185,139.87999999999738,1,0,0,1
+563130ed7804-images,web,www.nps.gov,images,crimson,Faster,ok,ok,695.209584,2845.027333,34.68199999999706,115.12600000000202,1,1,1,1
+eceb960849e9-images,web,kubernetes.io,images,blood,Blood Browser only,network_timeout,ok,4020.644209,383.580167,14.097999999999956,117.39200000000164,0,0,1,1
+62038a7ae375-metadata,web,www.nasa.gov,metadata,crimson,Faster,ok,ok,162.976167,562.32975,20.308999999997468,105.50800000000163,1,1,1,1
+535ffd8d0418-records,web,developer.mozilla.org,records,blood,Slower,ok,ok,1572.622084,1255.147375,32.451999999999316,117.65299999999934,1,1,1,1
+f1d284a3e5ba-navigation,web,www.nps.gov,navigation,crimson,Blood Browser only,timeout,ok,12009.327708,5001.733208,18.08600000000297,124.00499999999738,0,0,1,1
+230b60e145cf-definitions,web,www.postgresql.org,definitions,blood,Faster,ok,ok,765.493958,2049.271709,29.52900000000136,112.39099999999871,1,1,1,1
+54cd3c13de79-metadata,web,www.raycast.com,metadata,crimson,Neither,timeout,timeout,12011.64475,12010.734292,20.916000000001077,99.66500000000087,0,0,0,0
+0206a4d5ba75-metadata,web,www.scrapethissite.com,metadata,blood,Crimson only,ok,process_exit,439.474709,6029.17175,17.84700000000521,117.1239999999998,1,1,0,0
+b3d69bc48455-metadata,web,www.raycast.com,metadata,crimson,Neither,network_timeout,process_exit,4021.254166,6026.20575,14.014000000001033,111.98499999999876,0,0,0,0
+393e202715d9-records,web,www.gov.uk,records,blood,Neither,no_match,mismatch,2595.86125,1917.927542,38.51300000000265,97.51699999999983,0,0,0,0
+fd4e1c84e1f9-table2,web,ja.wikipedia.org,table2,crimson,Faster,ok,ok,585.584875,1556.457166,35.76699999999619,141.2510000000002,1,1,1,1
+0e28dbc96a45-examples,web,bun.sh,examples,blood,Neither,network_timeout,process_exit,4015.043834,6014.089042,17.612999999999374,111.75899999999638,0,0,0,0
+5d82c1ff2be8-table1,web,en.wikipedia.org,table1,crimson,Neither,network_timeout,process_exit,5038.608583,6020.404041,10.902000000000044,118.48299999999972,0,0,0,0
+d58a9de0a899-index,web,pandas.pydata.org,index,blood,Neither,network_timeout,process_exit,4019.54975,6011.779375,12.174000000000888,114.49700000000121,0,0,0,0
+2995708243ed-anchors,web,doc.rust-lang.org,anchors,crimson,Neither,timeout,process_exit,12004.855625,6026.168834,9.920000000000073,116.15999999999985,0,0,0,0
+d4f248481e81-crossrefs,web,developer.mozilla.org,crossrefs,blood,Faster,ok,ok,1359.571208,3730.068125,26.606000000003405,109.83500000000276,1,1,1,1
+c66735d7cd8b-sections,web,www.rfc-editor.org,sections,crimson,Faster,ok,visible,541.225917,2728.930542,25.389000000001033,130.91500000000087,1,0,0,1
+ab78f6325df1-index,web,books.toscrape.com,index,blood,Slower,ok,ok,2716.635375,413.960583,16.220000000000027,99.7109999999999,1,1,1,1
+1f5798b5e951-records,web,pkg.go.dev,records,crimson,Crimson only,ok,mismatch,644.844416,436.729,18.867000000000075,109.2520000000003,1,1,0,0
+843a793e92e9-navigation,web,vercel.com,navigation,blood,Neither,timeout,process_exit,12014.041792,6018.29125,24.187000000001717,115.46199999999953,0,0,0,0
+b3d69bc48455-links,web,www.raycast.com,links,crimson,Faster,ok,ok,363.091292,826.788875,20.612999999997555,114.35499999999956,1,1,1,1
+4b36d233d122-crossrefs,web,docs.python.org,crossrefs,blood,Faster,ok,ok,350.067334,527.932833,17.388999999999953,112.813,1,1,1,1
+1ad091528e65-examples,web,www.w3.org,examples,crimson,Faster,ok,ok,284.030792,713.196333,31.466999999996915,112.98499999999694,1,1,1,1
+4387146ea575-metadata,web,www.w3.org,metadata,blood,Slower,ok,ok,3613.978375,588.2335,72.31700000000274,127.10499999999956,1,1,1,1
+f41c5f627808-metadata,web,www.mozilla.org,metadata,crimson,Blood Browser only,network_timeout,ok,6154.795208,443.196833,13.432000000000698,100.14600000000064,0,0,1,1
+450468fb18a0-examples,web,www.postgresql.org,examples,blood,Neither,network_timeout,process_exit,4030.280375,6026.619083,19.885000000002037,116.75699999999779,0,0,0,0
+4f1e4af8c01a-crossrefs,web,formulae.brew.sh,crossrefs,crimson,Neither,network_timeout,mismatch,4036.431458,7933.850584,36.18299999999999,127.31800000000021,0,0,0,0
+8ea310bd7119-sections,web,www.rfc-editor.org,sections,blood,Crimson only,ok,process_exit,287.344667,6029.199125,17.66599999999744,114.67399999999907,1,0,0,0
+e8f09b79d19a-records,web,books.toscrape.com,records,crimson,Crimson only,ok,process_exit,1029.533125,6024.216875,31.122999999999593,126.93600000000015,1,1,0,0
+9fa4e8850ce3-records,web,quotes.toscrape.com,records,blood,Crimson only,ok,process_exit,324.565875,6018.262583,27.48400000000038,109.40599999999995,1,1,0,0
+f56c5552057f-index,web,html.spec.whatwg.org,index,crimson,Neither,network_timeout,timeout,4030.750959,12011.481041,16.705000000000837,120.81999999999971,0,0,0,0
+2b470a6bc853-records,web,vercel.com,records,blood,Blood Browser only,network_timeout,ok,4033.998375,7497.566459,41.034999999998035,138.3040000000001,0,0,1,1
+6819097f6abb-outline,web,science.nasa.gov,outline,crimson,Faster,ok,ok,394.600583,3022.111791,33.02300000000105,123.30299999999988,1,1,1,1
+324c62bc6599-table2,web,pypi.org,table2,blood,Neither,network_timeout,mismatch,4032.623792,473.688458,27.41700000000037,111.67400000000043,0,0,0,0
+68e881d0df27-quotation,web,quotes.toscrape.com,quotation,crimson,Faster,ok,ok,257.78525,1041.732167,14.025000000000546,107.04000000000087,1,1,1,1
+6ed556c1b6c3-metadata,web,kubernetes.io,metadata,blood,Blood Browser only,network_timeout,ok,4030.097083,559.455333,22.250999999996566,109.16999999999825,0,0,1,1
+cd0401a9890b-list,web,docs.docker.com,list,crimson,Faster,ok,visible,219.739083,579.336291,14.609999999996944,107.07500000000073,1,0,0,1
+2db44ee34910-records,web,docs.rs,records,blood,Neither,timeout,process_exit,12006.632208,6020.741083,11.110999999999422,115.76800000000048,0,0,0,0
+374b3a9d66fe-records,web,www.w3.org,records,crimson,Crimson only,ok,process_exit,138.134375,6012.120708,21.30999999999949,109.77499999999964,1,1,0,0
+52a215463a8c-sections,web,ja.wikipedia.org,sections,blood,Slower,ok,ok,1806.321625,512.502709,67.66400000000431,132.63100000000122,1,1,1,1
+3847ecf138ad-links,web,www.postgresql.org,links,crimson,Neither,network_timeout,process_exit,4017.423,6023.973041,11.249000000000251,119.846,0,0,0,0
+25e711bed228-records,web,developer.mozilla.org,records,blood,Faster,ok,visible,353.252625,1679.133416,29.30699999999706,100.45399999999427,1,0,0,1
+295e40a64a5a-table2,web,en.wikipedia.org,table2,crimson,Neither,timeout,mismatch,12013.209667,582.166708,21.188999999998487,108.83899999999994,0,0,0,0
+ef173ef54e21-list,web,www.iana.org,list,blood,Neither,network_timeout,process_exit,7549.7065,6025.453541,13.609000000000378,119.17599999999948,0,0,0,0
+036cd5a07f83-records,web,developer.mozilla.org,records,crimson,Blood Browser only,timeout,ok,12013.047583,620.188208,25.395000000000437,95.29699999999866,0,0,1,1
+cc732611edae-records,web,html.spec.whatwg.org,records,blood,Neither,network_timeout,process_exit,4031.670458,10017.153583,27.1820000000007,109.43100000000095,0,0,0,0
+a4d645fdcc29-sections,web,developer.mozilla.org,sections,crimson,Faster,ok,ok,470.366625,484.122333,33.37999999999738,105.38700000000244,1,1,1,1
+5e92169ddd79-metadata,web,es.wikipedia.org,metadata,blood,Faster,ok,ok,338.032083,1958.394625,41.233000000000175,159.13900000000285,1,1,1,1
+59b0f6834b94-table1,web,packages.debian.org,table1,crimson,Neither,timeout,mismatch,12013.286542,765.754292,17.569000000003143,93.30099999999948,0,0,0,0
+b8059c9321bf-index,web,books.toscrape.com,index,blood,Faster,ok,ok,805.479166,1039.825167,35.8130000000001,107.92599999999948,1,1,1,1
+b99853bbdea2-navigation,web,git-scm.com,navigation,crimson,Blood Browser only,timeout,ok,12011.315125,442.270958,23.433000000000902,102.05099999999948,0,0,1,1
+1ad091528e65-records,web,www.w3.org,records,blood,Neither,timeout,process_exit,12010.661875,6021.423542,19.213999999999942,110.07300000000032,0,0,0,0
+8b153624f758-table2,web,fr.wikipedia.org,table2,crimson,Blood Browser only,network_timeout,visible,11826.491875,416.172041,19.55199999999968,101.51599999999962,0,0,0,1
+9fa4e8850ce3-links,web,quotes.toscrape.com,links,blood,Blood Browser only,network_timeout,ok,4023.577458,6476.883916,26.106000000000677,127.19200000000001,0,0,1,1
+8234962172f4-examples,web,react.dev,examples,crimson,Slower,ok,visible,1334.101459,604.623166,43.45100000000457,117.20500000000538,1,0,0,1
+ffdc467f0839-links,web,vercel.com,links,blood,Neither,network_timeout,process_exit,8609.585875,6017.98075,16.730999999999767,120.59099999999853,0,0,0,0
+326ee473f646-table2,web,numpy.org,table2,crimson,Faster,ok,ok,260.628667,628.185125,17.388999999999214,97.15400000000591,1,1,1,1
+de6ede9685e7-crossrefs,web,nodejs.org,crossrefs,blood,Faster,ok,ok,264.272792,558.431041,29.09899999999834,111.96900000000096,1,1,1,1
+7bb6f68ef52e-definitions,web,www.postgresql.org,definitions,crimson,Neither,network_timeout,process_exit,6161.3085,6020.120833,13.996999999999389,110.44900000000052,0,0,0,0
+664ef0c27996-records,web,en.wikipedia.org,records,blood,Neither,network_timeout,timeout,4026.11025,12010.826083,44.49499999999989,113.44000000000142,0,0,0,0
+ef2d18e0632a-links,web,www.usps.com,links,crimson,Neither,network_timeout,process_exit,9299.008875,6026.470333,14.93499999999949,118.18700000000172,0,0,0,0
+a3b0aa493d7c-dates,web,www.w3.org,dates,blood,Neither,network_timeout,process_exit,4017.908958,6012.5035,18.18600000000015,105.12400000000002,0,0,0,0
+14b161dc1f9b-list,web,vuejs.org,list,crimson,Neither,network_timeout,process_exit,4023.640291,6020.042625,16.461999999999534,106.9950000000008,0,0,0,0
+4b270f77a1d2-records,web,kubernetes.io,records,blood,Neither,network_timeout,process_exit,5042.804917,6027.941833,22.041999999997643,122.02700000000004,0,0,0,0
+4cfb8b94dcaa-crossrefs,web,pkg.go.dev,crossrefs,crimson,Blood Browser only,network_timeout,ok,4037.821959,890.633375,39.92399999999907,127.93900000000212,0,0,1,1
+fe062c82a667-outline,web,science.nasa.gov,outline,blood,Blood Browser only,network_timeout,ok,4023.834375,1004.375792,26.18499999999949,120.57000000000153,0,0,1,1
+1f52d711d4d0-definitions,web,docs.rs,definitions,crimson,Crimson only,ok,process_exit,328.258375,6010.612417,15.871999999999844,102.0340000000001,1,1,0,0
+e778b23064e7-records,web,arxiv.org,records,blood,Crimson only,ok,mismatch,435.617625,613.023542,15.69800000000032,98.62499999999636,1,1,0,0
+156dfc4762a8-images,web,stripe.com,images,crimson,Blood Browser only,network_timeout,ok,4037.704709,9157.949667,55.45400000000063,218.89899999999943,0,0,1,1
+be31516f4e18-crossrefs,web,pypi.org,crossrefs,blood,Faster,ok,visible,305.912083,743.191,21.846000000005006,104.26600000000326,1,0,0,1
+f577e9efb937-table2,web,es.wikipedia.org,table2,crimson,Slower,ok,ok,761.178916,528.133542,36.998999999999796,107.99499999999898,1,1,1,1
+fe062c82a667-links,web,science.nasa.gov,links,blood,Faster,ok,ok,338.423625,1674.087666,34.24399999999878,108.50200000000768,1,1,1,1
+8b153624f758-index,web,fr.wikipedia.org,index,crimson,Crimson only,ok,process_exit,279.723042,6017.055166,21.51299999999719,120.49200000000019,1,1,0,0
+d6c1d94045ec-list,web,fr.wikipedia.org,list,blood,Faster,ok,ok,302.483041,330.961958,27.847999999998137,105.09799999999814,1,1,1,1
+15835707307d-navigation,web,science.nasa.gov,navigation,crimson,Crimson only,ok,process_exit,176.065333,6016.840917,20.712999999999738,109.29399999999987,1,1,0,0
+6ed556c1b6c3-images,web,kubernetes.io,images,blood,Faster,ok,ok,217.168,1268.606958,28.404999999995198,124.2489999999998,1,1,1,1
+db1f3470724b-list,web,packages.debian.org,list,crimson,Neither,mismatch,mismatch,689.03875,5124.702083,32.481000000001586,110.14999999999964,0,0,0,0
+4377a854246f-anchors,web,pkg.go.dev,anchors,blood,Neither,network_timeout,process_exit,8641.036208,6014.259041,12.130999999999403,111.68400000000292,0,0,0,0
+01581e889434-sections,web,developer.mozilla.org,sections,crimson,Neither,network_timeout,process_exit,5029.632292,6010.551917,11.163999999999305,112.83400000000029,0,0,0,0
+466569f66956-images,web,www.sqlite.org,images,blood,Neither,network_timeout,process_exit,4025.689167,6014.313958,32.408000000001266,112.35200000000077,0,0,0,0
+e0c6dc14c736-index,web,pkg.go.dev,index,crimson,Neither,network_timeout,process_exit,4013.709542,6011.432458,17.272999999999683,98.6869999999999,0,0,0,0
+f762e15ab571-metadata,web,nodejs.org,metadata,blood,Neither,network_timeout,timeout,4031.923666,12008.868708,23.350999999999658,112.36400000000003,0,0,0,0
+5d6a1b0a19ce-records,web,en.wikipedia.org,records,crimson,Neither,network_timeout,timeout,4023.943708,12004.610416,41.50500000000102,145.69000000000233,0,0,0,0
+a611f40a7dc2-index,web,ourworldindata.org,index,blood,Blood Browser only,network_timeout,visible,4032.184125,456.691833,17.949000000000524,107.91499999999905,0,0,0,1
+2fe93521c76d-links,web,doc.rust-lang.org,links,crimson,Faster,ok,ok,348.171167,488.558,16.57899999999998,106.2539999999999,1,1,1,1
+e0099f158da7-index,web,es.wikipedia.org,index,blood,Blood Browser only,network_timeout,ok,4031.084,11479.609167,42.38799999999901,204.3909999999978,0,0,1,1
+94fa7a5d192d-table2,web,www.w3.org,table2,crimson,Faster,ok,ok,143.224958,364.769875,22.11200000000099,96.33699999999953,1,1,1,1
+96dead7f13b1-records,web,docs.rs,records,blood,Slower,ok,ok,491.841042,455.944042,15.022999999999229,100.94799999999941,1,1,1,1
+c62048d746e1-navigation,web,ja.wikipedia.org,navigation,crimson,Faster,ok,ok,592.274458,696.674666,59.051000000003114,116.71999999999753,1,1,1,1
+377135bba330-metadata,web,formulae.brew.sh,metadata,blood,Blood Browser only,network_timeout,ok,4024.041541,8360.290708,22.697000000000116,111.1319999999996,0,0,1,1
+8ea310bd7119-examples,web,www.rfc-editor.org,examples,crimson,Blood Browser only,network_timeout,visible,4028.398666,10062.467834,30.35699999999997,148.71600000000035,0,0,0,1
+6e01d169d6c8-hierarchy,web,www.nobelprize.org,hierarchy,blood,Crimson only,ok,process_exit,248.057917,6027.31625,22.16700000000128,115.24600000000282,1,1,0,0
+57120e50bded-images,web,www.figma.com,images,crimson,Slower,ok,ok,1244.813375,940.062459,63.185999999997875,121.33099999999831,1,1,1,1
+e017b3626aac-table2,web,formulae.brew.sh,table2,blood,Neither,mismatch,mismatch,490.077667,1112.74625,30.404999999999745,108.26400000000012,0,0,0,0
+52f9c350ba5a-metadata,web,docs.rs,metadata,crimson,Neither,network_timeout,process_exit,5864.098208,6025.139208,15.734000000000833,123.99500000000035,0,0,0,0
+b2badc1eec64-crossrefs,web,formulae.brew.sh,crossrefs,blood,Neither,network_timeout,mismatch,4020.864458,454.466291,18.073999999996886,107.5530000000017,0,0,0,0
+27ab79c9ca04-index,web,doc.rust-lang.org,index,crimson,Blood Browser only,network_timeout,ok,4024.828833,6148.651958,24.948999999999614,141.9429999999993,0,0,1,1
+64a77cd66039-index,web,pkg.go.dev,index,blood,Slower,ok,ok,761.708625,645.207833,18.319000000000017,118.496,1,1,1,1
+e86233c0ce69-examples,web,docs.python.org,examples,crimson,Faster,ok,ok,110.093667,1289.539167,23.80899999999997,121.22499999999991,1,1,1,1
+5b38bce96fd2-records,web,www.sqlite.org,records,blood,Neither,timeout,process_exit,12012.148958,6017.578459,21.617999999998574,108.49300000000221,0,0,0,0
+a4d645fdcc29-table1,web,developer.mozilla.org,table1,crimson,Blood Browser only,network_timeout,ok,4031.077916,530.620166,26.389999999999418,111.16700000000037,0,0,1,1
+9f8caf3c6be6-records,web,nodejs.org,records,blood,Neither,network_timeout,process_exit,9816.445375,6024.574458,15.740000000000236,114.69000000000005,0,0,0,0
+6c33d44f0545-table2,web,formulae.brew.sh,table2,crimson,Crimson only,ok,mismatch,1019.621917,934.731583,26.93000000000029,97.22899999999936,1,0,0,0
+752511d5a6de-sections,web,pkg.go.dev,sections,blood,Slower,ok,ok,503.715625,488.773917,17.205000000001746,90.93999999999869,1,1,1,1
+c64aedb998e6-examples,web,vuejs.org,examples,crimson,Faster,ok,ok,359.479417,537.899458,29.796000000005733,95.47099999999773,1,1,1,1
+c56a6593d0d2-examples,web,doc.rust-lang.org,examples,blood,Faster,ok,ok,99.2355,457.045917,14.825000000000273,107.69200000000012,1,1,1,1
+e41b8a2c1c77-records,web,arxiv.org,records,crimson,Neither,network_timeout,process_exit,8684.289042,6021.1695,19.785000000001673,110.25699999999779,0,0,0,0
+b7d8d39df875-images,web,www.notion.com,images,blood,Crimson only,ok,process_exit,236.380583,6028.389125,19.42399999999907,119.00599999999758,1,1,0,0
+7003cf132bc0-metadata,web,www.notion.com,metadata,crimson,Faster,ok,ok,1211.664333,4085.748333,48.139000000000124,151.0699999999997,1,1,1,1
+14fc55bf67bc-images,web,git-scm.com,images,blood,Neither,network_timeout,process_exit,4036.49875,6025.830917,23.804000000000087,119.13799999999901,0,0,0,0
+48f5e0982c0b-sections,web,pandas.pydata.org,sections,crimson,Blood Browser only,timeout,ok,12013.243125,446.385917,24.382000000001426,92.23400000000038,0,0,1,1
+e66b16458181-records,web,docs.python.org,records,blood,Faster,ok,ok,536.185417,926.70325,34.024999999999636,100.22199999999975,1,1,1,1
+885fee8541e7-index,web,www.nobelprize.org,index,crimson,Neither,mismatch,mismatch,1025.0555,451.288083,23.69000000000233,102.15800000000309,0,0,0,0
+317ad816eef0-metadata,web,kubernetes.io,metadata,blood,Faster,ok,ok,365.938833,459.3535,26.209999999999127,112.95600000000195,1,1,1,1
+aadda5f765c3-index,web,aclanthology.org,index,crimson,Faster,ok,ok,494.116666,710.755417,30.072000000000116,100.5689999999995,1,1,1,1
+64a77cd66039-crossrefs,web,pkg.go.dev,crossrefs,blood,Neither,network_timeout,process_exit,4033.986542,6015.434209,33.0659999999998,121.63199999999915,0,0,0,0
+96817cff2dc8-table2,web,www.w3.org,table2,crimson,Neither,network_timeout,process_exit,10877.953375,6027.195125,17.17599999999993,117.21100000000024,0,0,0,0
+f41c5f627808-images,web,www.mozilla.org,images,blood,Slower,ok,ok,786.30425,411.999375,31.109999999996944,104.51299999999537,1,1,1,1
+2fe93521c76d-metadata,web,doc.rust-lang.org,metadata,crimson,Neither,network_timeout,process_exit,5033.203916,6017.190125,19.60699999999997,118.45699999999988,0,0,0,0
+1797f8fddff2-navigation,web,obsidian.md,navigation,blood,Slower,ok,visible,2216.796208,1313.092791,30.940999999998894,108.82099999999991,1,0,0,1
+5a9eea08fd6b-records,web,html.spec.whatwg.org,records,crimson,Neither,network_timeout,process_exit,4038.345541,6021.86675,20.664999999999054,115.0580000000009,0,0,0,0
+615c8439ead9-navigation,web,www.nasa.gov,navigation,blood,Crimson only,ok,mismatch,389.422708,472.418083,28.20100000000457,103.1510000000053,1,1,0,0
+d59b753b3faf-citations,web,fr.wikipedia.org,citations,crimson,Faster,ok,ok,654.999667,794.922708,32.297999999998865,129.95900000000256,1,1,1,1
+7935db65fc9d-records,web,www.w3.org,records,blood,Neither,network_timeout,process_exit,4017.902875,6011.220792,11.375,102.74000000000024,0,0,0,0
+23ea10d843f4-metadata,web,www.usa.gov,metadata,crimson,Faster,ok,ok,233.853834,400.462625,25.752999999993335,93.07300000000032,1,1,1,1
+4709b3e4272f-crossrefs,web,en.wikipedia.org,crossrefs,blood,Neither,network_timeout,process_exit,4015.605583,6023.386916,11.920999999999822,113.61400000000003,0,0,0,0
+54189809a845-links,web,quotes.toscrape.com,links,crimson,Faster,ok,ok,1510.356541,1950.954625,30.40400000000045,105.89999999999782,1,1,1,1
+6037c8d0e936-citations,web,en.wikipedia.org,citations,blood,Faster,ok,ok,113.702875,512.03275,20.42599999999993,111.10299999999995,1,1,1,1
+2cab3ea10b8b-records,web,arxiv.org,records,crimson,Neither,network_timeout,process_exit,5034.9535,6026.728917,22.578999999997905,117.29400000000169,0,0,0,0
+51189ac5f296-list,web,www.w3.org,list,blood,Faster,ok,ok,318.642625,7988.375375,27.13300000000072,131.6790000000001,1,1,1,1
+c667585f4f99-list,web,packages.debian.org,list,crimson,Neither,network_timeout,process_exit,4033.103416,6019.5905,28.25800000000072,141.66600000000017,0,0,0,0
+c64aedb998e6-navigation,web,vuejs.org,navigation,blood,Crimson only,ok,process_exit,345.012458,6026.818583,20.381000000001222,118.06299999999828,1,1,0,0
+be31516f4e18-table2,web,pypi.org,table2,crimson,Neither,network_timeout,process_exit,4030.195209,6024.371458,25.101000000000568,111.49099999999817,0,0,0,0
+35f6be2d3886-index,web,books.toscrape.com,index,blood,Slower,ok,ok,644.6225,593.197042,16.789000000000044,109.38300000000001,1,1,1,1
+5b38bce96fd2-outline,web,www.sqlite.org,outline,crimson,Crimson only,ok,process_exit,581.6145,6014.804125,18.54899999999907,121.38400000000001,1,1,0,0
+db035b84e308-table1,web,nodejs.org,table1,blood,Blood Browser only,network_timeout,visible,4035.527875,6314.424625,29.052999999999884,148.33800000000156,0,0,0,1
+4387146ea575-records,web,www.w3.org,records,crimson,Faster,ok,ok,438.631292,604.683584,31.831000000000017,128.2539999999998,1,1,1,1
+7b925d6c0466-images,web,html.spec.whatwg.org,images,blood,Crimson only,ok,process_exit,716.735083,6019.177333,20.29399999999987,116.01799999999821,1,1,0,0
+beb7a0677874-outline,web,vercel.com,outline,crimson,Faster,ok,ok,241.126875,2200.047917,26.739999999994325,96.7489999999998,1,1,1,1
+8496bf8dba16-list,web,books.toscrape.com,list,blood,Faster,ok,ok,430.108709,1915.942583,36.78600000000188,111.60299999999916,1,1,1,1
+8bf539fd264c-citations,web,nodejs.org,citations,crimson,Faster,ok,ok,79.013084,281.935292,19.715999999999894,110.144,1,1,1,1
+9f26dbd53021-quotation,web,quotes.toscrape.com,quotation,blood,Neither,network_timeout,process_exit,8374.53225,6015.289,26.777000000001863,103.36799999999857,0,0,0,0
+7f46205192a2-crossrefs,web,docs.djangoproject.com,crossrefs,crimson,Faster,ok,ok,593.371375,3982.376791,46.50699999999961,119.65099999999802,1,1,1,1
+54cd3c13de79-outline,web,www.raycast.com,outline,blood,Neither,network_timeout,process_exit,4026.011667,6018.106292,17.78900000000067,113.14800000000105,0,0,0,0
+c7631dcf7885-outline,web,stripe.com,outline,crimson,Neither,timeout,process_exit,12014.060667,6031.317667,24.965000000000146,122.27300000000105,0,0,0,0
+c56a6593d0d2-list,web,doc.rust-lang.org,list,blood,Blood Browser only,network_timeout,ok,4031.33325,2967.3575,38.16699999999946,116.53100000000086,0,0,1,1
+843a793e92e9-list,web,vercel.com,list,crimson,Faster,ok,ok,266.12525,517.8455,18.031999999999243,100.80299999999988,1,0,1,0
+00636a7fbd68-links,web,www.nasa.gov,links,blood,Neither,network_timeout,process_exit,4043.221291,6020.537667,29.98500000000422,113.81999999999971,0,0,0,0
+a923b9081528-hierarchy,web,packages.debian.org,hierarchy,crimson,Neither,network_timeout,timeout,4038.403542,12010.983708,38.36199999999917,112.19700000000012,0,0,0,0
+69eb084ad738-index,web,en.wikipedia.org,index,blood,Slower,ok,ok,797.462958,641.004875,32.04699999999997,134.981,1,1,1,1
+4a9248d3444e-table2,web,docs.python.org,table2,crimson,Neither,network_timeout,process_exit,4020.978792,6011.194125,11.543999999999869,104.56700000000001,0,0,0,0
+702a9021e2cf-media,web,books.toscrape.com,media,blood,Faster,ok,ok,345.80675,752.257875,16.37999999999738,99.66599999999744,1,1,1,1
+46f5fb0985f4-table2,web,www.rfc-editor.org,table2,crimson,Blood Browser only,network_timeout,ok,4033.130208,1754.721959,23.73700000000099,131.0030000000006,0,0,1,1
+5c3fbee31865-outline,web,en.wikivoyage.org,outline,blood,Neither,timeout,process_exit,12011.780208,6019.455125,15.965000000000146,102.59000000000015,0,0,0,0
+9ce5c6cb2780-list,web,books.toscrape.com,list,crimson,Slower,ok,ok,1726.953959,1685.273292,16.274000000000342,99.33699999999999,1,1,1,1
+4911e19bdb42-table2,web,www.w3.org,table2,blood,Neither,network_timeout,process_exit,4037.434125,6011.135458,28.66800000000012,98.29299999999967,0,0,0,0
+75405f80decc-outline,web,pkg.go.dev,outline,crimson,Crimson only,ok,timeout,2198.609083,12014.851333,49.136999999999716,161.33899999999994,1,1,0,0
+4179564a464b-definitions,web,developer.mozilla.org,definitions,blood,Neither,network_timeout,process_exit,11972.970458,6015.602916,13.597000000000207,108.36400000000003,0,0,0,0
+5f6e6a555f86-examples,web,doc.rust-lang.org,examples,crimson,Neither,network_timeout,timeout,5048.592667,12012.086667,21.87900000000036,117.6180000000004,0,0,0,0
+fb6bf4be27e3-index,web,docs.rs,index,blood,Faster,ok,ok,134.566875,701.881209,15.482000000003609,91.20100000000457,1,1,1,1
+bb76adbd5637-outline,web,react.dev,outline,crimson,Faster,ok,ok,225.888625,614.857375,18.36999999999898,107.55199999999604,1,1,1,1
+6d16dfe8c5b0-records,web,developer.mozilla.org,records,blood,Neither,network_timeout,process_exit,7967.974833,6020.227333,24.929000000000087,118.54099999999971,0,0,0,0
+585d99e6050f-metadata,web,www.figma.com,metadata,crimson,Neither,timeout,process_exit,12010.354334,6016.149042,17.834000000000742,107.64899999999761,0,0,0,0
+e8f09b79d19a-list,web,books.toscrape.com,list,blood,Neither,network_timeout,process_exit,4021.239333,6011.328917,16.49000000000001,113.21900000000028,0,0,0,0
+450468fb18a0-outline,web,www.postgresql.org,outline,crimson,Faster,ok,ok,2191.870417,3151.74425,44.16200000000117,125.69900000000052,1,1,1,1
+af5ac966a9b6-anchors,web,docs.rs,anchors,blood,Neither,network_timeout,timeout,5898.795125,12012.070416,20.58799999999883,120.95999999999958,0,0,0,0
+5b59517e9e88-crossrefs,web,docs.djangoproject.com,crossrefs,crimson,Slower,ok,ok,1496.046583,766.938583,31.67500000000291,107.91600000000108,1,1,1,1
+d4dfb49ead8c-table2,web,pypi.org,table2,blood,Neither,network_timeout,mismatch,4024.5055,535.379208,17.314000000000306,107.9260000000013,0,0,0,0
+6b605fc0d792-records,web,de.wikipedia.org,records,crimson,Neither,network_timeout,process_exit,4020.412583,6022.693916,9.959999999997308,108.72299999999996,0,0,0,0
+f56c5552057f-examples,web,html.spec.whatwg.org,examples,blood,Faster,ok,ok,174.047875,1107.691333,25.764000000002852,121.90400000000227,1,1,1,1
+280b2212d911-records,web,pkg.go.dev,records,crimson,Neither,network_timeout,mismatch,5045.4715,4694.892041,17.88499999999931,125.04400000000078,0,0,0,0
+24db4d917c5b-crossrefs,web,packages.debian.org,crossrefs,blood,Neither,network_timeout,process_exit,4025.595334,6018.722334,33.289000000000215,111.13499999999976,0,0,0,0
+3847ecf138ad-dates,web,www.postgresql.org,dates,crimson,Crimson only,ok,timeout,3208.431833,12007.899792,33.99399999999969,123.5619999999999,1,1,0,0
+505d56cac290-quotation,web,quotes.toscrape.com,quotation,blood,Faster,ok,ok,197.027167,433.888292,15.030999999999722,102.72699999999998,1,1,1,1
+5844b9f324c4-anchors,web,books.toscrape.com,anchors,crimson,Neither,network_timeout,process_exit,4020.846791,6011.513875,14.396000000000186,103.05800000000022,0,0,0,0
+4e903821ca6b-table1,web,www.w3.org,table1,blood,Slower,ok,ok,2720.661542,1234.957166,35.262000000000626,124.7340000000022,1,1,1,1
+6fc12ba5202a-hierarchy,web,ourworldindata.org,hierarchy,crimson,Neither,network_timeout,process_exit,4031.738541,6015.188542,26.549000000000888,103.60799999999836,0,0,0,0
+6478dc39d042-dates,web,www.iana.org,dates,blood,Faster,ok,ok,269.665541,462.281292,18.163000000000466,102.71700000000055,1,1,1,1
+03607eec7dc9-images,web,www.postgresql.org,images,crimson,Faster,ok,ok,718.5245,767.394083,15.689000000000078,105.33299999999997,1,1,1,1
+face0dea02fe-table2,web,en.wikivoyage.org,table2,blood,Blood Browser only,network_timeout,ok,4028.238959,1383.097292,35.185999999999694,127.628999999999,0,0,1,1
+e8f2bb0d321f-sections,web,developer.mozilla.org,sections,crimson,Neither,timeout,process_exit,12007.77925,6023.788708,13.647000000000844,115.6820000000007,0,0,0,0
+03e51e86e6ba-metadata,web,docs.github.com,metadata,blood,Crimson only,ok,process_exit,324.102416,6026.256291,30.405000000002474,117.67599999999948,1,1,0,0
+32bb7a7ae00e-examples,web,docs.python.org,examples,crimson,Faster,ok,ok,192.238042,442.226208,36.10200000000259,109.28799999999683,1,1,1,1
+6819097f6abb-links,web,science.nasa.gov,links,blood,Slower,ok,ok,1972.007958,1221.266917,43.94000000000051,100.21899999999914,1,1,1,1
+310e107da5e0-outline,web,go.dev,outline,crimson,Crimson only,ok,process_exit,3754.916959,6025.351625,40.456999999998516,111.97999999999956,1,1,0,0
+dc3b28ef9bb1-dates,web,pypi.org,dates,blood,Faster,ok,ok,625.338166,743.263125,28.440999999999804,97.31099999999878,1,1,1,1
+d02f06bac391-metadata,web,react.dev,metadata,crimson,Neither,timeout,process_exit,12011.955584,6030.705542,25.683999999997468,116.34999999999854,0,0,0,0
+c9c50a504fb8-outline,web,docs.python.org,outline,blood,Faster,ok,ok,156.3225,485.499584,16.152000000000157,107.63900000000007,1,1,1,1
+9ce5c6cb2780-records,web,books.toscrape.com,records,crimson,Faster,ok,ok,733.79075,4187.744542,15.15599999999904,99.05500000000029,1,1,1,1
+68e4915cb81d-table2,web,en.wikipedia.org,table2,blood,Neither,network_timeout,process_exit,6201.670583,6023.439167,14.876000000002023,121.67699999999968,0,0,0,0
+5cb5301d0f45-navigation,web,docs.github.com,navigation,crimson,Faster,ok,ok,227.206083,584.284958,19.38000000000102,113.69999999999709,1,1,1,1
+cc3802f754d2-metadata,web,docs.python.org,metadata,blood,Crimson only,ok,process_exit,253.832292,6018.281792,19.363000000000284,104.11200000000008,1,1,0,0
+b1b13a12aee7-records,web,www.rfc-editor.org,records,crimson,Neither,network_timeout,process_exit,4023.308667,6013.352792,26.314000000002125,105.96899999999914,0,0,0,0
+1807f6702482-hierarchy,web,packages.debian.org,hierarchy,blood,Crimson only,ok,mismatch,893.923041,814.716916,34.47799999999552,95.22300000000541,1,1,0,0
+c9943f682825-outline,web,www.notion.com,outline,crimson,Slower,ok,ok,2989.125792,1811.397459,42.462000000000444,127.4260000000013,1,1,1,1
+beb7a0677874-navigation,web,vercel.com,navigation,blood,Blood Browser only,network_timeout,ok,4020.348166,1030.513708,16.778000000000247,104.60000000000036,0,0,1,1
+b932e2180061-crossrefs,web,www.unicode.org,crossrefs,crimson,Crimson only,ok,process_exit,359.481,6020.496416,19.25099999999975,113.13399999999956,1,1,0,0
+1f500a5e9f74-citations,web,html.spec.whatwg.org,citations,blood,Faster,ok,ok,585.615334,873.019959,18.716999999999985,136.78300000000004,1,1,1,1
+f88465c61e3f-examples,web,docs.rs,examples,crimson,Neither,network_timeout,process_exit,5036.001292,6019.6525,20.074000000000524,110.21200000000135,0,0,0,0
+f18916e4fda2-images,web,obsidian.md,images,blood,Neither,network_timeout,process_exit,5559.496416,6016.551708,24.342999999998938,125.2089999999971,0,0,0,0
+a12faa686ac9-list,web,deno.com,list,crimson,Neither,timeout,mismatch,12014.733125,3352.121125,25.603000000002794,121.9519999999975,0,0,0,0
+41fcb696b813-title,web,openstax.org,title,blood,Slower,ok,ok,3609.49775,642.383666,33.727999999999156,91.4429999999993,1,1,1,1
+6d394060d057-metadata,web,linear.app,metadata,crimson,Faster,ok,ok,300.565541,2945.968167,19.812999999998283,129.58499999999913,1,1,1,1
+4c79204d6a95-examples,web,pkg.go.dev,examples,blood,Faster,ok,ok,585.0275,764.772917,35.34300000000076,107.98499999999694,1,1,1,1
+e510f30c84c8-citations,web,html.spec.whatwg.org,citations,crimson,Faster,ok,ok,362.653291,414.838584,24.57800000000003,114.32100000000014,1,1,1,1
+2d0378819bc9-index,web,docs.djangoproject.com,index,blood,Neither,network_timeout,process_exit,7680.737916,6017.276625,14.564000000000306,107.13899999999921,0,0,0,0
+ad1f69576c5e-list,web,git-scm.com,list,crimson,Faster,ok,ok,346.516125,507.10875,25.25800000000163,100.58599999999933,1,1,1,1
+31239d03b783-crossrefs,web,www.rfc-editor.org,crossrefs,blood,Blood Browser only,network_timeout,ok,5640.06375,664.39925,17.889000000000124,116.49400000000014,0,0,1,1
+03211df74242-images,web,www.usa.gov,images,crimson,Neither,timeout,process_exit,12007.962458,6023.64725,20.3020000000015,103.0119999999988,0,0,0,0
+48d37908a42e-records,web,packages.debian.org,records,blood,Neither,network_timeout,process_exit,5606.37725,6017.529459,16.15100000000166,111.0640000000003,0,0,0,0
+2743fe165a7a-index,web,aclanthology.org,index,crimson,Neither,network_timeout,timeout,4019.931667,12006.396541,15.497999999999593,104.57000000000335,0,0,0,0
+280b2212d911-metadata,web,pkg.go.dev,metadata,blood,Crimson only,ok,process_exit,3111.425042,6014.564792,18.725999999999658,108.46500000000037,1,1,0,0
+flow-001,spa,react,spa,crimson,Faster,ok,ok,13.808833,70.815584,,,1,1,1,1
+flow-002,spa,react,spa,blood,Faster,ok,ok,16.196792,79.242125,,,1,1,1,1
+flow-003,spa,react,spa,crimson,Faster,ok,ok,18.56525,76.940375,,,1,1,1,1
+flow-004,spa,react,spa,blood,Faster,ok,ok,17.464625,79.195833,,,1,1,1,1
+flow-005,spa,react,spa,crimson,Faster,ok,ok,121.245209,175.680167,,,1,1,1,1
+flow-006,spa,react,spa,blood,Faster,ok,ok,15.806958,78.232042,,,1,1,1,1
+flow-007,spa,react,spa,crimson,Faster,ok,ok,15.630459,74.038667,,,1,1,1,1
+flow-008,spa,react,spa,blood,Faster,ok,ok,124.150166,185.186875,,,1,1,1,1
+flow-009,spa,react,spa,crimson,Faster,ok,ok,121.433375,181.531084,,,1,1,1,1
+flow-010,spa,react,spa,blood,Faster,ok,ok,16.4435,73.891958,,,1,1,1,1
+flow-011,spa,react,spa,crimson,Faster,ok,ok,16.972667,80.210625,,,1,1,1,1
+flow-012,spa,react,spa,blood,Faster,ok,ok,18.077958,84.958458,,,1,1,1,1
+flow-013,spa,react-redux,spa,crimson,Faster,ok,ok,15.73725,78.582042,,,1,1,1,1
+flow-014,spa,react-redux,spa,blood,Faster,ok,ok,16.616833,77.5365,,,1,1,1,1
+flow-015,spa,react-redux,spa,crimson,Faster,ok,ok,16.675917,79.356208,,,1,1,1,1
+flow-016,spa,react-redux,spa,blood,Faster,ok,ok,18.541542,76.902917,,,1,1,1,1
+flow-017,spa,react-redux,spa,crimson,Faster,ok,ok,117.525583,177.03825,,,1,1,1,1
+flow-018,spa,react-redux,spa,blood,Faster,ok,ok,16.137708,70.432792,,,1,1,1,1
+flow-019,spa,react-redux,spa,crimson,Faster,ok,ok,18.538917,81.910125,,,1,1,1,1
+flow-020,spa,react-redux,spa,blood,Faster,ok,ok,123.259833,202.21775,,,1,1,1,1
+flow-021,spa,react-redux,spa,crimson,Faster,ok,ok,125.471792,190.961166,,,1,1,1,1
+flow-022,spa,react-redux,spa,blood,Faster,ok,ok,18.567417,77.261458,,,1,1,1,1
+flow-023,spa,react-redux,spa,crimson,Faster,ok,ok,19.365458,81.104792,,,1,1,1,1
+flow-024,spa,react-redux,spa,blood,Faster,ok,ok,21.098875,84.700625,,,1,1,1,1
+flow-025,spa,backbone,spa,crimson,Faster,ok,ok,17.559208,69.212625,,,1,1,1,1
+flow-026,spa,backbone,spa,blood,Faster,ok,ok,20.613416,72.003833,,,1,1,1,1
+flow-027,spa,backbone,spa,crimson,Faster,ok,ok,19.649458,81.087125,,,1,1,1,1
+flow-028,spa,backbone,spa,blood,Faster,ok,ok,24.716292,82.007208,,,1,1,1,1
+flow-029,spa,backbone,spa,crimson,Faster,ok,ok,125.177083,176.1275,,,1,1,1,1
+flow-030,spa,backbone,spa,blood,Faster,ok,ok,17.420208,69.781167,,,1,1,1,1
+flow-031,spa,backbone,spa,crimson,Faster,ok,ok,26.545875,83.732958,,,1,1,1,1
+flow-032,spa,backbone,spa,blood,Faster,ok,ok,134.10775,185.005542,,,1,1,1,1
+flow-033,spa,backbone,spa,crimson,Faster,ok,ok,129.873708,180.283625,,,1,1,1,1
+flow-034,spa,backbone,spa,blood,Faster,ok,ok,21.438,74.602333,,,1,1,1,1
+flow-035,spa,backbone,spa,crimson,Faster,ok,ok,23.745917,75.818667,,,1,1,1,1
+flow-036,spa,backbone,spa,blood,Faster,ok,ok,23.377208,72.881125,,,1,1,1,1
+flow-037,spa,vue,spa,crimson,Faster,ok,ok,18.826875,77.874917,,,1,1,1,1
+flow-038,spa,vue,spa,blood,Faster,ok,ok,18.119916,72.727875,,,1,1,1,1
+flow-039,spa,vue,spa,crimson,Faster,ok,ok,17.74075,68.749375,,,1,1,1,1
+flow-040,spa,vue,spa,blood,Faster,ok,ok,19.908584,75.819334,,,1,1,1,1
+flow-041,spa,vue,spa,crimson,Faster,ok,ok,120.386792,180.917166,,,1,1,1,1
+flow-042,spa,vue,spa,blood,Faster,ok,ok,18.165792,78.334333,,,1,1,1,1
+flow-043,spa,vue,spa,crimson,Faster,ok,ok,20.136583,77.783792,,,1,1,1,1
+flow-044,spa,vue,spa,blood,Faster,ok,ok,122.855542,187.011333,,,1,1,1,1
+flow-045,spa,vue,spa,crimson,Faster,ok,ok,124.014708,188.146875,,,1,1,1,1
+flow-046,spa,vue,spa,blood,Faster,ok,ok,19.071,71.567,,,1,1,1,1
+flow-047,spa,vue,spa,crimson,Faster,ok,ok,20.074958,74.425709,,,1,1,1,1
+flow-048,spa,vue,spa,blood,Faster,ok,ok,23.386292,81.219958,,,1,1,1,1
+flow-049,spa,preact,spa,crimson,Faster,ok,ok,5.712916,70.915625,,,1,1,1,1
+flow-050,spa,preact,spa,blood,Faster,ok,ok,5.55625,61.701834,,,1,1,1,1
+flow-051,spa,preact,spa,crimson,Faster,ok,ok,5.225625,62.330833,,,1,1,1,1
+flow-052,spa,preact,spa,blood,Faster,ok,ok,6.573292,68.06725,,,1,1,1,1
+flow-053,spa,preact,spa,crimson,Faster,ok,ok,111.065625,173.257792,,,1,1,1,1
+flow-054,spa,preact,spa,blood,Faster,ok,ok,5.4525,67.999084,,,1,1,1,1
+flow-055,spa,preact,spa,crimson,Faster,ok,ok,6.163042,70.168583,,,1,1,1,1
+flow-056,spa,preact,spa,blood,Faster,ok,ok,110.804416,180.710083,,,1,1,1,1
+flow-057,spa,preact,spa,crimson,Faster,ok,ok,114.711708,181.769666,,,1,1,1,1
+flow-058,spa,preact,spa,blood,Faster,ok,ok,7.604208,68.831834,,,1,1,1,1
+flow-059,spa,preact,spa,crimson,Faster,ok,ok,8.219375,73.431667,,,1,1,1,1
+flow-060,spa,preact,spa,blood,Faster,ok,ok,8.016917,76.962792,,,1,1,1,1
+flow-061,spa,svelte,spa,crimson,Faster,ok,ok,10.523708,78.875458,,,1,1,1,1
+flow-062,spa,svelte,spa,blood,Faster,ok,ok,10.060083,65.4675,,,1,1,1,1
+flow-063,spa,svelte,spa,crimson,Faster,ok,ok,10.46,73.675625,,,1,1,1,1
+flow-064,spa,svelte,spa,blood,Faster,ok,ok,10.17575,66.171,,,1,1,1,1
+flow-065,spa,svelte,spa,crimson,Faster,ok,ok,116.149833,172.673542,,,1,1,1,1
+flow-066,spa,svelte,spa,blood,Faster,ok,ok,10.205166,66.377833,,,1,1,1,1
+flow-067,spa,svelte,spa,crimson,Faster,ok,ok,9.591875,65.379792,,,1,1,1,1
+flow-068,spa,svelte,spa,blood,Faster,ok,ok,116.023916,175.4,,,1,1,1,1
+flow-069,spa,svelte,spa,crimson,Faster,ok,ok,116.671958,176.222709,,,1,1,1,1
+flow-070,spa,svelte,spa,blood,Faster,ok,ok,10.08675,71.925583,,,1,1,1,1
+flow-071,spa,svelte,spa,crimson,Faster,ok,ok,9.924209,67.1275,,,1,1,1,1
+flow-072,spa,svelte,spa,blood,Faster,ok,ok,13.031917,81.457792,,,1,1,1,1
+flow-073,spa,jquery,spa,crimson,Faster,ok,ok,26.997584,78.907083,,,1,1,1,1
+flow-074,spa,jquery,spa,blood,Faster,ok,ok,27.782708,91.115708,,,1,1,1,1
+flow-075,spa,jquery,spa,crimson,Faster,ok,ok,26.948583,74.367542,,,1,1,1,1
+flow-076,spa,jquery,spa,blood,Faster,ok,ok,28.596541,79.104458,,,1,1,1,1
+flow-077,spa,jquery,spa,crimson,Faster,ok,ok,135.802208,184.542,,,1,1,1,1
+flow-078,spa,jquery,spa,blood,Faster,ok,ok,27.531458,84.669166,,,1,1,1,1
+flow-079,spa,jquery,spa,crimson,Faster,ok,ok,30.372958,83.530584,,,1,1,1,1
+flow-080,spa,jquery,spa,blood,Faster,ok,ok,141.503541,199.678292,,,1,1,1,1
+flow-081,spa,jquery,spa,crimson,Faster,ok,ok,141.323917,190.394792,,,1,1,1,1
+flow-082,spa,jquery,spa,blood,Faster,ok,ok,33.291667,90.188375,,,1,1,1,1
+flow-083,spa,jquery,spa,crimson,Faster,ok,ok,29.301291,78.412125,,,1,1,1,1
+flow-084,spa,jquery,spa,blood,Faster,ok,ok,30.608958,75.905041,,,1,1,1,1
+flow-085,spa,javascript-es5,spa,crimson,Faster,ok,ok,5.493292,69.294834,,,1,1,1,1
+flow-086,spa,javascript-es5,spa,blood,Faster,ok,ok,6.491125,69.373958,,,1,1,1,1
+flow-087,spa,javascript-es5,spa,crimson,Faster,ok,ok,6.809083,65.020333,,,1,1,1,1
+flow-088,spa,javascript-es5,spa,blood,Faster,ok,ok,8.503625,70.659583,,,1,1,1,1
+flow-089,spa,javascript-es5,spa,crimson,Faster,ok,ok,109.158917,178.161166,,,1,1,1,1
+flow-090,spa,javascript-es5,spa,blood,Faster,ok,ok,6.855917,70.100542,,,1,1,1,1
+flow-091,spa,javascript-es5,spa,crimson,Faster,ok,ok,7.20875,68.672708,,,1,1,1,1
+flow-092,spa,javascript-es5,spa,blood,Faster,ok,ok,112.662041,170.76125,,,1,1,1,1
+flow-093,spa,javascript-es5,spa,crimson,Faster,ok,ok,109.977792,178.420292,,,1,1,1,1
+flow-094,spa,javascript-es5,spa,blood,Faster,ok,ok,8.241958,77.14175,,,1,1,1,1
+flow-095,spa,javascript-es5,spa,crimson,Faster,ok,ok,7.611875,71.0275,,,1,1,1,1
+flow-096,spa,javascript-es5,spa,blood,Faster,ok,ok,7.282833,64.696958,,,1,1,1,1
+flow-097,spa,javascript-es6,spa,crimson,Faster,ok,ok,4.332125,79.52775,,,1,1,1,1
+flow-098,spa,javascript-es6,spa,blood,Faster,ok,ok,4.127625,62.561709,,,1,1,1,1
+flow-099,spa,javascript-es6,spa,crimson,Faster,ok,ok,3.715208,61.393708,,,1,1,1,1
+flow-100,spa,javascript-es6,spa,blood,Faster,ok,ok,4.166375,65.371959,,,1,1,1,1
+flow-101,spa,javascript-es6,spa,crimson,Faster,ok,ok,108.908958,166.964375,,,1,1,1,1
+flow-102,spa,javascript-es6,spa,blood,Faster,ok,ok,4.017667,66.829708,,,1,1,1,1
+flow-103,spa,javascript-es6,spa,crimson,Faster,ok,ok,4.968042,75.207459,,,1,1,1,1
+flow-104,spa,javascript-es6,spa,blood,Faster,ok,ok,106.090167,173.954583,,,1,1,1,1
+flow-105,spa,javascript-es6,spa,crimson,Faster,ok,ok,110.14025,172.26975,,,1,1,1,1
+flow-106,spa,javascript-es6,spa,blood,Faster,ok,ok,5.467541,77.673125,,,1,1,1,1
+flow-107,spa,javascript-es6,spa,crimson,Faster,ok,ok,4.19575,63.891709,,,1,1,1,1
+flow-108,spa,javascript-es6,spa,blood,Faster,ok,ok,5.414167,75.480875,,,1,1,1,1
+flow-109,spa,playwright,spa,crimson,Faster,ok,ok,19.782625,81.396791,,,1,1,1,1
+flow-110,spa,playwright,spa,blood,Faster,ok,ok,22.249708,82.844125,,,1,1,1,1
+flow-111,spa,playwright,spa,crimson,Faster,ok,ok,19.725,100.564584,,,1,1,1,1
+flow-112,spa,playwright,spa,blood,Faster,ok,ok,23.375208,79.9845,,,1,1,1,1
+flow-113,spa,playwright,spa,crimson,Faster,ok,ok,126.218792,191.781083,,,1,1,1,1
+flow-114,spa,playwright,spa,blood,Faster,ok,ok,19.782125,75.335667,,,1,1,1,1
+flow-115,spa,playwright,spa,crimson,Faster,ok,ok,22.644584,81.200167,,,1,1,1,1
+flow-116,spa,playwright,spa,blood,Faster,ok,ok,131.96675,196.519375,,,1,1,1,1
+flow-117,spa,playwright,spa,crimson,Faster,ok,ok,135.007291,222.875375,,,1,1,1,1
+flow-118,spa,playwright,spa,blood,Faster,ok,ok,23.130792,78.963459,,,1,1,1,1
+flow-119,spa,playwright,spa,crimson,Faster,ok,ok,26.230416,87.928333,,,1,1,1,1
+flow-120,spa,playwright,spa,blood,Faster,ok,ok,27.38375,87.693334,,,1,1,1,1
+flow-121,spa,simple-datatables,spa,crimson,Faster,ok,ok,47.089,105.276792,,,1,0,0,1
+flow-122,spa,simple-datatables,spa,blood,Faster,ok,ok,52.567959,103.245166,,,1,0,0,1
+flow-123,spa,simple-datatables,spa,crimson,Faster,ok,ok,50.488542,106.185292,,,1,0,0,1
+flow-124,spa,simple-datatables,spa,blood,Faster,ok,ok,40.405041,91.775083,,,1,0,0,1
+flow-125,spa,simple-datatables,spa,crimson,Faster,ok,ok,55.387542,102.656333,,,1,0,0,1
+flow-126,spa,simple-datatables,spa,blood,Faster,ok,ok,50.625917,135.037333,,,1,0,0,1
+flow-127,spa,simple-datatables,spa,crimson,Faster,ok,ok,52.815708,104.685292,,,1,0,0,1
+flow-128,spa,simple-datatables,spa,blood,Faster,ok,ok,59.977583,106.429833,,,1,0,0,1
+flow-129,spa,simple-datatables,spa,crimson,Faster,ok,ok,42.765084,97.150292,,,1,0,0,1
+flow-130,spa,simple-datatables,spa,blood,Faster,ok,ok,41.851208,98.248542,,,1,0,0,1
+flow-131,spa,vue-catalog,spa,crimson,Faster,ok,ok,17.712041,65.278708,,,1,1,1,1
+flow-132,spa,vue-catalog,spa,blood,Faster,ok,ok,20.14975,76.517417,,,1,1,1,1
+flow-133,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.692083,71.473916,,,1,1,1,1
+flow-134,spa,vue-catalog,spa,blood,Faster,ok,ok,20.800125,74.836042,,,1,1,1,1
+flow-135,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.7735,73.941583,,,1,1,1,1
+flow-136,spa,vue-catalog,spa,blood,Faster,ok,ok,21.037791,77.080708,,,1,1,1,1
+flow-137,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.55175,75.668875,,,1,1,1,1
+flow-138,spa,vue-catalog,spa,blood,Faster,ok,ok,21.069083,74.725458,,,1,1,1,1
+flow-139,spa,vue-catalog,spa,crimson,Faster,ok,ok,23.264042,73.629917,,,1,1,1,1
+flow-140,spa,vue-catalog,spa,blood,Faster,ok,ok,21.85875,74.5865,,,1,1,1,1
+flow-141,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.065458,72.483334,,,1,1,1,1
+flow-142,spa,htmx-inventory,spa,blood,Faster,ok,ok,7.573625,71.492583,,,1,1,1,1
+flow-143,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.735625,71.140833,,,1,0,0,1
+flow-144,spa,htmx-inventory,spa,blood,Faster,ok,ok,8.321833,69.296167,,,1,0,0,1
+flow-145,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.505208,80.346375,,,1,1,1,1
+flow-146,spa,htmx-inventory,spa,blood,Faster,ok,ok,11.233292,85.765375,,,1,1,1,1
+flow-147,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.907209,82.578208,,,1,1,1,1
+flow-148,spa,htmx-inventory,spa,blood,Faster,ok,ok,14.915083,89.905541,,,1,0,0,1
+flow-149,spa,htmx-inventory,spa,crimson,Faster,ok,ok,10.84375,80.099625,,,1,0,0,1
+flow-150,spa,htmx-inventory,spa,blood,Faster,ok,ok,17.774625,96.760333,,,1,1,1,1
+flow-151,spa,simple-datatables,spa,crimson,Faster,ok,ok,45.005333,114.582375,,,1,0,0,1
+flow-152,spa,simple-datatables,spa,blood,Faster,ok,ok,49.0465,99.983334,,,1,0,0,1
+flow-153,spa,simple-datatables,spa,crimson,Faster,ok,ok,62.412125,116.613375,,,1,0,0,1
+flow-154,spa,simple-datatables,spa,blood,Faster,ok,ok,42.389041,97.660709,,,1,0,0,1
+flow-155,spa,simple-datatables,spa,crimson,Faster,ok,ok,57.271916,107.957791,,,1,0,0,1
+flow-156,spa,simple-datatables,spa,blood,Faster,ok,ok,43.153458,101.242667,,,1,0,0,1
+flow-157,spa,simple-datatables,spa,crimson,Faster,ok,ok,52.451167,101.264209,,,1,0,0,1
+flow-158,spa,simple-datatables,spa,blood,Faster,ok,ok,66.077792,115.041083,,,1,0,0,1
+flow-159,spa,simple-datatables,spa,crimson,Faster,ok,ok,40.069875,99.594875,,,1,0,0,1
+flow-160,spa,simple-datatables,spa,blood,Faster,ok,ok,44.951334,98.169875,,,1,0,0,1
+flow-161,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.126708,72.6875,,,1,1,1,1
+flow-162,spa,vue-catalog,spa,blood,Faster,ok,ok,19.102458,69.191708,,,1,1,1,1
+flow-163,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.377792,73.496084,,,1,1,1,1
+flow-164,spa,vue-catalog,spa,blood,Faster,ok,ok,20.555542,76.176292,,,1,1,1,1
+flow-165,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.18075,78.978041,,,1,1,1,1
+flow-166,spa,vue-catalog,spa,blood,Faster,ok,ok,19.592291,67.287125,,,1,1,1,1
+flow-167,spa,vue-catalog,spa,crimson,Faster,ok,ok,22.109,80.131125,,,1,1,1,1
+flow-168,spa,vue-catalog,spa,blood,Faster,ok,ok,22.250459,79.809417,,,1,1,1,1
+flow-169,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.925375,69.263625,,,1,1,1,1
+flow-170,spa,vue-catalog,spa,blood,Faster,ok,ok,21.713125,77.52325,,,1,1,1,1
+flow-171,spa,htmx-inventory,spa,crimson,Faster,ok,ok,7.950625,75.947167,,,1,1,1,1
+flow-172,spa,htmx-inventory,spa,blood,Faster,ok,ok,7.718083,71.261666,,,1,1,1,1
+flow-173,spa,htmx-inventory,spa,crimson,Faster,ok,ok,9.506958,77.8335,,,1,0,0,1
+flow-174,spa,htmx-inventory,spa,blood,Faster,ok,ok,9.729708,76.414417,,,1,0,0,1
+flow-175,spa,htmx-inventory,spa,crimson,Faster,ok,ok,10.447667,81.475166,,,1,1,1,1
+flow-176,spa,htmx-inventory,spa,blood,Faster,ok,ok,11.876208,83.456375,,,1,1,1,1
+flow-177,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.491542,82.468417,,,1,1,1,1
+flow-178,spa,htmx-inventory,spa,blood,Faster,ok,ok,12.704583,81.004709,,,1,0,0,1
+flow-179,spa,htmx-inventory,spa,crimson,Faster,ok,ok,9.832625,80.642791,,,1,0,0,1
+flow-180,spa,htmx-inventory,spa,blood,Faster,ok,ok,14.024625,89.173,,,1,1,1,1
+flow-181,spa,simple-datatables,spa,crimson,Faster,ok,ok,48.007792,106.33475,,,1,0,0,1
+flow-182,spa,simple-datatables,spa,blood,Faster,ok,ok,50.143166,99.11375,,,1,0,0,1
+flow-183,spa,simple-datatables,spa,crimson,Faster,ok,ok,65.012375,105.75975,,,1,0,0,1
+flow-184,spa,simple-datatables,spa,blood,Faster,ok,ok,45.921583,109.782334,,,1,0,0,1
+flow-185,spa,simple-datatables,spa,crimson,Faster,ok,ok,54.81925,102.004333,,,1,0,0,1
+flow-186,spa,simple-datatables,spa,blood,Faster,ok,ok,46.537083,96.761,,,1,0,0,1
+flow-187,spa,simple-datatables,spa,crimson,Faster,ok,ok,47.585292,100.395625,,,1,0,0,1
+flow-188,spa,simple-datatables,spa,blood,Faster,ok,ok,59.6885,104.272125,,,1,0,0,1
+flow-189,spa,simple-datatables,spa,crimson,Faster,ok,ok,41.882,101.796958,,,1,0,0,1
+flow-190,spa,simple-datatables,spa,blood,Faster,ok,ok,43.274916,96.210375,,,1,0,0,1
+flow-191,spa,vue-catalog,spa,crimson,Faster,ok,ok,20.583792,81.1975,,,1,1,1,1
+flow-192,spa,vue-catalog,spa,blood,Faster,ok,ok,19.556459,71.769667,,,1,1,1,1
+flow-193,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.245833,69.119125,,,1,1,1,1
+flow-194,spa,vue-catalog,spa,blood,Faster,ok,ok,20.340584,74.036167,,,1,1,1,1
+flow-195,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.962791,70.724666,,,1,1,1,1
+flow-196,spa,vue-catalog,spa,blood,Faster,ok,ok,18.303166,66.54725,,,1,1,1,1
+flow-197,spa,vue-catalog,spa,crimson,Faster,ok,ok,22.786667,80.228292,,,1,1,1,1
+flow-198,spa,vue-catalog,spa,blood,Faster,ok,ok,22.006666,81.664041,,,1,1,1,1
+flow-199,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.493792,70.518833,,,1,1,1,1
+flow-200,spa,vue-catalog,spa,blood,Faster,ok,ok,21.212916,78.510083,,,1,1,1,1
+flow-201,spa,htmx-inventory,spa,crimson,Faster,ok,ok,7.455083,70.035167,,,1,1,1,1
+flow-202,spa,htmx-inventory,spa,blood,Faster,ok,ok,8.003667,72.399708,,,1,1,1,1
+flow-203,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.405416,72.330333,,,1,0,0,1
+flow-204,spa,htmx-inventory,spa,blood,Faster,ok,ok,9.973875,77.93025,,,1,0,0,1
+flow-205,spa,htmx-inventory,spa,crimson,Faster,ok,ok,12.070375,81.163667,,,1,1,1,1
+flow-206,spa,htmx-inventory,spa,blood,Faster,ok,ok,13.863375,78.181667,,,1,1,1,1
+flow-207,spa,htmx-inventory,spa,crimson,Faster,ok,ok,13.482208,90.293958,,,1,1,1,1
+flow-208,spa,htmx-inventory,spa,blood,Faster,ok,ok,13.486291,82.761125,,,1,0,0,1
+flow-209,spa,htmx-inventory,spa,crimson,Faster,ok,ok,10.78725,80.284125,,,1,0,0,1
+flow-210,spa,htmx-inventory,spa,blood,Faster,ok,ok,17.54975,97.920083,,,1,1,1,1
+flow-211,spa,simple-datatables,spa,crimson,Faster,ok,ok,45.316792,102.368083,,,1,0,0,1
+flow-212,spa,simple-datatables,spa,blood,Faster,ok,ok,50.740833,103.987666,,,1,0,0,1
+flow-213,spa,simple-datatables,spa,crimson,Faster,ok,ok,53.90675,108.532666,,,1,0,0,1
+flow-214,spa,simple-datatables,spa,blood,Faster,ok,ok,45.678459,106.235625,,,1,0,0,1
+flow-215,spa,simple-datatables,spa,crimson,Faster,ok,ok,57.624083,112.134041,,,1,0,0,1
+flow-216,spa,simple-datatables,spa,blood,Faster,ok,ok,43.323875,92.279959,,,1,0,0,1
+flow-217,spa,simple-datatables,spa,crimson,Faster,ok,ok,50.109292,95.989791,,,1,0,0,1
+flow-218,spa,simple-datatables,spa,blood,Faster,ok,ok,66.519959,115.069833,,,1,0,0,1
+flow-219,spa,simple-datatables,spa,crimson,Faster,ok,ok,44.955334,101.791625,,,1,0,0,1
+flow-220,spa,simple-datatables,spa,blood,Faster,ok,ok,41.836041,93.739375,,,1,0,0,1
+flow-221,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.674125,77.049084,,,1,1,1,1
+flow-222,spa,vue-catalog,spa,blood,Faster,ok,ok,19.861208,70.815708,,,1,1,1,1
+flow-223,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.399083,67.766583,,,1,1,1,1
+flow-224,spa,vue-catalog,spa,blood,Faster,ok,ok,19.129833,69.0495,,,1,1,1,1
+flow-225,spa,vue-catalog,spa,crimson,Faster,ok,ok,23.115334,75.747833,,,1,1,1,1
+flow-226,spa,vue-catalog,spa,blood,Faster,ok,ok,19.731375,72.83825,,,1,1,1,1
+flow-227,spa,vue-catalog,spa,crimson,Faster,ok,ok,20.814666,74.008958,,,1,1,1,1
+flow-228,spa,vue-catalog,spa,blood,Faster,ok,ok,19.980959,70.094,,,1,1,1,1
+flow-229,spa,vue-catalog,spa,crimson,Faster,ok,ok,22.173917,72.456208,,,1,1,1,1
+flow-230,spa,vue-catalog,spa,blood,Faster,ok,ok,21.23825,75.056917,,,1,1,1,1
+flow-231,spa,htmx-inventory,spa,crimson,Faster,ok,ok,9.358166,78.938542,,,1,1,1,1
+flow-232,spa,htmx-inventory,spa,blood,Faster,ok,ok,7.351708,69.830292,,,1,1,1,1
+flow-233,spa,htmx-inventory,spa,crimson,Faster,ok,ok,9.583875,74.55625,,,1,0,0,1
+flow-234,spa,htmx-inventory,spa,blood,Faster,ok,ok,9.892334,81.061541,,,1,0,0,1
+flow-235,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.748208,80.514209,,,1,1,1,1
+flow-236,spa,htmx-inventory,spa,blood,Faster,ok,ok,10.698917,80.420125,,,1,1,1,1
+flow-237,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.058542,79.637417,,,1,1,1,1
+flow-238,spa,htmx-inventory,spa,blood,Faster,ok,ok,12.536416,81.534333,,,1,0,0,1
+flow-239,spa,htmx-inventory,spa,crimson,Faster,ok,ok,10.415458,77.505042,,,1,0,0,1
+flow-240,spa,htmx-inventory,spa,blood,Faster,ok,ok,15.228375,89.308084,,,1,1,1,1
+flow-241,spa,simple-datatables,spa,crimson,Faster,ok,ok,45.060291,102.834541,,,1,0,0,1
+flow-242,spa,simple-datatables,spa,blood,Faster,ok,ok,49.952042,99.5055,,,1,0,0,1
+flow-243,spa,simple-datatables,spa,crimson,Faster,ok,ok,47.58175,99.6325,,,1,0,0,1
+flow-244,spa,simple-datatables,spa,blood,Faster,ok,ok,44.420125,101.118584,,,1,0,0,1
+flow-245,spa,simple-datatables,spa,crimson,Faster,ok,ok,54.192167,107.774334,,,1,0,0,1
+flow-246,spa,simple-datatables,spa,blood,Faster,ok,ok,45.055042,99.312667,,,1,0,0,1
+flow-247,spa,simple-datatables,spa,crimson,Faster,ok,ok,54.020333,100.854166,,,1,0,0,1
+flow-248,spa,simple-datatables,spa,blood,Faster,ok,ok,60.635958,107.6075,,,1,0,0,1
+flow-249,spa,simple-datatables,spa,crimson,Faster,ok,ok,46.325625,101.445083,,,1,0,0,1
+flow-250,spa,simple-datatables,spa,blood,Faster,ok,ok,44.148333,100.92675,,,1,0,0,1
+flow-251,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.667042,73.590209,,,1,1,1,1
+flow-252,spa,vue-catalog,spa,blood,Faster,ok,ok,18.895084,69.770833,,,1,1,1,1
+flow-253,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.159792,67.738834,,,1,1,1,1
+flow-254,spa,vue-catalog,spa,blood,Faster,ok,ok,18.993167,73.021541,,,1,1,1,1
+flow-255,spa,vue-catalog,spa,crimson,Faster,ok,ok,20.940292,70.735167,,,1,1,1,1
+flow-256,spa,vue-catalog,spa,blood,Faster,ok,ok,19.269208,70.759833,,,1,1,1,1
+flow-257,spa,vue-catalog,spa,crimson,Faster,ok,ok,20.787833,73.894709,,,1,1,1,1
+flow-258,spa,vue-catalog,spa,blood,Faster,ok,ok,22.350041,79.032083,,,1,1,1,1
+flow-259,spa,vue-catalog,spa,crimson,Faster,ok,ok,24.001042,79.357042,,,1,1,1,1
+flow-260,spa,vue-catalog,spa,blood,Faster,ok,ok,20.718,73.934042,,,1,1,1,1
+flow-261,spa,htmx-inventory,spa,crimson,Faster,ok,ok,7.043583,69.750208,,,1,1,1,1
+flow-262,spa,htmx-inventory,spa,blood,Faster,ok,ok,7.302667,73.186,,,1,1,1,1
+flow-263,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.772,74.164208,,,1,0,0,1
+flow-264,spa,htmx-inventory,spa,blood,Faster,ok,ok,8.638625,73.433958,,,1,0,0,1
+flow-265,spa,htmx-inventory,spa,crimson,Faster,ok,ok,12.2305,82.706417,,,1,1,1,1
+flow-266,spa,htmx-inventory,spa,blood,Faster,ok,ok,11.733958,79.497875,,,1,1,1,1
+flow-267,spa,htmx-inventory,spa,crimson,Faster,ok,ok,12.616125,87.235041,,,1,1,1,1
+flow-268,spa,htmx-inventory,spa,blood,Faster,ok,ok,13.865667,80.098458,,,1,0,0,1
+flow-269,spa,htmx-inventory,spa,crimson,Faster,ok,ok,9.999167,85.142333,,,1,0,0,1
+flow-270,spa,htmx-inventory,spa,blood,Faster,ok,ok,17.730541,103.145709,,,1,1,1,1
+flow-271,spa,simple-datatables,spa,crimson,Faster,ok,ok,43.653167,97.939958,,,1,0,0,1
+flow-272,spa,simple-datatables,spa,blood,Faster,ok,ok,50.993125,100.032791,,,1,0,0,1
+flow-273,spa,simple-datatables,spa,crimson,Faster,ok,ok,50.183792,104.349125,,,1,0,0,1
+flow-274,spa,simple-datatables,spa,blood,Faster,ok,ok,44.207125,100.614541,,,1,0,0,1
+flow-275,spa,simple-datatables,spa,crimson,Faster,ok,ok,62.447792,113.741416,,,1,0,0,1
+flow-276,spa,simple-datatables,spa,blood,Faster,ok,ok,44.371833,102.413084,,,1,0,0,1
+flow-277,spa,simple-datatables,spa,crimson,Faster,ok,ok,52.997417,107.236041,,,1,0,0,1
+flow-278,spa,simple-datatables,spa,blood,Faster,ok,ok,58.895542,108.268208,,,1,0,0,1
+flow-279,spa,simple-datatables,spa,crimson,Faster,ok,ok,41.909959,99.591,,,1,0,0,1
+flow-280,spa,simple-datatables,spa,blood,Faster,ok,ok,43.617209,105.76875,,,1,0,0,1
+flow-281,spa,vue-catalog,spa,crimson,Faster,ok,ok,19.978083,77.843958,,,1,1,1,1
+flow-282,spa,vue-catalog,spa,blood,Faster,ok,ok,20.530708,74.07725,,,1,1,1,1
+flow-283,spa,vue-catalog,spa,crimson,Faster,ok,ok,17.950333,66.501084,,,1,1,1,1
+flow-284,spa,vue-catalog,spa,blood,Faster,ok,ok,21.861375,77.480792,,,1,1,1,1
+flow-285,spa,vue-catalog,spa,crimson,Faster,ok,ok,22.2465,74.940167,,,1,1,1,1
+flow-286,spa,vue-catalog,spa,blood,Faster,ok,ok,20.740583,72.506333,,,1,1,1,1
+flow-287,spa,vue-catalog,spa,crimson,Faster,ok,ok,21.88975,79.539417,,,1,1,1,1
+flow-288,spa,vue-catalog,spa,blood,Faster,ok,ok,20.949375,74.043,,,1,1,1,1
+flow-289,spa,vue-catalog,spa,crimson,Faster,ok,ok,22.44775,70.852167,,,1,1,1,1
+flow-290,spa,vue-catalog,spa,blood,Faster,ok,ok,20.666334,73.564167,,,1,1,1,1
+flow-291,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.474959,78.576334,,,1,1,1,1
+flow-292,spa,htmx-inventory,spa,blood,Faster,ok,ok,8.503417,73.626291,,,1,1,1,1
+flow-293,spa,htmx-inventory,spa,crimson,Faster,ok,ok,8.494791,68.262166,,,1,0,0,1
+flow-294,spa,htmx-inventory,spa,blood,Faster,ok,ok,9.118708,73.505667,,,1,0,0,1
+flow-295,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.0975,79.68975,,,1,1,1,1
+flow-296,spa,htmx-inventory,spa,blood,Faster,ok,ok,10.998834,81.901375,,,1,1,1,1
+flow-297,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.25325,93.124625,,,1,1,1,1
+flow-298,spa,htmx-inventory,spa,blood,Faster,ok,ok,13.592667,80.963833,,,1,0,0,1
+flow-299,spa,htmx-inventory,spa,crimson,Faster,ok,ok,11.387166,84.85675,,,1,0,0,1
+flow-300,spa,htmx-inventory,spa,blood,Faster,ok,ok,17.844042,99.239542,,,1,1,1,1
+flow-301,auth,cookie-protected,auth,crimson,Faster,ok,ok,1.813208,7.275291,,,1,1,1,1
+flow-302,auth,cookie-api,auth,blood,Faster,ok,ok,1.981333,60.329875,,,1,1,1,1
+flow-303,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.711542,8.396917,,,1,1,1,1
+flow-304,auth,cookie-switch,auth,blood,Faster,ok,ok,3.412416,9.044916,,,1,1,1,1
+flow-305,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.88525,10.824875,,,1,1,1,1
+flow-306,auth,cookie-protected,auth,blood,Faster,ok,ok,2.527292,9.365167,,,1,1,1,1
+flow-307,auth,cookie-api,auth,crimson,Faster,ok,ok,2.31825,66.874916,,,1,1,1,1
+flow-308,auth,cookie-renew,auth,blood,Faster,ok,ok,2.433291,8.163875,,,1,1,1,1
+flow-309,auth,cookie-switch,auth,crimson,Faster,ok,ok,2.906667,9.118083,,,1,1,1,1
+flow-310,auth,cookie-logout,auth,blood,Faster,ok,ok,3.187042,9.152375,,,1,1,1,1
+flow-311,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.034334,8.430792,,,1,1,1,1
+flow-312,auth,cookie-api,auth,blood,Faster,ok,ok,1.968334,59.812958,,,1,1,1,1
+flow-313,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.834333,8.353,,,1,1,1,1
+flow-314,auth,cookie-switch,auth,blood,Faster,ok,ok,3.112167,8.877083,,,1,1,1,1
+flow-315,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.1565,9.181958,,,1,1,1,1
+flow-316,auth,cookie-protected,auth,blood,Faster,ok,ok,1.969583,7.782792,,,1,1,1,1
+flow-317,auth,cookie-api,auth,crimson,Faster,ok,ok,2.438292,65.235583,,,1,1,1,1
+flow-318,auth,cookie-renew,auth,blood,Faster,ok,ok,2.923375,8.758542,,,1,1,1,1
+flow-319,auth,cookie-switch,auth,crimson,Faster,ok,ok,2.84925,7.994959,,,1,1,1,1
+flow-320,auth,cookie-logout,auth,blood,Faster,ok,ok,2.71525,7.920542,,,1,1,1,1
+flow-321,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.534625,7.497208,,,1,1,1,1
+flow-322,auth,cookie-api,auth,blood,Faster,ok,ok,2.058667,64.639,,,1,1,1,1
+flow-323,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.858792,7.9795,,,1,1,1,1
+flow-324,auth,cookie-switch,auth,blood,Faster,ok,ok,3.20925,8.544625,,,1,1,1,1
+flow-325,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.195458,9.578167,,,1,1,1,1
+flow-326,auth,cookie-protected,auth,blood,Faster,ok,ok,2.176959,7.712125,,,1,1,1,1
+flow-327,auth,cookie-api,auth,crimson,Faster,ok,ok,2.245167,71.28475,,,1,1,1,1
+flow-328,auth,cookie-renew,auth,blood,Faster,ok,ok,3.546,10.021208,,,1,1,1,1
+flow-329,auth,cookie-switch,auth,crimson,Faster,ok,ok,4.669875,10.316417,,,1,1,1,1
+flow-330,auth,cookie-logout,auth,blood,Faster,ok,ok,3.351,9.828709,,,1,1,1,1
+flow-331,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.191167,7.935791,,,1,1,1,1
+flow-332,auth,cookie-api,auth,blood,Faster,ok,ok,2.681583,63.83575,,,1,1,1,1
+flow-333,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.846625,8.658125,,,1,1,1,1
+flow-334,auth,cookie-switch,auth,blood,Faster,ok,ok,3.089417,9.847334,,,1,1,1,1
+flow-335,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.94075,9.619417,,,1,1,1,1
+flow-336,auth,cookie-protected,auth,blood,Faster,ok,ok,2.289334,7.21825,,,1,1,1,1
+flow-337,auth,cookie-api,auth,crimson,Faster,ok,ok,1.879042,57.025541,,,1,1,1,1
+flow-338,auth,cookie-renew,auth,blood,Faster,ok,ok,2.583125,7.31675,,,1,1,1,1
+flow-339,auth,cookie-switch,auth,crimson,Faster,ok,ok,2.9895,9.295125,,,1,1,1,1
+flow-340,auth,cookie-logout,auth,blood,Faster,ok,ok,4.306417,11.563167,,,1,1,1,1
+flow-341,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.25625,9.348458,,,1,1,1,1
+flow-342,auth,cookie-api,auth,blood,Faster,ok,ok,2.568,66.772625,,,1,1,1,1
+flow-343,auth,cookie-renew,auth,crimson,Faster,ok,ok,3.110625,9.299958,,,1,1,1,1
+flow-344,auth,cookie-switch,auth,blood,Faster,ok,ok,2.958917,9.2765,,,1,1,1,1
+flow-345,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.902209,12.295375,,,1,1,1,1
+flow-346,auth,cookie-protected,auth,blood,Faster,ok,ok,1.946708,7.592666,,,1,1,1,1
+flow-347,auth,cookie-api,auth,crimson,Faster,ok,ok,2.024292,58.731417,,,1,1,1,1
+flow-348,auth,cookie-renew,auth,blood,Faster,ok,ok,3.0415,9.837792,,,1,1,1,1
+flow-349,auth,cookie-switch,auth,crimson,Faster,ok,ok,3.521,10.419958,,,1,1,1,1
+flow-350,auth,cookie-logout,auth,blood,Faster,ok,ok,3.276375,8.785959,,,1,1,1,1
+flow-351,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.397125,8.732209,,,1,1,1,1
+flow-352,auth,cookie-api,auth,blood,Faster,ok,ok,2.230708,63.088625,,,1,1,1,1
+flow-353,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.750334,9.451291,,,1,1,1,1
+flow-354,auth,cookie-switch,auth,blood,Faster,ok,ok,3.472875,8.681458,,,1,1,1,1
+flow-355,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.069,9.452125,,,1,1,1,1
+flow-356,auth,cookie-protected,auth,blood,Faster,ok,ok,2.310875,8.725875,,,1,1,1,1
+flow-357,auth,cookie-api,auth,crimson,Faster,ok,ok,2.353292,63.675125,,,1,1,1,1
+flow-358,auth,cookie-renew,auth,blood,Faster,ok,ok,4.055375,10.913125,,,1,1,1,1
+flow-359,auth,cookie-switch,auth,crimson,Faster,ok,ok,4.18975,11.718,,,1,1,1,1
+flow-360,auth,cookie-logout,auth,blood,Faster,ok,ok,3.003625,8.743,,,1,1,1,1
+flow-361,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.336833,9.151834,,,1,1,1,1
+flow-362,auth,cookie-api,auth,blood,Faster,ok,ok,2.023042,59.641875,,,1,1,1,1
+flow-363,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.522584,8.4435,,,1,1,1,1
+flow-364,auth,cookie-switch,auth,blood,Faster,ok,ok,3.4485,9.574125,,,1,1,1,1
+flow-365,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.351,9.41075,,,1,1,1,1
+flow-366,auth,cookie-protected,auth,blood,Faster,ok,ok,2.574584,8.543375,,,1,1,1,1
+flow-367,auth,cookie-api,auth,crimson,Faster,ok,ok,2.220834,63.357292,,,1,1,1,1
+flow-368,auth,cookie-renew,auth,blood,Faster,ok,ok,3.375834,8.982125,,,1,1,1,1
+flow-369,auth,cookie-switch,auth,crimson,Faster,ok,ok,3.007875,9.457084,,,1,1,1,1
+flow-370,auth,cookie-logout,auth,blood,Faster,ok,ok,3.716167,9.361916,,,1,1,1,1
+flow-371,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.003125,8.286875,,,1,1,1,1
+flow-372,auth,cookie-api,auth,blood,Faster,ok,ok,2.115542,62.058167,,,1,1,1,1
+flow-373,auth,cookie-renew,auth,crimson,Faster,ok,ok,3.343833,11.180833,,,1,1,1,1
+flow-374,auth,cookie-switch,auth,blood,Faster,ok,ok,3.33825,9.106625,,,1,1,1,1
+flow-375,auth,cookie-logout,auth,crimson,Faster,ok,ok,3.468084,9.353209,,,1,1,1,1
+flow-376,auth,cookie-protected,auth,blood,Faster,ok,ok,2.32875,8.5375,,,1,1,1,1
+flow-377,auth,cookie-api,auth,crimson,Faster,ok,ok,2.692875,523.512083,,,1,1,1,1
+flow-378,auth,cookie-renew,auth,blood,Faster,ok,ok,2.896417,8.56175,,,1,1,1,1
+flow-379,auth,cookie-switch,auth,crimson,Faster,ok,ok,3.463458,8.911041,,,1,1,1,1
+flow-380,auth,cookie-logout,auth,blood,Faster,ok,ok,3.062375,8.16025,,,1,1,1,1
+flow-381,auth,cookie-protected,auth,crimson,Faster,ok,ok,2.290709,8.945084,,,1,1,1,1
+flow-382,auth,cookie-api,auth,blood,Faster,ok,ok,1.810291,60.834209,,,1,1,1,1
+flow-383,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.765708,8.226,,,1,1,1,1
+flow-384,auth,cookie-switch,auth,blood,Faster,ok,ok,2.925625,9.105417,,,1,1,1,1
+flow-385,auth,cookie-logout,auth,crimson,Faster,ok,ok,2.941542,8.209042,,,1,1,1,1
+flow-386,auth,cookie-protected,auth,blood,Faster,ok,ok,3.589792,9.11575,,,1,1,1,1
+flow-387,auth,cookie-api,auth,crimson,Faster,ok,ok,2.303667,64.130584,,,1,1,1,1
+flow-388,auth,cookie-renew,auth,blood,Faster,ok,ok,2.873959,9.749625,,,1,1,1,1
+flow-389,auth,cookie-switch,auth,crimson,Faster,ok,ok,3.258291,8.117875,,,1,1,1,1
+flow-390,auth,cookie-logout,auth,blood,Faster,ok,ok,2.645208,8.205875,,,1,1,1,1
+flow-391,auth,cookie-protected,auth,crimson,Faster,ok,ok,1.932209,7.420292,,,1,1,1,1
+flow-392,auth,cookie-api,auth,blood,Faster,ok,ok,2.052708,62.569541,,,1,1,1,1
+flow-393,auth,cookie-renew,auth,crimson,Faster,ok,ok,2.671375,9.14975,,,1,1,1,1
+flow-394,auth,cookie-switch,auth,blood,Faster,ok,ok,4.026333,11.107709,,,1,1,1,1
+flow-395,auth,cookie-logout,auth,crimson,Faster,ok,ok,2.883042,8.641542,,,1,1,1,1
+flow-396,auth,cookie-protected,auth,blood,Faster,ok,ok,2.436417,9.6945,,,1,1,1,1
+flow-397,auth,cookie-api,auth,crimson,Faster,ok,ok,2.608333,69.89675,,,1,1,1,1
+flow-398,auth,cookie-renew,auth,blood,Faster,ok,ok,3.26975,9.582292,,,1,1,1,1
+flow-399,auth,cookie-switch,auth,crimson,Faster,ok,ok,3.589167,7.780125,,,1,1,1,1
+flow-400,auth,cookie-logout,auth,blood,Faster,ok,ok,3.55175,9.66975,,,1,1,1,1

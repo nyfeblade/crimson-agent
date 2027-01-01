@@ -417,6 +417,25 @@ for interrupted in ('while (true) {}', 'setTimeout(() => {while (true) {}}, 0)')
     errors = [r['error']['message'] for r in map(json.loads, reply.stdout.splitlines()) if 'error' in r]
     assert errors == ['script_limit', 'no live document'], reply
 
+# Waiting cannot remove a hidden stale price. Reading only visible text
+# cannot tell us when the app has replaced a placeholder. Check both.
+price = """<main><s hidden>$98</s><b id="current">Loading</b></main>"""
+script = """<script>setTimeout(()=>{
+ const p=document.querySelector('#current')
+ p.textContent='$24'
+ p.className='ready'
+},900)</script>"""
+broad = dict(op='text', mode='live', selector='main', visible=True)
+exact = dict(op='text', mode='live', selector='#current.ready', wait='#current.ready')
+early, ready, direct, missing = send(
+    dict(broad, html=price + script), dict(broad, wait='#current.ready'),
+    dict(exact, html=price + script), dict(exact, html=price))
+assert early.get('settled') is False and early.get('pendingTimers') == 1, early
+assert early.get('result') == 'Loading', early
+for response in (ready, direct):
+    assert response.get('result') == '$24' and 'error' not in response, response
+assert missing.get('error') == 'not_ready' and 'result' not in missing, missing
+
 # A focus change does not demonstrate that an observed action succeeded.
 start = dict(op='open', mode='live', html='<button>Click</button><p>Same</p>')
 _, click = send(start, dict(op='click', revision=1, target='button', observe='p'))
