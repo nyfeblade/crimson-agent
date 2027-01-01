@@ -7,6 +7,10 @@ pub struct Page {
     pub title: str
     pub doc: crimson.dom.Document
     pub sheets: Vec<crimson.css.Stylesheet>
+    /// Last keyboard gesture. Agents must report denied native defaults to the caller.
+    pub key_action_denied: bool = false
+    pub key_default_prevented: bool = false
+    pub key_retargeted: bool = false
     priv pending_change: crimson.core.NodeId = crimson.core.NodeId.none()
     priv extension_css: str = ""
     pub styles: crimson.css.StyleTable
@@ -1106,8 +1110,8 @@ priv fn find_enclosing_id(doc: crimson.dom.Document, start: crimson.core.NodeId)
     .None
 }
 
-priv fn build_form_submit_action(doc: crimson.dom.Document, form_id: crimson.core.NodeId, page_url: str) -> ClickAction {
-    let raw_action = (doc.get_attr(form_id, "action") ?? "").trim()
+priv fn build_form_submit_action(doc: crimson.dom.Document, form_id: crimson.core.NodeId, submitter: crimson.core.NodeId, page_url: str) -> ClickAction {
+    let raw_action = (doc.get_attr(submitter, "formaction") ?? doc.get_attr(form_id, "action") ?? "").trim()
     let base_target = if raw_action.is_empty() {
         let qpos = try { page_url.find("?")? }
         match qpos {
@@ -1118,8 +1122,8 @@ priv fn build_form_submit_action(doc: crimson.dom.Document, form_id: crimson.cor
         resolve_href_against(page_url, raw_action)
     }
     if base_target.is_empty() { return .None }
-    let method = crimson.core.ascii_lower((doc.get_attr(form_id, "method") ?? "get").trim())
-    let encoded = doc.serialize_form_urlencoded(form_id)
+    let method = crimson.core.ascii_lower((doc.get_attr(submitter, "formmethod") ?? doc.get_attr(form_id, "method") ?? "get").trim())
+    let encoded = doc.serialize_form_urlencoded(form_id, submitter)
     if method == "post" {
         return .SubmitForm {
             url: base_target
@@ -1279,12 +1283,15 @@ pub fn Page.tick_js_timers(mut page: Page, now_ms: u64, fonts: crimson.font.Font
     changed
 }
 
-/// Submit the `<form>` enclosing the currently focused control (e.g. pressing Enter in `<input>`).
+/// Return a navigation for a host that explicitly requested implicit submission.
 pub fn Page.submit_focused_form(mut page: Page, fonts: crimson.font.FontSet) -> ClickAction {
-    let f = page.doc.focused_node
+    let field = page.doc.focused_node
     if !visible_focus(page) { return .None }
-    let .Some(form_id) = find_enclosing_tag(page.doc, f, "form") else { return .None }
-    submit_control_form(mut page, form_id, fonts)
+    let .Some(form) = page.doc.form_owner(field) else { return .None }
+    let cancelled = false
+    if is_submit_button(page.doc, field) { return activate_button(mut page, field, mut cancelled, fonts) }
+    if !blocks_implicit_submission(page.doc, field) { return .None }
+    implicit_submit(mut page, form, mut cancelled, fonts)
 }
 
 // Each event turn can get a fresh budget. Stop the current activation on
@@ -1298,11 +1305,15 @@ priv fn activation_interrupted(page: Page, before: u64) -> bool {
 
 // Route keyboard and pointer activation through the same cancelable event.
 // The host still decides whether a returned navigation is permitted.
-priv fn submit_control_form(mut page: Page, form_id: crimson.core.NodeId, fonts: crimson.font.FontSet) -> ClickAction {
+priv fn submit_control_form(mut page: Page, form_id: crimson.core.NodeId, button: crimson.core.NodeId,
+    mut cancelled: bool, fonts: crimson.font.FontSet) -> ClickAction {
+    if !page.doc.has_attribute(form_id, "novalidate") && !page.doc.has_attribute(button, "formnovalidate") &&
+        !validate_controls(mut page, form_id, fonts) { return .None }
+    let submitter = if button.is_some() { control_key(page, button) } else { "" }
     let before = page.js_errors.len()
     let key = page.js_session.created_node_key(form_id.index()) ?? node_js_key(page.doc, form_id)
-    let res = page_turn(mut page, fonts, .Dispatch { target: key, event: "submit" })
-    let cancelled = res.default_prevented
+    let res = page_turn(mut page, fonts, .Submit { target: key, submitter })
+    cancelled = res.default_prevented
     let changed = apply_eval_result_to_page(mut page, move res)
     if activation_interrupted(page, before) { return .Mutated }
     if page.doc.get_attr(form_id, "onsubmit") is .Some(handler) &&
@@ -1316,7 +1327,7 @@ priv fn submit_control_form(mut page: Page, form_id: crimson.core.NodeId, fonts:
     }
     if changed { relayout_after_dom_change(mut page, fonts) }
     if cancelled || activation_interrupted(page, before) { return if changed { .Mutated } else { .None } }
-    build_form_submit_action(page.doc, form_id, effective_base_url(page))
+    build_form_submit_action(page.doc, form_id, button, effective_base_url(page))
 }
 
 /// Cycle keyboard focus across visible, enabled form controls (`Tab` / `Shift+Tab`).
@@ -1559,15 +1570,14 @@ pub fn Page.interact_click(mut page: Page, vx: f32, vy: f32, fonts: crimson.font
             return if js_mutated { .Mutated } else { .None }
         }
     }
+    if is_submit_button(page.doc, ctrl) && page.doc.form_owner(ctrl) is .Some(form) {
+        let cancelled = false
+        let result = submit_control_form(mut page, form, ctrl, mut cancelled, fonts)
+        if !(result is .None) { return result }
+    }
     let tag = page.doc.nodes[ctrl.index()].tag
     if tag == "input" {
         let itype = crimson.core.ascii_lower((page.doc.get_attr(ctrl, "type") ?? "text").trim())
-        if itype == "submit" {
-            if find_enclosing_tag(page.doc, ctrl, "form") is .Some(form_id) {
-                let sub_act = submit_control_form(mut page, form_id, fonts)
-                if !(sub_act is .None) { return sub_act }
-            }
-        }
         if itype == "checkbox" {
             page.doc.set_focused(ctrl)
             control_changed(mut page, ctrl, fonts)
@@ -1593,13 +1603,6 @@ pub fn Page.interact_click(mut page: Page, vx: f32, vy: f32, fonts: crimson.font
         return .Mutated
     }
     if tag == "button" {
-        let btype = crimson.core.ascii_lower((page.doc.get_attr(ctrl, "type") ?? "submit").trim())
-        if btype == "submit" && !js_mutated {
-            if find_enclosing_tag(page.doc, ctrl, "form") is .Some(form_id) {
-                let sub_act = submit_control_form(mut page, form_id, fonts)
-                if !(sub_act is .None) { return sub_act }
-            }
-        }
         page.doc.set_focused(ctrl)
         relayout_after_dom_change(mut page, fonts)
         return .Mutated

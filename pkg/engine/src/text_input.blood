@@ -15,14 +15,18 @@ priv fn editable_control(doc: crimson.dom.Document, node: crimson.core.NodeId) -
         kind == "email" || kind == "tel" || kind == "password"
 }
 
-priv fn commit_text_edit(mut page: Page, node: crimson.core.NodeId, value: str, fonts: crimson.font.FontSet) {
+priv fn commit_text_edit(mut page: Page, node: crimson.core.NodeId, value: str, fonts: crimson.font.FontSet, input_type: str = "") {
     let reuse = page.input_layout_revision != 0u64 && !fonts.has_fonts() && !page.has_active_animations &&
         page.doc.can_refresh_value(node, page.input_layout_revision)
     if page.doc.input_value(node) != value { page.pending_change = node }
     page.doc.set_input_value(node, value)
     let fid = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
     page.js_session.set_dom_value(fid, "value", value)
-    let changed = page.js_session.has_listener("input") && dispatch_js_event(mut page, fid, "input", fonts)
+    let changed = false
+    if page.js_session.has_listener("input") {
+        let res = page_turn(mut page, fonts, .Edit { target: fid, event: "input", input_type })
+        changed = apply_eval_result_to_page(mut page, move res)
+    }
     if reuse && !changed && !page.js_session.sheets_changed() &&
         page.layout.refresh_input(page.doc, node, fonts) {
         page.input_layout_revision = page.doc.revision
@@ -54,12 +58,14 @@ priv fn collect_controls(
     mut controls: Vec<crimson.core.NodeId>
     depth: u64
     target: crimson.core.NodeId
+    link: bool = false
 ) -> bool {
     if id.is_none() || id.index() >= page.layout.boxes.len() || depth > 256u64 { return false }
     let b = page.layout.boxes[id.index()]
     if b.style.sr_clipped || b.style.opacity * b.style.filter_opacity <= 0.001 { return false }
     if (target.is_none() || b.node == target)
-        && (b.tag == "input" || b.tag == "textarea" || b.tag == "select" || b.tag == "button")
+        && (b.tag == "input" || b.tag == "textarea" || b.tag == "select" || b.tag == "button" ||
+            (b.tag == "a" && page.doc.has_attribute(b.node, "href")) || editing_host(page.doc, b.node))
         && !b.style.visibility_hidden && !clip.intersect(b.border_rect).is_empty()
         && page.doc.is_valid(b.node) && !page.doc.is_disabled(b.node)
     {
@@ -71,8 +77,16 @@ priv fn collect_controls(
     }
     let area = if b.style.overflow is .Visible { clip } else { clip.intersect(b.padding_rect) }
     if area.is_empty() { return false }
+    // Inline anchors often own only text runs on a containing block. Use
+    // the link ancestry of those exact runs and the current clip.
+    if link && !b.style.visibility_hidden {
+        for run in b.text_runs {
+            if find_enclosing_tag(page.doc, run.node, "a") == .Some(target) &&
+                !area.intersect(crimson.core.Rect.new(run.x, run.y, run.w, run.h)).is_empty() { return true }
+        }
+    }
     for kid in b.children {
-        if collect_controls(page, kid, area, mut controls, depth + 1u64, target) { return true }
+        if collect_controls(page, kid, area, mut controls, depth + 1u64, target, link) { return true }
     }
     false
 }
@@ -89,7 +103,12 @@ priv fn visible_control(page: Page, node: crimson.core.NodeId) -> bool {
     if !page.doc.is_valid(node) { return false }
     let controls: Vec<crimson.core.NodeId> = []
     let area = crimson.core.Rect.new(0.0, 0.0, page.viewport_w, page.layout.content_height)
-    collect_controls(page, page.layout.root, area, mut controls, 0u64, node)
+    let link = page.doc.nodes[node.index()].tag == "a" && page.doc.has_attribute(node, "href")
+    if link {
+        let style = page.styles.get(node)
+        if style.visibility_hidden || style.sr_clipped || style.opacity * style.filter_opacity <= 0.001 { return false }
+    }
+    collect_controls(page, page.layout.root, area, mut controls, 0u64, node, link)
 }
 
 priv fn visible_focus(page: Page) -> bool {
@@ -193,33 +212,108 @@ priv fn commit_key_turn(mut page: Page, node: crimson.core.NodeId, move res: cri
     }
 }
 
-// Send a key pair to the focused control without initiating a navigation.
-// Only report delivery when a listener can observe at least one event.
-pub fn Page.dispatch_control_key(mut page: Page, key: str, fonts: crimson.font.FontSet) -> bool {
-    if (key != "Enter" && key != "Escape") || !visible_focus(page) { return false }
-    let events: Vec<str> = ["keydown", "keypress", "change", "keyup"]
-    let cancelled = false
-    let initial = page.doc.focused_node
+priv fn editing_host(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
+    let .Some(state) = doc.get_attr(node, "contenteditable") else { return false }
+    state.is_empty() || crimson.core.ascii_lower(state) == "true"
+}
+
+// A listener on a sibling is not delivery. Recompute the target after each
+// turn, including microtasks, and never commit an edit to a replacement node.
+priv fn control_event(mut page: Page, event: str, key: str, input_type: str, fonts: crimson.font.FontSet) -> bool {
+    if !page.js_session.has_listener(event) { return false }
+    let node = page.doc.focused_node
+    let target = control_key(page, node)
+    let res = if event == "change" {
+        page_turn(mut page, fonts, .Dispatch { target, event })
+    } else if event == "beforeinput" {
+        page_turn(mut page, fonts, .Edit { target, event, input_type })
+    } else {
+        page_turn(mut page, fonts, .Key { target, event, key })
+    }
+    let invoked = res.listener_invoked
+    if res.default_prevented && event != "keyup" { page.key_default_prevented = true }
+    commit_key_turn(mut page, node, move res, fonts)
+    if node != page.doc.focused_node || !visible_focus(page) { page.key_retargeted = true }
+    invoked
+}
+
+priv fn enter_default(mut page: Page, node: crimson.core.NodeId, fonts: crimson.font.FontSet, allow_form_default: bool) -> bool {
+    let textarea = page.doc.nodes[node.index()].tag == "textarea"
+    let button = page.doc.nodes[node.index()].tag == "button" || page.doc.nodes[node.index()].tag == "a" ||
+        is_submit_button(page.doc, node) || (page.doc.nodes[node.index()].tag == "input" &&
+            crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "button")
+    let paragraph = editing_host(page.doc, node)
+    let text = blocks_implicit_submission(page.doc, node)
     let sent = false
-    for event in events {
-        if event == "keypress" && (key != "Enter" || cancelled) { continue }
-        if event == "change" {
-            if key != "Enter" || cancelled || initial != page.doc.focused_node ||
-                initial != page.pending_change || !page.doc.is_valid(initial) || page.doc.nodes[initial.index()].tag != "input" { continue }
+    let before = page.js_errors.len()
+    if paragraph || ((text || textarea) && !page.doc.has_attribute(node, "readonly")) {
+        let input_type = if paragraph { "insertParagraph" } else { "insertLineBreak" }
+        sent = control_event(mut page, "beforeinput", "", input_type, fonts)
+        if page.key_default_prevented || page.key_retargeted || activation_interrupted(page, before) { return sent }
+        if paragraph { return edit_paragraph(mut page, node, fonts) }
+        if textarea {
+            if !editable_control(page.doc, node) { return sent }
+            if appended_input_value(page.doc, node, "\n") is .Some(next) {
+                commit_text_edit(mut page, node, next, fonts, input_type)
+                return true
+            }
+            return sent
+        }
+    }
+    let cancelled = false
+    let action: ClickAction = .None
+    if text {
+        if node == page.pending_change {
             page.pending_change = crimson.core.NodeId.none()
+            if control_event(mut page, "change", "", "", fonts) { sent = true }
+            if page.key_retargeted || activation_interrupted(page, before) { return sent }
         }
-        if !page.js_session.has_listener(event) || !visible_focus(page) { continue }
-        let node = page.doc.focused_node
-        let target = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
-        let res = if event == "change" {
-            page_turn(mut page, fonts, .Dispatch { target, event })
-        } else {
-            page_turn(mut page, fonts, .Key { target, event, key })
+        if !blocks_implicit_submission(page.doc, node) { return sent }
+        let .Some(form) = page.doc.form_owner(node) else { return sent }
+        if !allow_form_default { page.key_action_denied = true; return true }
+        action = implicit_submit(mut page, form, mut cancelled, fonts)
+    } else if button {
+        if !allow_form_default { page.key_action_denied = true; return true }
+        action = activate_button(mut page, node, mut cancelled, fonts)
+    } else {
+        return sent
+    }
+    if cancelled { page.key_default_prevented = true }
+    if action is .Navigate { .. } || action is .SubmitForm { .. } { page.key_action_denied = true }
+    true
+}
+
+/// A single gesture or separate protocol phases share the same default actions.
+/// Key-up is independent of cancellation and cannot repeat a native default.
+pub fn Page.dispatch_control_key_phase(mut page: Page, key: str, fonts: crimson.font.FontSet, down: bool, up: bool, allow_form_default: bool = true) -> bool {
+    if down {
+        page.key_action_denied = false
+        page.key_default_prevented = false
+        page.key_retargeted = false
+    }
+    if (key != "Enter" && key != "Escape") || !visible_focus(page) { return false }
+    let initial = page.doc.focused_node
+    let before = page.js_errors.len()
+    let sent = false
+    if down {
+        sent = control_event(mut page, "keydown", key, "", fonts)
+        if activation_interrupted(page, before) { return sent }
+        if key == "Enter" && !page.key_default_prevented && !page.key_retargeted {
+            if control_event(mut page, "keypress", key, "", fonts) { sent = true }
+            if activation_interrupted(page, before) { return sent }
+            if !page.key_default_prevented && !page.key_retargeted {
+                if enter_default(mut page, initial, fonts, allow_form_default) { sent = true }
+                if activation_interrupted(page, before) { return sent }
+                if initial != page.doc.focused_node || !visible_focus(page) { page.key_retargeted = true }
+            }
         }
-        if res.default_prevented { cancelled = true }
-        commit_key_turn(mut page, node, move res, fonts)
-        sent = true
-        if !page.js_errors.is_empty() { break }
+    }
+    if up && (!page.key_retargeted || visible_focus(page)) {
+        if control_event(mut page, "keyup", key, "", fonts) { sent = true }
     }
     sent
+}
+
+pub fn Page.dispatch_control_key(mut page: Page, key: str, fonts: crimson.font.FontSet, allow_form_default: bool = true) -> bool {
+    page.dispatch_control_key_phase(key, fonts, true, true, allow_form_default)
 }

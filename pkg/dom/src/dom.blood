@@ -1533,50 +1533,74 @@ priv fn push_form_urlencoded(s: str, mut out: std.bytes.Bytes) {
     }
 }
 
-priv fn collect_form_fields_dfs(doc: Document, id: crimson.core.NodeId, mut pairs: Vec<(str, str)>, depth: u64) {
-    if !doc.is_valid(id) || depth > 256u64 { return }
-    let idx = id.index()
-    if doc.nodes[idx].kind is .Element {
-        let tag = doc.nodes[idx].tag
-        if tag == "input" || tag == "textarea" || tag == "select" {
-            if !doc.is_disabled(id) {
-                if doc.get_attr(id, "name") is .Some(field_name) {
-                    if !field_name.is_empty() {
-                        if tag == "input" {
-                            let itype = crimson.core.ascii_lower(doc.get_attr(id, "type") ?? "text")
-                            if itype == "checkbox" || itype == "radio" {
-                                if doc.is_checked(id) {
-                                    let val = if doc.live_values.lookup(idx) is .Some(lv) {
-                                        lv.clone()
-                                    } else {
-                                        doc.get_attr(id, "value") ?? "on"
-                                    }
-                                    pairs.push((field_name, val))
-                                }
-                            } else if itype != "button" && itype != "reset" && itype != "submit" && itype != "image" && itype != "file" {
-                                pairs.push((field_name, doc.input_value(id)))
-                            }
-                        } else {
-                            pairs.push((field_name, doc.input_value(id)))
-                        }
-                    }
-                }
-            }
-            return
-        }
+/// Explicit form association wins even when the referenced form is missing.
+/// Disabled controls still participate in default-button selection.
+pub fn Document.form_owner(doc: Document, id: crimson.core.NodeId) -> Option<crimson.core.NodeId> {
+    if !doc.is_valid(id) { return .None }
+    let tag = doc.nodes[id.index()].tag
+    if tag != "input" && tag != "textarea" && tag != "button" && tag != "select" { return .None }
+    if doc.get_attr(id, "form") is .Some(name) {
+        if !is_connected_to_root(doc, id) { return .None }
+        let .Some(owner) = doc.find_by_id(name) else { return .None }
+        if doc.nodes[owner.index()].tag == "form" { return .Some(owner) }
+        return .None
     }
-    let cur = doc.nodes[idx].first_child
+    let parent = find_enclosing_form(doc, id)
+    if parent == doc.root { return .None }
+    .Some(parent)
+}
+
+priv fn collect_form_controls(doc: Document, id: crimson.core.NodeId, form: crimson.core.NodeId,
+    mut controls: Vec<crimson.core.NodeId>, depth: u64) {
+    if !doc.is_valid(id) || depth > 256u64 { return }
+    let tag = doc.nodes[id.index()].tag
+    if tag == "input" || tag == "button" || tag == "textarea" || tag == "select" {
+        if doc.form_owner(id) == .Some(form) { controls.push(id) }
+    }
+    let cur = doc.nodes[id.index()].first_child
     while cur.is_some() && doc.is_valid(cur) {
-        collect_form_fields_dfs(doc, cur, mut pairs, depth + 1u64)
+        collect_form_controls(doc, cur, form, mut controls, depth + 1u64)
         cur = doc.nodes[cur.index()].next_sibling
     }
 }
 
-/// Serialize named, enabled controls inside `form_id` into `application/x-www-form-urlencoded` format.
-pub fn Document.serialize_form_urlencoded(doc: Document, form_id: crimson.core.NodeId) -> str {
-    if !doc.is_valid(form_id) { return "" }
+/// Return associated controls in tree order, including external submit buttons.
+pub fn Document.form_controls(doc: Document, form: crimson.core.NodeId) -> Vec<crimson.core.NodeId> {
+    let controls: Vec<crimson.core.NodeId> = []
+    if doc.is_valid(form) && doc.nodes[form.index()].tag == "form" {
+        let root = if is_connected_to_root(doc, form) { doc.root } else { form }
+        collect_form_controls(doc, root, form, mut controls, 0u64)
+    }
+    move controls
+}
+
+/// Serialize successful controls. Only the activated submit button contributes its value.
+pub fn Document.serialize_form_urlencoded(doc: Document, form_id: crimson.core.NodeId,
+    submitter: crimson.core.NodeId = crimson.core.NodeId.none()) -> str {
     let pairs: Vec<(str, str)> = []
-    collect_form_fields_dfs(doc, form_id, mut pairs, 0u64)
+    for id in doc.form_controls(form_id) {
+        if doc.is_disabled(id) { continue }
+        let .Some(name) = doc.get_attr(id, "name") else { continue }
+        if name.is_empty() { continue }
+        let tag = doc.nodes[id.index()].tag
+        if tag == "button" {
+            if id == submitter { pairs.push((name, doc.get_attr(id, "value") ?? "")) }
+            continue
+        }
+        if tag == "input" {
+            let kind = crimson.core.ascii_lower(doc.get_attr(id, "type") ?? "text")
+            if kind == "checkbox" || kind == "radio" {
+                if doc.is_checked(id) {
+                    let value = doc.live_values.lookup(id.index()) ?? doc.get_attr(id, "value") ?? "on"
+                    pairs.push((name, value))
+                }
+                continue
+            }
+            if kind == "button" || kind == "reset" || kind == "file" ||
+                ((kind == "submit" || kind == "image") && id != submitter) { continue }
+        }
+        pairs.push((name, doc.input_value(id)))
+    }
     let out = std.bytes.Bytes.new()
     for i in 0..pairs.len() {
         if i > 0u64 { out.push_byte(38u8) }

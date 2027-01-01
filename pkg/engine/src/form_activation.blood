@@ -1,0 +1,103 @@
+namespace crimson.engine
+
+priv fn control_key(page: Page, node: crimson.core.NodeId) -> str {
+    page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
+}
+
+priv fn is_submit_button(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
+    if !doc.is_valid(node) { return false }
+    let tag = doc.nodes[node.index()].tag
+    let kind = crimson.core.ascii_lower(doc.get_attr(node, "type") ?? "")
+    if tag == "button" { return kind != "button" && kind != "reset" }
+    tag == "input" && (kind == "submit" || kind == "image")
+}
+
+// HTML's implicit-submission blockers count even when disabled or readonly.
+// An unrecognised input type falls back to the Text state.
+priv fn blocks_implicit_submission(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
+    if !doc.is_valid(node) || doc.nodes[node.index()].tag != "input" { return false }
+    let kind = crimson.core.ascii_lower(doc.get_attr(node, "type") ?? "")
+    kind != "hidden" && kind != "range" && kind != "color" && kind != "checkbox" &&
+        kind != "radio" && kind != "file" && kind != "submit" && kind != "image" &&
+        kind != "reset" && kind != "button"
+}
+
+// The first associated submit button wins, including one before the form.
+// A disabled default prevents submission rather than promoting the next button.
+priv fn implicit_submit(mut page: Page, form: crimson.core.NodeId, mut cancelled: bool,
+    fonts: crimson.font.FontSet) -> ClickAction {
+    let blockers = 0u64
+    let controls = page.doc.form_controls(form)
+    for node in controls {
+        if is_submit_button(page.doc, node) {
+            return activate_button(mut page, node, mut cancelled, fonts)
+        }
+        if blocks_implicit_submission(page.doc, node) { blockers += 1u64 }
+    }
+    if blockers != 1u64 { return .None }
+    submit_control_form(mut page, form, crimson.core.NodeId.none(), mut cancelled, fonts)
+}
+
+// Keyboard activation produces click, without a synthetic mousedown, pointer
+// focus change or coordinate hit-test. Re-read the live DOM after handlers.
+priv fn activate_button(mut page: Page, node: crimson.core.NodeId, mut cancelled: bool,
+    fonts: crimson.font.FontSet) -> ClickAction {
+    if page.doc.is_disabled(node) { return .None }
+    let before = page.js_errors.len()
+    let target = control_key(page, node)
+    let changed = false
+    cancelled = dispatch_click(mut page, target, node, crimson.core.NodeId.none(), mut changed, fonts)
+    if changed { relayout_after_dom_change(mut page, fonts) }
+    if activation_interrupted(page, before) { return .Mutated }
+    if !cancelled && !page.doc.is_disabled(node) {
+        if is_submit_button(page.doc, node) && page.doc.form_owner(node) is .Some(form) {
+            return submit_control_form(mut page, form, node, mut cancelled, fonts)
+        }
+        if page.doc.nodes[node.index()].tag == "a" && page.doc.get_attr(node, "href") is .Some(href) {
+            return .Navigate { url: resolve_href_against(effective_base_url(page), href) }
+        }
+    }
+    if changed { .Mutated } else { .None }
+}
+
+// Check the live required state, including radio groups. Collect invalid
+// controls before firing handlers, which may mutate or remove their siblings.
+priv fn validate_controls(mut page: Page, form: crimson.core.NodeId, fonts: crimson.font.FontSet) -> bool {
+    let controls = page.doc.form_controls(form)
+    let checked: Map<str, bool> = Map.new<str, bool>()
+    let invalid: Vec<crimson.core.NodeId> = []
+    for node in controls {
+        if page.doc.nodes[node.index()].tag == "input" && page.doc.is_checked(node) &&
+            crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "") == "radio" &&
+            page.doc.get_attr(node, "name") is .Some(name) && !name.is_empty() {
+            checked.insert(name, true)
+        }
+    }
+    for node in controls {
+        if !page.doc.has_attribute(node, "required") || page.doc.is_disabled(node) { continue }
+        let tag = page.doc.nodes[node.index()].tag
+        if tag == "button" { continue }
+        if tag == "input" {
+            let kind = crimson.core.ascii_lower(page.doc.get_attr(node, "type") ?? "")
+            if kind == "checkbox" || kind == "radio" {
+                if !page.doc.is_checked(node) && (kind == "checkbox" ||
+                    checked.lookup(page.doc.get_attr(node, "name") ?? "").is_none()) { invalid.push(node) }
+                continue
+            }
+            if !blocks_implicit_submission(page.doc, node) && kind != "file" { continue }
+        }
+        if tag != "select" && page.doc.has_attribute(node, "readonly") { continue }
+        if page.doc.input_value(node).is_empty() { invalid.push(node) }
+    }
+    if invalid.is_empty() { return true }
+    let before = page.js_errors.len()
+    for node in invalid {
+        if page.js_session.has_listener("invalid") {
+            let target = control_key(page, node)
+            let res = page_turn(mut page, fonts, .Dispatch { target, event: "invalid" })
+            commit_key_turn(mut page, node, move res, fonts)
+            if activation_interrupted(page, before) { break }
+        }
+    }
+    false
+}

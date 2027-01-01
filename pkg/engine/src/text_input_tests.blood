@@ -286,3 +286,119 @@ test "keyboard writes to a different input require a new layout" {
     assert page.js_errors.is_empty() && page.layout_revision > revision
     assert page.layout.to_json().contains("after")
 }
+
+test "Enter submits through the first associated button after mutations and splits key phases" {
+    let page = Page.load_html("https://example.org/start", """
+        <button id="external" form="f">Send</button>
+        <form id="f"><input id="q"><button id="inside">Other</button></form>
+        <script>
+        document.title='';
+        document.getElementById('q').addEventListener('keydown', e=>document.title+='K');
+        document.getElementById('q').addEventListener('keyup', e=>document.title+='U');
+        document.getElementById('external').addEventListener('click', e=>document.title+='C');
+        document.getElementById('f').addEventListener('submit', e=>{
+            document.title+=e.submitter.id; e.preventDefault()
+        });
+        </script>
+        """, [], 480.0, 300.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key_phase("Enter", fonts, true, false)
+    assert page.title == "KCexternal"
+    assert !page.key_action_denied && page.key_default_prevented
+    assert page.dispatch_control_key_phase("Enter", fonts, false, true)
+    assert page.title == "KCexternalU"
+    assert page.js_errors.is_empty()
+}
+
+test "Enter enforces the implicit-submission blockers and never navigates on its own" {
+    let fonts = crimson.font.FontSet.empty()
+    for extra in ["<input>", "<button disabled>Wait</button><button>Go</button>", "<input required type=checkbox>"] {
+        let page = Page.load_html("https://example.org/", """
+            <form action="/submit"><input id=q>$extra</form>
+            <script>document.addEventListener('submit',e=>console.log('submitted'))</script>
+            """, [], 480.0, 300.0)
+        let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+        page.doc.set_focused(q)
+        assert page.dispatch_control_key("Enter", fonts)
+        assert page.console_logs.is_empty() && !page.key_action_denied
+    }
+    let page = Page.load_html("https://example.org/", """
+        <form action="/submit" method=post><input id=q>
+        <script>document.addEventListener('submit',e=>console.log(e.submitter===null))</script>
+        </form>
+        """, [], 480.0, 300.0)
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", fonts, false)
+    assert page.key_action_denied && page.console_logs.is_empty()
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.key_action_denied && page.url == "https://example.org/"
+    assert page.console_logs.len() == 1u64 && page.console_logs[0u64] == "true"
+}
+
+test "implicit click is cancelable and required controls report invalid before submission" {
+    let page = Page.load_html("https://example.org/", """
+        <form id=f><input id=q required><button id=b>Send</button></form>
+        <script>
+        document.title='';
+        const q=document.getElementById('q'), b=document.getElementById('b');
+        b.addEventListener('click',e=>{document.title+='C'; if(document.title==='C') e.preventDefault()});
+        q.addEventListener('invalid',e=>document.title+='I');
+        document.getElementById('f').addEventListener('submit',e=>{document.title+='S';e.preventDefault()});
+        </script>
+        """, [], 480.0, 300.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.key_default_prevented && page.title == "C"
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "CCI"
+    let _ = page.eval_in_session("b.setAttribute('formnovalidate','')", fonts)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "CCICS"
+    assert page.js_errors.is_empty()
+}
+
+test "a sibling listener is not delivery and textarea Enter commits a cancelable line break" {
+    let page = Page.load_html("https://example.org/", """
+        <input id=q><textarea id=t>draft</textarea>
+        <script>
+        const t=document.getElementById('t');
+        t.addEventListener('keydown',e=>console.log('K'));
+        t.addEventListener('beforeinput',e=>{if(t.value!=='draft')e.preventDefault()});
+        t.addEventListener('input',e=>document.title=e.inputType);
+        </script>
+        """, [], 480.0, 300.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    let .Some(t) = page.doc.find_by_id("t") else { assert false; return }
+    page.doc.set_focused(q)
+    assert !page.dispatch_control_key("Enter", fonts)
+    assert page.console_logs.is_empty()
+    page.doc.set_focused(t)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "insertLineBreak"
+    assert page.doc.input_value(t) == "draft\n"
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.key_default_prevented && page.doc.input_value(t) == "draft\n"
+}
+
+test "Enter activates an inline link without following it or activating a hidden sibling" {
+    let page = Page.load_html("https://example.org/", """
+        <a id=q href="/next"><span>Open</span></a>
+        <a id=t href="/other" style="opacity:0">Invisible</a>
+        <script>document.addEventListener('click',e=>document.title=e.target.id)</script>
+        """, [], 480.0, 300.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(q) = page.doc.find_by_id("q") else { assert false; return }
+    let .Some(t) = page.doc.find_by_id("t") else { assert false; return }
+    page.doc.set_focused(q)
+    assert page.dispatch_control_key("Enter", fonts)
+    assert page.title == "q" && page.key_action_denied && page.url == "https://example.org/"
+    page.doc.set_focused(t)
+    assert !page.dispatch_control_key("Enter", fonts)
+    assert page.title == "q"
+}

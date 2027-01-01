@@ -1190,3 +1190,24 @@ test "text content retains a snapshot across direct and mixed child changes" {
     doc.clear_children(label)
     assert doc.text_content(label) == ""
 }
+
+test "form ownership follows explicit references, tree order and submitter identity" {
+    let doc = Document.new()
+    let button = doc.create_element("button")
+    doc.set_attr(button, "name", "action")
+    doc.set_attr(button, "value", "find")
+    doc.set_attr(button, "form", "f")
+    doc.append_child(doc.root, button)
+    let form = doc.create_element("form")
+    doc.set_attr(form, "id", "f")
+    doc.append_child(doc.root, form)
+    let input = doc.create_element("input")
+    doc.set_attr(input, "name", "q")
+    doc.set_input_value(input, "hi")
+    doc.append_child(form, input)
+    assert doc.serialize_form_urlencoded(form) == "q=hi"
+    assert doc.serialize_form_urlencoded(form, button) == "action=find&q=hi"
+    doc.set_attr(input, "form", "absent")
+    assert doc.form_owner(input).is_none()
+    assert doc.serialize_form_urlencoded(form, button) == "action=find"
+}
