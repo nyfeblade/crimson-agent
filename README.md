@@ -131,7 +131,7 @@ The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use stat
 
 **With CSS-aware reads enabled**, Crimson matched **1,000/1,000** visible answers against Blood Browser’s **958/1,000** on identical saved HTML and local workflows. The previous build also matched all 1,000. On the 156 tasks where visible and DOM answers differ, both Crimson builds matched 156 and Blood Browser matched 145. Crimson flagged 715 missing stylesheets and marked all projections unverified.
 
-**With strict reads enabled**, Crimson returned **281 correct answers** and withheld **719**. Missing CSS accounted for 598 refusals and hidden targets for 121. Only one of the 600 saved web reads returned an answer in strict mode. [See the visible-text comparison](docs/benchmarks.md#visible-text-on-identical-inputs--5a6f273).
+**With strict reads enabled**, Crimson returned **281 correct answers** and withheld **719**. Missing CSS accounted for 598 refusals and hidden targets for 121. Only one of the 600 saved web reads returned an answer in strict mode. In a separate test, supplying the original CSS for the 120 refused app tasks restored [120/120 correct strict reads](docs/5a6f273-styled.csv). [See the visible-text comparison](docs/benchmarks.md#visible-text-on-identical-inputs--5a6f273).
 
 On [600 responses from the January 1 run](docs/5a6f273-current.csv), Crimson matched Chromium’s visible answer 598 times and Blood Browser matched it 556 times. Both received the same HTML with external styles and scripts disabled. Crimson flagged missing CSS on 595 of the 600 reads.
 

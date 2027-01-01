@@ -71,7 +71,11 @@ Crimson was faster on 943 of 958 shared matches. Timings show median / p95 for t
 
 **What the agent actually received in strict mode.** We ran all 1,000 saved tasks once more on the candidate with both `visible: true` and `requireSettled: true` on the final read. It returned **281 correct answers** and withheld **719** with no result. It reported `stylesheet_unavailable` on 598 and `target_hidden` on 121. Only one of 600 saved web reads returned an answer, alongside 180 of 300 app workflows and all 100 synthetic sessions. On the 156 tasks where visibility mattered, strict reads answered all 84 app requests and withheld all 72 saved web requests.
 
-The 121 hidden targets included 58 requests for canonical URLs or meta descriptions. Use explicit DOM extraction when the goal is hidden metadata. Four hidden targets had no stylesheet warning in the earlier comparison. To evaluate strict reads on styled pages we still need a replay that includes the referenced stylesheets. The [visible ledger](5a6f273-visible.csv) records this separate run in the `strict_` columns. The timing columns belong to the earlier comparison.
+The 121 hidden targets included 58 requests for canonical URLs or meta descriptions. Use explicit DOM extraction when the goal is hidden metadata. Four hidden targets had no stylesheet warning in the earlier comparison. The [visible ledger](5a6f273-visible.csv) records this separate run in the `strict_` columns. The timing columns belong to the earlier comparison.
+
+**What happens when the CSS is available?** The local test server used HTTP on loopback. The candidate only permits stylesheet downloads from an explicitly granted public HTTPS origin. We took the 120 app workflows that strict mode refused for missing styles, across ten TodoMVC implementations, and replaced each linked stylesheet in a temporary in-memory copy with its original CSS at the same position. We used all 15 local stylesheets and left the scripts, selectors and actions unchanged.
+
+In this [separate run](5a6f273-styled.csv), Chromium returned the same DOM and visible references in all 120 cases. Crimson’s strict reads went from zero answers to **120/120 correct** with no refusals. This isolates stylesheet availability for these local apps. The test did not exercise remote CSS loading, and it adds no passes to either benchmark.
 
 ### Recalculate visible matches · 5a6f273
 
