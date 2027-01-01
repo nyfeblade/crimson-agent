@@ -180,7 +180,9 @@ priv fn fold_binary_num_arith(op: Op, a: f64, b: f64) -> Option<f64> {
             } else if std.f64.is_infinite(b) {
                 a
             } else {
-                a - std.f64.trunc(a / b) * b
+                // Taking the remainder directly preserves negative zero and
+                // avoids rounding or overflowing the intermediate quotient.
+                a % b
             }
             .Some(res)
         }

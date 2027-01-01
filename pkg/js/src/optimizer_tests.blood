@@ -1,0 +1,16 @@
+namespace crimson.js
+
+test "numeric remainder preserves signed zero and extreme exponent differences" {
+    let negative_zero = 0x8000_0000_0000_0000u64
+    let smallest = std.f64.from_bits(1u64)
+    let largest = std.f64.from_bits(0x7fef_ffff_ffff_ffffu64)
+    let dividends: Vec<f64> = [-4.0, std.f64.from_bits(negative_zero)]
+    for n in dividends {
+        let .Some(r) = fold_binary_num_arith(.Mod, n, 2.0) else { assert false; return }
+        assert std.f64.to_bits(r) == negative_zero
+    }
+    assert fold_binary_num_arith(.Mod, largest, 3.0) == .Some(2.0)
+    assert fold_binary_num_arith(.Mod, -largest, -3.0) == .Some(-2.0)
+    assert fold_binary_num_arith(.Mod, largest, smallest) == .Some(0.0)
+    assert fold_binary_num_arith(.Mod, std.f64.from_bits(7u64), std.f64.from_bits(3u64)) == .Some(smallest)
+}
