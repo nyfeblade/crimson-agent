@@ -113,12 +113,11 @@ priv fn valid_columns(r: Request) -> bool {
     true
 }
 
-priv fn row_value(doc: crimson.dom.Document, row: crimson.core.NodeId, field: Column, query: crimson.dom.SelectorQuery, readable: bool, visible: Option<crimson.extract.VisibleText>, mut viewport: crimson.extract.TextViewport) -> Option<str> {
-    let node = row
-    if !field.selector.is_empty() {
-        let .Some(child) = query.first(doc, row) else { return .None }
-        node = child
-    }
+// Ordinary visible reads follow innerText, including its textContent
+// fallback on a directly selected display:none node. A strict read must
+// never treat that fallback (or an attribute on a hidden row) as evidence.
+priv fn row_value(doc: crimson.dom.Document, node: crimson.core.NodeId, field: Column, readable: bool, visible: Option<crimson.extract.VisibleText>, mut viewport: crimson.extract.TextViewport) -> Option<str> {
+    if !doc.is_valid(node) { return .None }
     if doc.nodes[node.index()].tag == "input" && crimson.core.ascii_lower(doc.get_attr(node, "type") ?? "") == "password" { return .None }
     if field.attr.is_empty() {
         if visible is .Some(rules) { return .Some(rules.text_in(doc, node, mut viewport)) }
@@ -215,7 +214,14 @@ priv fn extract_rows(doc: crimson.dom.Document, req: Request, linked_css: str = 
                 std.json.push_str(mut out, req.fields[j].name)
                 out.push_str(":")
             }
-            if row_value(doc, rows[i], req.fields[j], columns[j], req.readable, visible, mut viewport) is .Some(s) { std.json.push_str(mut out, s) }
+            let node = if req.fields[j].selector.is_empty() { rows[i] } else {
+                columns[j].first(doc, rows[i]) ?? crimson.core.NodeId.none()
+            }
+            if req.requireSettled && visible is .Some(rules) && doc.is_valid(node) &&
+                rules.hidden_in(doc, node, mut viewport) {
+                return .Err(if viewport.unresolved { "visibility_unresolved" } else { "target_hidden" })
+            }
+            if row_value(doc, node, req.fields[j], req.readable, visible, mut viewport) is .Some(s) { std.json.push_str(mut out, s) }
             else { out.push_str("null") }
             if viewport.unresolved { return .Err("visibility_unresolved") }
             if out.len() > 4194304u64 { return .Err("output_limit") }
@@ -241,7 +247,7 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", 
     if req.op == "links" {
         let visible = visible_context(doc, req, linked_css, scroll, live, linked)
         let viewport = crimson.extract.TextViewport.new()
-        let items = crimson.extract.extract_links_in(doc, visible, mut viewport, req.limit + 1u64)
+        let items = crimson.extract.extract_links_in(doc, visible, mut viewport, req.limit + 1u64, req.requireSettled)
         if items.len() > req.limit { return .Err("row_limit") }
         if viewport.unresolved { return .Err("visibility_unresolved") }
         let json = std.bytes.Bytes.new()
@@ -261,6 +267,9 @@ priv fn read_doc(doc: crimson.dom.Document, req: Request, linked_css: str = "", 
     if matches.len() != 1u64 { return .Err("ambiguous") }
     if visible_context(doc, req, linked_css, scroll, live, linked) is .Some(rules) {
         let viewport = crimson.extract.TextViewport.new()
+        if req.requireSettled && rules.hidden_in(doc, matches[0u64], mut viewport) {
+            return .Err(if viewport.unresolved { "visibility_unresolved" } else { "target_hidden" })
+        }
         let text = rules.text_in(doc, matches[0u64], mut viewport)
         if viewport.unresolved { return .Err("visibility_unresolved") }
         return .Ok(quote(text))

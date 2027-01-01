@@ -212,15 +212,17 @@ pub fn extract_links(doc: crimson.dom.Document) -> Vec<LinkInfo> {
 }
 
 /// Share projection and optional geometry across every label in a single read.
-/// The label policy must never change destination order, duplicates or schemes.
+/// Keep duplicate destinations in order. Strict requests omit hidden
+/// anchors before applying the row limit.
 pub fn extract_links_in(
-    doc: crimson.dom.Document, visible: Option<VisibleText>, mut viewport: TextViewport, max_rows: u64
+    doc: crimson.dom.Document, visible: Option<VisibleText>, mut viewport: TextViewport, max_rows: u64, omit_hidden: bool = false
 ) -> Vec<LinkInfo> {
     let out: Vec<LinkInfo> = []
     let anchors = doc.find_all_tag("a")
     for aid in anchors {
         if doc.get_attr(aid, "href") is .Some(raw_href) {
             if out.len() >= max_rows { break }
+            if omit_hidden && visible is .Some(rules) && rules.hidden_in(doc, aid, mut viewport) { continue }
             let href = resolve_href(doc.base_url, raw_href)
             let text = if visible is .Some(rules) {
                 rules.text_in(doc, aid, mut viewport)
