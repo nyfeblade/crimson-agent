@@ -4114,3 +4114,47 @@ test "only colon-form literal prototype setters affect the prototype" {
     assert result.value == eval_unoptimized(src).value
     assert eval("({ __proto__: null, '__proto__': {} })").error.is_some()
 }
+
+test "switch probes every remaining case before entering a nonfinal default" {
+    let src = r#"
+        function trace(x) {
+            var s = "";
+            function t(v) { s += v; return v; }
+            switch (x) {
+                case t(1): s += "a";
+                default: s += "d";
+                case t(2): s += "b"; break;
+                case t(3): s += "c";
+            }
+            return s;
+        }
+        [trace(1),trace(2),trace(3),trace("2")].join("/");
+    "#
+    let result = eval(src)
+    assert result.error.is_none() && result.value == "1adb/12b/123c/123db"
+    assert result.value == eval_unoptimized(src).value
+}
+
+test "a leading default is a fallback, not an unconditional body" {
+    let src = r#"
+        function choose(n) {
+            switch (n) {
+                default: return "none";
+                case 1: return "first";
+                case 2: return "second";
+            }
+        }
+        var seen = "";
+        try {
+            switch (7) {
+                default: seen += "bad"; break;
+                case (function(){throw 9})(): break;
+            }
+        } catch (e) { seen += e; }
+        [choose(2),choose(1),choose(5),seen].join("/");
+    "#
+    let result = eval(src)
+    assert result.error.is_none() && result.value == "second/first/none/9"
+    assert result.value == eval_unoptimized(src).value
+    assert eval("switch (0) { default: break; default: break; }").error.is_some()
+}

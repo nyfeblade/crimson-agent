@@ -1787,6 +1787,7 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
         try_depth: c.try_depth
     })
 
+    let default_body: Option<u32> = .None
     let prev_test_fail: Option<u32> = .None
     let prev_fallthrough: Option<u32> = .None
 
@@ -1820,11 +1821,17 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
         } else if comp_peek_kind(c) is .Ident && comp_text_is(c, "default") {
             comp_skip(mut c)
             if comp_peek_kind(c) is .Colon { comp_skip(mut c) }
-            let def_pc = comp_cur_pc(c)
-            if prev_test_fail is .Some(j) {
-                comp_patch_jump(mut c, j, def_pc)
-                prev_test_fail = .None
+            if default_body.is_some() {
+                c.error = .Some("SyntaxError: More than one default clause in switch")
+                break
             }
+            // A failed test skips the default body until all later tests
+            // have failed too. Fallthrough enters it directly in source order.
+            if prev_test_fail.is_none() {
+                prev_test_fail = .Some(comp_emit(mut c, .Jump { target: 0u32 }))
+            }
+            let def_pc = comp_cur_pc(c)
+            default_body = .Some(def_pc)
             if prev_fallthrough is .Some(j) {
                 comp_patch_jump(mut c, j, def_pc)
                 prev_fallthrough = .None
@@ -1846,7 +1853,7 @@ priv fn comp_parse_switch_stmt(mut c: Compiler, label: str) {
     if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
 
     let end_pc = comp_cur_pc(c)
-    if prev_test_fail is .Some(j) { comp_patch_jump(mut c, j, end_pc) }
+    if prev_test_fail is .Some(j) { comp_patch_jump(mut c, j, default_body ?? end_pc) }
     if prev_fallthrough is .Some(j) { comp_patch_jump(mut c, j, end_pc) }
 
     let li = c.loops.pop() ?? LoopInfo {
