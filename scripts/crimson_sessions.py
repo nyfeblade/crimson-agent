@@ -369,16 +369,22 @@ class Page:
             self.last_receipt = answer.get("receipt")
             self._bytes += len(request)
             self._revision = answer.get('revision', self._revision)
-            self._history.append((op, request, 'error' in answer, self._tag(_pack(answer))))
-            if 'error' in answer:
-                raise Refused(answer['error'])
+            # Older engines ignore unknown options. Never hand back DOM text
+            # as a CSS projection, even if it equals the caller's expectation.
+            failed = 'error' in answer
+            if not failed and options.get('visible') and answer.get('visibility') != 'css_projection':
+                self.last_warning = 'visibility_unsupported'
+                failed = True
+            self._history.append((op, request, failed, self._tag(_pack(answer))))
+            if failed:
+                raise Refused(answer.get('error', self.last_warning))
             return answer['result']
 
     def read_verified(self, op, *, expected, **options):
         """Verify a read against a trusted independent JSON value. Never dispatch actions."""
         if op not in ('text', 'links', 'extract'):
             raise Refused('verification_requires_read')
-        if op != 'links' and 'readable' not in options:
+        if op != 'links' and not options.get('readable'):
             options.setdefault('visible', True)
         with self._lock:
             result = self.call(op, **options)

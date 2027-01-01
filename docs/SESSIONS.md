@@ -98,7 +98,7 @@ Each child inherits local DOM, storage and JavaScript state at the checkpoint. I
 
 ## Validate a read
 
-`page.call("text", selector="main", visible=True)` requests CSS-projected text. Inspect `page.last_warning` for a skipped stylesheet. When you have independent expected data, `page.read_verified("text", selector="#price", expected="$600")` refuses a warning or any difference. For links and extracted rows pass the full expected JSON value. This only checks what you supplied. Raw page contents cannot prove their own completeness.
+`page.call("text", selector="main", visible=True)` requests CSS-projected text. The Python client raises `Refused("visibility_unsupported")` if the engine returns data without confirming the projection. This includes the downloadable `0.4.5-preview`, which can silently ignore the option. This check applies to the client in this checkout. It does not change the preview executable. Inspect `page.last_warning` for a skipped stylesheet. When you have independent expected data, `page.read_verified("text", selector="#price", expected="$600")` refuses a warning or any difference. For links and extracted rows pass the full expected JSON value. This only checks what you supplied. Raw page contents cannot prove their own completeness.
 
 The private `last_receipt` can contain page text from the requested observation. The public `trace()` omits it. Verification failures in the Python wrapper are separate from the recorded engine reply. Replay checks the original engine replies and never sends a form again.
 
