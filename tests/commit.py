@@ -55,6 +55,14 @@ def verify(reply, route, before=0, where='appended'):
     assert receipt['remoteConfirmation'] is None and not receipt['pending'], receipt
 
 
+_, inspected = session(page(), dict(op='inspect'))
+ref = inspected['result']['controls'][0]['ref']
+_, reply, _, stale = session(page(), dict(commit, target=ref), page(), dict(commit, target=ref, revision=3))
+verify(reply, 'enter')
+assert stale['error'] == 'target_missing_or_ambiguous', stale
+_, reply = session(dict(page(), mode='static'), commit)
+assert reply['error'] == 'live_required', reply
+
 # Two same labels are two observed additions. A stale retry cannot add another.
 _, first, stale, second, seen = session(page(), commit, commit, dict(commit, revision=2), trace)
 verify(first, 'enter')
@@ -108,6 +116,41 @@ for handler in ("setTimeout(()=>add('Buy milk'), 10000)", "output.setAttribute('
 # Even when no effect is observed, do not retry or fall back to another control.
 _, reply, seen = session(page(on_key='e.preventDefault()'), commit, trace)
 assert reply['error'] == 'effect_not_observed' and seen['result'] == 'start-input-Enter-up', (reply, seen)
+assert reply['receipt']['defaultPrevented'], reply
+_, reply = session(page(on_key='e.preventDefault();' + append), commit)
+verify(reply, 'enter')
+assert reply['receipt']['defaultPrevented'], reply
+
+# A field that acquires a form in a listener must not trigger its submit
+# handler. Even a correct-looking DOM change cannot turn denial into success.
+_, reply, seen = session(
+    page(on_key="q.setAttribute('form','f');" + append,
+         setup="document.querySelector('form').addEventListener('submit',()=>log.textContent+='-submit')"),
+    commit, trace)
+assert reply['error'] == 'action_denied' and reply['receipt']['actionDenied'], reply
+assert reply['receipt']['delivered'] and not reply['receipt']['effectObserved'], reply
+assert seen['result'] == 'start-input-Enter-up', seen
+
+_, reply, seen = session(page(on_key="q.type='submit';" + append,
+                              setup="q.addEventListener('click',()=>log.textContent+='-click')"),
+                         commit, trace)
+assert reply['error'] == 'action_denied' and seen['result'] == 'start-input-Enter-up', (reply, seen)
+
+# A timer must not evade ordinary POST permissions, even after local success.
+_, reply, cleared = session(
+    page(append + ";setTimeout(()=>fetch('https://example.invalid/test',{method:'POST',body:'x'}),32)"),
+    commit, trace)
+assert reply['error'] == 'post_denied' and reply['receipt']['actionDenied'], reply
+assert not reply['receipt']['effectObserved'] and cleared['error'] == 'no_document', (reply, cleared)
+
+for operation in ('press', 'fillAndEnter'):
+    _, reply, seen = session(
+        page(control='<form action="https://example.invalid/send">' + editor + '</form>'),
+        dict(op=operation, revision=1, target='#q', value='Enter' if operation == 'press' else 'hello'),
+        trace)
+    assert reply['error'] == 'action_denied' and reply['receipt']['actionDenied'], reply
+    assert reply['receipt']['domRevisionChanged'] and seen['result'].endswith('-Enter-up'), (reply, seen)
+
 _, reply, cleared = session(page(append + ";throw new Error('partial')"), commit, trace)
 assert reply['error'] == 'script_error' and not reply['receipt']['effectObserved'], reply
 assert cleared['error'] == 'no_document', cleared

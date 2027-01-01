@@ -10,6 +10,8 @@ priv struct CommitReceipt {
     route: str = "none"
     delivered: bool = false
     defaultPrevented: bool = false
+    retargeted: bool = false
+    actionDenied: bool = false
     effectObserved: bool = false
     settled: bool = false
     pending: bool = false
@@ -81,9 +83,10 @@ priv fn safe_editor(doc: crimson.dom.Document, node: crimson.core.NodeId) -> boo
     if !doc.is_valid(node) { return false }
     let kind = fill_target_type(doc, node)
     (kind == "text" || kind == "search") && !doc.has_attribute(node, "readonly") &&
-        !doc.has_attribute(node, "list") && !doc.has_attribute(node, "form") && doc.closest(node, "form").is_none() &&
+        !doc.has_attribute(node, "list") && !doc.has_attribute(node, "form") && doc.form_owner(node).is_none() &&
         !doc.has_attribute(node, "aria-controls") && !doc.has_attribute(node, "aria-autocomplete") &&
-        (doc.get_attr(node, "role") ?? "") != "combobox"
+        !doc.has_attribute(node, "contenteditable") &&
+        crimson.core.ascii_lower((doc.get_attr(node, "role") ?? "").trim()) != "combobox"
 }
 
 priv fn commit_pending(page: crimson.engine.Page, mut evidence: CommitReceipt) -> bool {
@@ -94,7 +97,7 @@ priv fn commit_pending(page: crimson.engine.Page, mut evidence: CommitReceipt) -
 }
 
 priv fn commit_item(mut b: Browser, mut page: crimson.engine.Page, node: crimson.core.NodeId, r: Request,
-                    fonts: crimson.font.FontSet, mut evidence: CommitReceipt) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+                    fonts: crimson.font.FontSet, mut evidence: CommitReceipt, mut abandon: bool) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
     let .Some(expect) = r.expect else { return .Err("invalid_request") }
     if !safe_editor(page.doc, node) { return .Err("unsafe_target") }
     if commit_pending(page, mut evidence) { return .Err("not_ready") }
@@ -104,7 +107,6 @@ priv fn commit_item(mut b: Browser, mut page: crimson.engine.Page, node: crimson
     if prior.len() >= 4096u64 { return .Err("row_limit") }
     let prepend = expect.change == "prependExactlyOne"
     let wanted = crimson.core.collapse_whitespace(expect.text).trim()
-    let had_grant = !b.post_once.is_empty()
     for step in 0..2u64 {
         let key = step == 1u64
         if key {
@@ -119,16 +121,32 @@ priv fn commit_item(mut b: Browser, mut page: crimson.engine.Page, node: crimson
         evidence.previousItemsUnchanged = false
         let command = if key { Request { op: "press", value: "Enter" } }
             else { Request { op: "fill", value: r.value.clone() } }
-        let applied = apply_to_node(mut page, node, command, fonts)
-        if interrupted_turn(page) { evidence.phase = "settling"; return .Err("script_limit") }
+        // Even a previously unowned input can acquire a form inside keydown.
+        let applied = apply_to_node(mut page, node, command, fonts, false)
+        if key && (applied.is_ok() || applied is .Err("action_denied") || applied is .Err("key_not_handled")) {
+            evidence.defaultPrevented = page.key_default_prevented
+            evidence.retargeted = page.key_retargeted
+            evidence.actionDenied = page.key_action_denied
+            evidence.delivered = applied.is_ok() || evidence.actionDenied
+        }
+        if interrupted_turn(page) { abandon = true; return .Err("script_limit") }
+        if evidence.actionDenied {
+            evidence.phase = "denied"
+            abandon = commit_pending(page, mut evidence)
+            return .Err("action_denied")
+        }
         // An input handler can append the item and clear its own editor.
         if applied is .Err(e) && (key || e != "value_mismatch") { return .Err(e.clone()) }
         evidence.delivered = true
         evidence.phase = "settling"
-        let requested = page.has_pending_fetches()
+        b.fetched_during_turn = false
         let status = settle(mut b, mut page, "", fonts, true)
         let pending = commit_pending(page, mut evidence)
-        if status is .Err(e) { return .Err(e.clone()) }
+        if status is .Err(e) {
+            evidence.actionDenied = e == "post_denied" || e == "fetch_denied"
+            abandon = e != "not_ready"
+            return .Err(e.clone())
+        }
         if pending { return .Err("not_ready") }
         evidence.settled = true
         evidence.phase = "verify"
@@ -151,7 +169,7 @@ priv fn commit_item(mut b: Browser, mut page: crimson.engine.Page, node: crimson
         }
         // Never replay an uncertain action, switch controls or submit a form.
         if key || r.intent == "fillOnly" { return .Err("effect_not_observed") }
-        if requested || had_grant && b.post_once.is_empty() { return .Err("effect_uncertain") }
+        if b.fetched_during_turn { return .Err("effect_uncertain") }
         if applied.is_err() || page.doc.focused_node != node || action_node(page, r.target, b.document_id) != .Some(node) ||
             !safe_editor(page.doc, node) || page.doc.input_value(node) != r.value || fill_target_type(page.doc, node) != original_type {
             return .Err("target_changed")

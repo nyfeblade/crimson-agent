@@ -64,12 +64,14 @@ priv fn apply_action(mut page: crimson.engine.Page, r: Request, fonts: crimson.f
     apply_to_node(mut page, node, r, fonts)
 }
 
-priv fn apply_to_node(mut page: crimson.engine.Page, node: crimson.core.NodeId, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> {
+priv fn apply_to_node(mut page: crimson.engine.Page, node: crimson.core.NodeId, r: Request, fonts: crimson.font.FontSet, allow_form_default: bool = true) -> Result<(), str> {
     if page.doc.is_disabled(node) || (page.doc.get_attr(node, "aria-disabled") ?? "") == "true" || crimson.extract.control_hidden(page.doc, node) { return .Err("disabled") }
     if r.op == "press" {
         if crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) == "password" { return .Err("password_denied") }
         page.doc.set_focused(node)
-        if !page.dispatch_control_key(r.value, fonts) { return .Err("key_not_handled") }
+        let delivered = page.dispatch_control_key(r.value, fonts, allow_form_default)
+        if page.key_action_denied { return .Err("action_denied") }
+        if !delivered { return .Err("key_not_handled") }
         return .Ok(())
     }
     if r.op == "select" {

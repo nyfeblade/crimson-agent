@@ -21,6 +21,7 @@ priv struct Browser {
     wait_status: u16 = 0u16
     retry_seconds: u64 = 0u64
     timeout_phase: u32 = 0u32
+    fetched_during_turn: bool = false
     last_query: str = ""
     last_value: str = ""
     tab: Tab = .Empty
@@ -212,6 +213,7 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             break
         }
         if page.has_pending_fetches() {
+            b.fetched_during_turn = true
             let tasks = page.take_pending_fetches()
             for task in tasks {
                 count += 1u64
@@ -263,6 +265,19 @@ priv fn fill_target_type(doc: crimson.dom.Document, node: crimson.core.NodeId) -
     if doc.nodes[node.index()].tag != "input" { return "" }
     let kind = crimson.core.ascii_lower((doc.get_attr(node, "type") ?? "").trim())
     if kind.is_empty() { "text" } else { kind }
+}
+
+// A listener can mutate the DOM before activation requests a navigation.
+// Report that partial effect even though the navigation was denied.
+priv fn failed_action(mut b: Browser, move page: crimson.engine.Page, action: str, before: u64, err: str) -> Result<str, str> {
+    if err == "action_denied" {
+        b.receipt = "{\"action\":\"$action\",\"phase\":\"denied\",\"actionDenied\":true,\"delivered\":true,\"defaultPrevented\":${page.key_default_prevented},\"retargeted\":${page.key_retargeted},\"domRevisionChanged\":${before != page.doc.revision},\"settled\":false,\"pendingTimers\":${page.js_session.pending_timer_count()}}"
+        // Never resume queued side effects on a later, unrelated read.
+        if page.has_pending_fetches() || page.js_session.pending_timer_count() > 0u64 { return .Err(err.clone()) }
+    }
+    if interrupted_turn(page) { return .Err("script_limit") }
+    b.tab = .Live { page: move page }
+    .Err(err.clone())
 }
 
 priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, std.sys.Fs, http.Client, std.sys.Clock } {
@@ -336,20 +351,17 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 }
                 if r.op == "commit" {
                     let evidence = CommitReceipt { intent: r.intent.clone() }
-                    let result = commit_item(mut b, mut page, node, r, fonts, mut evidence)
+                    let abandon = false
+                    let result = commit_item(mut b, mut page, node, r, fonts, mut evidence, mut abandon)
                     b.receipt = std.json.encode(evidence)
                     // As with ordinary actions, abandon a page whose script or
                     // fetch turn failed partway through processing effects.
-                    if result.is_ok() || evidence.phase != "settling" || result is .Err("not_ready") {
-                        b.tab = .Live { page: move page }
-                    }
+                    if !abandon { b.tab = .Live { page: move page } }
                     return move result
                 }
                 let original_type = if r.op == "fillAndEnter" { fill_target_type(page.doc, node) } else { "" }
                 if apply_to_node(mut page, node, r, fonts) is .Err(err) {
-                    if interrupted_turn(page) { return .Err("script_limit") }
-                    b.tab = .Live { page: move page }
-                    return .Err(err)
+                    return failed_action(mut b, move page, r.op, before, err)
                 }
                 if r.op == "fillAndEnter" {
                     // Preserve the fill checkpoint. Its handlers can replace or
@@ -369,9 +381,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                     page.js_session.advance_clock(b.now)
                     let key = Request { op: "press", value: "Enter" }
                     if apply_to_node(mut page, node, key, fonts) is .Err(err) {
-                        if interrupted_turn(page) { return .Err("script_limit") }
-                        b.tab = .Live { page: move page }
-                        return .Err(err)
+                        return failed_action(mut b, move page, r.op, before, err)
                     }
                 }
             }
@@ -383,9 +393,12 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             if !action { b.pending_timers = timers }
             if action {
                 let delta = ""
+                if r.op == "press" || r.op == "fillAndEnter" {
+                    delta = ",\"delivered\":true,\"defaultPrevented\":${page.key_default_prevented},\"retargeted\":${page.key_retargeted}"
+                }
                 if !r.observe.is_empty() {
                     let after = observation(page.doc, r.observe)
-                    delta = ",\"changed\":${watched != after},\"before\":$watched,\"after\":$after"
+                    delta.push(",\"changed\":${watched != after},\"before\":$watched,\"after\":$after")
                 }
                 let settled = status.is_ok() && timers == 0u64 && !page.has_pending_fetches()
                 b.receipt = "{\"action\":\"${r.op}\",\"domRevisionChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
