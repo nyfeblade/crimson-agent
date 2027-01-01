@@ -2,6 +2,8 @@
 
 ## January 1, 2027 · Crimson Agent d4c2a18
 
+**[Separate rendering study on 15 URLs](d4c2a18-rendering.md)** · Crimson wrote 3 PNGs in 45 live attempts, all on Hacker News. The extraction benchmark below does not test screenshot accuracy. [Every rendering result](d4c2a18-rendering.csv)
+
 [CPU, bytecode and repeated-session memory](d4c2a18-profile.md) · [Release metrics](d4c2a18-gate.json) · [40-cycle memory data](d4c2a18-reuse.csv)
 
 **Crimson 956/1,000 · Blood Browser 905/1,000 · Package gate blocked.** [Task ledger](d4c2a18-results.csv) · [Candidate d4c2a18](https://github.com/nyfeblade/crimson-agent/commit/d4c2a185601e300cabaff5125b5026971eb6e6fe) · [Control e46fceb](https://github.com/nyfeblade/crimson-agent/commit/e46fceb756e917913f336cee7020ed20537bdd8c) · [Release rules](RELEASE-GATE.md)
