@@ -79,6 +79,7 @@ priv fn document_action(mut b: Browser, doc: crimson.dom.Document, r: Request, f
 }
 
 priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request, scripting_disabled: bool) -> Result<str, str> {
+    if r.requireSettled && busy_scope(doc, doc.root, !scripting_disabled) { return .Err("not_ready") }
     let rules = crimson.extract.VisibleText.new(doc, r.width.to_f32(), r.height.to_f32(), "", crimson.core.Point {}, scripting_disabled, b.style_order)
     crimson.extract.inspect_controls(doc, b.document_id, r.limit, move rules)
 }

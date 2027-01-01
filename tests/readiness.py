@@ -208,6 +208,8 @@ ignored = invoke([*opts, '--visible'], late_css.replace('<link ', '<link disable
 assert ignored.returncode == 0 and ignored.stdout.strip() == '$99' and not ignored.stderr, ignored
 warning = invoke(['markdown', '-', '--live'], late_css)
 assert warning.returncode == 0 and '$99' in warning.stdout and 'stylesheet_unavailable' in warning.stderr, warning
+blocked = invoke(['markdown', '-', '--live', '--require-settled'], late_css)
+assert blocked.returncode == 2 and 'stylesheet_unavailable' in blocked.stderr and not blocked.stdout, blocked
 project = dict(op='text', selector='main', visible=True)
 late = dict(project, mode='live', html=late_css)
 _, call = send(*rpc[:2], dict(jsonrpc='2.0', id=2, method='tools/call',
@@ -243,6 +245,33 @@ other_reads = [dict(op='extract', selector='main', fields=[dict(name='price')]),
 for withheld in send(*(dict(r, mode='live', html=offer['html'], requireSettled=True)
                        for r in other_reads)):
     assert withheld['error'] == 'not_ready' and 'result' not in withheld, withheld
+
+# Explicit application readiness can outlast the last JS timer. A strict
+# result must not leak via a repeated read, a broad row or another channel.
+busy = '<main><b aria-busy="TRUE">Loading</b></main><aside>$18</aside>'
+for req in [dict(guard, selector='b'), guard, *[dict(q, requireSettled=True) for q in other_reads]]:
+    first, again = send(dict(req, html=busy), req)
+    assert first == again and first.get('error') == 'not_ready' and 'result' not in first, (req, first, again)
+inside = '<main aria-busy="true"><b>Loading</b></main><aside>$18</aside>'
+permissive, withheld, unrelated = send(dict(project, html=inside), dict(guard, selector='b'),
+                                       dict(guard, selector='aside'))
+assert permissive['result'] == 'Loading' and withheld['error'] == 'not_ready', (permissive, withheld)
+assert unrelated['result'] == '$18', unrelated
+inactive, = send(dict(guard, html='<main>$24<template><i aria-busy=true>Busy</i></template></main>', mode='live'))
+assert inactive['result'] == '$24', inactive
+churn = inside + """<script>setTimeout(()=>{
+ const main=document.querySelector('main')
+ main.textContent='$24'
+ main.setAttribute('aria-busy','false')
+},450)</script>"""
+held, resumed = send(dict(guard, html=churn, mode='live'), dict(guard, wait='main[aria-busy=false]'))
+assert held['error'] == 'not_ready' and held['pendingTimers'] == 1 and 'result' not in held, held
+assert resumed['result'] == '$24', resumed
+blocked = invoke(['text', '-', '--selector', 'main', '--live', '--require-settled'], busy)
+assert blocked.returncode == 2 and 'not_ready' in blocked.stderr and not blocked.stdout, blocked
+_, withheld = send(*rpc[:2], dict(jsonrpc='2.0', id=2, method='tools/call',
+                                  params=dict(name='browse', arguments=dict(guard, html=busy))), mcp=True)
+assert withheld['result']['isError'] and json.loads(withheld['result']['content'][0]['text'])['error'] == 'not_ready'
 
 # A permissive answer in the memo must never satisfy a guarded query.
 raw, permissive, missing, again, plain = send(late, project, guard, guard,
