@@ -299,6 +299,34 @@ test "ic unit test CallIc monomorphic hits and megamorphic transition" {
     assert ic.lookup_call(site, s2).is_none()
 }
 
+test "dense reads keep a single shape inline until a second receiver layout appears" {
+    let s = JsSession.new()
+    let first = s.eval("function read(o){return o.x} const a={x:1}; read(a); a.x=4; read(a)")
+    assert first.error.is_none() && first.value == "4" && first.ic_hits > 0u64
+    let start = s.vm.ic_table.prop_ics.len()
+    let sites = s.vm.ic_table.prop_ic_count()
+    let second = s.eval("read({pad:true,x:2})+read(a)")
+    assert second.error.is_none() && second.value == "6" && second.ic_hits > 0u64
+    assert s.vm.ic_table.prop_ics.len() == start + 1u64
+    assert s.vm.ic_table.prop_ic_count() == sites
+    let getter = s.eval("Object.defineProperty(a,'x',{get:function(){return 9}}); read(a)")
+    assert getter.error.is_none() && getter.value == "9"
+}
+
+test "property cache at slot 63 survives promotion and a transition to dictionary mode" {
+    let result = eval(r#"
+        const row = {};
+        for (let i = 0; i < 63; ++i) row['column' + i] = i;
+        row.end = 7;
+        function last(v) { return v.end; }
+        let total = last(row) + last(row) + last({end: 5}) + last(row);
+        delete row.column0;
+        row.end = 8;
+        total + last(row)
+    "#)
+    assert result.error.is_none() && result.value == "34"
+}
+
 test "ic live VM monomorphic loop over same-shape objects records real IC hits" {
     let sess = JsSession.new()
     let code = r#"

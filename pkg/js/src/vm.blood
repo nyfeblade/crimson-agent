@@ -1697,7 +1697,7 @@ priv fn vm_step_extended(
             }
             if idx_v is .Str { id: name } && obj is .Obj { id } && id.is_some() &&
                 id.index() < vm.heap.objects.len() && can_read_named(vm, id, name) &&
-                read_plain(mut vm, id.index(), name.to_u64(), IC_NO_SLOT) is .Some(value) {
+                read_plain(vm, id.index(), name) is .Some(value) {
                 vm.stack.push(value)
                 return .Next
             }

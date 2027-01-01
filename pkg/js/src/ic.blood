@@ -46,6 +46,8 @@ pub struct CallIc {
 
 /// Table of all property and call inline caches owned by a `Vm` instance.
 pub struct IcTable {
+    // Dense single-shape sites live in their instruction until promotion.
+    inline_props: u64 = 0u64
     pub prop_ics: Vec<PropertyIc>
     pub call_ics: Vec<CallIc>
     hits: u64
@@ -217,7 +219,7 @@ pub fn IcTable.call_state(table: IcTable, ic_idx: u32) -> IcState {
 
 /// Return the total number of allocated property IC sites.
 pub fn IcTable.prop_ic_count(table: IcTable) -> u64 {
-    table.prop_ics.len()
+    table.inline_props + table.prop_ics.len()
 }
 
 /// Return the total number of allocated call IC sites.
