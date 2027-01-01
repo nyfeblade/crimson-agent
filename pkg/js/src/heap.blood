@@ -1208,6 +1208,19 @@ pub fn JsHeap.set_prop_key(mut heap: JsHeap, oid: crimson.core.ObjId, k: PropKey
     true
 }
 
+// A literal can overwrite an earlier accessor while retaining its key order.
+// Its object is still under construction and has only configurable fields.
+priv fn define_literal_key(mut heap: JsHeap, id: crimson.core.ObjId, key: PropKey, value: JsVal) {
+    let i = id.index()
+    if heap.find_own_prop_idx(id, key) is .Some(slot) {
+        prop_clear_accessor(mut heap.objects[i], slot)
+        let key_id = heap.objects[i].props[slot].key_id
+        heap.objects[i].props[slot] = PropEntry { key_id, val: value, is_symbol: key.is_sym }
+    } else {
+        append_data_property(mut heap, i, key, value)
+    }
+}
+
 // The caller has checked descriptors, extensibility and key absence.
 priv fn append_data_property(mut heap: JsHeap, idx: u64, k: PropKey, val: JsVal) {
     if k.is_sym {

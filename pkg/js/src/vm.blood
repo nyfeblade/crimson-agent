@@ -1043,6 +1043,27 @@ priv fn vm_exec_chunk_loop_inner(
                 }
                 raised = vm.has_exception
             }
+            // Static literal fields are own data definitions. They neither
+            // invoke inherited setters nor assign through inherited values.
+            .DefineData { name_id } => {
+                let (obj, val) = pop_pair(mut vm)
+                if obj is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
+                    let i = id.index()
+                    let entry = PropEntry { key_id: name_id, val }
+                    if atom_slot(vm.heap, i, name_id) is .Some(slot) {
+                        prop_clear_accessor(mut vm.heap.objects[i], slot)
+                        vm.heap.objects[i].props[slot] = entry
+                    } else {
+                        let key = vm.heap.get_str(name_id)
+                        heap_record_prop_add(mut vm.heap, i, key)
+                        vm.heap.objects[i].props.push(entry)
+                    }
+                }
+                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop {
+                    pc += 1u64
+                    vm.steps += 1u64
+                } else { vm.stack.push(val) }
+            }
             .SetProp { name_id } => {
                 let (obj, val) = pop_pair(mut vm)
                 if obj is .Obj { id } {
@@ -1574,8 +1595,25 @@ priv fn vm_step_extended(
             let v = vm.stack.pop() ?? .Undefined
             if !(v is .Null) && !(v is .Undefined) { pc = target.to_u64() }
         }
-        .NewObject => {
+        .DefineDataKey => {
+            let val = vm.stack.pop() ?? .Undefined
+            let (obj, key) = pop_pair(mut vm)
+            if obj is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
+                let k = PropKey.from_val(vm.heap, key)
+                define_literal_key(mut vm.heap, id, k, val)
+            }
+            vm.stack.push(val)
+        }
+        .LiteralPrototype => {
+            let (obj, val) = pop_pair(mut vm)
+            if !set_legacy_proto(mut vm, obj, val) { return .Raised }
+            vm.stack.push(val)
+        }
+        .NewObject { fields } => {
             let oid = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+            if fields > 0u32 && fields <= 32u32 {
+                vm.heap.objects[oid.index()].props = Vec.with_capacity<PropEntry>(fields.to_u64())
+            }
             vm.stack.push(.Obj { id: oid })
             vm_maybe_gc(mut vm)
         }
@@ -2047,7 +2085,7 @@ priv fn vm_step_extended(
                             }
                             let v = vm_get_property(mut vm, src, k, src, depth + 1u64)
                             if vm.has_exception { break }
-                            let _ = vm.heap.set_prop_key(doid, k, v)
+                            define_literal_key(mut vm.heap, doid, k, v)
                         }
                     }
                 }
@@ -2369,7 +2407,7 @@ priv fn vm_step_extended(
         | .CopyField { .. } | .LoadLocal { .. } | .StoreLocal { .. } | .LoadVar { .. }
         | .StoreVar { .. } | .StorePopVar { .. } | .LoadGetProp { .. } | .LoadLocalProp { .. }
         | .StrictEq | .StrictNeq | .Jump { .. } | .JumpIfFalse { .. }
-        | .JumpIfTrue { .. } | .GetProp { .. } | .SetProp { .. } | .Call { .. }
+        | .DefineData { .. } | .JumpIfTrue { .. } | .GetProp { .. } | .SetProp { .. } | .Call { .. }
         | .GetIndex | .SetIndex | .CallMethod { .. } | .Return => {
             vm_throw_error(mut vm, "Error", "Invalid extended instruction")
             return .Raised

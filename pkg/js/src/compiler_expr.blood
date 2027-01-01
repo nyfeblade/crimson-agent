@@ -1102,7 +1102,9 @@ priv fn comp_parse_primary(mut c: Compiler) {
             else if c.error.is_none() { c.error = .Some("SyntaxError: Unterminated array literal") }
         }
         .LBrace => {
-            let _ = comp_emit(mut c, .NewObject)
+            let begin = comp_emit(mut c, .NewObject { fields: 0u32 })
+            let fields = 0u32
+            let has_proto = false
             while !(comp_peek_kind(c) is .RBrace) && !(comp_peek_kind(c) is .Eof) && c.error.is_none() {
                 if comp_peek_kind(c) is .DotDotDot {
                     comp_skip(mut c)
@@ -1134,7 +1136,7 @@ priv fn comp_parse_primary(mut c: Compiler) {
                     } else {
                         let _ = comp_emit(mut c, .PushUndef)
                     }
-                    let _ = comp_emit(mut c, .SetIndex)
+                    let _ = comp_emit(mut c, .DefineDataKey)
                     let _ = comp_emit(mut c, .Pop)
                     if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
                     continue
@@ -1206,18 +1208,25 @@ priv fn comp_parse_primary(mut c: Compiler) {
                         single_param: .None
                     })
                     let _ = comp_emit(mut c, .MakeClosure { fn_id })
-                    let _ = comp_emit(mut c, .SetIndex)
+                    let _ = comp_emit(mut c, .DefineDataKey)
                     let _ = comp_emit(mut c, .Pop)
                     if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
                     continue
                 }
                 let pid = comp_token_name(mut c, c.pos)
                 comp_skip(mut c)
+                fields += 1u32
                 let _ = comp_emit(mut c, .Dup)
                 if comp_peek_kind(c) is .Colon {
                     comp_skip(mut c)
                     comp_parse_assignment(mut c)
-                    let _ = comp_emit(mut c, .SetProp { name_id: pid })
+                    if c.heap.strings[pid.to_u64()] == "__proto__" {
+                        if has_proto && c.error.is_none() {
+                            c.error = .Some("SyntaxError: Duplicate __proto__ fields in object literal")
+                        }
+                        has_proto = true
+                        let _ = comp_emit(mut c, .LiteralPrototype)
+                    } else { let _ = comp_emit(mut c, .DefineData { name_id: pid }) }
                     let _ = comp_emit(mut c, .Pop)
                 } else if comp_peek_kind(c) is .LParen {
                     let fn_id = comp_compile_function_body(mut c, FnCompileSpec {
@@ -1230,17 +1239,20 @@ priv fn comp_parse_primary(mut c: Compiler) {
                         single_param: .None
                     })
                     let _ = comp_emit(mut c, .MakeClosure { fn_id })
-                    let _ = comp_emit(mut c, .SetProp { name_id: pid })
+                    let _ = comp_emit(mut c, .DefineData { name_id: pid })
                     let _ = comp_emit(mut c, .Pop)
                 } else {
                     let _ = comp_emit(mut c, .LoadVar { name_id: pid })
-                    let _ = comp_emit(mut c, .SetProp { name_id: pid })
+                    let _ = comp_emit(mut c, .DefineData { name_id: pid })
                     let _ = comp_emit(mut c, .Pop)
                 }
                 if comp_peek_kind(c) is .Comma { comp_skip(mut c) }
             }
             if comp_peek_kind(c) is .RBrace { comp_skip(mut c) }
             else if c.error.is_none() { c.error = .Some("SyntaxError: Unterminated object literal") }
+            if fields > 0u32 && c.error.is_none() {
+                c.chunks[c.cur_chunk].code[begin.to_u64()] = .NewObject { fields }
+            }
         }
         _ => {
             let _ = comp_emit(mut c, .PushUndef)

@@ -4068,3 +4068,49 @@ test "one regex can retain sixteen distinct inputs with identical low atom bits"
         assert found
     }
 }
+
+test "literal fields define own data without invoking inherited setters" {
+    let src = r#"
+        var hits = 0, x = 4;
+        var p = {set x(v) { hits++; }, get y() { return 20; }, z: 5};
+        Object.freeze(p);
+        var a = {__proto__:p, x:1, y:2, z:3};
+        var b = {__proto__:p, x, ['y']:7, z(){return 8}};
+        var d = Object.getOwnPropertyDescriptor(a,'x');
+        var lookup = [hits, a.x,a.y,a.z,b.x,b.y,b.z(),d.enumerable,d.writable,d.configurable];
+        var c = {__proto__:p};
+        c.x = 10;
+        lookup.join('/') + '/' + hits;
+    "#
+    let result = eval(src)
+    assert result.error.is_none()
+    assert result.value == "0/1/2/3/4/7/8/true/true/true/1"
+    assert result.value == eval_unoptimized(src).value
+}
+
+test "a later literal field replaces a configurable accessor in place" {
+    let src = r#"
+        var hits = 0, sym = Symbol("x");
+        var a = {
+            set x(v){ hits++; }, get y(){ return 0; }, get z(){ return 0; },
+            get [sym](){ return 0; }, x:1, ['y']:2, ...{z:3}, [sym]:4
+        };
+        a.x++;
+        [Object.keys(a).join(''),a.x,a.y,a.z,a[sym],hits].join('/');
+    "#
+    let result = eval(src)
+    assert result.error.is_none() && result.value == "xyz/2/2/3/4/0"
+    assert result.value == eval_unoptimized(src).value
+}
+
+test "only colon-form literal prototype setters affect the prototype" {
+    let src = r#"
+        var __proto__ = 7, p = {x:1};
+        var a = {__proto__:p, ['__proto__']:4}, b = {__proto__}, c = {__proto__() {return 2}};
+        [Object.getPrototypeOf(a)===p, a.__proto__, b.__proto__, c.__proto__()].join('/');
+    "#
+    let result = eval(src)
+    assert result.error.is_none() && result.value == "true/4/7/2"
+    assert result.value == eval_unoptimized(src).value
+    assert eval("({ __proto__: null, '__proto__': {} })").error.is_some()
+}

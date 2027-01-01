@@ -31,7 +31,10 @@ pub enum Op {
     Gte
     Jump { target: u32 }
     JumpIfFalse { target: u32 }
-    NewObject
+    NewObject { fields: u32 }
+    DefineData { name_id: u32 }
+    DefineDataKey
+    LiteralPrototype
     NewArray { count: u32 }
     GetProp { name_id: u32 }
     SetProp { name_id: u32 }
