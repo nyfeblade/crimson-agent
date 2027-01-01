@@ -1,0 +1,8 @@
+op,cycle,edit,nodes,bytes_in_use,footprint,vmmap_allocated,vmmap_fragmentation
+init,0,0,185,64320,1216K,63K,337K
+extract,1,8,11604,10289248,14.8M,9.8M,4000K
+press,1,1,10278,9700432,14.1M,9473K,3839K
+reset,1,0,217,103424,16.8M,101K,12.8M
+wait,1,0,9674,9410496,13.6M,9190K,3642K
+reset,11,0,217,103424,22.0M,101K,18.0M
+reset,40,0,217,103424,29.8M,101K,25.8M

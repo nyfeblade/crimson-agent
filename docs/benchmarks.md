@@ -2,6 +2,8 @@
 
 ## January 1, 2027 · Crimson Agent e46fceb
 
+[Follow-up CPU and memory profile](e46fceb-resources.md) · Includes interpreter samples, compiler activity and 40 cycles in each of 20 reused workers.
+
 **Crimson 955/1,000 · Blood Browser 905/1,000 · Package gate blocked.** [Task ledger](e46fceb-results.csv) · [Candidate e46fceb](https://github.com/nyfeblade/crimson-agent/commit/e46fceb756e917913f336cee7020ed20537bdd8c) · [Control c21d47f](https://github.com/nyfeblade/crimson-agent/commit/c21d47fae30f1106b23f80e1fefc0f4312655b25) · [Release rules](RELEASE-GATE.md)
 
 Measured on Apple M1 Pro, macOS 27.2.1, with Blood Browser 0.1.12, Playwright 1.66.1 and Chromium 161.0.8219.4. The candidate is 7,300,838 bytes. The sessions use disposable local identities. The tests exclude agent inference and real accounts.

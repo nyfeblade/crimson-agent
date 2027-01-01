@@ -1,0 +1,7 @@
+group,count,total
+Not mapped,341,1046
+Other mapped loop code,205,1046
+Loop and opcode selection,178,1046
+Property and index ops,172,1046
+Variable access,89,1046
+Call and return,61,1046

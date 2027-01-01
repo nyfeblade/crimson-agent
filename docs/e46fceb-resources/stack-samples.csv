@@ -1,0 +1,1367 @@
+profile,op,group,leaf,count
+react-gate-1,press,Interpreter loop with inlined helpers,js.vm_exec_chunk_loop_inner,732
+react-gate-1,press,Garbage collection,js.vm_maybe_gc,106
+react-gate-1,press,Other JavaScript functions,js.vm_step_extended,39
+react-gate-1,press,Other JavaScript functions,js.vm_get_property,30
+react-gate-1,press,Other JavaScript functions,js.heap_record_prop_add,22
+react-gate-1,press,Other JavaScript functions,js.lookup_binding,20
+react-gate-1,press,"Runtime, standard library and OS",system._tlv_get_addr,19
+react-gate-1,press,Other JavaScript functions,js.vm_dispatch_method_on,18
+react-gate-1,press,Other JavaScript functions,js.find_own_prop_idx,14
+react-gate-1,press,"Runtime, standard library and OS",system._platform_memcmp,13
+react-gate-1,press,Other JavaScript functions,js.call_native_fn,12
+react-gate-1,press,Other JavaScript functions,js.vm_exec_chunk_entry,12
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_free_tc,11
+react-gate-1,press,Other JavaScript functions,js.bind_id,11
+react-gate-1,press,Applying mutations and updating layout,css.cascade_styles,11
+react-gate-1,press,Other JavaScript functions,js.call_regexp_method,10
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_malloc_tc,9
+react-gate-1,press,"Runtime, standard library and OS",runtime.rt_scrub_range,9
+react-gate-1,press,Other JavaScript functions,js.intern_key,9
+react-gate-1,press,Other JavaScript functions,js.strict_eq,8
+react-gate-1,press,Other JavaScript functions,js.define_property_from_object,8
+react-gate-1,press,Applying mutations and updating layout,system._platform_memmove,8
+react-gate-1,press,Applying mutations and updating layout,layout.layout_inline_items,8
+react-gate-1,press,Other JavaScript functions,js.is_callable,7
+react-gate-1,press,Garbage collection,runtime.rt_scrub_range,7
+react-gate-1,press,Other JavaScript functions,js.parse_js_num_str,7
+react-gate-1,press,Applying mutations and updating layout,dom.collect_text,7
+react-gate-1,press,Other JavaScript functions,js.call_string_method,6
+react-gate-1,press,"Runtime, standard library and OS",system._platform_memmove,6
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_grow_val_slow,6
+react-gate-1,press,Applying mutations and updating layout,layout.layout_block_flow,6
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_tiny,5
+react-gate-1,press,Other JavaScript functions,js.get_own_prop_key,5
+react-gate-1,press,Applying mutations and updating layout,font.glyph_advance_px,5
+react-gate-1,press,Applying mutations and updating layout,layout.collect_inline_items,5
+react-gate-1,press,Applying mutations and updating layout,system._xzm_free_tc,5
+react-gate-1,press,Applying mutations and updating layout,runtime.rt_scrub_range,5
+react-gate-1,press,Other JavaScript functions,js.array_map_or_filter,4
+react-gate-1,press,"Runtime, standard library and OS",system._malloc_zone_malloc,4
+react-gate-1,press,Garbage collection,system._xzm_free_tc,4
+react-gate-1,press,Other JavaScript functions,js.vm_invoke_val,4
+react-gate-1,press,"Runtime, standard library and OS",runtime.block_release,4
+react-gate-1,press,Other JavaScript functions,js.intern_str,4
+react-gate-1,press,Applying mutations and updating layout,system._tlv_get_addr,4
+react-gate-1,press,Applying mutations and updating layout,engine.seed_js_dom_snapshot,4
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_free_sanitized,3
+react-gate-1,press,"Runtime, standard library and OS",std.get_view_str,3
+react-gate-1,press,Other JavaScript functions,js.vm_set_property,3
+react-gate-1,press,Other JavaScript functions,js.read_inherited,3
+react-gate-1,press,Other JavaScript functions,js.vm_to_number,3
+react-gate-1,press,Other JavaScript functions,js.store_binding,3
+react-gate-1,press,Other JavaScript functions,js.set_prop_key,3
+react-gate-1,press,Garbage collection,runtime.buf_free_sized,3
+react-gate-1,press,Other JavaScript functions,js.dom_find_node_idx,3
+react-gate-1,press,Applying mutations and updating layout,system._xzm_malloc_tc,3
+react-gate-1,press,Applying mutations and updating layout,js.dom_link_edge,3
+react-gate-1,press,Applying mutations and updating layout,system._platform_memcmp,3
+react-gate-1,press,Applying mutations and updating layout,std.get_view_str,3
+react-gate-1,press,Applying mutations and updating layout,std.insert,3
+react-gate-1,press,Other browser code,core.ascii_lower,2
+react-gate-1,press,Other JavaScript functions,js.snapshot_plain_keys,2
+react-gate-1,press,Other JavaScript functions,js.call_array_method,2
+react-gate-1,press,Garbage collection,system.__blood_drop_t_JsObject,2
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_slow,2
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_free_sized,2
+react-gate-1,press,"Runtime, standard library and OS",std.Show_for_u64,2
+react-gate-1,press,"Runtime, standard library and OS",system._free,2
+react-gate-1,press,Other JavaScript functions,js.alloc_bound_fn_object,2
+react-gate-1,press,Other JavaScript functions,js.lookup_slot,2
+react-gate-1,press,Other JavaScript functions,js.dom_flush_attached_subtree,2
+react-gate-1,press,Garbage collection,system._tlv_get_addr,2
+react-gate-1,press,Applying mutations and updating layout,layout.layout_node_with_floats,2
+react-gate-1,press,Applying mutations and updating layout,std.trim,2
+react-gate-1,press,Applying mutations and updating layout,layout.resolve_height,2
+react-gate-1,press,Applying mutations and updating layout,layout.measure_content_overflow_extent,2
+react-gate-1,press,Applying mutations and updating layout,css.split_top_level,2
+react-gate-1,press,Applying mutations and updating layout,dom.get_attr,2
+react-gate-1,press,Applying mutations and updating layout,dom.append_child,2
+react-gate-1,press,"Runtime, standard library and OS",std.parse_f64_general,1
+react-gate-1,press,Other JavaScript functions,js.re_exec_at,1
+react-gate-1,press,"Runtime, standard library and OS",std.parse_f64_fallback,1
+react-gate-1,press,Other JavaScript functions,js.parse_alternative,1
+react-gate-1,press,"Runtime, standard library and OS",std.Iter_text_Char_for_text_Chars,1
+react-gate-1,press,"Runtime, standard library and OS",system.DYLD-STUB$$memcmp,1
+react-gate-1,press,Other JavaScript functions,js.vm_dom_get_attr,1
+react-gate-1,press,Other JavaScript functions,js.parse_class_tokens,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_copy_val_aligned,1
+react-gate-1,press,Other JavaScript functions,js.assign_record,1
+react-gate-1,press,Other JavaScript functions,js.dom_event_property,1
+react-gate-1,press,Other JavaScript functions,js.typeof_of,1
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_from_freelist_chunk,1
+react-gate-1,press,Other JavaScript functions,js.new_element_object,1
+react-gate-1,press,Other JavaScript functions,js.dom_link_edge,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.str_push_slow_place,1
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_xzone_find_and_malloc_from_freelist_chunk,1
+react-gate-1,press,Other JavaScript functions,js.extract_arg_list,1
+react-gate-1,press,Other JavaScript functions,js.arguments_object,1
+react-gate-1,press,Other JavaScript functions,js.prop_set_accessor,1
+react-gate-1,press,Other JavaScript functions,js.array_species_result,1
+react-gate-1,press,Other JavaScript functions,js.visit_array_like,1
+react-gate-1,press,Other JavaScript functions,js.set_prop_non_enum,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_aligned,1
+react-gate-1,press,Other JavaScript functions,js.fold_binary_num_cmp,1
+react-gate-1,press,Other JavaScript functions,js.vm_construct_val,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.str_clone_val_slow,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.str_push_bytes,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.block_new,1
+react-gate-1,press,Other JavaScript functions,js.json_stringify_vm_opts,1
+react-gate-1,press,"Runtime, standard library and OS",std.hash_bytes_long,1
+react-gate-1,press,"Runtime, standard library and OS",runtime.str_push_grow,1
+react-gate-1,press,Other JavaScript functions,js.vm_box_primitive,1
+react-gate-1,press,Other JavaScript functions,js.vm_make_closure,1
+react-gate-1,press,Other JavaScript functions,js.is_truthy,1
+react-gate-1,press,Other JavaScript functions,js.call_language_intrinsic,1
+react-gate-1,press,Other JavaScript functions,js.vm_set_obj_prop_dom_hook,1
+react-gate-1,press,Other JavaScript functions,js.dom_tree_property,1
+react-gate-1,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_small_freelist,1
+react-gate-1,press,Other JavaScript functions,js.fold_binary_num_arith,1
+react-gate-1,press,Other JavaScript functions,js.transition_delete,1
+react-gate-1,press,Garbage collection,js.mark_obj_id,1
+react-gate-1,press,Garbage collection,js.recycle_env,1
+react-gate-1,press,Other JavaScript functions,js.recycle_env,1
+react-gate-1,press,Applying mutations and updating layout,layout.estimate_content_min_max_width,1
+react-gate-1,press,Applying mutations and updating layout,runtime.str_push_bytes,1
+react-gate-1,press,Applying mutations and updating layout,layout.append_runs,1
+react-gate-1,press,Applying mutations and updating layout,system.DYLD-STUB$$memcpy,1
+react-gate-1,press,Applying mutations and updating layout,layout.breaks_inline_flow,1
+react-gate-1,press,Applying mutations and updating layout,core.collapse_whitespace,1
+react-gate-1,press,Applying mutations and updating layout,layout.wrap_cursor,1
+react-gate-1,press,Applying mutations and updating layout,layout.finalize_inline_line,1
+react-gate-1,press,Applying mutations and updating layout,runtime.buf_alloc_class_slow,1
+react-gate-1,press,Applying mutations and updating layout,layout.alloc_box,1
+react-gate-1,press,Applying mutations and updating layout,runtime.str_free_val,1
+react-gate-1,press,Applying mutations and updating layout,layout.set_box_rects,1
+react-gate-1,press,Applying mutations and updating layout,layout.apply_text_transform,1
+react-gate-1,press,Applying mutations and updating layout,system.__blood_drop_t_LayoutBox,1
+react-gate-1,press,Applying mutations and updating layout,layout.finish_layout,1
+react-gate-1,press,Applying mutations and updating layout,system._malloc_zone_malloc,1
+react-gate-1,press,Applying mutations and updating layout,system._xzm_xzone_malloc_tiny,1
+react-gate-1,press,Applying mutations and updating layout,dom.hidden_by_default,1
+react-gate-1,press,Applying mutations and updating layout,std.lookup,1
+react-gate-1,press,Applying mutations and updating layout,css.is_border_style_kw,1
+react-gate-1,press,Applying mutations and updating layout,system.__blood_drop_t_Map_Str_u64,1
+react-gate-1,press,Applying mutations and updating layout,system.__blood_drop_t_Map_Str_u32,1
+react-gate-1,press,Applying mutations and updating layout,std.split,1
+react-gate-1,press,Applying mutations and updating layout,std.push_str_slow,1
+react-gate-1,press,Applying mutations and updating layout,system.__xzm_xzone_free_to_freelist_chunk,1
+react-gate-1,press,Applying mutations and updating layout,system._free,1
+react-gate-1,press,Applying mutations and updating layout,dom.create_element,1
+react-gate-1,press,Applying mutations and updating layout,dom.set_attr,1
+react-gate-1,press,Applying mutations and updating layout,std.put_slow,1
+react-gate-1,press,Applying mutations and updating layout,core.ascii_lower,1
+react-gate-1,press,Other browser code,engine.deliver_layout_changes,1
+react-gate-1,press,Other browser code,engine.collect_controls,1
+react-gate-1,press,Other JavaScript functions,js.env_define,1
+react-gate-1,press,"Runtime, standard library and OS",std.remove,1
+react-gate-1,press,Other JavaScript functions,js.delete_own_prop_key,1
+react-gate-1,press,"Runtime, standard library and OS",std.seek_str_slow,1
+react-gate-1,press,Other JavaScript functions,js.dom_listener_phase,1
+react-gate-1,load,Other compilation and linking,js.compile_and_append_script,330
+react-gate-1,load,Tokenization,js.tokenize_program,307
+react-gate-1,load,Other load including local I/O,system.kevent64,98
+react-gate-1,load,Script execution,js.vm_exec_chunk_loop_inner,80
+react-gate-1,load,Other compilation and linking,js.comp_parse_stmt,46
+react-gate-1,load,Other load including local I/O,runtime.rt_scrub_range,42
+react-gate-1,load,Other compilation and linking,runtime.rt_scrub_range,37
+react-gate-1,load,Other compilation and linking,js.comp_parse_primary,33
+react-gate-1,load,Other compilation and linking,js.comp_parse_binary,30
+react-gate-1,load,Other compilation and linking,js.comp_parse_unary,25
+react-gate-1,load,Other compilation and linking,js.comp_parse_postfix,22
+react-gate-1,load,Script execution,system._tlv_get_addr,20
+react-gate-1,load,Other compilation and linking,system._tlv_get_addr,18
+react-gate-1,load,Other load including local I/O,system.__recvfrom,18
+react-gate-1,load,Other compilation and linking,js.intern_str,16
+react-gate-1,load,Other load including local I/O,system._platform_memmove,16
+react-gate-1,load,Other compilation and linking,js.comp_parse_assignment,15
+react-gate-1,load,Other load including local I/O,system.__connect,13
+react-gate-1,load,Tokenization,system._platform_memcmp,11
+react-gate-1,load,Tokenization,js.intern_str,10
+react-gate-1,load,Other compilation and linking,runtime.buf_grow_val_slow,10
+react-gate-1,load,Other compilation and linking,js.comp_emit,10
+react-gate-1,load,Script execution,system._platform_memmove,10
+react-gate-1,load,Other page creation,runtime.rt_scrub_range,10
+react-gate-1,load,Other compilation and linking,system._malloc_zone_malloc,9
+react-gate-1,load,Other compilation and linking,system._xzm_xzone_malloc_tiny,9
+react-gate-1,load,Other compilation and linking,system._xzm_malloc_tc,9
+react-gate-1,load,Other compilation and linking,js.comp_compile_function_body,9
+react-gate-1,load,Script execution,runtime.rt_scrub_range,9
+react-gate-1,load,Other load including local I/O,system._platform_memset,9
+react-gate-1,load,Tokenization,system._tlv_get_addr,8
+react-gate-1,load,Tokenization,runtime.rt_scrub_range,8
+react-gate-1,load,Tokenization,runtime.str_slice_v2,8
+react-gate-1,load,Tokenization,js.comment_line_separator,8
+react-gate-1,load,Script execution,js.bind_id,8
+react-gate-1,load,Script execution,js.heap_record_prop_add,7
+react-gate-1,load,Other load including local I/O,system.socket,7
+react-gate-1,load,Other compilation and linking,system._platform_memmove,6
+react-gate-1,load,Other compilation and linking,system._xzm_free_tc,6
+react-gate-1,load,Script execution,js.vm_maybe_gc,6
+react-gate-1,load,Other compilation and linking,js.comp_text_is,5
+react-gate-1,load,Script execution,js.lookup_slot,5
+react-gate-1,load,Script execution,js.vm_get_property,5
+react-gate-1,load,Other load including local I/O,system.__sendto,5
+react-gate-1,load,Tokenization,std.hash_bytes_long,4
+react-gate-1,load,Tokenization,std.seek_str_slow,4
+react-gate-1,load,Other compilation and linking,std.seek_str_slow,4
+react-gate-1,load,Other compilation and linking,std.hash_bytes_long,4
+react-gate-1,load,Other compilation and linking,js.comp_parse_call_args,4
+react-gate-1,load,Script execution,system._xzm_malloc_tc,4
+react-gate-1,load,Script execution,system._xzm_free_tc,4
+react-gate-1,load,Script execution,js.intern_key,4
+react-gate-1,load,Tokenization,js.push_span,3
+react-gate-1,load,Tokenization,std.find_byte3,3
+react-gate-1,load,Tokenization,js.push,3
+react-gate-1,load,Other compilation and linking,js.comp_token_name,3
+react-gate-1,load,Other compilation and linking,std.reindex_index,3
+react-gate-1,load,Other compilation and linking,js.comp_intern_name,3
+react-gate-1,load,Other compilation and linking,system.__blood_drop_t_Buf_Str,3
+react-gate-1,load,Other compilation and linking,system._free,3
+react-gate-1,load,Script execution,system._malloc_zone_malloc,3
+react-gate-1,load,Script execution,runtime.block_new_slow,3
+react-gate-1,load,Script execution,js.intern_str,3
+react-gate-1,load,Script execution,runtime.cache_take_slow,3
+react-gate-1,load,Script execution,js.vm_step_extended,3
+react-gate-1,load,Script execution,js.vm_make_closure,3
+react-gate-1,load,Script execution,js.define_property_from_object,3
+react-gate-1,load,Other page creation,system._platform_memmove,3
+react-gate-1,load,Other load including local I/O,system.getsockopt,3
+react-gate-1,load,Other load including local I/O,agent.load,3
+react-gate-1,load,Tokenization,system._xzm_free_tc,2
+react-gate-1,load,Tokenization,system._platform_memmove,2
+react-gate-1,load,Other compilation and linking,runtime.buf_grow_val,2
+react-gate-1,load,Other compilation and linking,system.mach_absolute_time,2
+react-gate-1,load,Other compilation and linking,runtime.rt_scrub_fill,2
+react-gate-1,load,Script execution,js.re_exec_at,2
+react-gate-1,load,Script execution,js.call_string_method,2
+react-gate-1,load,Script execution,system.DYLD-STUB$$malloc,2
+react-gate-1,load,Script execution,js.key_bucket,2
+react-gate-1,load,Script execution,system._platform_memcmp,2
+react-gate-1,load,Script execution,js.lookup_binding,2
+react-gate-1,load,Other page creation,js.vm_new,2
+react-gate-1,load,Other page creation,js.intern_str,2
+react-gate-1,load,Other page creation,js.intern_key,2
+react-gate-1,load,Other page creation,js.set_prop_non_enum,2
+react-gate-1,load,Other page creation,css.cascade_styles,2
+react-gate-1,load,Other page creation,js.lookup_slot,2
+react-gate-1,load,Other load including local I/O,library.on_final_head,2
+react-gate-1,load,Other load including local I/O,system._xzm_xzone_malloc_small_freelist,2
+react-gate-1,load,Other load including local I/O,net.fetch_http_with_policy,2
+react-gate-1,load,Other load including local I/O,std.validate_utf8_slow,2
+react-gate-1,load,Tokenization,system._xzm_malloc_tc,1
+react-gate-1,load,Tokenization,system.DYLD-STUB$$memcmp,1
+react-gate-1,load,Tokenization,system._free,1
+react-gate-1,load,Tokenization,runtime.block_release,1
+react-gate-1,load,Tokenization,std.eq,1
+react-gate-1,load,Tokenization,system.__blood_drop_t_Buf_Str,1
+react-gate-1,load,Tokenization,runtime.str_free_val,1
+react-gate-1,load,Tokenization,system.mach_vm_reclaim_try_enter,1
+react-gate-1,load,Tokenization,system._malloc_zone_malloc,1
+react-gate-1,load,Tokenization,std.find_byte2,1
+react-gate-1,load,Tokenization,runtime.buf_regrow_u8_val_slow,1
+react-gate-1,load,Other compilation and linking,runtime.buf_free_sanitized,1
+react-gate-1,load,Other compilation and linking,runtime.block_new_slow,1
+react-gate-1,load,Other compilation and linking,system._platform_memcmp,1
+react-gate-1,load,Other compilation and linking,js.comp_parse_switch_stmt,1
+react-gate-1,load,Other compilation and linking,system.DYLD-STUB$$memcmp,1
+react-gate-1,load,Other compilation and linking,system.xzm_malloc_zone_try_free_default_tc,1
+react-gate-1,load,Other compilation and linking,system._xzm_free_large_huge,1
+react-gate-1,load,Other compilation and linking,system.__xzm_xzone_free_to_freelist_chunk,1
+react-gate-1,load,Other compilation and linking,system._xzm_xzone_malloc_small_freelist,1
+react-gate-1,load,Other compilation and linking,runtime.cache_take_slow,1
+react-gate-1,load,Other compilation and linking,runtime.str_clone_val,1
+react-gate-1,load,Other compilation and linking,system.DYLD-STUB$$free,1
+react-gate-1,load,Other compilation and linking,js.comp_emit_token_str,1
+react-gate-1,load,Other compilation and linking,js.comp_cur_pc,1
+react-gate-1,load,Other compilation and linking,std.pop,1
+react-gate-1,load,Other compilation and linking,system._xzm_xzone_find_and_malloc_from_freelist_chunk,1
+react-gate-1,load,Other compilation and linking,runtime.block_new,1
+react-gate-1,load,Other compilation and linking,system.xzm_reclaim_mark_free_locked,1
+react-gate-1,load,Other compilation and linking,system.__blood_drop_t_Map_Str_u32,1
+react-gate-1,load,Script execution,runtime.block_release,1
+react-gate-1,load,Script execution,runtime.block_new,1
+react-gate-1,load,Script execution,js.parse_js_num_str,1
+react-gate-1,load,Script execution,runtime.str_push_grow,1
+react-gate-1,load,Script execution,js.push_utf8_cp,1
+react-gate-1,load,Script execution,runtime.buf_free_sized,1
+react-gate-1,load,Script execution,js.regexp_flags,1
+react-gate-1,load,Script execution,system.mach_vm_reclaim_update_kernel_accounting_trap,1
+react-gate-1,load,Script execution,system._xzm_xzone_malloc_tiny,1
+react-gate-1,load,Script execution,runtime.buf_grow_val_slow,1
+react-gate-1,load,Script execution,system._free,1
+react-gate-1,load,Script execution,js.vm_dispatch_method_on,1
+react-gate-1,load,Script execution,system._xzm_chunk_list_pop,1
+react-gate-1,load,Script execution,js.parse_escape_char,1
+react-gate-1,load,Script execution,js.vm_has_property,1
+react-gate-1,load,Script execution,js.val_to_string_depth,1
+react-gate-1,load,Script execution,js.get_own_prop_key,1
+react-gate-1,load,Script execution,js.make_error_obj,1
+react-gate-1,load,Script execution,js.find_own_prop_idx,1
+react-gate-1,load,Script execution,runtime.buf_regrow_u8_val_aligned,1
+react-gate-1,load,Script execution,std.eq,1
+react-gate-1,load,Script execution,system._xzm_xzone_malloc_from_freelist_chunk,1
+react-gate-1,load,Script execution,js.dom_control_flag,1
+react-gate-1,load,Script execution,runtime.buf_regrow_u8_val_slow,1
+react-gate-1,load,Script execution,std.to_str,1
+react-gate-1,load,Script execution,js.vm_dom_has_class,1
+react-gate-1,load,Script execution,js.alloc_object_with_proto,1
+react-gate-1,load,Other page creation,js.vm_exec_chunk_entry,1
+react-gate-1,load,Other page creation,system._xzm_xzone_malloc_tiny,1
+react-gate-1,load,Other page creation,js.bind_id,1
+react-gate-1,load,Other page creation,system._tlv_get_addr,1
+react-gate-1,load,Other page creation,css.resolve_winners,1
+react-gate-1,load,Other page creation,system.__blood_drop_t_Buf_Map_Str_Str,1
+react-gate-1,load,Other page creation,js.env_get,1
+react-gate-1,load,Other page creation,system._xzm_free_tc,1
+react-gate-1,load,Other page creation,engine.seed_js_dom_snapshot,1
+react-gate-1,load,Other page creation,std.trim,1
+react-gate-1,load,Other page creation,dom.collect_text,1
+react-gate-1,load,Other page creation,js.dom_link_edge,1
+react-gate-1,load,Other page creation,layout.layout_inline_items,1
+react-gate-1,load,Other page creation,std.insert,1
+react-gate-1,load,Other page creation,core.parse,1
+react-gate-1,load,Other page creation,system._xzm_segment_group_segment_span_mark_allocated,1
+react-gate-1,load,Other load including local I/O,system.xzm_malloc_zone_malloc_type_malloc_tc,1
+react-gate-1,load,Other load including local I/O,library.reactor_waiter_valid,1
+react-gate-1,load,Other load including local I/O,system.DYLD-STUB$$memcpy,1
+react-gate-1,load,Other load including local I/O,std.darwin_apply,1
+react-gate-1,load,Other load including local I/O,std.system_wait,1
+react-gate-1,load,Other load including local I/O,system._tlv_get_addr,1
+react-gate-1,load,Other load including local I/O,system._xzm_segment_group_find_and_allocate_chunk,1
+react-gate-1,load,Other load including local I/O,runtime.buf_free_sanitized,1
+react-gate-1,load,Other load including local I/O,sandbox.normalize_hsts_host,1
+react-gate-1,load,Other load including local I/O,core.parse,1
+react-gate-1,load,Other load including local I/O,system.__fcntl,1
+react-gate-1,load,Other load including local I/O,library.prune_idle_inner,1
+react-gate-1,load,Other load including local I/O,system._xzm_xzone_malloc_tiny,1
+react-gate-1,load,Other load including local I/O,runtime.buf_regrow_u8_val,1
+react-gate-1,load,Other load including local I/O,library.fetch_conn_tokens,1
+react-gate-1,load,Other load including local I/O,library.reactor_drain_cmds,1
+react-gate-1,load,Other load including local I/O,net.try_add_header,1
+react-gate-1,load,Other load including local I/O,system.__blood_drop_t_Token,1
+react-gate-1,load,Other load including local I/O,sandbox.split_ascii_ws,1
+react-gate-2,press,Interpreter loop with inlined helpers,js.vm_exec_chunk_loop_inner,634
+react-gate-2,press,Garbage collection,js.vm_maybe_gc,125
+react-gate-2,press,Other JavaScript functions,js.vm_step_extended,37
+react-gate-2,press,Other JavaScript functions,js.vm_dispatch_method_on,24
+react-gate-2,press,Other JavaScript functions,js.vm_get_property,23
+react-gate-2,press,"Runtime, standard library and OS",system._platform_memcmp,18
+react-gate-2,press,Applying mutations and updating layout,css.cascade_styles,16
+react-gate-2,press,Other JavaScript functions,js.heap_record_prop_add,15
+react-gate-2,press,"Runtime, standard library and OS",system._tlv_get_addr,13
+react-gate-2,press,Other JavaScript functions,js.bind_id,13
+react-gate-2,press,Other JavaScript functions,js.call_array_method,11
+react-gate-2,press,Other JavaScript functions,js.call_native_fn,10
+react-gate-2,press,Other JavaScript functions,js.lookup_binding,10
+react-gate-2,press,Applying mutations and updating layout,layout.layout_inline_items,10
+react-gate-2,press,Other JavaScript functions,js.find_own_prop_idx,9
+react-gate-2,press,Other JavaScript functions,js.vm_exec_chunk_entry,9
+react-gate-2,press,"Runtime, standard library and OS",system._platform_memmove,8
+react-gate-2,press,"Runtime, standard library and OS",system._xzm_malloc_tc,8
+react-gate-2,press,Other JavaScript functions,js.define_property_from_object,8
+react-gate-2,press,Applying mutations and updating layout,system._platform_memmove,8
+react-gate-2,press,Other JavaScript functions,js.call_regexp_method,7
+react-gate-2,press,Garbage collection,runtime.rt_scrub_range,7
+react-gate-2,press,"Runtime, standard library and OS",runtime.rt_scrub_range,7
+react-gate-2,press,Other JavaScript functions,js.vm_invoke_val,7
+react-gate-2,press,Applying mutations and updating layout,dom.collect_text,7
+react-gate-2,press,"Runtime, standard library and OS",system._xzm_free_tc,6
+react-gate-2,press,Other JavaScript functions,js.call_string_method,6
+react-gate-2,press,"Runtime, standard library and OS",system._malloc_zone_malloc,6
+react-gate-2,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_tiny,6
+react-gate-2,press,Other JavaScript functions,js.vm_set_property,6
+react-gate-2,press,Other JavaScript functions,js.val_to_string_depth,6
+react-gate-2,press,"Runtime, standard library and OS",runtime.buf_grow_val_slow,5
+react-gate-2,press,Garbage collection,system._xzm_free_tc,5
+react-gate-2,press,Other JavaScript functions,js.get_own_prop_key,5
+react-gate-2,press,Applying mutations and updating layout,runtime.rt_scrub_range,5
+react-gate-2,press,Applying mutations and updating layout,css.apply_decl,5
+react-gate-2,press,Other JavaScript functions,js.intern_str,4
+react-gate-2,press,Other JavaScript functions,js.assign_record,4
+react-gate-2,press,Other JavaScript functions,js.intern_key,4
+react-gate-2,press,Other JavaScript functions,js.store_binding,4
+react-gate-2,press,Garbage collection,system.free,4
+react-gate-2,press,Applying mutations and updating layout,system._malloc_zone_malloc,4
+react-gate-2,press,Applying mutations and updating layout,dom.get_attr,4
+react-gate-2,press,Applying mutations and updating layout,system._xzm_free_tc,4
+react-gate-2,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_slow,3
+react-gate-2,press,Other JavaScript functions,js.parse_js_num_str,3
+react-gate-2,press,Other JavaScript functions,js.set_prop_non_enum,3
+react-gate-2,press,Other JavaScript functions,js.get_str,3
+react-gate-2,press,Other JavaScript functions,js.delete_own_prop_key,3
+react-gate-2,press,Other JavaScript functions,js.set_prop_key,3
+react-gate-2,press,Applying mutations and updating layout,layout.layout_block_flow,3
+react-gate-2,press,Applying mutations and updating layout,font.glyph_advance_px,3
+react-gate-2,press,Applying mutations and updating layout,system.__blood_drop_t_LayoutBox,3
+react-gate-2,press,Applying mutations and updating layout,system._platform_memcmp,3
+react-gate-2,press,Applying mutations and updating layout,engine.seed_js_dom_snapshot,3
+react-gate-2,press,"Runtime, standard library and OS",system._free,2
+react-gate-2,press,Garbage collection,system.__xzm_xzone_free_to_freelist_chunk,2
+react-gate-2,press,Other JavaScript functions,js.re_exec_at,2
+react-gate-2,press,"Runtime, standard library and OS",system.DYLD-STUB$$malloc,2
+react-gate-2,press,"Runtime, standard library and OS",runtime.buf_free_sized,2
+react-gate-2,press,Other browser code,core.ascii_lower,2
+react-gate-2,press,"Runtime, standard library and OS",std.insert,2
+react-gate-2,press,"Runtime, standard library and OS",std.seek_str_slow,2
+react-gate-2,press,Other JavaScript functions,js.vm_to_number,2
+react-gate-2,press,"Runtime, standard library and OS",runtime.block_new_slow,2
+react-gate-2,press,Other JavaScript functions,js.call_object_freeze,2
+react-gate-2,press,Other JavaScript functions,js.read_inherited,2
+react-gate-2,press,Other JavaScript functions,js.loop_binding,2
+react-gate-2,press,Other JavaScript functions,js.vm_make_closure,2
+react-gate-2,press,"Runtime, standard library and OS",std.get_view_str,2
+react-gate-2,press,Other JavaScript functions,js.dom_flush_attached_subtree,2
+react-gate-2,press,Other JavaScript functions,js.call_language_intrinsic,2
+react-gate-2,press,Applying mutations and updating layout,system._tlv_get_addr,2
+react-gate-2,press,Applying mutations and updating layout,dom.flat_tree_children,2
+react-gate-2,press,Applying mutations and updating layout,layout.input_text,2
+react-gate-2,press,Applying mutations and updating layout,layout.collect_inline_items,2
+react-gate-2,press,Applying mutations and updating layout,engine.active_document_node,2
+react-gate-2,press,Applying mutations and updating layout,std.insert,2
+react-gate-2,press,Applying mutations and updating layout,engine.apply_dom_edit,2
+react-gate-2,press,Garbage collection,system._tlv_get_addr,1
+react-gate-2,press,Garbage collection,runtime.block_release,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.buf_free_sanitized,1
+react-gate-2,press,Other JavaScript functions,js.typeof_of,1
+react-gate-2,press,Other JavaScript functions,js.vm_dom_set_attr,1
+react-gate-2,press,"Runtime, standard library and OS",system.__blood_drop_t_Buf_Str,1
+react-gate-2,press,"Runtime, standard library and OS",std.push,1
+react-gate-2,press,Other JavaScript functions,js.strict_eq,1
+react-gate-2,press,Garbage collection,js.mark_obj_id,1
+react-gate-2,press,"Runtime, standard library and OS",system._xzm_reclaim_mark_used,1
+react-gate-2,press,Other JavaScript functions,js.call_set_method,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val,1
+react-gate-2,press,Other JavaScript functions,js.new_element_object,1
+react-gate-2,press,Other JavaScript functions,js.dom_ensure_node,1
+react-gate-2,press,Other JavaScript functions,js.dom_append_child_op,1
+react-gate-2,press,Other JavaScript functions,js.is_callable,1
+react-gate-2,press,Garbage collection,system.__blood_drop_t_Buf_PrivateEntry,1
+react-gate-2,press,Garbage collection,runtime.buf_free_sized,1
+react-gate-2,press,Garbage collection,runtime.buf_alloc_class_slow,1
+react-gate-2,press,Other JavaScript functions,js.alloc_bound_fn_object,1
+react-gate-2,press,Other JavaScript functions,js.vm_loose_eq,1
+react-gate-2,press,Other JavaScript functions,js.vm_construct_val,1
+react-gate-2,press,"Runtime, standard library and OS",system.DYLD-STUB$$memcmp,1
+react-gate-2,press,Other JavaScript functions,js.dom_tree_property,1
+react-gate-2,press,Other JavaScript functions,js.lookup_slot,1
+react-gate-2,press,Other JavaScript functions,js.json_escape_str,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.block_release,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.str_free_slow,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.str_free_val,1
+react-gate-2,press,Other JavaScript functions,js.is_truthy,1
+react-gate-2,press,Garbage collection,runtime.buf_regrow_u8_val,1
+react-gate-2,press,Other JavaScript functions,js.transition_delete,1
+react-gate-2,press,Other JavaScript functions,js.vm_dom_get_attr,1
+react-gate-2,press,"Runtime, standard library and OS",runtime.str_clone_val,1
+react-gate-2,press,Other JavaScript functions,js.fold_binary_num_arith,1
+react-gate-2,press,Garbage collection,js.recycle_env,1
+react-gate-2,press,Other JavaScript functions,js.dom_dispatch_path,1
+react-gate-2,press,Other JavaScript functions,js.dom_find_node_idx,1
+react-gate-2,press,Other JavaScript functions,js.finish_turn_result,1
+react-gate-2,press,Other JavaScript functions,js.dispatch_event_turn,1
+react-gate-2,press,Applying mutations and updating layout,layout.wrap_cursor,1
+react-gate-2,press,Applying mutations and updating layout,layout.finalize_inline_line,1
+react-gate-2,press,Applying mutations and updating layout,layout.layout_node_with_floats,1
+react-gate-2,press,Applying mutations and updating layout,dom.input_value,1
+react-gate-2,press,Applying mutations and updating layout,runtime.buf_regrow_u8_val,1
+react-gate-2,press,Applying mutations and updating layout,system._xzm_segment_group_segment_span_free_coalesce,1
+react-gate-2,press,Applying mutations and updating layout,layout.append_runs,1
+react-gate-2,press,Applying mutations and updating layout,layout.apply_text_transform,1
+react-gate-2,press,Applying mutations and updating layout,layout.breaks_inline_flow,1
+react-gate-2,press,Applying mutations and updating layout,layout.measure_content_overflow_extent,1
+react-gate-2,press,Applying mutations and updating layout,layout.layout_document_reusing_boxes,1
+react-gate-2,press,Applying mutations and updating layout,std.parse_f64,1
+react-gate-2,press,Applying mutations and updating layout,runtime.block_release,1
+react-gate-2,press,Applying mutations and updating layout,system._xzm_segment_group_segment_span_free,1
+react-gate-2,press,Applying mutations and updating layout,css.resolve_var,1
+react-gate-2,press,Applying mutations and updating layout,runtime.cache_take_slow,1
+react-gate-2,press,Applying mutations and updating layout,runtime.buf_free_sized,1
+react-gate-2,press,Applying mutations and updating layout,core.collapse_whitespace,1
+react-gate-2,press,Applying mutations and updating layout,system.<deduplicated_symbol>,1
+react-gate-2,press,Applying mutations and updating layout,system._xzm_malloc_tc,1
+react-gate-2,press,Applying mutations and updating layout,runtime.buf_regrow_u8_val_slow,1
+react-gate-2,press,Applying mutations and updating layout,runtime.str_copy_bytes_heap,1
+react-gate-2,press,Applying mutations and updating layout,std.validate_utf8_nonascii,1
+react-gate-2,press,Applying mutations and updating layout,dom.text_content,1
+react-gate-2,press,Applying mutations and updating layout,std.Show_for_u64,1
+react-gate-2,press,Applying mutations and updating layout,js.vm_dom_set_attr,1
+react-gate-2,press,Applying mutations and updating layout,js.sync_live_sheets,1
+react-gate-2,press,Applying mutations and updating layout,dom.append_child,1
+react-gate-2,press,Other browser code,engine.visible_control,1
+react-gate-2,press,Garbage collection,system.__blood_drop_t_Vec_ObjectExtra,1
+react-gate-2,press,Other JavaScript functions,js.alloc_env,1
+react-gate-2,press,Other JavaScript functions,js.vm_exceeded_depth,1
+react-gate-2,press,"Runtime, standard library and OS",std.remove,1
+react-gate-2,press,Applying mutations and updating layout,engine.sync_js_shadow_updates,1
+react-gate-2,press,Other browser code,engine.dispatch_control_key,1
+react-gate-2,load,Other compilation and linking,js.compile_and_append_script,316
+react-gate-2,load,Tokenization,js.tokenize_program,305
+react-gate-2,load,Other load including local I/O,system.kevent64,114
+react-gate-2,load,Script execution,js.vm_exec_chunk_loop_inner,83
+react-gate-2,load,Other compilation and linking,js.comp_parse_primary,42
+react-gate-2,load,Other compilation and linking,runtime.rt_scrub_range,40
+react-gate-2,load,Other compilation and linking,js.comp_parse_stmt,39
+react-gate-2,load,Other load including local I/O,runtime.rt_scrub_range,33
+react-gate-2,load,Other compilation and linking,system._tlv_get_addr,28
+react-gate-2,load,Other compilation and linking,js.comp_parse_postfix,25
+react-gate-2,load,Other compilation and linking,js.comp_parse_binary,22
+react-gate-2,load,Other compilation and linking,js.comp_parse_assignment,19
+react-gate-2,load,Other load including local I/O,system.__recvfrom,15
+react-gate-2,load,Other compilation and linking,js.intern_str,14
+react-gate-2,load,Other load including local I/O,system._platform_memmove,14
+react-gate-2,load,Tokenization,system._platform_memcmp,13
+react-gate-2,load,Other compilation and linking,js.comp_emit,12
+react-gate-2,load,Other compilation and linking,js.comp_parse_unary,11
+react-gate-2,load,Other load including local I/O,system.__connect,11
+react-gate-2,load,Tokenization,js.comment_line_separator,10
+react-gate-2,load,Script execution,js.vm_maybe_gc,10
+react-gate-2,load,Other page creation,runtime.rt_scrub_range,10
+react-gate-2,load,Other compilation and linking,system._platform_memmove,9
+react-gate-2,load,Script execution,system._tlv_get_addr,9
+react-gate-2,load,Script execution,runtime.rt_scrub_range,9
+react-gate-2,load,Script execution,system._platform_memmove,9
+react-gate-2,load,Other compilation and linking,system._xzm_free_tc,8
+react-gate-2,load,Tokenization,js.intern_str,7
+react-gate-2,load,Script execution,runtime.buf_grow_val_slow,7
+react-gate-2,load,Script execution,js.bind_id,7
+react-gate-2,load,Tokenization,system._tlv_get_addr,6
+react-gate-2,load,Other compilation and linking,system._xzm_malloc_tc,6
+react-gate-2,load,Other compilation and linking,system._malloc_zone_malloc,6
+react-gate-2,load,Other compilation and linking,js.comp_compile_function_body,6
+react-gate-2,load,Script execution,js.intern_str,6
+react-gate-2,load,Script execution,js.vm_exec_chunk_entry,6
+react-gate-2,load,Script execution,js.vm_step_extended,6
+react-gate-2,load,Other load including local I/O,system._platform_memset,6
+react-gate-2,load,Tokenization,std.seek_str_slow,5
+react-gate-2,load,Tokenization,js.push_span,5
+react-gate-2,load,Other compilation and linking,js.comp_emit_token_str,5
+react-gate-2,load,Other compilation and linking,js.comp_text_is,5
+react-gate-2,load,Other compilation and linking,runtime.buf_grow_val_slow,5
+react-gate-2,load,Script execution,system._malloc_zone_malloc,5
+react-gate-2,load,Script execution,system._xzm_free_tc,5
+react-gate-2,load,Other load including local I/O,system.socket,5
+react-gate-2,load,Tokenization,runtime.rt_scrub_range,4
+react-gate-2,load,Tokenization,js.push,4
+react-gate-2,load,Other compilation and linking,std.seek_str_slow,4
+react-gate-2,load,Other compilation and linking,js.comp_parse_call_args,4
+react-gate-2,load,Script execution,runtime.buf_regrow_u8_val_slow,4
+react-gate-2,load,Script execution,js.call_string_method,4
+react-gate-2,load,Other page creation,system._platform_memmove,4
+react-gate-2,load,Tokenization,runtime.str_slice_v2,3
+react-gate-2,load,Tokenization,std.find_byte3,3
+react-gate-2,load,Tokenization,system._platform_memmove,3
+react-gate-2,load,Other compilation and linking,js.comp_parse_switch_stmt,3
+react-gate-2,load,Other compilation and linking,js.comp_token_name,3
+react-gate-2,load,Other compilation and linking,system._xzm_xzone_malloc_tiny,3
+react-gate-2,load,Other compilation and linking,system.__blood_drop_t_Buf_Str,3
+react-gate-2,load,Script execution,runtime.buf_free_sized,3
+react-gate-2,load,Script execution,js.lookup_possible_key,3
+react-gate-2,load,Script execution,js.lookup_slot,3
+react-gate-2,load,Script execution,js.heap_record_prop_add,3
+react-gate-2,load,Script execution,js.vm_make_closure,3
+react-gate-2,load,Script execution,js.intern_key,3
+react-gate-2,load,Script execution,js.lookup_binding,3
+react-gate-2,load,Other load including local I/O,std.find_non_ascii,3
+react-gate-2,load,Tokenization,system._malloc_zone_malloc,2
+react-gate-2,load,Tokenization,system.xzm_malloc_zone_try_free_default_tc,2
+react-gate-2,load,Tokenization,std.find_byte2,2
+react-gate-2,load,Other compilation and linking,system.__xzm_xzone_free_to_freelist_chunk,2
+react-gate-2,load,Other compilation and linking,std.hash_bytes_long,2
+react-gate-2,load,Other compilation and linking,runtime.buf_grow_val,2
+react-gate-2,load,Other compilation and linking,system.DYLD-STUB$$free,2
+react-gate-2,load,Other compilation and linking,system._xzm_xzone_malloc_small_freelist,2
+react-gate-2,load,Other compilation and linking,runtime.buf_free_sanitized,2
+react-gate-2,load,Other compilation and linking,runtime.buf_free_sized,2
+react-gate-2,load,Other page creation,system.__xzm_xzone_free_to_freelist_chunk,2
+react-gate-2,load,Script execution,js.re_exec_at,2
+react-gate-2,load,Script execution,system._platform_memcmp,2
+react-gate-2,load,Script execution,js.vm_get_property,2
+react-gate-2,load,Script execution,runtime.block_new,2
+react-gate-2,load,Script execution,js.store_binding,2
+react-gate-2,load,Other page creation,js.vm_new,2
+react-gate-2,load,Other page creation,js.set_prop_non_enum,2
+react-gate-2,load,Other page creation,system._malloc_zone_malloc,2
+react-gate-2,load,Other page creation,core.ascii_lower,2
+react-gate-2,load,Other load including local I/O,system.close,2
+react-gate-2,load,Other load including local I/O,system.clock_gettime_nsec_np,2
+react-gate-2,load,Other load including local I/O,library.reactor_flush_events,2
+react-gate-2,load,Other load including local I/O,system.mach_absolute_time,2
+react-gate-2,load,Other load including local I/O,system._xzm_free_tc,2
+react-gate-2,load,Other load including local I/O,library.start_slot_connection,2
+react-gate-2,load,Other load including local I/O,system.getsockopt,2
+react-gate-2,load,Other load including local I/O,std.push_u64,2
+react-gate-2,load,Other load including local I/O,agent.load,2
+react-gate-2,load,Tokenization,runtime.str_copy_bytes_heap,1
+react-gate-2,load,Tokenization,system.DYLD-STUB$$free,1
+react-gate-2,load,Tokenization,runtime.block_release,1
+react-gate-2,load,Tokenization,runtime.str_free_val,1
+react-gate-2,load,Tokenization,system.__blood_drop_t_Buf_Str,1
+react-gate-2,load,Other compilation and linking,js.push,1
+react-gate-2,load,Tokenization,runtime.buf_free_sanitized,1
+react-gate-2,load,Tokenization,runtime.str_clone_val,1
+react-gate-2,load,Other compilation and linking,runtime.str_push_slow_place,1
+react-gate-2,load,Other compilation and linking,js.comp_cur_pc,1
+react-gate-2,load,Other compilation and linking,system._xzm_free_large_huge,1
+react-gate-2,load,Other compilation and linking,system.mach_vm_reclaim_try_cancel,1
+react-gate-2,load,Other compilation and linking,runtime.cache_take_slow,1
+react-gate-2,load,Other compilation and linking,js.comp_begin_lexical_scope,1
+react-gate-2,load,Other compilation and linking,system.xzm_malloc_zone_try_free_default_tc,1
+react-gate-2,load,Other compilation and linking,system.mach_absolute_time,1
+react-gate-2,load,Other compilation and linking,std.reindex_index,1
+react-gate-2,load,Other compilation and linking,js.comp_patch_jump,1
+react-gate-2,load,Other compilation and linking,system.malloc,1
+react-gate-2,load,Other compilation and linking,system._free,1
+react-gate-2,load,Other page creation,system.__blood_drop_t_Buf_Str,1
+react-gate-2,load,Other compilation and linking,system._xzm_xzone_malloc_freelist_outlined,1
+react-gate-2,load,Other compilation and linking,js.fold_binary_num_arith,1
+react-gate-2,load,Script execution,system._platform_memset,1
+react-gate-2,load,Script execution,system.xzm_malloc_zone_try_free_default_tc,1
+react-gate-2,load,Script execution,runtime.buf_free_sanitized,1
+react-gate-2,load,Script execution,js.vm_invoke_val,1
+react-gate-2,load,Script execution,system._free,1
+react-gate-2,load,Script execution,runtime.block_release,1
+react-gate-2,load,Script execution,js.vm_construct_val,1
+react-gate-2,load,Script execution,system._xzm_xzone_malloc_small_freelist,1
+react-gate-2,load,Script execution,runtime.block_new_slow,1
+react-gate-2,load,Script execution,js.chars_slice_to_str,1
+react-gate-2,load,Script execution,runtime.str_push_grow,1
+react-gate-2,load,Script execution,js.call_array_method,1
+react-gate-2,load,Script execution,std.to_str,1
+react-gate-2,load,Script execution,system.__xzm_xzone_free_to_freelist_chunk,1
+react-gate-2,load,Script execution,js.str_to_chars,1
+react-gate-2,load,Script execution,system._xzm_malloc_tc,1
+react-gate-2,load,Script execution,runtime.cache_take_slow,1
+react-gate-2,load,Script execution,js.define_property_from_object,1
+react-gate-2,load,Script execution,js.append_data_property,1
+react-gate-2,load,Script execution,system.malloc,1
+react-gate-2,load,Script execution,system.mach_vm_reclaim_try_cancel,1
+react-gate-2,load,Script execution,runtime.buf_grow_val,1
+react-gate-2,load,Script execution,js.assign_record,1
+react-gate-2,load,Script execution,js.snapshot_plain_keys,1
+react-gate-2,load,Script execution,js.find_own_prop_idx,1
+react-gate-2,load,Script execution,js.vm_set_property,1
+react-gate-2,load,Script execution,js.val_to_string_depth,1
+react-gate-2,load,Script execution,js.strict_eq,1
+react-gate-2,load,Script execution,js.call_native_fn,1
+react-gate-2,load,Script execution,system._xzm_xzone_malloc_tiny,1
+react-gate-2,load,Script execution,js.call_regexp_method,1
+react-gate-2,load,Script execution,js.vm_dispatch_method_on,1
+react-gate-2,load,Script execution,js.Current,1
+react-gate-2,load,Script execution,js.vm_exceeded_depth,1
+react-gate-2,load,Other page creation,runtime.buf_alloc_zeroed_buf,1
+react-gate-2,load,Other page creation,js.intern_key,1
+react-gate-2,load,Other page creation,js.p9_init_globals,1
+react-gate-2,load,Other page creation,js.set_sym_prop_non_enum,1
+react-gate-2,load,Other page creation,system._xzm_malloc_tc,1
+react-gate-2,load,Other page creation,std.parse_f64,1
+react-gate-2,load,Other page creation,css.cascade_styles,1
+react-gate-2,load,Other page creation,std.push_u64,1
+react-gate-2,load,Other page creation,engine.seed_js_dom_snapshot,1
+react-gate-2,load,Other page creation,system._tlv_get_addr,1
+react-gate-2,load,Other page creation,std.Show_for_str,1
+react-gate-2,load,Other load including local I/O,std.system_wait_loop,1
+react-gate-2,load,Other load including local I/O,runtime.exit_blocking,1
+react-gate-2,load,Other load including local I/O,library.take_slot_phase,1
+react-gate-2,load,Other load including local I/O,std.mutex_lock_impl,1
+react-gate-2,load,Other load including local I/O,system.malloc,1
+react-gate-2,load,Other load including local I/O,system.__blood_rehome_t_ServerName,1
+react-gate-2,load,Other load including local I/O,std.remove_slow,1
+react-gate-2,load,Other load including local I/O,runtime.buf_grow_val_slow,1
+react-gate-2,load,Other load including local I/O,library.reactor_hub_issuer,1
+react-gate-2,load,Other load including local I/O,system._tlv_get_addr,1
+react-gate-2,load,Other load including local I/O,library.s378775ac783e9b6ca07c510c24c35e5a6b5c3f4d5b3280c62dc9f,1
+react-gate-2,load,Other load including local I/O,sandbox.is_ipv4_host,1
+react-gate-2,load,Other load including local I/O,net.fetch_http_with_policy,1
+react-gate-2,load,Other load including local I/O,net.prepare_request_url,1
+react-gate-2,load,Other load including local I/O,std.net_try_then_wait,1
+react-gate-2,load,Other load including local I/O,library.put_slot_phase,1
+react-gate-2,load,Other load including local I/O,std.det_is_cancelled,1
+react-gate-2,load,Other load including local I/O,runtime.str_push_grow,1
+react-gate-2,load,Other load including local I/O,std.validate_utf8_nonascii,1
+react,press,Interpreter loop with inlined helpers,js.vm_exec_chunk_loop_inner,603
+react,press,Other JavaScript functions,js.vm_step_extended,56
+react,press,Garbage collection,js.vm_maybe_gc,51
+react,press,Applying mutations and updating layout,css.cascade_styles,42
+react,press,Other JavaScript functions,js.bind_id,35
+react,press,Applying mutations and updating layout,system._platform_memmove,24
+react,press,"Runtime, standard library and OS",system._tlv_get_addr,23
+react,press,Other JavaScript functions,js.lookup_binding,22
+react,press,Other JavaScript functions,js.vm_exec_chunk_entry,18
+react,press,Other JavaScript functions,js.store_binding,14
+react,press,Other JavaScript functions,js.vm_get_property,14
+react,press,Other JavaScript functions,js.strict_eq,11
+react,press,Applying mutations and updating layout,runtime.rt_scrub_range,11
+react,press,Applying mutations and updating layout,system._tlv_get_addr,10
+react,press,Applying mutations and updating layout,dom.collect_text,10
+react,press,Applying mutations and updating layout,engine.seed_js_dom_snapshot,10
+react,press,Other JavaScript functions,js.vm_dispatch_method_on,9
+react,press,"Runtime, standard library and OS",runtime.rt_scrub_range,8
+react,press,"Runtime, standard library and OS",system._xzm_malloc_tc,7
+react,press,Other JavaScript functions,js.intern_str,7
+react,press,Applying mutations and updating layout,layout.layout_inline_items,7
+react,press,Applying mutations and updating layout,dom.get_attr,7
+react,press,Applying mutations and updating layout,system._xzm_free_tc,6
+react,press,"Runtime, standard library and OS",system._malloc_zone_malloc,5
+react,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_slow,5
+react,press,Garbage collection,runtime.rt_scrub_range,5
+react,press,"Runtime, standard library and OS",system._platform_memcmp,5
+react,press,Applying mutations and updating layout,font.glyph_advance_px,5
+react,press,Applying mutations and updating layout,layout.layout_node_with_floats,5
+react,press,Applying mutations and updating layout,layout.layout_block_flow,5
+react,press,"Runtime, standard library and OS",system._xzm_free_tc,4
+react,press,Other JavaScript functions,js.lookup_slot,4
+react,press,"Runtime, standard library and OS",system._platform_memmove,4
+react,press,Other JavaScript functions,js.dom_listener_phase,4
+react,press,Applying mutations and updating layout,dom.text_content,4
+react,press,Applying mutations and updating layout,engine.active_document_node,4
+react,press,Applying mutations and updating layout,system._platform_memcmp,4
+react,press,"Runtime, standard library and OS",runtime.buf_grow_val_slow,3
+react,press,"Runtime, standard library and OS",std.Iter_text_Char_for_text_Chars,3
+react,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_tiny,3
+react,press,Other JavaScript functions,js.heap_record_prop_add,3
+react,press,Other JavaScript functions,js.find_own_prop_idx,3
+react,press,"Runtime, standard library and OS",std.get_view_str,3
+react,press,Other JavaScript functions,js.call_string_method,3
+react,press,Garbage collection,system._xzm_free_tc,3
+react,press,Applying mutations and updating layout,system._malloc_zone_malloc,3
+react,press,Applying mutations and updating layout,core.collapse_whitespace,3
+react,press,Applying mutations and updating layout,core.ascii_lower,3
+react,press,"Runtime, standard library and OS",runtime.block_release,2
+react,press,"Runtime, standard library and OS",std.map_probe_hashed,2
+react,press,Other JavaScript functions,js.call_native_fn,2
+react,press,Other JavaScript functions,js.read_inherited,2
+react,press,Other JavaScript functions,js.vm_set_property,2
+react,press,Garbage collection,system._platform_memmove,2
+react,press,Other JavaScript functions,js.vm_exec_chunk_loop_with_base,2
+react,press,"Runtime, standard library and OS",system._free,2
+react,press,"Runtime, standard library and OS",runtime.block_new,2
+react,press,"Runtime, standard library and OS",runtime.str_push_bytes,2
+react,press,Other JavaScript functions,js.val_to_string_depth,2
+react,press,Other JavaScript functions,js.dom_find_node_idx,2
+react,press,"Runtime, standard library and OS",std.insert,2
+react,press,Other JavaScript functions,js.snapshot_plain_keys,2
+react,press,Applying mutations and updating layout,system._xzm_malloc_tc,2
+react,press,Applying mutations and updating layout,std.split,2
+react,press,Applying mutations and updating layout,runtime.buf_grow_val_slow,2
+react,press,Applying mutations and updating layout,layout.is_inline_atomic_tag,2
+react,press,Applying mutations and updating layout,std.map_probe_hashed,2
+react,press,Applying mutations and updating layout,js.vm_dom_set_attr,2
+react,press,Applying mutations and updating layout,runtime.str_clone_val,2
+react,press,Applying mutations and updating layout,system._free,2
+react,press,Applying mutations and updating layout,std.get_view_str,2
+react,press,"Runtime, standard library and OS",runtime.buf_free_sanitized,1
+react,press,Other JavaScript functions,js.array_map_or_filter,1
+react,press,Other JavaScript functions,js.vm_has_property,1
+react,press,"Runtime, standard library and OS",runtime.str_push_grow,1
+react,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val,1
+react,press,"Runtime, standard library and OS",system._xzm_chunk_list_pop,1
+react,press,Other JavaScript functions,js.get_str,1
+react,press,Garbage collection,runtime.block_release,1
+react,press,Other JavaScript functions,js.alloc_object_with_proto,1
+react,press,Other JavaScript functions,js.is_callable,1
+react,press,Other JavaScript functions,js.parse_class_tokens,1
+react,press,Other JavaScript functions,js.vm_dom_set_attr,1
+react,press,Other JavaScript functions,js.vm_add_event_listener,1
+react,press,Other JavaScript functions,js.parse_js_num_str,1
+react,press,Other JavaScript functions,js.set_prop,1
+react,press,Other JavaScript functions,js.fold_binary_num_arith,1
+react,press,Other JavaScript functions,js.dom_ensure_node,1
+react,press,Other JavaScript functions,js.new_element_object,1
+react,press,Other JavaScript functions,js.dom_flush_attached_subtree,1
+react,press,Other browser code,core.ascii_lower,1
+react,press,"Runtime, standard library and OS",system.xzm_segment_group_alloc_chunk,1
+react,press,"Runtime, standard library and OS",runtime.buf_alloc_class_slow,1
+react,press,Other JavaScript functions,js.Current,1
+react,press,Garbage collection,system.__xzm_xzone_free_to_freelist_chunk,1
+react,press,Garbage collection,system.__blood_drop_t_JsObject,1
+react,press,Garbage collection,system._tlv_get_addr,1
+react,press,Other JavaScript functions,js.vm_make_closure,1
+react,press,Other JavaScript functions,js.get_own_prop_key,1
+react,press,Applying mutations and updating layout,system.__xzm_xzone_free_to_freelist_chunk,1
+react,press,Applying mutations and updating layout,css.resolve_winners,1
+react,press,Applying mutations and updating layout,std.lookup,1
+react,press,Applying mutations and updating layout,dom.flat_tree_children,1
+react,press,Applying mutations and updating layout,runtime.str_push_bytes,1
+react,press,Applying mutations and updating layout,layout.inline_needs_box,1
+react,press,Applying mutations and updating layout,layout.first_in_flow_baseline,1
+react,press,Applying mutations and updating layout,layout.form_control_intrinsic_size,1
+react,press,Applying mutations and updating layout,runtime.str_push_slow_place,1
+react,press,Applying mutations and updating layout,layout.finish_layout,1
+react,press,Applying mutations and updating layout,layout.layout_document_reusing_boxes,1
+react,press,Applying mutations and updating layout,std.MapKeyMatch_for_EqKeyMatch,1
+react,press,Applying mutations and updating layout,system.malloc,1
+react,press,Applying mutations and updating layout,std.insert,1
+react,press,Applying mutations and updating layout,js.sync_live_sheets,1
+react,press,Applying mutations and updating layout,runtime.buf_regrow_u8_val_slow,1
+react,press,Applying mutations and updating layout,engine.apply_dom_edit,1
+react,press,Other browser code,dom.is_disabled,1
+react,press,Applying mutations and updating layout,runtime.buf_alloc_zeroed_buf,1
+react,press,Applying mutations and updating layout,dom.hidden_by_default,1
+react,press,Applying mutations and updating layout,layout.wrap_cursor,1
+react,press,Applying mutations and updating layout,runtime.buf_free_sized,1
+react,press,Applying mutations and updating layout,runtime.buf_free_sanitized,1
+react,press,Applying mutations and updating layout,layout.finalize_inline_line,1
+react,press,Applying mutations and updating layout,std.Show_for_u64,1
+react,press,Applying mutations and updating layout,system._xzm_xzone_free_freelist,1
+react,press,Applying mutations and updating layout,js.dom_ensure_node,1
+react,press,Applying mutations and updating layout,js.set_dom_value,1
+react,press,Applying mutations and updating layout,system.__blood_drop_t_Buf_CanvasDrawBatch,1
+react,press,Garbage collection,runtime.buf_alloc_class_slow,1
+react,press,Other JavaScript functions,js.loose_eq,1
+react,press,Other JavaScript functions,js.set_prop_key,1
+react,press,"Runtime, standard library and OS",std.seek_str_slow,1
+react,press,Other JavaScript functions,js.vm_to_number,1
+react,press,"Runtime, standard library and OS",system.DYLD-STUB$$memmove,1
+react,press,Other browser code,engine.key_down,1
+react,press,Other JavaScript functions,js.vm_invoke_val,1
+react,press,Other JavaScript functions,js.dispatch_event_turn,1
+react,press,Other JavaScript functions,js.execute_turn,1
+react,load,Other compilation and linking,js.compile_and_append_script,368
+react,load,Tokenization,js.tokenize_program,246
+react,load,Other load including local I/O,system.kevent64,159
+react,load,Other compilation and linking,js.comp_parse_primary,46
+react,load,Script execution,js.vm_exec_chunk_loop_inner,46
+react,load,Other compilation and linking,runtime.rt_scrub_range,45
+react,load,Other compilation and linking,js.comp_parse_stmt,32
+react,load,Other compilation and linking,js.comp_parse_postfix,30
+react,load,Other compilation and linking,js.comp_parse_binary,25
+react,load,Other load including local I/O,system.__connect,25
+react,load,Other compilation and linking,js.comp_parse_unary,22
+react,load,Other compilation and linking,js.comp_parse_call_args,22
+react,load,Other compilation and linking,js.comp_parse_assignment,20
+react,load,Other compilation and linking,system._tlv_get_addr,18
+react,load,Other load including local I/O,runtime.rt_scrub_range,16
+react,load,Other compilation and linking,js.comp_is_arrow_at,14
+react,load,Script execution,js.vm_maybe_gc,14
+react,load,Other compilation and linking,system._platform_memmove,13
+react,load,Other compilation and linking,system._xzm_free_tc,13
+react,load,Other compilation and linking,js.comp_emit,12
+react,load,Tokenization,js.push_span,11
+react,load,Script execution,js.bind_id,10
+react,load,Other compilation and linking,system._xzm_malloc_tc,9
+react,load,Script execution,system._platform_memmove,9
+react,load,Other compilation and linking,js.comp_text_is,8
+react,load,Other compilation and linking,js.intern_str,8
+react,load,Script execution,system._xzm_malloc_tc,8
+react,load,Script execution,js.vm_step_extended,8
+react,load,Script execution,js.strict_eq,8
+react,load,Other compilation and linking,runtime.buf_grow_val_slow,6
+react,load,Other compilation and linking,js.comp_compile_function_body,6
+react,load,Tokenization,js.intern_str,6
+react,load,Tokenization,system._platform_memcmp,6
+react,load,Script execution,js.heap_record_prop_add,6
+react,load,Other page creation,runtime.rt_scrub_range,6
+react,load,Other load including local I/O,system.__recvfrom,6
+react,load,Other compilation and linking,system._xzm_xzone_malloc_tiny,5
+react,load,Script execution,js.vm_dispatch_method_on,5
+react,load,Script execution,system._tlv_get_addr,5
+react,load,Other compilation and linking,system.__xzm_xzone_free_to_freelist_chunk,4
+react,load,Other compilation and linking,js.comp_parse_for_stmt,4
+react,load,Other compilation and linking,system._malloc_zone_malloc,4
+react,load,Script execution,runtime.rt_scrub_range,4
+react,load,Script execution,js.intern_str,4
+react,load,Other page creation,js.set_prop_non_enum,4
+react,load,Other load including local I/O,system.socket,4
+react,load,Other load including local I/O,system._platform_memmove,4
+react,load,Other load including local I/O,system.close,4
+react,load,Other compilation and linking,js.comp_patch_jump,3
+react,load,Other compilation and linking,system._platform_memcmp,3
+react,load,Tokenization,runtime.rt_scrub_range,3
+react,load,Script execution,system._malloc_zone_malloc,3
+react,load,Script execution,js.intern_key,3
+react,load,Script execution,js.lookup_slot,3
+react,load,Script execution,js.lookup_binding,3
+react,load,Script execution,runtime.buf_grow_val_slow,3
+react,load,Script execution,js.vm_add_event_listener,3
+react,load,Other page creation,js.intern_str,3
+react,load,Other load including local I/O,system.__sendto,3
+react,load,Other compilation and linking,runtime.str_push_bytes,2
+react,load,Other compilation and linking,js.comp_intern_name,2
+react,load,Other compilation and linking,js.comp_emit_token_str,2
+react,load,Tokenization,system._tlv_get_addr,2
+react,load,Tokenization,runtime.str_slice_v2,2
+react,load,Tokenization,system.DYLD-STUB$$memcmp,2
+react,load,Tokenization,js.lex_template_segment,2
+react,load,Tokenization,system.__blood_drop_t_Buf_Str,2
+react,load,Other compilation and linking,system.__blood_drop_t_Buf_Str,2
+react,load,Script execution,system._free,2
+react,load,Script execution,js.call_string_method,2
+react,load,Script execution,js.alloc_object_with_proto,2
+react,load,Script execution,js.vm_get_property,2
+react,load,Script execution,js.vm_exec_chunk_entry,2
+react,load,Script execution,js.append_data_property,2
+react,load,Other page creation,js.vm_new,2
+react,load,Other page creation,system._tlv_get_addr,2
+react,load,Other page creation,system._platform_memmove,2
+react,load,Other load including local I/O,system._platform_memset,2
+react,load,Other load including local I/O,system.__fcntl,2
+react,load,Other load including local I/O,system._tlv_get_addr,2
+react,load,Other load including local I/O,core.parse,2
+react,load,Other load including local I/O,agent.load,2
+react,load,Other compilation and linking,js.comp_parse_expr,1
+react,load,Other compilation and linking,js.comp_advance,1
+react,load,Other compilation and linking,js.comp_parse_try_stmt,1
+react,load,Other compilation and linking,js.comp_find_matching_close,1
+react,load,Other compilation and linking,js.comp_token_name,1
+react,load,Other compilation and linking,js.comp_begin_lexical_scope,1
+react,load,Other compilation and linking,js.comp_parse_switch_stmt,1
+react,load,Other compilation and linking,runtime.buf_grow_val,1
+react,load,Other compilation and linking,std.push,1
+react,load,Other compilation and linking,runtime.block_new,1
+react,load,Other compilation and linking,runtime.block_release,1
+react,load,Other compilation and linking,system.malloc,1
+react,load,Other compilation and linking,system._xzm_xzone_malloc_from_freelist_chunk,1
+react,load,Other compilation and linking,std.Show_for_str,1
+react,load,Other compilation and linking,runtime.cache_take_slow,1
+react,load,Other compilation and linking,js.comp_compile_class,1
+react,load,Other compilation and linking,system._free,1
+react,load,Tokenization,runtime.str_clone_val,1
+react,load,Tokenization,runtime.str_copy_bytes_heap,1
+react,load,Tokenization,system._xzm_free_tc,1
+react,load,Tokenization,system._free,1
+react,load,Tokenization,std.to_str,1
+react,load,Other compilation and linking,js.push_span,1
+react,load,Tokenization,std.find_byte2,1
+react,load,Tokenization,js.push,1
+react,load,Tokenization,system._platform_memmove,1
+react,load,Tokenization,js.lex_escape,1
+react,load,Tokenization,system.__blood_drop_t_Buf_GeneratorState,1
+react,load,Other compilation and linking,js.lookup_slot,1
+react,load,Other compilation and linking,js.publish_scroll,1
+react,load,Script execution,js.loose_eq,1
+react,load,Script execution,system._xzm_segment_group_span_mark_smaller,1
+react,load,Script execution,js.val_to_string_depth,1
+react,load,Script execution,system._xzm_xzone_malloc_tiny,1
+react,load,Script execution,std.Iter_text_Char_for_text_Chars,1
+react,load,Script execution,js.chars_find_from,1
+react,load,Script execution,js.push_utf8_cp,1
+react,load,Script execution,js.js_num_to_radix_str,1
+react,load,Script execution,system._xzm_free_tc,1
+react,load,Script execution,js.find_own_prop_idx,1
+react,load,Script execution,js.vm_set_property,1
+react,load,Script execution,js.vm_exceeded_depth,1
+react,load,Script execution,js.call_object_assign,1
+react,load,Script execution,js.define_property_from_object,1
+react,load,Script execution,system.DYLD-STUB$$malloc,1
+react,load,Script execution,runtime.buf_regrow_u8_val_slow,1
+react,load,Script execution,runtime.buf_regrow_u8_val_aligned,1
+react,load,Script execution,js.vm_make_closure,1
+react,load,Script execution,js.env_pending,1
+react,load,Script execution,runtime.cache_take_slow,1
+react,load,Script execution,js.alloc_bound_fn_object,1
+react,load,Script execution,js.call_set_method,1
+react,load,Script execution,js.vm_has_own,1
+react,load,Other page creation,system._platform_memcmp,1
+react,load,Other page creation,system.__xzm_xzone_free_to_freelist_chunk,1
+react,load,Other page creation,runtime.buf_grow_val_aligned,1
+react,load,Other page creation,std.map_init_first,1
+react,load,Other page creation,std.hash_bytes_long,1
+react,load,Other page creation,js.set_sym_prop_non_enum,1
+react,load,Other page creation,js.set_prop_key,1
+react,load,Other page creation,dom.get_attr,1
+react,load,Other page creation,dom.collect_text,1
+react,load,Other page creation,system._xzm_free_tc,1
+react,load,Other page creation,engine.seed_js_dom_snapshot,1
+react,load,Other page creation,js.heap_record_prop_add,1
+react,load,Other page creation,system._xzm_malloc_tc,1
+react,load,Other page creation,runtime.buf_grow_val_slow,1
+react,load,Other page creation,js.lookup_slot,1
+react,load,Other page creation,layout.collect_inline_items,1
+react,load,Other page creation,system._xzm_xzone_malloc_tiny,1
+react,load,Other page creation,layout.layout_block_flow,1
+react,load,Other page creation,layout.finish_layout,1
+react,load,Other page creation,core.default_port,1
+react,load,Other page creation,engine.install_script_policy,1
+react,load,Other page creation,css.cascade_styles,1
+react,load,Other page creation,engine.from_document,1
+react,load,Other load including local I/O,library.sd380607e7954c062bb73613b487ccd68054051f11b2cd2741738e,1
+react,load,Other load including local I/O,library.put_slot_phase,1
+react,load,Other load including local I/O,system.getsockopt,1
+react,load,Other load including local I/O,system.setsockopt,1
+react,load,Other load including local I/O,library.scan_req_headers,1
+react,load,Other load including local I/O,system.free,1
+react,load,Other load including local I/O,system.fcntl,1
+react,load,Other load including local I/O,library.prune_idle_inner,1
+react,load,Other load including local I/O,library.parse_reply_head_span,1
+react,load,Other load including local I/O,system._xzm_xzone_find_and_malloc_from_freelist_chunk,1
+react,load,Other load including local I/O,library.reactor_validate_pre_lookup,1
+react,load,Other load including local I/O,library.reactor_slot_needs_progress,1
+react,load,Other load including local I/O,library.s378775ac783e9b6ca07c510c24c35e5a6b5c3f4d5b3280c62dc9f,1
+react,load,Other load including local I/O,library.execute,1
+react,load,Other load including local I/O,runtime.str_push_grow,1
+react,load,Other load including local I/O,html.read_tag,1
+react,load,Other load including local I/O,dom.get_attr,1
+react,load,Other load including local I/O,system._xzm_xzone_malloc_small_freelist,1
+react,load,Other load including local I/O,std.split,1
+react,load,Other load including local I/O,engine.install_script_policy,1
+react,load,Other load including local I/O,runtime.str_slice_v2,1
+react,load,Other load including local I/O,core.to_string,1
+react,load,Other load including local I/O,dom.has_attribute,1
+jquery,press,Interpreter loop with inlined helpers,js.vm_exec_chunk_loop_inner,252
+jquery,press,"Runtime, standard library and OS",system._tlv_get_addr,127
+jquery,press,Garbage collection,js.vm_maybe_gc,94
+jquery,press,"Runtime, standard library and OS",runtime.rt_scrub_range,75
+jquery,press,"Runtime, standard library and OS",std.Iter_text_Char_for_text_Chars,58
+jquery,press,"Runtime, standard library and OS",system._xzm_free_tc,56
+jquery,press,"Runtime, standard library and OS",system._xzm_malloc_tc,50
+jquery,press,Other JavaScript functions,js.vm_step_extended,50
+jquery,press,Other JavaScript functions,js.re_exec_at,40
+jquery,press,Applying mutations and updating layout,runtime.rt_scrub_range,38
+jquery,press,Other JavaScript functions,js.vm_get_property,32
+jquery,press,"Runtime, standard library and OS",runtime.buf_grow_val_slow,31
+jquery,press,"Runtime, standard library and OS",system._malloc_zone_malloc,30
+jquery,press,Other JavaScript functions,js.str_to_chars,27
+jquery,press,"Runtime, standard library and OS",system._free,24
+jquery,press,"Runtime, standard library and OS",system._platform_memmove,21
+jquery,press,Other JavaScript functions,js.vm_exec_chunk_entry,20
+jquery,press,Other JavaScript functions,js.parse_alternative,18
+jquery,press,Applying mutations and updating layout,system._tlv_get_addr,18
+jquery,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_tiny,17
+jquery,press,Other JavaScript functions,js.vm_dispatch_method_on,17
+jquery,press,Applying mutations and updating layout,system._platform_memmove,17
+jquery,press,"Runtime, standard library and OS",runtime.buf_free_sized,14
+jquery,press,"Runtime, standard library and OS",runtime.cache_take_slow,14
+jquery,press,"Runtime, standard library and OS",runtime.buf_free_sanitized,13
+jquery,press,Other browser code,css.cascade_styles,13
+jquery,press,"Runtime, standard library and OS",runtime.block_release,12
+jquery,press,Other JavaScript functions,js.val_to_string_depth,12
+jquery,press,Applying mutations and updating layout,layout.layout_block_flow,12
+jquery,press,Other JavaScript functions,js.lookup_slot,11
+jquery,press,"Runtime, standard library and OS",system._platform_memcmp,11
+jquery,press,Applying mutations and updating layout,css.apply_decl,11
+jquery,press,Applying mutations and updating layout,css.cascade_styles,11
+jquery,press,Other JavaScript functions,js.intern_str,10
+jquery,press,Applying mutations and updating layout,core.ascii_lower,10
+jquery,press,Applying mutations and updating layout,system._xzm_malloc_tc,10
+jquery,press,Other JavaScript functions,js.dom_find_node_idx,9
+jquery,press,Applying mutations and updating layout,std.insert,9
+jquery,press,"Runtime, standard library and OS",runtime.str_push_grow,8
+jquery,press,Other JavaScript functions,js.read_inherited,8
+jquery,press,Other browser code,html.tb_mode_in_body,8
+jquery,press,Applying mutations and updating layout,runtime.str_slice_v2,8
+jquery,press,"Runtime, standard library and OS",system.__xzm_xzone_free_to_freelist_chunk,7
+jquery,press,"Runtime, standard library and OS",runtime.buf_grow_val,7
+jquery,press,"Runtime, standard library and OS",std.hash_bytes_long,7
+jquery,press,Other JavaScript functions,js.intern_key,7
+jquery,press,Other JavaScript functions,js.call_string_method,7
+jquery,press,Other JavaScript functions,js.heap_record_prop_add,7
+jquery,press,Applying mutations and updating layout,css.tokenize_complex_selector,7
+jquery,press,"Runtime, standard library and OS",system.DYLD-STUB$$free,6
+jquery,press,Garbage collection,runtime.rt_scrub_range,6
+jquery,press,Other JavaScript functions,js.alloc_env,6
+jquery,press,Other JavaScript functions,js.new_element_object,6
+jquery,press,Applying mutations and updating layout,system._free,6
+jquery,press,Other JavaScript functions,js.build_re_exec_result,5
+jquery,press,Other JavaScript functions,js.regexp_pattern,5
+jquery,press,Other JavaScript functions,js.get_own_prop_key,5
+jquery,press,Other JavaScript functions,js.vm_set_property,5
+jquery,press,Applying mutations and updating layout,css.split_top_level_ws,5
+jquery,press,Applying mutations and updating layout,css.matches_simple_depth_scoped,5
+jquery,press,Applying mutations and updating layout,dom.get_attr,5
+jquery,press,Applying mutations and updating layout,dom.collect_text,5
+jquery,press,Applying mutations and updating layout,engine.seed_js_dom_snapshot,5
+jquery,press,"Runtime, standard library and OS",system._platform_memset,4
+jquery,press,Other JavaScript functions,js.dom_link_edge,4
+jquery,press,Other JavaScript functions,js.dom_named_elements,4
+jquery,press,"Runtime, standard library and OS",runtime.buf_alloc_zeroed_buf,4
+jquery,press,Other browser code,html.read_tag,4
+jquery,press,Other JavaScript functions,js.dom_flush_attached_subtree,4
+jquery,press,Applying mutations and updating layout,std.trim,4
+jquery,press,Applying mutations and updating layout,runtime.block_release,4
+jquery,press,Applying mutations and updating layout,system._xzm_free_tc,4
+jquery,press,Applying mutations and updating layout,system._platform_memcmp,4
+jquery,press,"Runtime, standard library and OS",std.push,3
+jquery,press,Other JavaScript functions,js.bind_id,3
+jquery,press,"Runtime, standard library and OS",system._xzm_reclaim_mark_used,3
+jquery,press,Other JavaScript functions,js.call_array_method,3
+jquery,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_slow,3
+jquery,press,Other JavaScript functions,js.set_prop_non_enum,3
+jquery,press,"Runtime, standard library and OS",std.trim,3
+jquery,press,Other JavaScript functions,js.find_own_prop_idx,3
+jquery,press,"Runtime, standard library and OS",system._xzm_xzone_malloc_from_freelist_chunk,3
+jquery,press,"Runtime, standard library and OS",std.insert,3
+jquery,press,Other browser code,css.tokenize_complex_selector,3
+jquery,press,"Runtime, standard library and OS",std.find_pair_u32,3
+jquery,press,"Runtime, standard library and OS",std.get_view_str,3
+jquery,press,Applying mutations and updating layout,css.test_bucket,3
+jquery,press,Applying mutations and updating layout,css.build,3
+jquery,press,Applying mutations and updating layout,system.__blood_drop_t_Buf_Str,3
+jquery,press,Applying mutations and updating layout,system._xzm_malloc_large_huge,3
+jquery,press,Applying mutations and updating layout,css.resolve_winners,3
+jquery,press,Applying mutations and updating layout,core.collapse_whitespace,3
+jquery,press,Applying mutations and updating layout,std.lookup,3
+jquery,press,Applying mutations and updating layout,font.glyph_advance_px,3
+jquery,press,Applying mutations and updating layout,layout.layout_inline_items,3
+jquery,press,Applying mutations and updating layout,system._xzm_free_outlined,3
+jquery,press,Other JavaScript functions,js.store_binding,2
+jquery,press,"Runtime, standard library and OS",runtime.block_new,2
+jquery,press,Other JavaScript functions,js.compile_regexp,2
+jquery,press,"Runtime, standard library and OS",system.DYLD-STUB$$malloc,2
+jquery,press,Other JavaScript functions,js.is_callable,2
+jquery,press,Garbage collection,runtime.block_release,2
+jquery,press,Other JavaScript functions,js.vm_invoke_val,2
+jquery,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val,2
+jquery,press,Other JavaScript functions,js.snapshot_plain_keys,2
+jquery,press,Other browser code,css.build,2
+jquery,press,"Runtime, standard library and OS",std.find_in_slice,2
+jquery,press,"Runtime, standard library and OS",runtime.block_new_slow,2
+jquery,press,"Runtime, standard library and OS",system.free,2
+jquery,press,Other JavaScript functions,js.call_regexp_method,2
+jquery,press,Garbage collection,system._xzm_free_tc,2
+jquery,press,Other JavaScript functions,js.set_prop_key,2
+jquery,press,"Runtime, standard library and OS",runtime.str_push_bytes,2
+jquery,press,"Runtime, standard library and OS",system.DYLD-STUB$$memcmp,2
+jquery,press,Other browser code,layout.finalize_inline_line,2
+jquery,press,Other JavaScript functions,js.push_utf8_cp,2
+jquery,press,Other JavaScript functions,js.tokenize_program,2
+jquery,press,Other JavaScript functions,js.call_math_method,2
+jquery,press,Other browser code,html.next_data_token,2
+jquery,press,Other browser code,html.parse_fragment,2
+jquery,press,Applying mutations and updating layout,runtime.buf_free_sanitized,2
+jquery,press,Applying mutations and updating layout,css.parse_length_full,2
+jquery,press,Applying mutations and updating layout,css.apply_css_wide_keyword,2
+jquery,press,Applying mutations and updating layout,runtime.buf_grow_val,2
+jquery,press,Applying mutations and updating layout,dom.has_class,2
+jquery,press,Applying mutations and updating layout,runtime.buf_regrow_u8_val_slow,2
+jquery,press,Applying mutations and updating layout,runtime.str_clone_val,2
+jquery,press,Applying mutations and updating layout,runtime.buf_grow_val_slow,2
+jquery,press,Applying mutations and updating layout,css.parse_transform_prop,2
+jquery,press,Applying mutations and updating layout,system.<deduplicated_symbol>,2
+jquery,press,Applying mutations and updating layout,layout.layout_node_with_floats,2
+jquery,press,Applying mutations and updating layout,js.dom_find_node_idx,2
+jquery,press,Other browser code,dom.is_disabled,2
+jquery,press,Other browser code,engine.key_down,2
+jquery,press,"Runtime, standard library and OS",system.__blood_drop_t_Buf_ReProg,1
+jquery,press,"Runtime, standard library and OS",system.__blood_drop_t_Vec_ReProg,1
+jquery,press,"Runtime, standard library and OS",runtime.str_clone_val_slow,1
+jquery,press,Garbage collection,system._xzm_free_outlined,1
+jquery,press,"Runtime, standard library and OS",std.to_str,1
+jquery,press,Other JavaScript functions,js.json_escape_str,1
+jquery,press,"Runtime, standard library and OS",system._xzm_xzone_find_and_malloc_from_freelist_chunk,1
+jquery,press,Garbage collection,system._xzm_chunk_list_pop,1
+jquery,press,"Runtime, standard library and OS",std.seek_str_slow,1
+jquery,press,Other JavaScript functions,js.push_span,1
+jquery,press,Other JavaScript functions,js.comp_parse_assignment,1
+jquery,press,"Runtime, standard library and OS",runtime.str_copy_bytes_heap,1
+jquery,press,Other browser code,dom.hidden_by_default,1
+jquery,press,"Runtime, standard library and OS",system.__blood_drop_t_Vec_MatchedDecl,1
+jquery,press,Other browser code,css.parse_bg_pos_token_x,1
+jquery,press,Other browser code,css.resolve_winners,1
+jquery,press,Other browser code,css.parse_length_full,1
+jquery,press,Garbage collection,system._xzm_xzone_malloc_tiny,1
+jquery,press,Other JavaScript functions,js.is_descendant_of,1
+jquery,press,"Runtime, standard library and OS",runtime.buf_regrow_u8_val_aligned,1
+jquery,press,Other JavaScript functions,js.call_language_intrinsic,1
+jquery,press,Garbage collection,system._tlv_get_addr,1
+jquery,press,Garbage collection,system.__blood_drop_t_JsObject,1
+jquery,press,Other JavaScript functions,js.vm_set_obj_prop_dom_hook,1
+jquery,press,"Runtime, standard library and OS",std.common_prefix_len_long,1
+jquery,press,Other JavaScript functions,js.arguments_object,1
+jquery,press,Garbage collection,system.__blood_drop_t_Buf_ObjectExtra,1
+jquery,press,Garbage collection,runtime.buf_free_sized,1
+jquery,press,Other JavaScript functions,js.vm_make_closure,1
+jquery,press,Other browser code,layout.layout_block_flow,1
+jquery,press,"Runtime, standard library and OS",runtime.str_clone_val,1
+jquery,press,"Runtime, standard library and OS",runtime.buf_copy_val_aligned,1
+jquery,press,"Runtime, standard library and OS",system.__blood_retain_t_Buf_Declaration,1
+jquery,press,"Runtime, standard library and OS",system.__blood_retain_t_Rule,1
+jquery,press,"Runtime, standard library and OS",runtime.str_slice_v2,1
+jquery,press,Other browser code,dom.has_class,1
+jquery,press,"Runtime, standard library and OS",system.<deduplicated_symbol>,1
+jquery,press,"Runtime, standard library and OS",system.mach_absolute_time,1
+jquery,press,Other JavaScript functions,js.append_relocated_ops,1
+jquery,press,"Runtime, standard library and OS",system.__blood_drop_t_Buf_Tup2_Str_Option_Str,1
+jquery,press,Other JavaScript functions,js.vm_to_number,1
+jquery,press,Other JavaScript functions,js.string_units,1
+jquery,press,Garbage collection,system.__blood_drop_t_ObjectPayload,1
+jquery,press,Garbage collection,system._malloc_zone_malloc,1
+jquery,press,Other JavaScript functions,js.strict_eq,1
+jquery,press,Other JavaScript functions,js.loose_eq,1
+jquery,press,Other JavaScript functions,js.lookup_binding,1
+jquery,press,"Runtime, standard library and OS",std.push_i64,1
+jquery,press,"Runtime, standard library and OS",system.malloc,1
+jquery,press,"Runtime, standard library and OS",system._xzm_chunk_list_push,1
+jquery,press,Other JavaScript functions,js.vm_construct_val,1
+jquery,press,Garbage collection,runtime.buf_grow_val_slow,1
+jquery,press,Other JavaScript functions,js.parse_escape_char,1
+jquery,press,Other JavaScript functions,js.dom_connect_tree,1
+jquery,press,Other JavaScript functions,js.js_num_to_radix_str,1
+jquery,press,Other browser code,dom.append_child,1
+jquery,press,Other browser code,html.tb_insert_html_element,1
+jquery,press,Other browser code,html.tb_insert_owned_text,1
+jquery,press,"Runtime, standard library and OS",system._xzm_segment_group_segment_span_mark_allocated,1
+jquery,press,Other browser code,core.ascii_lower,1
+jquery,press,Other JavaScript functions,js.alloc_object_with_proto,1
+jquery,press,Other JavaScript functions,js.dom_link_child_in_registry,1
+jquery,press,"Runtime, standard library and OS",system._xzm_chunk_list_slot_push,1
+jquery,press,"Runtime, standard library and OS",std.reserve,1
+jquery,press,Other JavaScript functions,js.dom_listener_phase,1
+jquery,press,Applying mutations and updating layout,runtime.block_new_slow,1
+jquery,press,Applying mutations and updating layout,std.find_in_slice,1
+jquery,press,Applying mutations and updating layout,css.parse_color4,1
+jquery,press,Applying mutations and updating layout,std.parse_f64,1
+jquery,press,Applying mutations and updating layout,css.parse_gradient_def,1
+jquery,press,Applying mutations and updating layout,system._malloc_zone_malloc,1
+jquery,press,Applying mutations and updating layout,std.push_byte_slow,1
+jquery,press,Applying mutations and updating layout,runtime.str_free_val,1
+jquery,press,Applying mutations and updating layout,css.tokenize_media_clauses,1
+jquery,press,Applying mutations and updating layout,css.insert_bucket,1
+jquery,press,Applying mutations and updating layout,system._xzm_segment_group_span_mark_smaller,1
+jquery,press,Applying mutations and updating layout,runtime.cache_take_slow,1
+jquery,press,Applying mutations and updating layout,css.parse_color_func_args,1
+jquery,press,Applying mutations and updating layout,css.overflow_keyword,1
+jquery,press,Applying mutations and updating layout,css.compute_pseudo_element,1
+jquery,press,Applying mutations and updating layout,system.DYLD-STUB$$free,1
+jquery,press,Applying mutations and updating layout,layout.alloc_box,1
+jquery,press,Applying mutations and updating layout,layout.flatten_contents_children,1
+jquery,press,Applying mutations and updating layout,dom.input_value,1
+jquery,press,Applying mutations and updating layout,css.before_content,1
+jquery,press,Applying mutations and updating layout,layout.breaks_inline_flow,1
+jquery,press,Applying mutations and updating layout,layout.finish_layout,1
+jquery,press,Applying mutations and updating layout,layout.intrinsic_text_width,1
+jquery,press,Applying mutations and updating layout,system.__blood_drop_t_Buf_TextFragment,1
+jquery,press,Applying mutations and updating layout,system._xzm_reclaim_mark_used,1
+jquery,press,Applying mutations and updating layout,engine.relayout_tree,1
+jquery,press,Applying mutations and updating layout,std.validate_utf8_slow,1
+jquery,press,Applying mutations and updating layout,system._xzm_xzone_malloc_tiny,1
+jquery,press,Applying mutations and updating layout,dom.text_content,1
+jquery,press,Applying mutations and updating layout,system._xzm_xzone_free_freelist,1
+jquery,press,Applying mutations and updating layout,system.DYLD-STUB$$memcmp,1
+jquery,press,Applying mutations and updating layout,js.parse_class_tokens,1
+jquery,press,Applying mutations and updating layout,system.DYLD-STUB$$memcpy,1
+jquery,press,Applying mutations and updating layout,dom.emit_attribute_mutation,1
+jquery,press,Applying mutations and updating layout,engine.apply_js_mutations,1
+jquery,press,Other browser code,engine.deliver_layout_changes,1
+jquery,press,Other browser code,dom.get_attr,1
+jquery,load,Other load including local I/O,system.kevent64,161
+jquery,load,Other compilation and linking,js.compile_and_append_script,100
+jquery,load,Tokenization,js.tokenize_program,88
+jquery,load,Script execution,js.vm_exec_chunk_loop_inner,30
+jquery,load,Other load including local I/O,system.__connect,26
+jquery,load,Other compilation and linking,js.comp_parse_postfix,18
+jquery,load,Other load including local I/O,runtime.rt_scrub_range,18
+jquery,load,Other compilation and linking,js.comp_parse_primary,15
+jquery,load,Script execution,js.vm_maybe_gc,13
+jquery,load,Other compilation and linking,runtime.rt_scrub_range,12
+jquery,load,Other compilation and linking,js.comp_parse_unary,11
+jquery,load,Other compilation and linking,system._tlv_get_addr,11
+jquery,load,Other compilation and linking,js.comp_parse_binary,10
+jquery,load,Other load including local I/O,system.close,9
+jquery,load,Script execution,runtime.rt_scrub_range,7
+jquery,load,Other load including local I/O,system.__sendto,7
+jquery,load,Other compilation and linking,js.comp_parse_call_args,6
+jquery,load,Script execution,js.parse_alternative,6
+jquery,load,Other load including local I/O,system.socket,6
+jquery,load,Other compilation and linking,system._xzm_xzone_malloc_small_freelist,5
+jquery,load,Script execution,system._tlv_get_addr,5
+jquery,load,Other page creation,core.parse,5
+jquery,load,Other page creation,runtime.rt_scrub_range,5
+jquery,load,Other load including local I/O,system._malloc_zone_malloc,5
+jquery,load,Other compilation and linking,js.comp_parse_assignment,4
+jquery,load,Other compilation and linking,system._xzm_malloc_tc,4
+jquery,load,Other compilation and linking,runtime.buf_free_sanitized,4
+jquery,load,Tokenization,js.is_regex_preceding_kw,4
+jquery,load,Script execution,js.clamp_rel_index,4
+jquery,load,Script execution,runtime.buf_grow_val_slow,4
+jquery,load,Script execution,js.vm_step_extended,4
+jquery,load,Other load including local I/O,system._platform_memmove,4
+jquery,load,Other compilation and linking,js.comp_emit,3
+jquery,load,Other compilation and linking,system._xzm_free_tc,3
+jquery,load,Other compilation and linking,js.comp_parse_stmt,3
+jquery,load,Tokenization,js.intern_str,3
+jquery,load,Script execution,system._free,3
+jquery,load,Script execution,system._xzm_malloc_tc,3
+jquery,load,Script execution,js.intern_key,3
+jquery,load,Script execution,js.heap_record_prop_add,3
+jquery,load,Script execution,js.set_prop_key,3
+jquery,load,Other load including local I/O,system.clock_gettime_nsec_np,3
+jquery,load,Other load including local I/O,library.start_slot_connection,3
+jquery,load,Other compilation and linking,runtime.buf_grow_val_slow,2
+jquery,load,Other compilation and linking,js.comp_text_is,2
+jquery,load,Other compilation and linking,runtime.buf_grow_val,2
+jquery,load,Tokenization,system._platform_memcmp,2
+jquery,load,Tokenization,js.push,2
+jquery,load,Other compilation and linking,system.__blood_drop_t_Buf_Str,2
+jquery,load,Script execution,system._malloc_zone_malloc,2
+jquery,load,Script execution,runtime.cache_take_slow,2
+jquery,load,Script execution,js.intern_str,2
+jquery,load,Script execution,system.DYLD-STUB$$malloc,2
+jquery,load,Script execution,js.call_native_fn,2
+jquery,load,Script execution,js.vm_set_property,2
+jquery,load,Script execution,js.lookup_possible_key,2
+jquery,load,Script execution,js.read_global,2
+jquery,load,Other page creation,system._platform_memmove,2
+jquery,load,Other page creation,system._xzm_xzone_malloc_tiny,2
+jquery,load,Other load including local I/O,library.submit_open,2
+jquery,load,Other load including local I/O,system._tlv_get_addr,2
+jquery,load,Other compilation and linking,js.comp_parse_expr,1
+jquery,load,Other compilation and linking,js.comp_intern_name,1
+jquery,load,Other compilation and linking,js.comp_patch_jump,1
+jquery,load,Other compilation and linking,system._platform_memcmp,1
+jquery,load,Other compilation and linking,js.comp_compile_function_body,1
+jquery,load,Other compilation and linking,system._platform_memmove,1
+jquery,load,Other compilation and linking,system._xzm_xzone_malloc_from_freelist_chunk,1
+jquery,load,Other compilation and linking,system._free,1
+jquery,load,Other compilation and linking,system.DYLD-STUB$$free,1
+jquery,load,Other compilation and linking,js.intern_str,1
+jquery,load,Tokenization,runtime.str_slice_v2,1
+jquery,load,Tokenization,js.push_span,1
+jquery,load,Tokenization,system.DYLD-STUB$$memcmp,1
+jquery,load,Tokenization,runtime.rt_scrub_range,1
+jquery,load,Tokenization,system._xzm_free_outlined,1
+jquery,load,Tokenization,std.seek_str_slow,1
+jquery,load,Tokenization,system._xzm_malloc_tc,1
+jquery,load,Tokenization,system._free,1
+jquery,load,Script execution,runtime.buf_regrow_u8_val,1
+jquery,load,Script execution,js.set_prop_non_enum,1
+jquery,load,Script execution,std.hash_bytes_long,1
+jquery,load,Script execution,js.val_to_string_depth,1
+jquery,load,Script execution,std.seek_str_slow,1
+jquery,load,Script execution,js.alloc_env,1
+jquery,load,Script execution,runtime.buf_regrow_u8_val_slow,1
+jquery,load,Script execution,js.append_relocated_ops,1
+jquery,load,Script execution,runtime.buf_free_sanitized,1
+jquery,load,Script execution,html.parse_fragment,1
+jquery,load,Script execution,js.vm_get_property,1
+jquery,load,Script execution,js.bind_id,1
+jquery,load,Script execution,js.lookup_binding,1
+jquery,load,Script execution,html.tb_mode_in_body,1
+jquery,load,Script execution,html.matches_raw_end_tag,1
+jquery,load,Script execution,std.insert,1
+jquery,load,Other page creation,runtime.str_push_slow_place,1
+jquery,load,Other page creation,dom.collect_tag_dfs,1
+jquery,load,Other page creation,js.set_prop_non_enum,1
+jquery,load,Other page creation,js.vm_new,1
+jquery,load,Other page creation,dom.get_attr,1
+jquery,load,Other page creation,system._xzm_free_tc,1
+jquery,load,Other page creation,layout.layout_inline_items,1
+jquery,load,Script execution,js.vm_dispatch_method_on,1
+jquery,load,Other page creation,engine.apply_eval_result_to_page,1
+jquery,load,Other page creation,system._tlv_get_addr,1
+jquery,load,Other load including local I/O,std.cancel_wait_link,1
+jquery,load,Other load including local I/O,library.wipe_slot_request_data,1
+jquery,load,Other load including local I/O,system._xzm_chunk_list_pop,1
+jquery,load,Other load including local I/O,runtime.block_new,1
+jquery,load,Other load including local I/O,runtime.block_release,1
+jquery,load,Other load including local I/O,library.reactor_drain_release_flags,1
+jquery,load,Other load including local I/O,std.ip_parse_v4_raw,1
+jquery,load,Other load including local I/O,library.fetch_conn_tokens,1
+jquery,load,Other load including local I/O,library.finish_transport_clean,1
+jquery,load,Other load including local I/O,std.consume,1
+jquery,load,Other load including local I/O,runtime.buf_alloc_class_slow,1
+jquery,load,Other load including local I/O,library.reactor_wait_for,1
+jquery,load,Other load including local I/O,library.reactor_sync_waiter_track,1
+jquery,load,Other load including local I/O,library.execute,1
+jquery,load,Other load including local I/O,system._xzm_malloc_tc,1
+jquery,load,Other load including local I/O,std.trim,1
+jquery,load,Other load including local I/O,runtime.buf_free_sanitized,1
+jquery,load,Other load including local I/O,std.validate_utf8_slow,1
+jquery,load,Other load including local I/O,agent.read_script,1
+jquery,load,Other load including local I/O,library.drive_sending,1
+jquery,load,Other load including local I/O,system._xzm_xzone_malloc_tiny,1
+jquery,load,Other load including local I/O,system.setsockopt,1
+jquery,load,Other load including local I/O,html.read_tag,1
+jquery,load,Other load including local I/O,html.tb_insert_html_element,1
+jquery,load,Other load including local I/O,runtime.str_slice_v2,1
+jquery,load,Other load including local I/O,html.is_tag_lower,1

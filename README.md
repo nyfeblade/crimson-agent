@@ -145,6 +145,8 @@ The table shows the first full-edit run, which determines the release decision. 
 | p95 latency | 13.973 ms | 12.248 ms | <10 ms |
 | Largest peak | 16.500 MiB | 16.516 MiB | <20 MiB |
 
+**Reused workers exceed the memory target.** The table covers fresh processes through eight edits. In a [separate resource profile](docs/e46fceb-resources.md), all 20 workers exceeded 20 MiB by the fifth load, edit and reset cycle. After 40 cycles, the median was 28.66 MiB and the 20 workers together occupied 578.76 MiB before reset.
+
 Crimson passed **955/1,000** tasks and Blood Browser passed **905/1,000**. Crimson was faster on 898 of 905 shared passes. The scoring accepts either a complete DOM answer or the visible reference.
 
 | Accuracy check | Crimson | Blood Browser |

@@ -1,0 +1,45 @@
+profile,op,group,count,total,share_pct
+react-gate-1,press,Applying mutations and updating layout,127,1414,8.9816
+react-gate-1,press,Garbage collection,126,1414,8.9109
+react-gate-1,press,Interpreter loop with inlined helpers,732,1414,51.768
+react-gate-1,press,Other JavaScript functions,308,1414,21.7822
+react-gate-1,press,Other browser code,4,1414,0.2829
+react-gate-1,press,"Runtime, standard library and OS",117,1414,8.2744
+react-gate-1,load,Other compilation and linking,697,1593,43.7539
+react-gate-1,load,Other load including local I/O,241,1593,15.1287
+react-gate-1,load,Other page creation,41,1593,2.5738
+react-gate-1,load,Script execution,222,1593,13.936
+react-gate-1,load,Tokenization,392,1593,24.6077
+react-gate-2,press,Applying mutations and updating layout,121,1293,9.3581
+react-gate-2,press,Garbage collection,152,1293,11.7556
+react-gate-2,press,Interpreter loop with inlined helpers,634,1293,49.0333
+react-gate-2,press,Other JavaScript functions,277,1293,21.423
+react-gate-2,press,Other browser code,4,1293,0.3094
+react-gate-2,press,"Runtime, standard library and OS",105,1293,8.1206
+react-gate-2,load,Other compilation and linking,667,1557,42.8388
+react-gate-2,load,Other load including local I/O,238,1557,15.2858
+react-gate-2,load,Other page creation,36,1557,2.3121
+react-gate-2,load,Script execution,235,1557,15.0931
+react-gate-2,load,Tokenization,381,1557,24.4701
+react,press,Applying mutations and updating layout,209,1214,17.2158
+react,press,Garbage collection,66,1214,5.4366
+react,press,Interpreter loop with inlined helpers,603,1214,49.6705
+react,press,Other JavaScript functions,240,1214,19.7694
+react,press,Other browser code,3,1214,0.2471
+react,press,"Runtime, standard library and OS",93,1214,7.6606
+react,load,Other compilation and linking,768,1536,50.0
+react,load,Other load including local I/O,254,1536,16.5365
+react,load,Other page creation,42,1536,2.7344
+react,load,Script execution,180,1536,11.7188
+react,load,Tokenization,292,1536,19.0104
+jquery,press,Applying mutations and updating layout,287,1737,16.5227
+jquery,press,Garbage collection,114,1737,6.563
+jquery,press,Interpreter loop with inlined helpers,252,1737,14.5078
+jquery,press,Other JavaScript functions,372,1737,21.4162
+jquery,press,Other browser code,52,1737,2.9937
+jquery,press,"Runtime, standard library and OS",660,1737,37.9965
+jquery,load,Other compilation and linking,227,750,30.2667
+jquery,load,Other load including local I/O,272,750,36.2667
+jquery,load,Other page creation,23,750,3.0667
+jquery,load,Script execution,121,750,16.1333
+jquery,load,Tokenization,107,750,14.2667
