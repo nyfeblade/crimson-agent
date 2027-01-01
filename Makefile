@@ -35,6 +35,8 @@ integration:
 	python3 tests/smoke.py "$(CB)"
 	python3 tests/readiness.py "$(CB)"
 	python3 tests/enter.py "$(CB)"
+	python3 tests/commit.py "$(CB)"
+	python3 tests/key_protocol.py "$(CB)"
 	python3 tests/verify.py
 	python3 tests/documents.py "$(CB)"
 	python3 tests/loopback_styles.py "$(CB)"

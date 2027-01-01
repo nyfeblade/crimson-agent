@@ -131,19 +131,32 @@ priv fn wd_element(mut page: crimson.engine.Page, mut state: ProtocolState, meth
     }
     if op == "value" || op == "clear" {
         if password { return wd_error(400u64, "invalid element state", "Password fields disabled") }
+        let text = wire_str(body, "text")
+        let enter = op == "value" && (text.ends_with("\u{E007}") || text.ends_with("\u{E006}"))
+        let value = if enter { text[0..text.len() - 3u64].clone() } else { text.clone() }
+        if value.contains("\u{E007}") || value.contains("\u{E006}") {
+            return wd_error(400u64, "invalid argument", "Only one final Enter is supported")
+        }
+        if !key_target(page, node) { return wd_error(400u64, "element not interactable", "Edit disabled") }
         page.doc.set_focused(node)
-        if !page.can_insert_text() { return wd_error(400u64, "element not interactable", "Not editable") }
+        if (!enter || !value.is_empty()) && !page.can_insert_text() {
+            return wd_error(400u64, "element not interactable", "Not editable")
+        }
         if op == "clear" {
             let result = page.eval_in_session("document.activeElement.value = ''", fonts)
             if result.error.is_some() || !page.doc.input_value(node).is_empty() {
                 return wd_error(500u64, "unsupported operation", "Unable to clear")
             }
         } else {
-            let text = wire_str(body, "text")
-            let enter = text.ends_with("\u{E007}") || text.ends_with("\u{E006}")
-            let value = if enter { text[0..text.len() - 3u64].clone() } else { text.clone() }
             if !value.is_empty() && !page.insert_text(value, fonts) { return wd_error(400u64, "invalid element state", "Edit refused") }
-            if enter { let _ = page.dispatch_control_key("Enter", fonts) }
+            if enter {
+                if page.doc.focused_node != node || !key_target(page, node) || interrupted_turn(page) {
+                    return wd_error(400u64, "invalid element state", "Enter target changed")
+                }
+                let handled = page.dispatch_control_key("Enter", fonts)
+                if page.key_action_denied { return wd_error(500u64, "unsupported operation", "Navigation or submission disabled") }
+                if !handled { return wd_error(400u64, "element not interactable", "Enter not handled") }
+            }
         }
         return wd_ok("null")
     }

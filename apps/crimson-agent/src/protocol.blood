@@ -5,6 +5,7 @@ namespace crimson.agent
 priv struct ProtocolState {
     connected: bool = false
     attached: bool = false
+    pressed_key: str = ""
     pointer_target: str = ""
     pointer_down: crimson.core.NodeId = crimson.core.NodeId.none()
     automation_ready: bool = false
@@ -65,6 +66,7 @@ priv fn protocol_open(mut b: Browser, url: str) -> Result<str, str> needs { Http
         req.html = .Some(html)
         req.base = url.clone()
     } else { req.url = url.clone() }
+    b.protocol.pressed_key = ""
     b.protocol.pointer_target = ""
     b.protocol.pointer_down = crimson.core.NodeId.none()
     b.protocol.automation_ready = false

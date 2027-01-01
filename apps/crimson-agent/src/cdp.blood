@@ -159,6 +159,7 @@ priv fn cdp_dispatch(mut b: Browser, cmd: str, sid: str, p: std.json.Cursor, mut
         return cdp_script(mut b, cmd, p)
     }
     if cmd == "Input.dispatchMouseEvent" { return cdp_mouse(mut b, p, mut out) }
+    if cmd == "Input.dispatchKeyEvent" { return cdp_key(mut b, p) }
     if cmd == "Input.insertText" { return cdp_insert(mut b, wire_str(p, "text")) }
     if cmd == "DOM.getContentQuads" || cmd == "DOM.scrollIntoViewIfNeeded" {
         return cdp_geometry(mut b, cmd, wire_str(p, "objectId"))

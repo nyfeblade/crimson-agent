@@ -17,6 +17,11 @@ async function run() {
     <p id="result">No changes</p>
     <script>
       let count = 0
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        document.querySelector('input').addEventListener(type, e => {
+          document.querySelector('#result').textContent += ' ' + e.type + ':' + e.key
+        })
+      }
       for (const button of document.querySelectorAll('button')) {
         button.addEventListener('click', () => {
           document.querySelector('#result').textContent =
@@ -51,6 +56,8 @@ async function run() {
     const field = page.locator('input')
     await field.fill('First')
     await field.fill('Éire')
+    await field.press('Enter')
+    assert.equal(await page.locator('#result').textContent(), 'No changes keydown:Enter keypress:Enter keyup:Enter')
     await page.locator('#apply').click()
     const result = page.locator('#result')
     assert.equal(await result.innerText(), '1 apply Éire')

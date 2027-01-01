@@ -1,5 +1,46 @@
 namespace crimson.agent
 
+// A protocol down/up pair represents one physical key. Keypress and the
+// default action belong to keyDown, never to keyUp or a synthetic char.
+priv fn cdp_key(mut b: Browser, p: std.json.Cursor) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+    let phase = wire_str(p, "type")
+    let key = wire_str(p, "key")
+    let code = wire_str(p, "code")
+    let text = wire_str(p, "text")
+    let down = phase == "keyDown" || (phase == "rawKeyDown" && key == "Escape")
+    if (!down && phase != "keyUp") || (key != "Enter" && key != "Escape") ||
+        (!code.is_empty() && code != key) || (!text.is_empty() && !(down && key == "Enter" && text == "\r")) ||
+        wire_raw(p, "modifiers", "0") != "0" || wire_raw(p, "location", "0") != "0" ||
+        wire_raw(p, "isKeypad", "false") != "false" || wire_raw(p, "autoRepeat", "false") != "false" ||
+        wire_raw(p, "isSystemKey", "false") != "false" || wire_raw(p, "commands", "[]") != "[]" {
+        return .Err("Unsupported key event")
+    }
+    if (down && !b.protocol.pressed_key.is_empty()) || (!down && b.protocol.pressed_key != key) {
+        return .Err("Unpaired key event")
+    }
+    let tab = std.mem.replace(mut b.tab, .Empty)
+    let .Live { page } = move tab else { return .Err("No page") }
+    if !down { b.protocol.pressed_key = "" }
+    let node = page.doc.focused_node
+    if !key_target(page, node) {
+        b.tab = .Live { page: move page }
+        return .Err("No eligible focus")
+    }
+    let _ = page.dispatch_control_key_phase(key, crimson.font.FontSet.empty(), down, !down)
+    let denied = page.key_action_denied
+    if finish_protocol_turn(mut b, move page, true) is .Err(err) { return .Err(err) }
+    if denied { return .Err("Navigation or submission disabled") }
+    if down { b.protocol.pressed_key = key.clone() }
+    .Ok("{}")
+}
+
+priv fn key_target(page: crimson.engine.Page, node: crimson.core.NodeId) -> bool {
+    covers(page.doc, node, page.doc.root) && !page.doc.is_disabled(node) &&
+        !crimson.extract.control_hidden(page.doc, node) &&
+        crimson.core.ascii_lower((page.doc.get_attr(node, "type") ?? "").trim()) != "password" &&
+        (page.doc.get_attr(node, "aria-disabled") ?? "") != "true"
+}
+
 priv fn cdp_insert(mut b: Browser, text: str) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
     let tab = std.mem.replace(mut b.tab, .Empty)
     let .Live { page } = move tab else { return .Err("No page") }
