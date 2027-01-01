@@ -1,0 +1,180 @@
+/// Adaptive register execution for short sequences in linked stack frames.
+namespace crimson.js
+
+// Register operands name slots, never values. A plan survives across calls
+// with different arguments, closure environments, object shapes and types.
+priv fn register_source(ch: FnChunk, pc: u64) -> Option<(RegisterKind, u32)> {
+    let next = ch.code[pc + 1u64]
+    match next {
+        .JumpIfTrue { target } => return .Some((RegisterKind.IfTrue, target))
+        .JumpIfFalse { target } => return .Some((RegisterKind.IfFalse, target))
+        _ => ()
+    }
+    if pc + 2u64 >= ch.code.len() { return .None }
+    let op = ch.code[pc + 2u64]
+    if next is .Dup && pc + 3u64 < ch.code.len() && ch.code[pc + 3u64] is .Pop {
+        match op {
+            .JumpIfTrue { target } => return .Some((RegisterKind.KeepTrue, target))
+            .JumpIfFalse { target } => return .Some((RegisterKind.KeepFalse, target))
+            _ => return .None
+        }
+    }
+    match op {
+        .StrictEq | .StrictNeq => if next is .PushNull { return .None }
+        .Add | .Sub | .Mul | .Div | .Mod | .Lt | .Lte | .Gt | .Gte
+        | .BitAnd | .BitOr | .BitXor | .Shl | .Shr | .UShr => ()
+        .Eq | .Neq => if !(next is .PushNull) && !(next is .PushUndef) { return .None }
+        .SetProp { .. } => {
+            if pc + 3u64 >= ch.code.len() || !(ch.code[pc + 3u64] is .Pop) { return .None }
+            if next is .LoadVar { .. } || next is .LoadLocalProp { .. } { return .None }
+        }
+        _ => return .None
+    }
+    match next {
+        .LoadLocal { offset } => .Some((RegisterKind.Local, offset))
+        .PushConst { idx } => .Some((RegisterKind.Constant, idx))
+        .LoadVar { name_id } => .Some((RegisterKind.Binding, name_id))
+        .LoadLocalProp { offset, .. } => .Some((RegisterKind.Field, offset))
+        .PushNull => .Some((RegisterKind.Null, 0u32))
+        .PushUndef => .Some((RegisterKind.Undefined, 0u32))
+        _ => .None
+    }
+}
+
+// Patch only the first load. The remaining instructions stay addressable
+// for ordinary jumps, type misses, user-defined coercions and step limits.
+priv fn lower_register_plan(mut vm: Vm, chunk_id: u64) {
+    let n = vm.chunks[chunk_id].code.len()
+    let pc = 0u64
+    while pc + 1u64 < n && vm.register_count < REGISTER_LIMIT {
+        let head = vm.chunks[chunk_id].code[pc]
+        let offset = match head {
+            .LoadLocal { offset } | .TypeOfLocal { offset } | .LocalPair { first: offset, second: _ } => offset
+            _ => { pc += 1u64; continue }
+        }
+        let kind: RegisterKind = .TypeName
+        let rhs = 0u32
+        if head is .TypeOfLocal { .. } {
+            if pc + 2u64 >= n { break }
+            let op = vm.chunks[chunk_id].code[pc + 2u64]
+            if (op is .StrictEq || op is .StrictNeq) && vm.chunks[chunk_id].code[pc + 1u64] is .PushConst { idx }
+                && vm.chunks[chunk_id].consts[idx.to_u64()] is .Str { id } {
+                rhs = id
+            } else { pc += 1u64; continue }
+        } else {
+            let .Some((tag, operand)) = register_source(vm.chunks[chunk_id], pc) else { pc += 1u64; continue }
+            kind = tag
+            rhs = operand
+        }
+        vm.register_count += 1u64
+        vm.chunks[chunk_id].code[pc] = .Register { offset, rhs, kind }
+        pc += if kind is .IfTrue || kind is .IfFalse { 2u64 } else { 3u64 }
+    }
+}
+
+// The caller has charged the first instruction. A guard miss materializes
+// that one result and hands the untouched tail to the ordinary interpreter.
+priv fn run_register_plan(mut vm: Vm, offset: u32, rhs: u32, kind: RegisterKind, chunk_id: u64, pc: u64, bp: u64, cur_env: u32, depth: u64) -> u64 {
+    let a = vm.stack[bp - offset.to_u64()]
+    let n = vm.chunks[chunk_id].code.len()
+    let keep = kind is .KeepTrue || kind is .KeepFalse
+    if keep || kind is .IfTrue || kind is .IfFalse {
+        let positive = kind is .IfTrue || kind is .KeepTrue
+        let cost = if keep { 3u64 } else { 1u64 }
+        if vm.steps + cost > 2000000u64 {
+            vm.stack.push(a)
+            return pc + 1u64
+        }
+        vm.steps += cost
+        if vm.heap.is_truthy(a) == positive {
+            if keep { vm.stack.push(a); vm.steps -= 1u64 }
+            return rhs.to_u64()
+        }
+        return pc + 1u64 + cost
+    }
+    if vm.steps > 1999998u64 {
+        if kind is .TypeName { vm.stack.push(vm.heap.intern_str(vm.heap.typeof_of(a))) }
+        else { vm.stack.push(a) }
+        return pc + 1u64
+    }
+    let op = vm.chunks[chunk_id].code[pc + 2u64]
+    let b: JsVal = .Undefined
+    match kind {
+        .TypeName => {
+            let eq = vm.heap.strings[rhs.to_u64()] == vm.heap.typeof_of(a)
+            vm.steps += 2u64
+            return receive_boolean(mut vm, chunk_id, pc + 3u64, n, eq == (op is .StrictEq))
+        }
+        .Local => b = vm.stack[bp - rhs.to_u64()]
+        .Constant => b = vm.chunks[chunk_id].consts[rhs.to_u64()]
+        .Binding => {
+            let slot = vm.chunks[chunk_id].ic_slots[pc + 1u64].to_u64()
+            if cur_env == 0u32 || cur_env.to_u64() > vm.heap.envs.len() {
+                vm.stack.push(a)
+                return pc + 1u64
+            }
+            let env = cur_env.to_u64() - 1u64
+            if slot >= vm.heap.envs[env].bindings.len() || vm.heap.envs[env].bindings[slot].name != rhs
+                || vm.heap.envs[env].bindings[slot].pending_initialization || vm.heap.envs[env].bindings[slot].global_slot != 0u16 {
+                vm.stack.push(a)
+                return pc + 1u64
+            }
+            b = vm.heap.envs[env].bindings[slot].val
+        }
+        .Field => {
+            let .LoadLocalProp { prop_id: key, .. } = vm.chunks[chunk_id].code[pc + 1u64] else {
+                vm.stack.push(a)
+                return pc + 1u64
+            }
+            let obj = vm.stack[bp - rhs.to_u64()]
+            let .Some(value) = vm_try_ic_get_prop(mut vm, chunk_id, pc + 1u64, obj, key, true) else {
+                vm.stack.push(a)
+                return pc + 1u64
+            }
+            b = value
+        }
+        .Null => b = .Null
+        .Undefined | .IfTrue | .IfFalse | .KeepTrue | .KeepFalse => ()
+    }
+    if op is .StrictEq || op is .StrictNeq {
+        vm.steps += 2u64
+        return receive_boolean(mut vm, chunk_id, pc + 3u64, n, JsHeap.strict_eq(a, b) == (op is .StrictEq))
+    }
+    // Only null and undefined literals are eligible for loose equality.
+    if op is .Eq || op is .Neq {
+        vm.steps += 2u64
+        return receive_boolean(mut vm, chunk_id, pc + 3u64, n, (a is .Null || a is .Undefined) == (op is .Eq))
+    }
+    if op is .SetProp { name_id } {
+        // Only a complete store and pop may leave the operand stack untouched.
+        // A rejected descriptor resumes at SetProp with both inputs in place.
+        if depth <= 64u64 && vm.steps <= 1999997u64 && a is .Obj { id } &&
+            write_cached_slot(mut vm, chunk_id, pc + 2u64, id, name_id, b) {
+            vm.steps += 3u64
+            return pc + 4u64
+        }
+    } else if a is .Num { v: x } && b is .Num { v: y } {
+        if fold_binary_num_cmp(op, x, y) is .Some(take) {
+            vm.steps += 2u64
+            return receive_boolean(mut vm, chunk_id, pc + 3u64, n, take)
+        }
+        if fold_binary_num_arith(op, x, y) is .Some(result) {
+            vm.steps += 2u64
+            let value: JsVal = .Num { v: result }
+            if vm.steps < 2000000u64 && pc + 3u64 < n &&
+                vm.chunks[chunk_id].code[pc + 3u64] is .StoreLocal { offset: destination, keep: false } {
+                vm.stack[bp - destination.to_u64()] = value
+                vm.steps += 1u64
+                return pc + 4u64
+            }
+            vm.stack.push(value)
+            return pc + 3u64
+        }
+    }
+    // Both operands have been read. Resume at the operation itself so
+    // coercion, string addition and BigInt handling run exactly once.
+    vm.stack.push(a)
+    vm.stack.push(b)
+    vm.steps += 1u64
+    pc + 2u64
+}

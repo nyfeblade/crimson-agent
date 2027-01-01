@@ -133,6 +133,11 @@ priv fn lower_number_loop(vm: Vm, cid: u64, start: u64, env: u32) -> Option<Numb
     let n = vm.chunks[cid].code.len()
     while pc < n && plan.cost < 128u64 {
         let op = vm.chunks[cid].code[pc]
+        // Recover the original first load for the independent loop tier.
+        if op is .Register { offset, kind, .. } {
+            if kind is .TypeName { return .None }
+            op = .LoadLocal { offset }
+        }
         plan.cost += 1u64
         pc += 1u64
         match op {

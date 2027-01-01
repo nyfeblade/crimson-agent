@@ -157,6 +157,8 @@ priv struct Vm {
     turn_interrupted: bool = false
     fast_loop_iterations: u64 = 0u64
     enable_numeric_loops: bool = true
+    enable_registers: bool = true
+    register_count: u64 = 0u64
     total_steps: u64
     perf_calls: u64
     next_brand_id: u32
@@ -816,6 +818,9 @@ priv fn vm_exec_chunk_loop_inner(
     if vm.chunks[chunk_id].ic_slots.is_empty() && code_len != 0u64 {
         vm.chunks[chunk_id].ic_slots = Vec.filled<u32>(code_len, IC_NO_SLOT)
     }
+    if vm.chunks[chunk_id].register_state < REGISTER_HOT {
+        register_observe(mut vm, chunk_id)
+    }
     let first_edge = BackEdge { pc: 0u64, hits: 0u64 }
     let edges: Vec<BackEdge> = []
     let optimize_loops = vm.enable_optimizer && vm.enable_numeric_loops
@@ -861,6 +866,11 @@ priv fn vm_exec_chunk_loop_inner(
                     }
                 }
                 vm.stack.push(top)
+            }
+            .Register { offset, rhs, kind } => {
+                // The dispatch step is already charged. The plan returns the first
+                // unexecuted bytecode, including on a failed guard.
+                pc = run_register_plan(mut vm, offset, rhs, kind, chunk_id, op_pc, bp, cur_env, depth)
             }
             .LocalCase { offset, idx, miss } => {
                 let local = vm.stack[bp - offset.to_u64()]
@@ -2403,7 +2413,7 @@ priv fn vm_step_extended(
         }
         // Keep this match exhaustive when adding bytecode instructions.
         .PushConst { .. } | .PushUndef | .PushNull | .PushBool { .. }
-        | .Pop | .Dup | .LocalCase { .. } | .LocalPair { .. }
+        | .Pop | .Dup | .LocalCase { .. } | .LocalPair { .. } | .Register { .. }
         | .CopyField { .. } | .LoadLocal { .. } | .StoreLocal { .. } | .LoadVar { .. }
         | .StoreVar { .. } | .StorePopVar { .. } | .LoadGetProp { .. } | .LoadLocalProp { .. }
         | .StrictEq | .StrictNeq | .Jump { .. } | .JumpIfFalse { .. }

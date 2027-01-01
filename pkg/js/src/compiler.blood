@@ -140,7 +140,29 @@ pub enum Op {
     LocalCase { offset: u32, idx: u32, miss: u32 }
     LocalPair { first: u32, second: u32 }
     CopyField { dst: u32, src: u32, key: u32 }
+    // Session-local plan installed at a linked instruction's original PC.
+    Register { offset: u32, rhs: u32, kind: RegisterKind }
 }
+
+/// The right operand is a local offset, constant index, name or branch target.
+/// The linked opcode retains the same payload budget as LocalCase.
+@derive(Copy, Eq, Show)
+pub enum RegisterKind {
+    Local
+    Constant
+    Binding
+    Field
+    Null
+    Undefined
+    TypeName
+    IfTrue
+    IfFalse
+    KeepTrue
+    KeepFalse
+}
+
+priv const REGISTER_HOT: u32 = 4u32
+priv const REGISTER_LIMIT: u64 = 8192u64
 
 pub struct FnChunk {
     pub name: str
@@ -161,6 +183,8 @@ pub struct FnChunk {
     priv param_count: u64 = 0u64
     priv recycle_frame: bool = false
     priv stack_frame: bool = false
+    // Only the linker arms the counter for eligible stack frames.
+    priv register_state: u32 = REGISTER_HOT
     priv lexical_entry: Vec<u32> = []
     priv lexical_groups: Vec<Vec<u32>> = []
     priv lexical_scope_pc: u32 = NO_TARGET

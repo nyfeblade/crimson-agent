@@ -1431,6 +1431,7 @@ priv fn vm_try_ic_get_prop(
     op_pc: u64
     obj: JsVal
     name_id: u32
+    inline_only: bool = false
 ) -> Option<JsVal> {
     if chunk_id >= vm.chunks.len() || op_pc >= vm.chunks[chunk_id].ic_slots.len() {
         return .None
@@ -1457,6 +1458,9 @@ priv fn vm_try_ic_get_prop(
             return .Some(vm.heap.objects[oi].props[slot].val)
         }
     }
+    // A speculative register read resumes at the original property opcode
+    // on a miss. Only that instruction may attach a cache or count a miss.
+    if inline_only { return .None }
     read_site(mut vm, chunk_id, op_pc, oi, name_id, shape, site)
 }
 

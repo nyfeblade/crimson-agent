@@ -1,0 +1,201 @@
+/// Run the same linked bytecode with the adaptive tier enabled and disabled.
+namespace crimson.js
+
+test "register guard misses preserve coercion order, thrown values and local stores" {
+    let setup = r#"
+        function add(a,b) { a = a+b; return a; }
+        for (var i=0; i<64; i++) add(i,2);
+    "#
+    let script = r#"
+        var log = "";
+        var lhs = {valueOf(){ log+="L"; return add(1,2); }};
+        var rhs = {valueOf(){ log+="R"; return 4; }};
+        var fail = {valueOf(){ log+="X"; throw "stop"; }};
+        var out = [add(lhs,rhs),add("a",2),add(2n,3n)];
+        try { add(fail,rhs); } catch (e) { out.push(e); }
+        try { add(1n,2); } catch (e) { out.push(e.name); }
+        out.push(log,add(5,6));
+        out.join("|")
+    "#
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    assert fast.eval(setup).error.is_none()
+    assert baseline.eval(setup).error.is_none()
+    assert fast.vm.steps == baseline.vm.steps
+    assert fast.register_plan_count() > 0u64 && baseline.register_plan_count() == 0u64
+    let result = fast.eval(script)
+    let reference = baseline.eval(script)
+    assert result.error.is_none() && reference.error.is_none()
+    assert result.value == "7|a2|5|stop|TypeError|LRX|11"
+    assert result.value == reference.value && fast.vm.steps == baseline.vm.steps
+    assert fast.vm.stack.is_empty() && fast.vm.active_envs.is_empty() && fast.vm.try_frames.is_empty()
+}
+
+test "register branches keep captured bindings, current receivers and accessor counts" {
+    let script = r#"
+        var gets=0;
+        function make(base) {
+            return function choose(a,b) {
+                if (a===b) return a+b+base.n;
+                return a-b+this.offset;
+            };
+        }
+        var base={n:1};
+        var x={f:make(base),offset:10};
+        var y={f:make({get n(){gets++;return 12}}),offset:30};
+        for(var i=0;i<64;i++) x.f(i,i);
+        base.n=5;
+        [x.f(4,4),y.f(4,4),x.f(5,1),y.f(5,1),x.f(NaN,NaN),
+         x.f(1,"1"),y.f(-0,0),gets].join("|")
+    "#
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    let result = fast.eval(script)
+    let reference = baseline.eval(script)
+    assert result.error.is_none() && reference.error.is_none()
+    assert fast.register_plan_count() > 0u64
+    assert result.value == "13|20|14|34|NaN|10|12|2"
+    assert result.value == reference.value && fast.vm.steps == baseline.vm.steps
+}
+
+test "register arithmetic preserves signed zero, exceptional numbers and overlapping operands" {
+    let script = r#"
+        function ratio(a,b){return a/b}
+        function twice(a,b){return a+(a=a+b)}
+        function inc(a){a=a+1;return a}
+        function branch(a,b){if(a!==b)return 1;return 0}
+        for(var i=1;i<=64;i++){ratio(i,i);twice(i,i);inc(i);branch(i,i)}
+        [ratio(2,-0),ratio(-3,0),ratio(0,0),1/ratio(-0,1),twice(3,4),twice("x",2),
+         inc("a"),inc(-1),branch(-0,0),branch(NaN,NaN),branch(1,"1")].join("|")
+    "#
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    let result = fast.eval(script)
+    let reference = baseline.eval(script)
+    assert result.error.is_none() && reference.error.is_none()
+    assert fast.register_plan_count() > 0u64
+    assert result.value == "-Infinity|-Infinity|NaN|-Infinity|10|xx2|a1|0|0|1|1"
+    assert result.value == reference.value && fast.vm.steps == baseline.vm.steps
+}
+
+test "register execution exhausts the instruction budget at the same mutation and recovers" {
+    let script = "function advance(a,b){return a+b} var n=0; while(true){n=advance(n,1)}"
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    assert fast.eval(script).error == .Some(TURN_BUDGET_EXCEEDED)
+    assert baseline.eval(script).error == .Some(TURN_BUDGET_EXCEEDED)
+    assert fast.register_plan_count() > 0u64
+    assert fast.vm.steps == 2000000u64 && fast.vm.steps == baseline.vm.steps
+    assert fast.vm.stack.is_empty() && fast.vm.active_envs.is_empty()
+    assert fast.eval("n").value == baseline.eval("n").value
+    assert fast.eval("advance(3,4)").value == "7"
+}
+
+test "register admission is local to a session and can pause across turns" {
+    let setup = "function sum(a,b){while(b>0){a+=1; b--}return a} sum(1,2)"
+    let warm = "for(var i=0;i<64;i++)sum(i,i); sum(8,9)"
+    let s = JsSession.new()
+    assert s.eval(setup).value == "3"
+    assert s.register_plan_count() == 0u64
+    s.set_registers(false)
+    assert s.eval(warm).value == "17"
+    assert s.register_plan_count() == 0u64
+    s.set_registers(true)
+    assert s.eval(warm).value == "17"
+    let size = s.register_plan_count()
+    assert size > 0u64
+    let iterations = s.vm.fast_loop_iterations
+    assert s.eval(warm).value == "17" && s.register_plan_count() == size
+    assert s.vm.fast_loop_iterations > iterations
+    let other = JsSession.new_unoptimized()
+    assert other.eval(setup).value == "3"
+    assert other.eval(warm).value == "17" && other.register_plan_count() == 0u64
+}
+
+test "register operand reads recheck live fields, lexical bindings and fallback types" {
+    let script = r#"
+        function read(n,o) { return n+o.x; }
+        function factory(k) { return function bump(n) { return n+k; }; }
+        function choose(v,d) { if (typeof v === "number") return v || d; return v && d; }
+        var obj={x:8}, hits=0, a=factory(2), b=factory(30);
+        for(var i=0;i<64;i++){read(i,obj); a(i); choose(i,1)}
+        var out=[read(1,obj),a(1),b(1)];
+        Object.defineProperty(obj,"x",{get(){ hits++; return 12; },configurable:true});
+        out.push(read(2,obj),hits);
+        delete obj.x;
+        Object.setPrototypeOf(obj,{x:16});
+        out.push(read(3,obj),choose(0,7),choose(9,1),choose("yes",4),choose(false,4));
+        out.join("|")
+    "#
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    let result = fast.eval(script)
+    let reference = baseline.eval(script)
+    assert result.error.is_none() && reference.error.is_none()
+    assert fast.register_plan_count() > 0u64
+    assert result.value == "9|3|31|14|1|19|7|9|4|false"
+    assert result.value == reference.value && fast.vm.steps == baseline.vm.steps
+}
+
+test "register admission enforces the session limit even inside a multi-site function" {
+    let s = JsSession.new()
+    assert s.eval("function add(a,b){return a+b} for(var i=0;i<64;i++)add(i,1)").error.is_none()
+    assert s.register_plan_count() > 0u64
+    // Leave one slot for a function with three candidate sites.
+    s.vm.register_count = REGISTER_LIMIT - 1u64
+    let result = s.eval("function work(a,b){a=a+b; b=b+1; return a*b} for(var j=0;j<64;j++)work(j,j); work(5,3)")
+    assert result.error.is_none() && result.value == "32"
+    assert s.register_plan_count() == REGISTER_LIMIT
+    assert s.eval("work('a',4)").value == "NaN"
+}
+
+test "constant folding, register operands and generic remainder agree across the number range" {
+    let script = r#"
+        function rem(a,b){return a%b}
+        for (var i=1; i<=64; i++) rem(i,3);
+        [1/(-1%-1),1/rem(-4,2),1/rem(-0,3),1/rem(4,-2),rem("-4",2),
+         1e300%3,rem(1e300,7),rem(-1e300,7),rem(Number.MAX_VALUE,3),
+         rem(-Number.MAX_VALUE,3),rem(5.5,2),rem(1,0),rem(Infinity,4)].join("|")
+    "#
+    let fast = JsSession.new()
+    let result = fast.eval(script)
+    let reference = eval_unoptimized(script)
+    assert fast.register_plan_count() > 0u64
+    assert result.error.is_none() && reference.error.is_none()
+    assert result.value == "-Infinity|-Infinity|-Infinity|Infinity|0|0|1|-1|2|-2|1.5|NaN|NaN"
+    assert result.value == reference.value
+}
+
+test "register property stores respect setters, frozen receivers and strict exceptions" {
+    let script = r#"
+        function put(o,v) { "use strict"; o.x=v; }
+        function clear(o) { o.x=null; }
+        var obj={x:0}, log=[];
+        for(var i=0;i<64;i++){clear(obj);put(obj,i)}
+        log.push(obj.x);
+        Object.defineProperty(obj,"x",{set(v){log.push(v)},configurable:true});
+        put(obj,12);
+        clear(obj);
+        var child=Object.create({set x(v){log.push(v+1)}});
+        put(child,40);
+        var locked=Object.freeze({x:9});
+        try { put(locked,0) } catch (e) { log.push(e.name) }
+        try { put(null,0) } catch (e) { log.push(e.name) }
+        log.push(locked.x);
+        log.join("|")
+    "#
+    let fast = JsSession.new()
+    let baseline = JsSession.new()
+    baseline.set_registers(false)
+    let result = fast.eval(script)
+    let reference = baseline.eval(script)
+    assert result.error.is_none() && reference.error.is_none()
+    assert fast.register_plan_count() >= 2u64
+    assert result.value == "63|12||41|TypeError|TypeError|9"
+    assert result.value == reference.value && fast.vm.steps == baseline.vm.steps
+}

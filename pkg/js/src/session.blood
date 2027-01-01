@@ -586,9 +586,21 @@ priv fn link_chunk(mut chunks: Vec<FnChunk>, index: u64, mut heap: JsHeap, optim
     chunks[index].param_count = chunks[index].params.len()
     chunks[index].recycle_frame = recycle
     chunks[index].stack_frame = stack_frame
+    // Bound the one-time scan even for generated code with early returns.
+    if stack_frame && chunks[index].code.len() <= 512u64 { chunks[index].register_state = 0u32 }
     chunks[index].params = []
     chunks[index].var_names = []
     chunks[index].lexical_scope_pc = NO_TARGET
+}
+
+// The entry hook skips saturated counters. A failed scan is final because
+// the function's linked instruction sequence cannot gain new candidates.
+priv fn register_observe(mut vm: Vm, chunk_id: u64) {
+    if !vm.enable_registers || !vm.enable_optimizer { return }
+    vm.chunks[chunk_id].register_state += 1u32
+    if vm.chunks[chunk_id].register_state == REGISTER_HOT && vm.register_count < REGISTER_LIMIT {
+        lower_register_plan(mut vm, chunk_id)
+    }
 }
 
 pub const TURN_BUDGET_EXCEEDED: str = "JavaScript turn budget exceeded"
@@ -664,6 +676,16 @@ pub fn JsSession.new_unoptimized() -> JsSession {
     let vm = vm_new()
     vm.enable_optimizer = false
     JsSession { vm: move vm }
+}
+
+/// Enable or pause future register promotions. Installed plans remain active.
+pub fn JsSession.set_registers(mut sess: JsSession, enabled: bool) {
+    sess.vm.enable_registers = enabled
+}
+
+/// Return the number of register plans installed in this session.
+pub fn JsSession.register_plan_count(sess: JsSession) -> u64 {
+    sess.vm.register_count
 }
 
 /// Compile and evaluate `src` inside this persistent VM's heap and global scope,
