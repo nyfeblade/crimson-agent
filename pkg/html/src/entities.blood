@@ -2251,6 +2251,15 @@ priv fn parse_hex_range(s: str, start: u64, end: u64) -> u32 {
 /// O(log N) binary search over `ENTITIES_TABLE` with zero heap allocations.
 priv fn lookup_named_entity(src: str, name_start: u64, name_end: u64) -> Option<EntityHit> {
     if name_start >= name_end { return .None }
+    // Most escaped HTML uses a small set of markup delimiters. Keep
+    // semicolon and attribute-context decisions in the shared decoder.
+    let name = src[name_start..name_end]
+    if name == "amp" || name == "AMP" { return .Some(EntityHit { cp1: 38u32, cp2: 0u32, is_legacy: true }) }
+    if name == "lt" || name == "LT" { return .Some(EntityHit { cp1: 60u32, cp2: 0u32, is_legacy: true }) }
+    if name == "gt" || name == "GT" { return .Some(EntityHit { cp1: 62u32, cp2: 0u32, is_legacy: true }) }
+    if name == "quot" || name == "QUOT" { return .Some(EntityHit { cp1: 34u32, cp2: 0u32, is_legacy: true }) }
+    if name == "nbsp" { return .Some(EntityHit { cp1: 160u32, cp2: 0u32, is_legacy: true }) }
+    if name == "apos" { return .Some(EntityHit { cp1: 39u32, cp2: 0u32, is_legacy: false }) }
     let tbl = ENTITIES_TABLE
     let lo: u64 = 0u64
     let hi: u64 = tbl.len()

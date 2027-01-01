@@ -590,13 +590,16 @@ priv fn Tokenizer.read_unquoted_attr_value(mut t: Tokenizer) -> Option<str> {
 // Retain the common lowercase slice directly, and transform only if needed.
 priv fn Tokenizer.read_name(mut t: Tokenizer, attr: bool) -> str {
     let start = t.pos
+    let pos = start
     let transform = false
-    while t.pos < t.len {
-        let b = t.src.byte(t.pos)
-        if crimson.core.is_ascii_whitespace(b) || b == 47u8 || b == 62u8 || (attr && b == 61u8 && t.pos != start) { break }
+    while pos < t.len {
+        let b = t.src.byte(pos)
+        if b >= 97u8 && b <= 122u8 { pos += 1u64; continue }
+        if crimson.core.is_ascii_whitespace(b) || b == 47u8 || b == 62u8 || (attr && b == 61u8 && pos != start) { break }
         if b == 0u8 || crimson.core.is_ascii_upper(b) { transform = true }
-        t.pos += 1u64
+        pos += 1u64
     }
+    t.pos = pos
     if !transform { return t.src[start..t.pos].clone() }
     let name = std.bytes.Bytes.with_capacity(t.pos - start)
     for i in start..t.pos {

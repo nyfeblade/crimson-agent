@@ -1293,3 +1293,13 @@ test "paragraph closure still observes outer scope after nested p and implicit p
     let deep = parse(text)
     assert deep.nodes.len() == 2054u64
 }
+
+test "short named references still honor exact spelling and attribute boundaries" {
+    assert decode_entities("&AMP;&LT;&GT;&QUOT;&apos;&nbsp;") == "&<>\"'\u{00A0}"
+    assert decode_entities("&Amp; &apos &ltimes;") == "&Amp; &apos ⋉"
+    assert decode_entities_in_attr("&AMP=1&GT2&amp;x") == "&AMP=1&GT2&x"
+    let doc = parse("<custom-BoX ID=one data-Name='&amp;' data-name=ignored/>")
+    let .Some(node) = doc.find_by_id("one") else { assert false; return }
+    assert doc.nodes[node.index()].tag == "custom-box"
+    assert (doc.get_attr(node, "data-name") ?? "") == "&"
+}
