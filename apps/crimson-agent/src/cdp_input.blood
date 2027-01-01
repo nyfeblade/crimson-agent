@@ -26,7 +26,7 @@ priv fn cdp_key(mut b: Browser, p: std.json.Cursor) -> Result<str, str> needs { 
         b.tab = .Live { page: move page }
         return .Err("No eligible focus")
     }
-    let _ = page.dispatch_control_key_phase(key, crimson.font.FontSet.empty(), down, !down)
+    let _ = page.dispatch_control_key_phase(key, crimson.font.FontSet.empty(), if down { .Down } else { .Up })
     let denied = page.key_action_denied
     if finish_protocol_turn(mut b, move page, true) is .Err(err) { return .Err(err) }
     if denied { return .Err("Navigation or submission disabled") }
