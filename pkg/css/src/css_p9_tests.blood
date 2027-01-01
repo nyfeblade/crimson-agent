@@ -302,3 +302,14 @@ test "Phase 9B: @keyframes handles delay, alternate direction, fill modes, and a
     assert applied
     assert table.get(el).opacity > 0.59 && table.get(el).opacity < 0.61
 }
+
+test "EOF terminates an import statement, including its media query" {
+    let source = "@layer base; @import url(theme.css) screen and (min-width: 700px) /* end */"
+    let imports = extract_stylesheet_imports(source)
+    let sheet = parse_stylesheet(source)
+    assert imports.len() == 1u64 && sheet.imports.len() == 1u64
+    assert imports[0u64].url == "theme.css" && imports[0u64].media == "screen and (min-width: 700px)"
+    assert sheet.imports[0u64] == imports[0u64]
+    assert extract_stylesheet_imports("@import url(theme.css) {}").is_empty()
+    assert extract_stylesheet_imports("p {} @import 'late.css'").is_empty()
+}

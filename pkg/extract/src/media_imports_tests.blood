@@ -87,3 +87,10 @@ test "extract_media_sources extracts audio, video, and source elements with attr
     assert sources[5u64].src == "https://media.example.com/media/standalone.wav"
     assert sources[5u64].mime_type == "audio/wav"
 }
+
+test "visible reads account for final imports without semicolons" {
+    assert active_import("@import url(foo.css)", 800.0, 600.0)
+    assert active_import("@IMPORT 'foo.css' screen", 800.0, 600.0)
+    assert !active_import("@import 'foo.css' print", 800.0, 600.0)
+    assert !active_import("@import url(foo.css) (min-width: 900px)", 800.0, 600.0)
+}

@@ -932,3 +932,29 @@ test "extract_security_meta matches multi-token rel canonical against doc.base_u
     assert (try { cur.raw()? }).is_ok()
     assert json.contains("\"canonical\":\"https://blog.crimson.dev/articles/phase-8\"")
 }
+
+test "visible text keeps inherited hiding and ignores invalid display overrides" {
+    let doc = crimson.html.parse("""
+        <main><span style="visibility:hidden"><b style="visibility:inherit">old</b><i style="visibility:unset">stale</i></span><s style="display:none;display:invalid">wrong</s><dialog>closed</dialog><video>fallback</video><span style="text-transform:uppercase">new <i style="text-transform:lowercase;text-transform:inherit">price</i></span></main>
+    """)
+    let rules = VisibleText.new(doc, 800.0, 600.0)
+    let id = doc.query_selector("main") ?? crimson.core.NodeId.none()
+    assert rules.text(doc, id) == "NEW PRICE"
+}
+
+test "only winning variable declarations make a projected read uncertain" {
+    let doc = crimson.html.parse("<main><b style='display:var(--hidden)'>maybe</b><i style='display:var(--hidden);display:inline'>shown</i></main>")
+    let rules = VisibleText.new(doc, 800.0, 600.0)
+    let viewport = TextViewport.new()
+    let shown = doc.query_selector("i") ?? crimson.core.NodeId.none()
+    assert rules.text_in(doc, shown, mut viewport) == "shown" && !viewport.unresolved
+    let uncertain = doc.query_selector("main") ?? crimson.core.NodeId.none()
+    let _ = rules.text_in(doc, uncertain, mut viewport)
+    assert viewport.unresolved
+}
+
+test "content visibility requires a box that can contain layout" {
+    let doc = crimson.html.parse("<main><span style='content-visibility:hidden'>kept</span><b style='display:inline-block;content-visibility:hidden'>gone</b><div style='content-visibility:hidden'>gone</div></main>")
+    let rules = VisibleText.new(doc, 800.0, 600.0)
+    assert rules.text(doc, doc.query_selector("main") ?? crimson.core.NodeId.none()) == "kept"
+}

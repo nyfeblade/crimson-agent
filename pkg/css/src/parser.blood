@@ -717,7 +717,8 @@ priv fn parse_stylesheet_block(
             }
             let raw_header = src[at_start..i].trim()
             let header = crimson.core.ascii_lower(raw_header)
-            if i < n && src.byte(i) == 59u8 {
+            // EOF terminates a statement at-rule just like a semicolon.
+            if i == n || src.byte(i) == 59u8 {
                 if header.starts_with("@layer") {
                     let names_str = if raw_header.len() > 6u64 { raw_header[6..raw_header.len()].trim() } else { "" }
                     for nm in split_top_level(names_str, 44u8) {
@@ -877,7 +878,7 @@ pub fn extract_stylesheet_imports(css: str) -> Vec<CssImport> {
             }
             i += 1u64
         }
-        if i >= n || src.byte(i) != 59u8 { break }
+        if i < n && src.byte(i) != 59u8 { break }
         let raw_header = src[at_start..i].trim()
         let header = crimson.core.ascii_lower(raw_header)
         i += 1u64

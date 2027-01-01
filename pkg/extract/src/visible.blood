@@ -126,8 +126,10 @@ pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linke
 
 @derive(Copy)
 priv struct TextStyle {
+    unresolved: bool = false
     skip: bool = false
     block: bool = false
+    atomic: bool = false
     items: bool = false
     trailing_space: bool = false
     automatic: bool = false
@@ -141,6 +143,7 @@ priv struct Rank {
     spec: crimson.css.Specificity = crimson.css.Specificity {}
     important: bool = false
     order: u64 = 0u64
+    unresolved: bool = false
 }
 
 priv fn wins(mut old: Rank, rank: Rank) -> bool {
@@ -162,27 +165,58 @@ priv struct TextCascade {
     content: Rank = Rank {}
 }
 
-priv fn apply_text(mut c: TextCascade, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
+// Invalid declarations cannot displace an earlier winner. CSS-wide values
+// reset to inherited, initial, or UA state, not the previous declaration.
+priv fn text_display(v: str) -> bool {
+    v == "none" || v == "contents" || v == "block" || v == "inline" || v == "inline-block" ||
+    v == "flow-root" || v == "flex" || v == "grid" || v == "inline-flex" || v == "inline-grid" ||
+    v == "list-item" || v == "table" || v == "inline-table" || v.starts_with("table-") ||
+    v == "ruby" || v.starts_with("ruby-") || v == "-webkit-box" || v == "-webkit-inline-box" ||
+    v == "inline flow" || v == "inline flow-root" || v == "inline grid" || v == "inline flex" ||
+    v == "block flow" || v == "block flow-root" || v == "block grid" || v == "block flex"
+}
+
+priv fn apply_text(mut c: TextCascade, parent: TextStyle, ua: TextStyle, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
     for d in declarations {
-        let rank = Rank { spec, order, important: d.important }
-        if d.property == "display" && wins(mut c.display, rank) {
-            let v = crimson.core.ascii_lower(d.value)
-            c.style.skip = v == "none"
-            c.style.items = v == "flex" || v == "grid" || v == "inline-flex" || v == "inline-grid"
-            c.style.block = v != "contents" && !v.starts_with("inline") && v != "ruby"
-        } else if d.property == "content-visibility" && wins(mut c.content, rank) {
-            let v = crimson.core.ascii_lower(d.value)
-            c.style.automatic = v == "auto"
-            c.style.locked = v == "hidden"
-        } else if d.property == "visibility" && wins(mut c.visibility, rank) {
-            let v = crimson.core.ascii_lower(d.value)
-            c.style.invisible = v == "hidden" || v == "collapse"
-        } else if d.property == "text-transform" && wins(mut c.transform, rank) {
-            let v = crimson.core.ascii_lower(d.value)
+        if d.property != "display" && d.property != "visibility" && d.property != "content-visibility" && d.property != "text-transform" { continue }
+        let v = crimson.core.ascii_lower(d.value)
+        let revert = v == "revert" || v == "revert-layer"
+        let wide = revert || v == "inherit" || v == "initial" || v == "unset"
+        let pending = v.contains("var(")
+        let rank = Rank { spec, order, important: d.important, unresolved: pending }
+        if d.property == "display" {
+            if !wide && !pending && !text_display(v) { continue }
+            if !wins(mut c.display, rank) { continue }
+            if wide {
+                let base = if revert { ua } else if v == "inherit" { parent } else { TextStyle {} }
+                c.style.skip = base.skip && !revert
+                c.style.atomic = base.atomic
+                c.style.items = base.items
+                c.style.block = base.block
+            } else {
+                c.style.skip = v == "none"
+                c.style.items = v == "flex" || v == "grid" || v.ends_with("-flex") || v.ends_with("-grid") || v.ends_with(" flex") || v.ends_with(" grid")
+                c.style.atomic = c.style.items || v == "inline-block" || v == "inline flow-root" || v == "inline-table"
+                c.style.block = v != "contents" && !v.starts_with("inline") && v != "ruby" && v != "-webkit-inline-box"
+            }
+        } else if d.property == "content-visibility" {
+            if !wide && !pending && v != "visible" && v != "hidden" && v != "auto" { continue }
+            if !wins(mut c.content, rank) { continue }
+            c.style.automatic = v == "auto" || v == "inherit" && parent.automatic
+            c.style.locked = v == "hidden" || v == "inherit" && parent.locked
+        } else if d.property == "visibility" {
+            if !wide && !pending && v != "hidden" && v != "collapse" && v != "visible" { continue }
+            if wins(mut c.visibility, rank) {
+                c.style.invisible = v == "hidden" || v == "collapse" || wide && v != "initial" && parent.invisible
+            }
+        } else {
+            if !wide && !pending && v != "none" && v != "uppercase" && v != "lowercase" && v != "capitalize" { continue }
+            if !wins(mut c.transform, rank) { continue }
             if v == "lowercase" { c.style.transform = .Lowercase }
             else if v == "uppercase" { c.style.transform = .Uppercase }
             else if v == "capitalize" { c.style.transform = .Capitalize }
-            else if v == "none" { c.style.transform = .None }
+            else if wide && v != "initial" { c.style.transform = parent.transform }
+            else { c.style.transform = .None }
         }
     }
 }
@@ -197,12 +231,14 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
     } else if should_skip_tag(tag) || tag == "iframe" || tag == "title" || (tag == "textarea" && !check_control) || tag == "canvas" {
         return TextStyle { skip: true }
     }
-    let c = TextCascade { style: TextStyle {
-        skip: doc.hidden_by_default(id),
+    let ua = TextStyle {
+        skip: doc.hidden_by_default(id) || tag == "datalist" || tag == "rp" ||
+            (tag == "dialog" && !doc.has_attribute(id, "open")),
         block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form" ||
             tag == "option" || tag == "optgroup" || tag == "fieldset" || tag == "legend",
         invisible: parent.invisible, transform: parent.transform
-    } }
+    }
+    let c = TextCascade { style: ua }
     if !rules.index.entries.is_empty() {
         for idx in rules.index.candidates_for(doc, id) {
             let entry = rules.index.entries[idx]
@@ -223,14 +259,19 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
             }
             if !entry.pseudo_elem.is_empty() { continue }
             if crimson.css.matches_selector(doc, id, entry.selector) is .Some(spec) {
-                apply_text(mut c, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
+                apply_text(mut c, parent, ua, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
             }
         }
     }
     if doc.get_attr(id, "style") is .Some(attr) {
-        apply_text(mut c, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
+        apply_text(mut c, parent, ua, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
     }
+    // The lightweight projection has no custom property environment. Report
+    // only winning unresolved values, never an overridden fallback.
+    c.style.unresolved = c.display.unresolved || c.visibility.unresolved || c.content.unresolved || c.transform.unresolved
     if parent.items { c.style.block = true }
+    // A non-atomic inline box cannot establish containment.
+    if !c.style.block && !c.style.atomic { c.style.locked = false }
     c.style
 }
 
@@ -261,6 +302,7 @@ pub struct TextViewport {
 pub fn TextViewport.new() -> TextViewport { TextViewport {} }
 
 priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, style: TextStyle, mut viewport: TextViewport) -> bool {
+    if style.unresolved { viewport.unresolved = true; return true }
     if !style.automatic { return style.locked }
     let focus = doc.focused_node
     while doc.is_valid(focus) {
@@ -291,6 +333,8 @@ priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crims
     if depth > 256u64 { viewport.unresolved = true; return false }
     let i = id.index()
     if doc.nodes[i].kind is .Text {
+        let owner = doc.nodes[i].parent
+        if doc.is_valid(owner) && doc.nodes[owner.index()].tag == "select" { return false }
         let text = doc.nodes[i].text
         let start = 0u64
         if trim_start {
@@ -300,6 +344,9 @@ priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crims
         return trim_start && start == text.len()
     }
     if !(doc.nodes[i].kind is .Element) { return false }
+    // Fallback children of replaced controls are not rendered as page text.
+    let element = doc.nodes[i].tag
+    if element == "audio" || element == "video" || element == "meter" || element == "progress" { return false }
     let style = text_style(rules, doc, id, parent)
     if naming {
         let tag = doc.nodes[i].tag
@@ -378,6 +425,7 @@ pub fn VisibleText.hidden_in(rules: VisibleText, doc: crimson.dom.Document, id: 
     let .Some(parent) = ancestor_style(rules, doc, id, mut viewport) else { return true }
     if parent.skip { return true }
     let style = text_style(rules, doc, id, parent, true)
+    if style.unresolved { viewport.unresolved = true; return true }
     style.skip || style.invisible || deferred(rules, doc, id, style, mut viewport)
 }
 
