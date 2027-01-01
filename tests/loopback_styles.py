@@ -89,6 +89,22 @@ with ThreadingHTTPServer(('127.0.0.1', 0), App) as app, ThreadingHTTPServer(('12
         const computed = window['get' + 'ComputedStyle'];
         computed(document.querySelector('#q'));
         """).replace('window.getComputedStyle(offer)', 'computed(offer)')
+    # A later stylesheet cannot repair a script that already consumed a value.
+    startup = """
+    <input id="q"><aside class="old">old</aside><main id="out">pending</main>
+    <script>
+    const update = () => {
+        const offer = document.querySelector('aside');
+        document.querySelector('#out').textContent =
+            window.getComputedStyle(offer).display === 'none' ? 'current' : 'stale';
+    };
+    update();
+    </script>"""
+    pages['/startup'] = link('/app.css') + startup
+    pages['/dynamic'] = pages['/startup'].replace(
+        'window.getComputedStyle', "window['get' + 'ComputedStyle']").replace(
+        'update();', "document.querySelector('#q').addEventListener('input', update);")
+    pages['/cascade'] = link('/app.css') + '<style>.old{display:inline}</style>' + startup
     pages['/plain'] = link('/app.css') + """
     <input id="q">
     <script>/* getComputedStyle */const info = "getComputedStyle is unused";</script>"""
@@ -124,6 +140,20 @@ with ThreadingHTTPServer(('127.0.0.1', 0), App) as app, ThreadingHTTPServer(('12
             _, changed, visible = ask(dict(start, url=origin + path), edit, dict(query, selector='#offer'))
             assert visible.get('result') == 'sale', (changed, visible)
             assert app.log == [(path, None), ('/app.css', None)], app.log
+        # A projected navigation supplies the cascade before the first script.
+        current, = ask(read('/startup', selector="#out"))
+        assert current.get('result') == 'current', current
+        overridden, = ask(read('/cascade', selector="#out"))
+        assert overridden.get('result') == 'stale', overridden
+        for path in ('/startup', '/dynamic'):
+            for op in ('inspect', 'open'):
+                _, changed, answer = ask(dict(start, op=op, url=origin + path), edit, dict(query, selector="#out"))
+                assert 'error' not in changed, changed
+                if op == 'inspect':
+                    assert answer.get('result') == 'current', answer
+                else:
+                    refused(answer)
+                assert app.log == [(path, None), ('/app.css', None)], app.log
         _, changed = ask(dict(start, url=origin + '/plain'), edit)
         assert 'error' not in changed and app.log == [('/plain', None)], (changed, app.log)
 

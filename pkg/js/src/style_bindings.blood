@@ -20,6 +20,7 @@ priv struct LiveSheet {
 
 priv struct StyleSurface {
     uses_computed_style: bool = false
+    read_before_links: bool = false
     enabled: bool = false
     created_keys: Map<u64, str> = Map.new<u64, str>()
     width: f32 = 0.0
@@ -472,6 +473,12 @@ pub fn JsSession.uses_computed_style(sess: JsSession) -> bool {
     sess.vm.style_surface.uses_computed_style
 }
 
+/// A value read by script can outlive the style declaration it came from.
+/// Installing a sheet later cannot repair an earlier JavaScript decision.
+pub fn JsSession.read_before_links(sess: JsSession) -> bool {
+    sess.vm.style_surface.read_before_links
+}
+
 priv fn get_live_computed_style(mut vm: Vm, args: Vec<JsVal>) -> JsVal {
     if !args.is_empty() && args[0u64] is .Obj { id } && vm.heap.objects[id.index()].dom_kind == 1u8 {
         vm.style_surface.uses_computed_style = true
@@ -495,6 +502,9 @@ priv fn read_computed_property(mut vm: Vm, oid: crimson.core.ObjId, name: str) -
 }
 
 priv fn computed_value(mut vm: Vm, oid: crimson.core.ObjId, prop: str) -> JsVal needs { ScriptLayout } {
+    if vm.style_surface.projected.is_empty() && vm.style_surface.external_count == 0u64 {
+        vm.style_surface.read_before_links = true
+    }
     if vm.style_surface.cached_styles.is_none() || vm.style_surface.cached_mutations != vm.mutations.len() {
         dom_materialize_markup(mut vm)
         if vm.has_exception { return .Undefined }

@@ -448,6 +448,7 @@ pub fn Page.from_document(
     fonts: crimson.font.FontSet
     viewport_w: f32
     viewport_h: f32
+    linked: Vec<crimson.dom.LinkedStyle> = []
 ) -> Page {
     let url = move source.url
     let doc = move source.doc
@@ -466,6 +467,7 @@ pub fn Page.from_document(
     let realms = start_window_runtime(doc, url, title, source.response_csp, mut js_session)
     if source.host_tasks { schedule_host_scripts(doc, realms.tree.frames[0u64], mut script_queue) }
     js_session.init_style_surface(external_css, viewport_w, viewport_h)
+    if !linked.is_empty() { install_linked_styles(mut js_session, doc, "", linked) }
     let console_logs: Vec<str> = []
     let js_errors: Vec<str> = []
     let canvas_batches: Vec<crimson.js.CanvasDrawBatch> = []
@@ -982,23 +984,27 @@ pub fn Page.enable_agent_style_storage(mut page: Page) {
 
 /// Refresh hit testing without dispatching observer callbacks inside a read.
 pub fn Page.set_projected_css(mut page: Page, css: str, fonts: crimson.font.FontSet, linked: Vec<crimson.dom.LinkedStyle> = []) {
+    install_linked_styles(mut page.js_session, page.doc, css, linked)
+    relayout_tree(mut page, fonts)
+}
+
+priv fn install_linked_styles(mut session: crimson.js.JsSession, doc: crimson.dom.Document, css: str, linked: Vec<crimson.dom.LinkedStyle>) {
     // The live bridge omits template and noscript descendants when seeding
     // the DOM. Convert document ordinals to the same set of style owners.
     let projected: Vec<crimson.dom.LinkedStyle> = []
     if !linked.is_empty() {
-        let inline = page.doc.find_all_tag("style")
+        let inline = doc.find_all_tag("style")
         let seen = 0u64
         let before = 0u64
         for link in linked {
             while seen < link.before && seen < inline.len() {
-                if active_document_node(page.doc, inline[seen]) { before += 1u64 }
+                if active_document_node(doc, inline[seen]) { before += 1u64 }
                 seen += 1u64
             }
             projected.push(crimson.dom.LinkedStyle { before, source: link.source.clone() })
         }
     }
-    page.js_session.set_projected_css(css, projected)
-    relayout_tree(mut page, fonts)
+    session.set_projected_css(css, projected)
 }
 
 priv fn relayout_after_dom_change(mut page: Page, fonts: crimson.font.FontSet) {

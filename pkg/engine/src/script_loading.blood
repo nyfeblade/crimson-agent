@@ -28,13 +28,18 @@ pub fn PreparedDocument.parse(url: str, html_src: str) -> PreparedDocument {
     PreparedDocument.from_dom(url, crimson.html.parse(html_src))
 }
 
-/// Allow a read-only host to inspect the parsed document before committing to
-/// script execution. Transfer the same arena into the live page on demand.
-pub fn PreparedDocument.from_dom(url: str, move doc: crimson.dom.Document) -> PreparedDocument {
+/// Resolve resource URLs consistently before or during page preparation.
+pub fn set_document_base(mut doc: crimson.dom.Document, url: str) {
     let base = if crimson.html.extract_base_href(doc) is .Some(href) {
         resolve_href_against(url, href)
     } else { "" }
     doc.base_url = if base.is_empty() { url.clone() } else { base }
+}
+
+/// Allow a read-only host to inspect the parsed document before committing to
+/// script execution. Transfer the same arena into the live page on demand.
+pub fn PreparedDocument.from_dom(url: str, move doc: crimson.dom.Document) -> PreparedDocument {
+    set_document_base(mut doc, url)
     let stylesheets = document_stylesheets(doc, doc.base_url)
     let has_modules = false
     let scripts = collect_scripts(doc, mut has_modules)

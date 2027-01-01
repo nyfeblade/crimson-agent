@@ -43,6 +43,7 @@ priv struct Browser {
     styles_width: u64 = 0u64
     styles_height: u64 = 0u64
     styles_applied: bool = false
+    started_with_links: bool = false
     projected: bool = false
     document_id: u64 = 0u64
     document_mode: bool = false
@@ -153,14 +154,22 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         b.tab = .Static { doc: move doc }
         return .Ok(())
     }
+    b.policy = crimson.net.SecurityContext.for_child(url, policy)
+    // A projected navigation needs linked styles before the first script.
+    if b.projected && !b.live_origin.is_empty() && (b.loopback_styles || !b.style_origin.is_empty()) {
+        crimson.engine.set_document_base(mut doc, url)
+        document_styles(mut b, doc, b.loopback_styles)
+        check_projection(mut b, doc, r, false)
+        b.styles_applied = !b.style_order.is_empty()
+    }
     let source = crimson.engine.PreparedDocument.from_dom(url, move doc)
+    b.started_with_links = !source.stylesheets.is_empty()
     if !b.live_origin.is_empty() {
         source.storage = std.mem.replace(mut b.storage, .None)
         source.date_epoch_ms = .Some(cookie_time_ms())
     }
     source.defer_inline_svgs = true
     source.set_content_security_policy(policy)
-    b.policy = crimson.net.SecurityContext.for_child(url, policy)
     let scripts = match prepare_scripts(mut b, mut source) {
         .Ok(texts) => texts
         .Err(reason) => return .Err(reason)
@@ -168,7 +177,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     let sheets = if is_render(r.op) || b.channel == "--cdp" || b.channel == "--webdriver" {
         appearance(mut b, source)
     } else { [] }
-    let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32())
+    let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
     page.enable_agent_style_storage()
     page.js_session.set_virtual_frame_period(16u64)
     b.tab = .Live { page: move page }
@@ -380,6 +389,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                     document_styles(mut b, page.doc, b.loopback_styles)
                 }
                 check_projection(mut b, page.doc, r, false)
+                if b.started_with_links && page.js_session.read_before_links() { b.css_unavailable = true }
             }
             let result = if r.op == "inspect" {
                 controls(b, page.doc, r, false)
