@@ -2029,3 +2029,42 @@ test "adjacent argument reads respect closure slots and global accessors" {
     assert result.value == "1:2|4:3|2|5:6|8:7"
     assert result.value == eval_unoptimized(code).value
 }
+
+test "computed writes distinguish discarded results from assignment expressions" {
+    let code = r#"
+        function put(dst, k, v) { dst[k]=v; return dst[k]; }
+        function keep(dst, k, v) { return 5 + (dst[k]=v); }
+        let x={}, y={}, a=[11,12], s=Symbol("field");
+        let out=[put(x,"a",1),put(x,"b",2),put(y,"b",3),put(x,"a",7)];
+        out.push(keep(x,"b",17),x.b,put(a,0,13),put(a,"1",21),put(x,s,8));
+        out.join("|")
+    "#
+    let s = JsSession.new()
+    let r = s.eval(code)
+    assert r.error.is_none()
+    assert r.value == "1|2|3|7|22|17|13|21|8"
+    assert r.value == eval_unoptimized(code).value
+    assert s.vm.stack.is_empty()
+}
+
+test "indexed access honors inherited descriptors and unwinds nested exceptions" {
+    let code = r#"
+        function copy(to, from, key) { "use strict"; to[key]=from[key]; }
+        let trace=[], o={};
+        let p={get rate(){trace.push('read');return 9}};
+        let sink={set rate(n){trace.push(n);throw 'setter'}};
+        copy(o,{rate:1},"rate");
+        try{copy(Object.create(sink),Object.create(p),"rate")}catch(e){trace.push(e)}
+        try{copy(o,{get rate(){throw 'getter'}},"rate")}catch(e){trace.push(e)}
+        try{copy(Object.freeze(o),{rate:2},"rate")}catch(e){trace.push(e.name)}
+        try{copy(null,o,"rate")}catch(e){trace.push(e.name)}
+        trace.push(o.rate);
+        trace.join("|")
+    "#
+    let s = JsSession.new()
+    let r = s.eval(code)
+    assert r.error.is_none()
+    assert r.value == "read|9|setter|getter|TypeError|TypeError|1"
+    assert r.value == eval_unoptimized(code).value
+    assert s.vm.stack.is_empty() && s.vm.try_frames.is_empty()
+}

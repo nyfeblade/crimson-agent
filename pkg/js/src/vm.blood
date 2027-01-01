@@ -312,6 +312,55 @@ priv fn pop_pair(mut vm: Vm) -> (JsVal, JsVal) {
     (a, b)
 }
 
+priv fn read_index(mut vm: Vm, depth: u64) needs { ScriptLayout } {
+    let n = vm.stack.len()
+    if n >= 2u64 && vm.stack[n - 2u64] is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() {
+        let i = id.index()
+        let key = vm.stack[n - 1u64]
+        if key is .Num { v } && vm.heap.objects[i].is_array && vm.heap.objects[i].obj_kind == OBJ_PLAIN &&
+            v >= 0.0 && v < vm.heap.objects[i].elements.len().to_f64() &&
+            v == std.f64.trunc(v) && array_has_element(vm.heap.objects[i], v.to_u64()) {
+            vm.stack[n - 2u64] = vm.heap.objects[i].elements[v.to_u64()]
+            vm.stack.truncate(n - 1u64)
+            return
+        }
+        if key is .Str { id: name } && can_read_named(vm, id, name) && read_plain(vm, i, name) is .Some(value) {
+            vm.stack[n - 2u64] = value
+            vm.stack.truncate(n - 1u64)
+            return
+        }
+    }
+    let (obj, key) = pop_pair(mut vm)
+    let k = PropKey.from_val(vm.heap, key)
+    let res = vm_get_property(mut vm, obj, k, obj, depth)
+    if !vm.has_exception { vm.stack.push(res) }
+}
+
+// Return true only when we also consumed the following discard. An
+// observable setter can throw or exhaust the instruction budget.
+priv fn write_index(mut vm: Vm, chunk: u64, pc: u64, depth: u64, discard: bool) -> bool needs { ScriptLayout } {
+    let value = vm.stack.pop() ?? .Undefined
+    let (obj, key) = pop_pair(mut vm)
+    if obj is .Null || obj is .Undefined {
+        vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
+        return false
+    }
+    if obj is .Obj { id } {
+        if key is .Str { id: name } && depth <= 64u64 &&
+            write_cached_slot(mut vm, chunk, pc, id, name, value) {
+            if !discard { vm.stack.push(value) }
+            return discard
+        }
+        let k = PropKey.from_val(vm.heap, key)
+        if !vm_set_property(mut vm, id, k, value, obj, depth) && vm.chunks[chunk].strict && !vm.has_exception {
+            vm_throw_error(mut vm, "TypeError", "Cannot assign to property")
+        }
+        if vm.has_exception { return false }
+    }
+    vm.stack.push(value)
+    false
+}
+
 priv fn vm_truncate_stack(mut vm: Vm, len: u64) {
     if vm.stack.len() > len { vm.stack.truncate(len) }
 }
@@ -1010,6 +1059,29 @@ priv fn vm_exec_chunk_loop_inner(
                         return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                     }
                     vm.stack.push(res)
+                }
+            }
+            .GetIndex | .SetIndex => {
+                // Indexed accesses do not need a resumable interpreter frame.
+                // Keep ordinary reads on the operand stack until the value is known.
+                if vm.chunks[chunk_id].code[op_pc] is .GetIndex {
+                    read_index(mut vm, depth)
+                } else {
+                    let discard = pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop
+                    if write_index(mut vm, chunk_id, op_pc, depth, discard) {
+                        pc += 1u64
+                        vm.steps += 1u64
+                    }
+                }
+                if vm.has_exception {
+                    let err = vm.exception_val
+                    vm.has_exception = false
+                    if vm_unwind_exception(mut vm, base_try, cur_env_slot, err) is .Some(target) {
+                        cur_env = vm.active_envs[cur_env_slot]
+                        pc = target
+                        continue
+                    }
+                    return vm_finish_uncaught_in_frame(mut vm, err, async_promise, gen_oid, bp, base_try, base_env_len)
                 }
             }
             .SetProp { name_id } => {
@@ -1751,51 +1823,6 @@ priv fn vm_step_extended(
             vm_throw_error(mut vm, "TypeError", "Private field '$pname' must be declared in an enclosing class")
             return .Raised
         }
-        .GetIndex => {
-            let (obj, idx_v) = pop_pair(mut vm)
-            if obj is .Obj { id } && id.is_some() && id.index() < vm.heap.objects.len() &&
-                vm.heap.objects[id.index()].is_array && vm.heap.objects[id.index()].obj_kind == OBJ_PLAIN &&
-                idx_v is .Num { v } && v >= 0.0 && v < vm.heap.objects[id.index()].elements.len().to_f64() &&
-                v == std.f64.trunc(v) && array_has_element(vm.heap.objects[id.index()], v.to_u64()) {
-                vm.stack.push(vm.heap.objects[id.index()].elements[v.to_u64()])
-                return .Next
-            }
-            if idx_v is .Str { id: name } && obj is .Obj { id } && id.is_some() &&
-                id.index() < vm.heap.objects.len() && can_read_named(vm, id, name) &&
-                read_plain(vm, id.index(), name) is .Some(value) {
-                vm.stack.push(value)
-                return .Next
-            }
-            let k = PropKey.from_val(vm.heap, idx_v)
-            let res = vm_get_property(mut vm, obj, k, obj, depth)
-            if vm.has_exception {
-                return .Raised
-            }
-            vm.stack.push(res)
-        }
-        .SetIndex => {
-            let val = vm.stack.pop() ?? .Undefined
-            let (obj, idx_v) = pop_pair(mut vm)
-            if obj is .Null || obj is .Undefined {
-                vm_throw_error(mut vm, "TypeError", "Cannot set property on null or undefined")
-                return .Raised
-            }
-            if obj is .Obj { id } {
-                if idx_v is .Str { id: name } && depth <= 64u64 &&
-                    write_cached_slot(mut vm, chunk_id, pc - 1u64, id, name, val) {
-                    vm.stack.push(val)
-                    return .Next
-                }
-                let k = PropKey.from_val(vm.heap, idx_v)
-                if !vm_set_property(mut vm, id, k, val, obj, depth) && vm.chunks[chunk_id].strict && !vm.has_exception {
-                    vm_throw_error(mut vm, "TypeError", "Cannot assign to property")
-                }
-                if vm.has_exception {
-                    return .Raised
-                }
-            }
-            vm.stack.push(val)
-        }
         .GetIterator => {
             let iter_v = vm.stack.pop() ?? .Undefined
             let it = vm_get_iterator(mut vm, iter_v, depth)
@@ -2408,7 +2435,7 @@ priv fn vm_step_extended(
         | .StoreVar { .. } | .StorePopVar { .. } | .LoadGetProp { .. } | .LoadLocalProp { .. }
         | .StrictEq | .StrictNeq | .Jump { .. } | .JumpIfFalse { .. }
         | .JumpIfTrue { .. } | .GetProp { .. } | .SetProp { .. } | .Call { .. }
-        | .CallMethod { .. } | .Return => {
+        | .GetIndex | .SetIndex | .CallMethod { .. } | .Return => {
             vm_throw_error(mut vm, "Error", "Invalid extended instruction")
             return .Raised
         }
