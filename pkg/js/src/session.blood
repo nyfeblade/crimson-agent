@@ -531,22 +531,14 @@ priv fn compile_and_append_script(mut vm: Vm, source: str, classic: bool = false
         }
     }
     for index in first..vm.chunks.len() {
-        link_chunk(mut vm.chunks[index], mut vm.heap, vm.enable_optimizer, eval_id, receiver, arguments_id)
+        link_chunk(mut vm.chunks, index, mut vm.heap, vm.enable_optimizer, eval_id, receiver, arguments_id)
     }
     .Ok(first)
 }
 
-priv fn link_chunk(mut ch: FnChunk, mut heap: JsHeap, optimize: bool, eval_id: u32, receiver: u32, arguments_id: u32) {
-    // A nested closure or direct eval can observe an invocation frame.
+priv fn link_chunk(mut chunks: Vec<FnChunk>, index: u64, mut heap: JsHeap, optimize: bool, eval_id: u32, receiver: u32, arguments_id: u32) {
+    let ch = chunks[index]
     let recycle = !ch.is_script && !ch.is_generator && !ch.is_async && ch.declarations.is_empty()
-    if recycle {
-        for op in ch.code {
-            if op is .MakeClosure { .. } || (op is .LoadVar { name_id } && name_id == eval_id) {
-                recycle = false
-                break
-            }
-        }
-    }
     let can_link = optimize && recycle && ch.rest_param.is_none() && ch.lexical_entry.is_empty() && !ch.is_arrow
     let locals: Vec<u32> = Vec.with_capacity<u32>(ch.params.len() + ch.var_names.len())
     for p in ch.params {
@@ -559,6 +551,25 @@ priv fn link_chunk(mut ch: FnChunk, mut heap: JsHeap, optimize: bool, eval_id: u
             if locals.len() >= 64u64 || local_offset(locals, id) == 0u32 { locals.push(id) }
         }
     }
+    if recycle {
+        for op in ch.code {
+            if op is .MakeClosure { fn_id } {
+                // Even safe callbacks keep their environment if stack linking
+                // subsequently fails (e.g. an inner lexical scope).
+                recycle = false
+                if !can_link || fn_id.to_u64() <= index || fn_id.to_u64() >= chunks.len() ||
+                    !independent_callback(chunks[fn_id.to_u64()], locals, ch, heap, eval_id, receiver, arguments_id) {
+                    can_link = false
+                    break
+                }
+            }
+            if op is .EvalCall { .. } || (op is .LoadVar { name_id } && name_id == eval_id) {
+                recycle = false
+                can_link = false
+                break
+            }
+        }
+    }
     let stack_frame = false
     if can_link {
         // The last data slot is the arguments binding. Duplicate
@@ -567,17 +578,17 @@ priv fn link_chunk(mut ch: FnChunk, mut heap: JsHeap, optimize: bool, eval_id: u
         locals.push(receiver)
         let self_id = NO_TARGET
         if ch.is_named_expr && heap.intern_str(ch.name) is .Str { id } { self_id = id }
-        stack_frame = link_stack_frame(mut ch.code, locals, self_id)
+        stack_frame = link_stack_frame(mut chunks[index].code, locals, self_id)
         let _ = locals.pop() ?? 0u32
-        if !stack_frame && ch.uses_arguments { let _ = locals.pop() ?? 0u32 }
+        if !stack_frame && chunks[index].uses_arguments { let _ = locals.pop() ?? 0u32 }
     }
-    ch.local_ids = move locals
-    ch.param_count = ch.params.len()
-    ch.recycle_frame = recycle
-    ch.stack_frame = stack_frame
-    ch.params = []
-    ch.var_names = []
-    ch.lexical_scope_pc = NO_TARGET
+    chunks[index].local_ids = move locals
+    chunks[index].param_count = chunks[index].params.len()
+    chunks[index].recycle_frame = recycle
+    chunks[index].stack_frame = stack_frame
+    chunks[index].params = []
+    chunks[index].var_names = []
+    chunks[index].lexical_scope_pc = NO_TARGET
 }
 
 pub const TURN_BUDGET_EXCEEDED: str = "JavaScript turn budget exceeded"

@@ -714,3 +714,24 @@ pub fn compile_chunks_raw(source: str) -> Result<Vec<FnChunk>, str> {
     }
     .Ok(move c.chunks)
 }
+
+// Only leaf callbacks with no use of this frame can close over its parent.
+// A conservative miss keeps ordinary environment allocation and lookup.
+priv fn independent_callback(
+    child: FnChunk, names: Vec<u32>, parent: FnChunk, heap: JsHeap,
+    eval_id: u32, receiver: u32, arguments_id: u32
+) -> bool {
+    if !child.declarations.is_empty() || child.code.len() > 256u64 || names.len() > 64u64 { return false }
+    for op in child.code {
+        let name = match op {
+            .MakeClosure { .. } | .EvalCall { .. } | .PushObjectScope |
+            .WithLoad { .. } | .WithStore { .. } | .WithType { .. } => return false
+            .LoadVar { name_id } | .StoreVar { name_id } | .StorePopVar { name_id } | .TypeOfVar { name_id } => name_id
+            .LoadGetProp { var_id, .. } => var_id
+            _ => continue
+        }
+        if name == eval_id || name == receiver || name == arguments_id || names.contains(name) { return false }
+        if parent.is_named_expr && heap.strings[name.to_u64()] == parent.name { return false }
+    }
+    true
+}
