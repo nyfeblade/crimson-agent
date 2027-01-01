@@ -8,6 +8,7 @@ import json
 import socket
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from crimson_sessions import Client, Refused
@@ -77,6 +78,24 @@ class Branches(unittest.TestCase):
             self.assertEqual(log, p.trace())
         with self.assertRaisesRegex(Refused, 'closed'):
             p.call('text', selector='p')
+
+    def test_visible_read_requires_projection_acknowledgement(self):
+        with Client(EXE) as client:
+            page = client.document('<p><i hidden>$98</i>$24</p>')
+            self.assertEqual(page.call('text', selector='p'), '$98$24')
+            for policy in (None, 'dom'):
+                reply = dict(revision=1, result='$98$24')
+                if policy:
+                    reply['visibility'] = policy
+                with patch.object(page._pipe, 'send', return_value=reply):
+                    with self.assertRaisesRegex(Refused, 'visibility_unsupported'):
+                        page.call('text', selector='p', visible=True)
+                    with self.assertRaisesRegex(Refused, 'visibility_unsupported'):
+                        page.read_verified('text', selector='p', expected='$98$24', readable=False)
+                    self.assertTrue(page.trace()['events'][-1]['failed'])
+                    self.assertEqual(page.last_warning, 'visibility_unsupported')
+            self.assertEqual(page.call('text', selector='p', visible=True), '$24')
+            self.assertIsNone(page.last_warning)
 
     def test_verification(self):
         with Client(EXE) as client:

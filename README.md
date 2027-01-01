@@ -25,7 +25,7 @@ Extract structured fields, tables and links for an agent. Keep the page open to 
 On an Apple M1 Pro, both browsers passed all 400 local workflows. The 50-task gap came from public pages. Timings compare tasks both passed. The suite accepts either a complete DOM answer or a complete visible-text answer. [See how the scores change when only visible text counts.](#what-the-agent-actually-reads)
 
 > [!WARNING]
-> **Check what you read.** The downloadable preview can silently include hidden text and unfinished values. For a known dynamic field, [wait for its ready state and select it directly](#read-a-dynamic-field). Treat an unconfirmed price or action as unknown.
+> **Check what you read.** The downloadable preview can silently include hidden text and unfinished values. For a known dynamic field, [wait for its ready state and select it directly](#read-a-dynamic-field). Treat an unconfirmed price or action as unknown. The [Python client in this checkout](docs/SESSIONS.md) refuses a requested visible read if the executable silently ignores it. Direct calls to the preview still lack that check.
 >
 > **Pre-alpha.** Blood and its TLS implementation are unaudited. Use trusted test pages in disposable, isolated environments. Keep credentials, payment details and personal profiles out of Crimson. Read the [security notice](SECURITY.md) before granting network access.
 
