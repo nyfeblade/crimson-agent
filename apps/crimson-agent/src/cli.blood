@@ -25,6 +25,8 @@ Pre-alpha. Blood and its TLS code have not been security audited.
 --visible applies CSS display, visibility and whitespace rules. It cannot verify a hydrated page.
 --module-origin grants anonymous, CORS-checked ES module loading on one HTTPS origin.
 --style-origin allows anonymous stylesheets on an explicitly approved HTTPS origin.
+In JSONL and MCP, --origin http://127.0.0.1:PORT also allows live pages to
+load anonymous CSS from that exact port unless --style-origin is set.
 --allow-form allows one document form POST with hidden fields to the exact URL.
 --allow-post permits one same-origin script POST per process, up to 256 KiB.
 --offline-sandbox is macOS only and accepts inline documents. Other modes are unsandboxed."##

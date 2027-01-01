@@ -31,6 +31,7 @@ priv struct Browser {
     post_once: str = ""
     form_once: str = ""
     style_origin: str = ""
+    loopback_styles: bool = false
     module_origin: str = ""
     public_modules: ModuleCache = ModuleCache {}
     style_order: Vec<crimson.dom.LinkedStyle> = []
@@ -293,7 +294,7 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
             result
         }
         .Live { page } => {
-            if !b.styles_checked && b.projected { document_styles(mut b, page.doc) }
+            if !b.styles_checked && b.projected { document_styles(mut b, page.doc, b.loopback_styles) }
             // Projected reads already compute text visibility. Only a subsequent
             // interaction, snapshot or capture needs the full layout tree.
             let needs_layout = action || r.op == "snapshot" || is_render(r.op)
@@ -584,6 +585,7 @@ pub fn main() -> u8 {
         provide { http.Client.Reactor(config) } {
             if cli { return once(args, op) }
             let b = Browser {
+                loopback_styles: interactive && local && style_origin.is_empty()
                 style_origin: move style_origin
                 module_origin: move module_origin
                 form_once: move form_once

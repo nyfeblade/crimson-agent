@@ -93,20 +93,27 @@ priv struct LoadedStyle {
 
 // Styles never inherit credentials and cannot upgrade their origin to a
 // script, navigation or form grant. Unavailable resources remain observable.
-priv fn document_styles(mut b: Browser, doc: crimson.dom.Document) needs { Https, http.Client, std.sys.Clock } {
+priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool = false) needs { Https, http.Client, std.sys.Clock } {
     b.styles_checked = true
     b.styles_width = 0u64
     b.styles_revision = doc.revision
     let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
+    let origin = if local { b.live_origin.clone() } else { b.style_origin.clone() }
     let count = 0u64
     let bytes = 0u64
     for href in sheets {
-        if b.style_origin.is_empty() || b.live_origin.is_empty() || count >= 8u64 { b.css_unavailable = true; break }
-        let .Ok(url) = b.policy.prepare_resource(href, .Stylesheet) else { b.css_unavailable = true; continue }
-        if !permitted(b.style_origin, url) { b.css_unavailable = true; continue }
+        if origin.is_empty() || b.live_origin.is_empty() || count >= 8u64 { b.css_unavailable = true; break }
+        // Interactive loopback sessions can load anonymous sheets from the
+        // granted app. Check the exact port before and after CSP upgrades.
+        let prepared = if local {
+            if !permitted(origin, href) { b.css_unavailable = true; continue }
+            b.policy.prepare_request_url(href, .Stylesheet)
+        } else { b.policy.prepare_resource(href, .Stylesheet) }
+        let .Ok(url) = prepared else { b.css_unavailable = true; continue }
+        if !permitted(origin, url) { b.css_unavailable = true; continue }
         count += 1u64
         let jar = crimson.net.CookieJar.with_max(1u64)
-        let .Ok(res) = get(b.style_origin, url, mut jar) else { b.css_unavailable = true; continue }
+        let .Ok(res) = get(origin, url, mut jar) else { b.css_unavailable = true; continue }
         let mime = crimson.core.ascii_lower(res.content_type)
         if res.status != 200u16 || res.body.len() + bytes > 2097152u64 ||
             (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
