@@ -59,9 +59,12 @@ priv enum ScriptSub {
     DoubleEscapedDashDash
 }
 
-priv struct TokAttr {
-    lower_name: str
-    value: str
+// The tokenizer owns the current attribute list until the tree builder
+// consumes it. An implied tag cannot take a reprocessed start tag's list.
+@derive(Copy, Eq, Show)
+priv enum TagAttrs {
+    Empty
+    Pending
 }
 
 priv struct DoctypeToken {
@@ -75,7 +78,7 @@ priv enum Token {
     Doctype(DoctypeToken)
     StartTag {
         lower_name: str
-        attrs: Vec<TokAttr>
+        attrs: TagAttrs
         self_closing: bool
     }
     EndTag {
@@ -88,6 +91,7 @@ priv enum Token {
 }
 
 priv struct Tokenizer {
+    attrs: Vec<crimson.dom.Attr> = []
     src: str
     pos: u64
     len: u64
@@ -611,7 +615,8 @@ priv fn Tokenizer.read_tag(mut t: Tokenizer, kind: TagKind) -> Token {
         t.parse_errors += 1u64
         return Token.Eof
     }
-    let attrs: Vec<TokAttr> = []
+    // A discarded tag (for example a second head) may leave unused pairs.
+    if !t.attrs.is_empty() { t.attrs = [] }
     let self_closing = false
 
     while true {
@@ -672,16 +677,16 @@ priv fn Tokenizer.read_tag(mut t: Tokenizer, kind: TagKind) -> Token {
         }
 
         if kind is .Start {
-            let is_dup = for existing in attrs {
-                if existing.lower_name == a_low {
+            let is_dup = for existing in t.attrs {
+                if existing.name == a_low {
                     break true
                 }
             } else {
                 false
             }
             if !is_dup {
-                attrs.push(TokAttr {
-                    lower_name: a_low
+                t.attrs.push(crimson.dom.Attr {
+                    name: a_low
                     value: val
                 })
             } else {
@@ -694,7 +699,7 @@ priv fn Tokenizer.read_tag(mut t: Tokenizer, kind: TagKind) -> Token {
     }
 
     match kind {
-        .Start => Token.StartTag { lower_name, attrs, self_closing }
+        .Start => Token.StartTag { lower_name, attrs: if t.attrs.is_empty() { .Empty } else { .Pending }, self_closing }
         .End => Token.EndTag { lower_name }
     }
 }

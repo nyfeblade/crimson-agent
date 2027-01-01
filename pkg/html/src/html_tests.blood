@@ -1256,3 +1256,31 @@ test "owned parser grows beyond a sparse initial node estimate" {
     let .Some(last) = doc.query_selector("#last") else { assert false; return }
     assert doc.text_content(last) == "tail & end"
 }
+
+test "only the source start tag consumes attributes through implied wrappers and ignored tags" {
+    let doc = parse("<table id=t><td id=c data-key='a &amp; b'>x</table><head id=ignored><span>ok</span><body data-state=merged><i id=last>y")
+    for tag in ["html", "head", "tbody", "tr", "span"] {
+        let .Some(id) = doc.find_first_tag(tag) else { assert false; return }
+        assert doc.nodes[id.index()].attrs.is_empty()
+    }
+    let .Some(body) = doc.find_first_tag("body") else { assert false; return }
+    assert doc.get_attr(body, "data-state") is .Some("merged")
+    assert doc.get_attr(body, "id").is_none()
+    assert doc.find_by_id("ignored").is_none()
+    let .Some(cell) = doc.find_by_id("c") else { assert false; return }
+    assert doc.get_attr(cell, "data-key") is .Some("a & b")
+    let .Some(table) = doc.find_by_id("t") else { assert false; return }
+    assert doc.nodes[table.index()].tag == "table"
+    assert doc.find_by_id("last").is_some()
+}
+
+test "token attributes survive foreign integration and HTML reprocessing" {
+    let doc = parse("<math definitionURL='m'></math><svg viewBox='1'><font color=red id=outside>HTML</font><input TYPE=hidden name=field>")
+    let .Some(math) = doc.find_first_tag("math") else { assert false; return }
+    assert doc.nodes[math.index()].attrs[0u64].name == "definitionURL"
+    let .Some(font) = doc.find_by_id("outside") else { assert false; return }
+    assert doc.get_attr(font, "color") is .Some("red")
+    let .Some(input) = doc.find_first_tag("input") else { assert false; return }
+    assert doc.get_attr(input, "type") is .Some("hidden")
+    assert doc.get_attr(input, "name") is .Some("field")
+}

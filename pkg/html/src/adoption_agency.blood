@@ -447,7 +447,7 @@ priv fn tb_process_foreign(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             .Done
         }
         .StartTag { lower_name, attrs, self_closing, .. } => {
-            if is_foreign_breakout_tag(lower_name, attrs) {
+            if is_foreign_breakout_tag(lower_name, tb.tok.attrs) {
                 tb.parse_errors += 1u64
                 // Pop until adjusted current node is HTML, MathML text integration point, or HTML integration point
                 while tb.open_stack.len() > 1u64 {

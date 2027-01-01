@@ -52,8 +52,7 @@ priv fn tb_mode_in_table(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             }
             if lower_name == "col" {
                 tb_clear_stack_back_to_table_context(mut tb)
-                let empty_attrs: Vec<TokAttr> = []
-                let _ = tb_insert_html_element(mut tb, "colgroup", empty_attrs, .Push)
+                let _ = tb_insert_html_element(mut tb, "colgroup", .Empty, .Push)
                 tb.mode = .InColumnGroup
                 return .ReprocessSame
             }
@@ -65,8 +64,7 @@ priv fn tb_mode_in_table(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             }
             if lower_name == "td" || lower_name == "th" || lower_name == "tr" {
                 tb_clear_stack_back_to_table_context(mut tb)
-                let empty_attrs: Vec<TokAttr> = []
-                let _ = tb_insert_html_element(mut tb, "tbody", empty_attrs, .Push)
+                let _ = tb_insert_html_element(mut tb, "tbody", .Empty, .Push)
                 tb.mode = .InTableBody
                 return .ReprocessSame
             }
@@ -83,8 +81,8 @@ priv fn tb_mode_in_table(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 return tb_mode_in_head(mut tb, tok)
             }
             if lower_name == "input" {
-                let is_hidden = for a in attrs {
-                    if a.lower_name == "type" && crimson.core.ascii_lower(a.value) == "hidden" {
+                let is_hidden = for a in tb.tok.attrs {
+                    if a.name == "type" && crimson.core.ascii_lower(a.value) == "hidden" {
                         break true
                     }
                 } else {
@@ -318,8 +316,7 @@ priv fn tb_mode_in_table_body(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             if lower_name == "th" || lower_name == "td" {
                 tb.parse_errors += 1u64
                 tb_clear_stack_back_to_table_body_context(mut tb)
-                let empty_attrs: Vec<TokAttr> = []
-                let _ = tb_insert_html_element(mut tb, "tr", empty_attrs, .Push)
+                let _ = tb_insert_html_element(mut tb, "tr", .Empty, .Push)
                 tb.mode = .InRow
                 return .ReprocessSame
             }

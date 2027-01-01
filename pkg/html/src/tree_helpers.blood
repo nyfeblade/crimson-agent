@@ -134,7 +134,7 @@ priv fn is_scope_boundary(ns: HtmlNs, lower_tag: str, kind: ScopeKind) -> bool {
     }
 }
 
-priv fn is_foreign_breakout_tag(lower_tag: str, attrs: Vec<TokAttr>) -> bool {
+priv fn is_foreign_breakout_tag(lower_tag: str, attrs: Vec<crimson.dom.Attr>) -> bool {
     if lower_tag == "b" || lower_tag == "big" || lower_tag == "blockquote" || lower_tag == "body"
         || lower_tag == "br" || lower_tag == "center" || lower_tag == "code" || lower_tag == "dd"
         || lower_tag == "div" || lower_tag == "dl" || lower_tag == "dt" || lower_tag == "em"
@@ -151,7 +151,7 @@ priv fn is_foreign_breakout_tag(lower_tag: str, attrs: Vec<TokAttr>) -> bool {
     }
     if lower_tag == "font" {
         return for a in attrs {
-            if a.lower_name == "color" || a.lower_name == "face" || a.lower_name == "size" {
+            if a.name == "color" || a.name == "face" || a.name == "size" {
                 break true
             }
         } else {
@@ -808,33 +808,30 @@ priv fn tb_insert_comment(mut tb: TreeBuilder, data: str, target_override: Optio
     }
 }
 
-priv fn tb_apply_attrs(mut tb: TreeBuilder, elem_id: crimson.core.NodeId, ns: HtmlNs, attrs: Vec<TokAttr>) {
-    // Only called for a fresh, detached node. The tokenizer already
-    // discarded duplicate names after folding. Attachment registers IDs.
-    if attrs.is_empty() { return }
-    let values: Vec<crimson.dom.Attr> = []
-    values.reserve(attrs.len())
-    for a in attrs {
-        let name = match ns {
-            .Html => a.lower_name.clone()
-            .Svg => adjust_svg_attr_name(a.lower_name)
-            .Math => adjust_math_attr_name(a.lower_name)
+priv fn tb_apply_attrs(mut tb: TreeBuilder, elem_id: crimson.core.NodeId, ns: HtmlNs, attrs: TagAttrs) {
+    if attrs is .Empty { return }
+    // Names were ASCII-folded and deduplicated by the tokenizer. Keep its
+    // allocation and adjust only the SVG / MathML spelling before attachment.
+    let values = std.mem.replace(mut tb.tok.attrs, [])
+    if !(ns is .Html) {
+        for i in 0..values.len() {
+            let name = if ns is .Svg { adjust_svg_attr_name(values[i].name) } else { adjust_math_attr_name(values[i].name) }
+            values[i].name = move name
         }
-        values.push(crimson.dom.Attr { name, value: a.value.clone() })
     }
+    tb.doc.revision += values.len()
     tb.doc.nodes[elem_id.index()].attrs = move values
-    tb.doc.revision += attrs.len()
 }
 
-priv fn tb_merge_missing_attrs(mut tb: TreeBuilder, elem_id: crimson.core.NodeId, attrs: Vec<TokAttr>) {
-    for a in attrs {
-        if !tb.doc.has_attribute(elem_id, a.lower_name) {
-            tb.doc.set_attr(elem_id, a.lower_name, a.value)
+priv fn tb_merge_missing_attrs(mut tb: TreeBuilder, elem_id: crimson.core.NodeId) {
+    for a in tb.tok.attrs {
+        if !tb.doc.has_attribute(elem_id, a.name) {
+            tb.doc.set_attr(elem_id, a.name, a.value)
         }
     }
 }
 
-priv fn tb_insert_html_element(mut tb: TreeBuilder, lower_tag: str, attrs: Vec<TokAttr>, push_mode: StackPush) -> crimson.core.NodeId {
+priv fn tb_insert_html_element(mut tb: TreeBuilder, lower_tag: str, attrs: TagAttrs, push_mode: StackPush) -> crimson.core.NodeId {
     let elem_id = tb.doc.create_element(lower_tag)
     tb_apply_attrs(mut tb, elem_id, .Html, attrs)
     tb_insert_node(mut tb, elem_id, .None)
@@ -844,7 +841,7 @@ priv fn tb_insert_html_element(mut tb: TreeBuilder, lower_tag: str, attrs: Vec<T
     elem_id
 }
 
-priv fn tb_insert_foreign_element(mut tb: TreeBuilder, ns: HtmlNs, lower_tag: str, attrs: Vec<TokAttr>, push_mode: StackPush) -> crimson.core.NodeId {
+priv fn tb_insert_foreign_element(mut tb: TreeBuilder, ns: HtmlNs, lower_tag: str, attrs: TagAttrs, push_mode: StackPush) -> crimson.core.NodeId {
     let final_tag = match ns {
         .Svg => adjust_svg_tag_name(lower_tag)
         .Math => lower_tag.clone()
@@ -872,7 +869,7 @@ priv fn tb_insert_foreign_element(mut tb: TreeBuilder, ns: HtmlNs, lower_tag: st
 // Raw-Text, Table Context, Cell, and Template Stack Helpers
 // =========================================================================
 
-priv fn tb_enter_raw_text_element(mut tb: TreeBuilder, lower_tag: str, attrs: Vec<TokAttr>, tok_state: TokState) {
+priv fn tb_enter_raw_text_element(mut tb: TreeBuilder, lower_tag: str, attrs: TagAttrs, tok_state: TokState) {
     let _ = tb_insert_html_element(mut tb, lower_tag, attrs, .Push)
     tokenizer_switch_raw(mut tb.tok, tok_state, lower_tag)
     tb.original_mode = tb.mode

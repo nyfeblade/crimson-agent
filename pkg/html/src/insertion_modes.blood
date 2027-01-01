@@ -98,8 +98,7 @@ priv fn tb_mode_before_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
         .Text(s) => {
             let ws_len = leading_ascii_ws_len(s)
             if ws_len == s.len() { return .Done }
-            let empty_attrs: Vec<TokAttr> = []
-            let head_id = tb_insert_html_element(mut tb, "head", empty_attrs, .Push)
+            let head_id = tb_insert_html_element(mut tb, "head", .Empty, .Push)
             tb.head_element = head_id
             tb.mode = .InHead
             .ReprocessTextSuffix(ws_len)
@@ -122,8 +121,7 @@ priv fn tb_mode_before_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 tb.mode = .InHead
                 return .Done
             }
-            let empty_attrs: Vec<TokAttr> = []
-            let head_id = tb_insert_html_element(mut tb, "head", empty_attrs, .Push)
+            let head_id = tb_insert_html_element(mut tb, "head", .Empty, .Push)
             tb.head_element = head_id
             tb.mode = .InHead
             .ReprocessSame
@@ -133,15 +131,13 @@ priv fn tb_mode_before_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 tb.parse_errors += 1u64
                 return .Done
             }
-            let empty_attrs: Vec<TokAttr> = []
-            let head_id = tb_insert_html_element(mut tb, "head", empty_attrs, .Push)
+            let head_id = tb_insert_html_element(mut tb, "head", .Empty, .Push)
             tb.head_element = head_id
             tb.mode = .InHead
             .ReprocessSame
         }
         _ => {
-            let empty_attrs: Vec<TokAttr> = []
-            let head_id = tb_insert_html_element(mut tb, "head", empty_attrs, .Push)
+            let head_id = tb_insert_html_element(mut tb, "head", .Empty, .Push)
             tb.head_element = head_id
             tb.mode = .InHead
             .ReprocessSame
@@ -330,8 +326,7 @@ priv fn tb_mode_after_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 tb_insert_text(mut tb, s[0..ws_len].clone())
             }
             if ws_len == s.len() { return .Done }
-            let empty_attrs: Vec<TokAttr> = []
-            let _ = tb_insert_html_element(mut tb, "body", empty_attrs, .Push)
+            let _ = tb_insert_html_element(mut tb, "body", .Empty, .Push)
             tb.mode = .InBody
             .ReprocessTextSuffix(ws_len)
         }
@@ -378,8 +373,7 @@ priv fn tb_mode_after_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 tb.parse_errors += 1u64
                 return .Done
             }
-            let empty_attrs: Vec<TokAttr> = []
-            let _ = tb_insert_html_element(mut tb, "body", empty_attrs, .Push)
+            let _ = tb_insert_html_element(mut tb, "body", .Empty, .Push)
             tb.mode = .InBody
             .ReprocessSame
         }
@@ -388,8 +382,7 @@ priv fn tb_mode_after_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
                 return tb_mode_in_head(mut tb, tok)
             }
             if lower_name == "body" || lower_name == "html" || lower_name == "br" {
-                let empty_attrs: Vec<TokAttr> = []
-                let _ = tb_insert_html_element(mut tb, "body", empty_attrs, .Push)
+                let _ = tb_insert_html_element(mut tb, "body", .Empty, .Push)
                 tb.mode = .InBody
                 return .ReprocessSame
             }
@@ -397,8 +390,7 @@ priv fn tb_mode_after_head(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
             .Done
         }
         _ => {
-            let empty_attrs: Vec<TokAttr> = []
-            let _ = tb_insert_html_element(mut tb, "body", empty_attrs, .Push)
+            let _ = tb_insert_html_element(mut tb, "body", .Empty, .Push)
             tb.mode = .InBody
             .ReprocessSame
         }
@@ -430,12 +422,12 @@ priv fn tb_mode_text(mut tb: TreeBuilder, tok: Token) -> StepOutcome {
     }
 }
 
-priv fn tb_mode_in_body_start(mut tb: TreeBuilder, tok: Token, lower_name: str, attrs: Vec<TokAttr>, self_closing: bool) -> StepOutcome {
+priv fn tb_mode_in_body_start(mut tb: TreeBuilder, tok: Token, lower_name: str, attrs: TagAttrs, self_closing: bool) -> StepOutcome {
     if lower_name == "html" {
         tb.parse_errors += 1u64
         if tb_has_html_on_stack(tb, "template") { return .Done }
         if !tb.open_stack.is_empty() {
-            tb_merge_missing_attrs(mut tb, tb.open_stack[0u64].id, attrs)
+            tb_merge_missing_attrs(mut tb, tb.open_stack[0u64].id)
         }
         return .Done
     }
@@ -449,7 +441,7 @@ priv fn tb_mode_in_body_start(mut tb: TreeBuilder, tok: Token, lower_name: str, 
             return .Done
         }
         tb.frameset_ok = false
-        tb_merge_missing_attrs(mut tb, tb.open_stack[1u64].id, attrs)
+        tb_merge_missing_attrs(mut tb, tb.open_stack[1u64].id)
         return .Done
     }
     if lower_name == "frameset" {
@@ -619,8 +611,8 @@ priv fn tb_mode_in_body_start(mut tb: TreeBuilder, tok: Token, lower_name: str, 
     }
     if lower_name == "input" {
         tb_reconstruct_active_formatting(mut tb)
-        let is_hidden = for a in attrs {
-            if a.lower_name == "type" && crimson.core.ascii_lower(a.value) == "hidden" {
+        let is_hidden = for a in tb.tok.attrs {
+            if a.name == "type" && crimson.core.ascii_lower(a.value) == "hidden" {
                 break true
             }
         } else {
@@ -787,8 +779,7 @@ priv fn tb_mode_in_body_end(mut tb: TreeBuilder, tok: Token, lower_name: str) ->
     if lower_name == "p" {
         if !tb_in_scope(tb, "p", .Button) {
             tb.parse_errors += 1u64
-            let empty_attrs: Vec<TokAttr> = []
-            let _ = tb_insert_html_element(mut tb, "p", empty_attrs, .Push)
+            let _ = tb_insert_html_element(mut tb, "p", .Empty, .Push)
         }
         tb_close_p_in_button_scope(mut tb)
         return .Done
@@ -841,8 +832,7 @@ priv fn tb_mode_in_body_end(mut tb: TreeBuilder, tok: Token, lower_name: str) ->
     if lower_name == "br" {
         tb.parse_errors += 1u64
         tb_reconstruct_active_formatting(mut tb)
-        let empty_attrs: Vec<TokAttr> = []
-        let _ = tb_insert_html_element(mut tb, "br", empty_attrs, .Void)
+        let _ = tb_insert_html_element(mut tb, "br", .Empty, .Void)
         tb.frameset_ok = false
         return .Done
     }
