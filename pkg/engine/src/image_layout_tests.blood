@@ -125,3 +125,33 @@ test "SVG sampling follows the definite dimension without scaling up for the pla
         assert img.w == 240u32 && img.h == 80u32
     }
 }
+
+test "deferred inline SVG preserves layout and paints the latest style after reflow" {
+    let fonts = crimson.font.FontSet.empty()
+    let source = PreparedDocument.parse("about:svg", """
+        <body style="margin:0">
+        <svg id="mark" style="display:block;color:red;width:50%;height:30px" viewBox="0 0 20 10">
+          <rect width="20" height="10" fill="currentColor"/>
+        </svg>
+        <a href="https://example.org/" style="display:block;height:25px">Next</a>
+    """)
+    source.defer_inline_svgs = true
+    let page = Page.from_document(move source, [], [], fonts, 160.0, 100.0)
+    assert page.images.is_empty()
+    assert image_rect(page, "mark") == crimson.core.Rect.new(0.0, 0.0, 80.0, 30.0)
+    assert page.hit_link_at(5.0, 35.0) == .Some("https://example.org/")
+    page.resize(240.0, 100.0)
+    let _ = page.eval_in_session("const mark = document.getElementById('mark'); mark.style.color = 'blue'", fonts)
+    assert page.js_errors.is_empty() && page.images.is_empty()
+    assert image_rect(page, "mark") == crimson.core.Rect.new(0.0, 0.0, 120.0, 30.0)
+    page.prepare_inline_svgs()
+    assert page.images.len() == 1u64
+    let revision = page.images.revision
+    page.prepare_inline_svgs()
+    assert page.images.revision == revision
+    let pixel = page.render().get_pixel(60u32, 15u32)
+    assert pixel.b == 255u8 && pixel.r == 0u8
+    let _ = page.eval_in_session("mark.style.color = 'red'", fonts)
+    let next = page.render().get_pixel(60u32, 15u32)
+    assert next.r == 255u8 && next.b == 0u8
+}

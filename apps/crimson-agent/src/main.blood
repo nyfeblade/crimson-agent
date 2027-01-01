@@ -154,6 +154,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         source.storage = std.mem.replace(mut b.storage, .None)
         source.date_epoch_ms = .Some(cookie_time_ms())
     }
+    source.defer_inline_svgs = true
     source.set_content_security_policy(policy)
     b.policy = crimson.net.SecurityContext.for_child(url, policy)
     let scripts = match prepare_scripts(mut b, mut source) {

@@ -15,6 +15,7 @@ pub struct Page {
     pub layout_revision: u64 = 0u64
     priv input_layout_revision: u64 = 0u64
     pub images: crimson.paint.ImageBank
+    priv defer_inline_svgs: bool = false
     priv image_schedule: ImageSchedule = ImageSchedule {}
     pub js_session: crimson.js.JsSession
     priv script_queue: ScriptQueue = ScriptQueue {}
@@ -420,6 +421,14 @@ priv fn rasterize_inline_svgs(layout: crimson.layout.LayoutTree, mut images: cri
     }
 }
 
+/// Promote a layout-only document to normal rendering. Use the current
+/// geometry and color, including changes made since navigation.
+pub fn Page.prepare_inline_svgs(mut page: Page) {
+    if !page.defer_inline_svgs { return }
+    page.defer_inline_svgs = false
+    rasterize_inline_svgs(page.layout, mut page.images)
+}
+
 /// Build a full laid-out `Page` from HTML, external CSS, external scripts, and TrueType `fonts`.
 pub fn Page.load_full(
     url: str
@@ -525,7 +534,7 @@ pub fn Page.from_document(
     let styles = crimson.css.compute_styles_vp(doc, sheets, viewport_w, viewport_h)
     let layout = crimson.layout.layout_document_with_fonts(doc, styles, fonts, viewport_w, viewport_h)
     let images = crimson.paint.ImageBank.new()
-    rasterize_inline_svgs(layout, mut images)
+    if !source.defer_inline_svgs { rasterize_inline_svgs(layout, mut images) }
     if !canvas_batches.is_empty() {
         let canvas_fonts = crimson.font.FontSet.empty()
         let _ = replay_canvas_batches(doc, canvas_batches, mut canvas_fonts, mut images)
@@ -540,6 +549,7 @@ pub fn Page.from_document(
         styles: move styles
         layout: move layout
         images: move images
+        defer_inline_svgs: source.defer_inline_svgs
         js_session: move js_session
         script_queue: move script_queue
         scroll_y: 0.0
@@ -725,7 +735,7 @@ pub fn Page.reflow_with_fonts(mut page: Page, fonts: crimson.font.FontSet) {
 }
 
 priv fn finish_reflow(mut page: Page, fonts: crimson.font.FontSet) {
-    rasterize_inline_svgs(page.layout, mut page.images)
+    if !page.defer_inline_svgs { rasterize_inline_svgs(page.layout, mut page.images) }
     refresh_child_windows(mut page, fonts)
     let _ = deliver_layout_changes(mut page, fonts)
 }
@@ -1013,7 +1023,7 @@ priv fn relayout_tree(mut page: Page, fonts: crimson.font.FontSet) {
         crimson.css.compute_styles_reusing(page.doc, page.sheets, page.viewport_w, page.viewport_h, move storage)
     }
     layout_new_styles(mut page, move styles, fonts)
-    rasterize_inline_svgs(page.layout, mut page.images)
+    if !page.defer_inline_svgs { rasterize_inline_svgs(page.layout, mut page.images) }
     reconcile_root(mut page.realms, page.doc, mut page.js_session)
     refresh_child_windows(mut page, fonts)
 }

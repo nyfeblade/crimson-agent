@@ -1,4 +1,5 @@
 """Offline release checks. Optionally pass an emulator before the executable."""
+import base64
 import subprocess as sp,sys,tempfile,json,struct,os,hashlib
 from pathlib import Path
 cmd=sys.argv[1:]
@@ -38,6 +39,12 @@ assert len(m)==5 and m[1]['result']['tools'][0]['name']=='browse'
 assert json.loads(m[2]['result']['content'][0]['text'])['result']=='New arrivals'
 assert json.loads(m[3]['result']['content'][0]['text'])['result'][0]['text']=='Café'
 assert m[4]['result']['isError']
+# A text-only navigation can later export the same live document with SVG pixels.
+icon = '<p>Ready</p><svg width="40" height="40"><rect width="40" height="40" fill="#308152"/></svg>'
+read, capture = lines([dict(op='text', mode='live', html=icon, selector='p'),
+                       dict(op='pdf', width=120, height=120)])
+assert read['result'] == 'Ready'
+assert base64.b64decode(capture['result']).count(bytes.fromhex('308152')) > 1000
 with tempfile.TemporaryDirectory() as d:
     for op,suffix in [('screenshot','png'),('pdf','pdf')]:
         dest=Path(d)/('sample.'+suffix)

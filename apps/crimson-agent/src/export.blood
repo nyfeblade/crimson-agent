@@ -50,6 +50,7 @@ priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request) -> Re
     let fonts = capture_fonts()
     page.resize_with_fonts(r.width.to_f32(), r.height.to_f32(), fonts)
     viewport_images(mut b, mut page, fonts)
+    page.prepare_inline_svgs()
     let fb = page.render_scaled(1.0, mut fonts, .Hidden)
     let bytes = if r.op == "pdf" { pdf_page(fb) } else {
         let .Ok(png) = (try { crimson.paint.encode_png(fb)? }) else { return .Err("png_error") }
