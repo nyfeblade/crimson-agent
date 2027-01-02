@@ -1,0 +1,25 @@
+namespace crimson.css
+
+test "custom property initial masks inherited values and uses registered defaults" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("html")
+    let box = doc.create_element("div")
+    let child = doc.create_element("span")
+    let peer = doc.create_element("aside")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, box)
+    doc.append_child(box, child)
+    doc.append_child(root, peer)
+    let sheet = parse_stylesheet("""
+        @property --local { syntax: "<length>"; inherits: false; initial-value: 3px; }
+        html { --pad: 21px; }
+        div { --chosen: var(--pad, var(--base)); --base: 9px; --pad: InItIaL; --local: initial; }
+        div { padding-top: var(--chosen); padding-left: var(--local, 6px); }
+        span, aside { padding-top: var(--pad, 12px); }
+    """)
+    let table = compute_styles(doc, [move sheet])
+    assert table.get(box).padding_top == 9.0
+    assert table.get(box).padding_left == 3.0
+    assert table.get(child).padding_top == 12.0
+    assert table.get(peer).padding_top == 21.0
+}

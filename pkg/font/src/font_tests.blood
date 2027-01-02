@@ -691,3 +691,18 @@ test "gvar interpolates sparse contour deltas and ignores truncated records atom
     }
     assert xs[1u64] == 55.0 && xs[2u64] == 110.0
 }
+
+test "small outline adjustment respects grid policy and monotonically follows zoom" {
+    assert small_text_scale(0.016, 500i16, true) == 0.016
+    assert small_text_scale(0.016, 0i16, false) == 0.016
+    assert small_text_scale(0.040, 500i16, false) == 0.040
+    let last = 0.0
+    for i in 1..400u64 {
+        let scale = i.to_f32() / 10000.0
+        let y = small_text_scale(scale, 500i16, false)
+        assert y > last
+        assert y >= scale && (y - scale) * 500.0 < 0.501
+        last = y
+    }
+    assert small_text_scale(0.016, 500i16, false) > 0.016
+}

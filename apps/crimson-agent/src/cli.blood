@@ -8,7 +8,7 @@ priv const USAGE: str = r##"Crimson 0.4.6-dev
   crimson markdown URL [--style-origin HTTPS_ORIGIN]
   crimson text URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS]
   crimson extract URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS] [--table-caption TEXT [--table-headers JSON]] [--fields JSON]
-  crimson screenshot|pdf URL -o FILE [--width N --height N] [--style-origin HTTPS_ORIGIN] [--animations finish|start] [--strict]
+  crimson screenshot|pdf URL -o FILE [--width N --height N] [--style-origin HTTPS_ORIGIN] [--font-origin HTTPS_ORIGIN] [--animations finish|start] [--strict]
   crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
   crimson [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
@@ -27,6 +27,7 @@ Pre-alpha. Blood and its TLS code have not been security audited.
 One-shot captures finish finite CSS animations by default. Use --animations start for the initial frame.
 Screenshots and PDFs report partial frames on stderr. --strict withholds them.
 --style-origin allows anonymous stylesheets on an explicitly approved HTTPS origin.
+--font-origin allows anonymous, CORS-checked fonts from one HTTPS origin on screenshot and PDF URL captures.
 In JSONL and MCP, --origin http://127.0.0.1:PORT also allows live pages to
 load anonymous CSS from that exact port unless --style-origin is set.
 --allow-form allows one document form POST with hidden fields to the exact URL.
@@ -105,6 +106,10 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
             if !valid_origin(v) || !v.starts_with("https://") { return cli_error("expected a public HTTPS style origin") }
             b.style_origin = v.clone()
         }
+        else if key == "--font-origin" && b.exporting && b.font_origin.is_empty() {
+            if !valid_origin(v) || !v.starts_with("https://") { return cli_error("expected a public HTTPS font origin") }
+            b.font_origin = v.clone()
+        }
         else if key == "--table-caption" && op == "extract" && !v.trim().is_empty() { r.tableCaption = v.clone() }
         else if key == "--table-headers" && op == "extract" && r.tableHeaders.is_none() {
             let .Ok(headers) = (try { std.json.decode<Vec<str>>(v)? }) else { return cli_error("expected a JSON array of header names") }
@@ -140,6 +145,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     if !b.style_origin.is_empty() && op != "markdown" && !r.visible && !b.exporting { return cli_error("--style-origin requires --visible") }
     if args[1u64] == "-" {
         if !b.style_origin.is_empty() { return cli_error("--style-origin requires a URL") }
+        if !b.font_origin.is_empty() { return cli_error("--font-origin requires a URL") }
         r.html = stdin_html()
         if r.html.is_none() { return cli_error("expected UTF-8 HTML up to 8 MiB") }
     } else {

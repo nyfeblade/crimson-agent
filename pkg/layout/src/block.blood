@@ -177,6 +177,35 @@ priv fn layout_pseudo_box(
     box_id
 }
 
+// The used border height is available only after intrinsic sizing. With
+// both insets specified, auto block margins absorb the remaining space.
+priv fn position_out_of_flow_box(
+    mut boxes: Vec<LayoutBox>
+    id: crimson.core.BoxId
+    ref_x: f32
+    ref_y: f32
+    ref_w: f32
+    ref_h: f32
+) {
+    let st = boxes[id.index()].style
+    let rect = boxes[id.index()].margin_rect
+    let dx = 0.0
+    let dy = 0.0
+    if st.left.is_auto() && !st.right.is_auto() {
+        dx = ref_x + ref_w - st.right.resolve_px(ref_w, 0.0) - rect.w - rect.x
+    }
+    if !st.bottom.is_auto() {
+        let end = ref_y + ref_h - st.bottom.resolve_px(ref_h, 0.0)
+        if st.top.is_auto() {
+            dy = end - rect.h - rect.y
+        } else if st.margin_top_auto && (!st.height.is_auto() || st.height_intrinsic) {
+            let free = end - rect.y - rect.h
+            dy = if st.margin_bottom_auto { free * 0.5 } else { free }
+        }
+    }
+    shift_subtree(mut boxes, id, dx, dy)
+}
+
 priv fn layout_pseudo_out_of_flow(
     doc: crimson.dom.Document
     styles: crimson.css.StyleTable
@@ -209,7 +238,7 @@ priv fn layout_pseudo_out_of_flow(
     }
     let shrink_mode = if pst.width.is_auto() && !(has_left && has_right) { ShrinkMode.ShrinkToFit } else { ShrinkMode.Fill }
     let ov = LayoutOverrides {}
-    if has_top && has_bottom && pst.height.is_auto() {
+    if has_top && has_bottom && pst.height.is_auto() && !pst.height_intrinsic {
         let stretch_h = crimson.core.max_f32(0.0, ref_h - pst.top.resolve_px(ref_h, 0.0) - pst.bottom.resolve_px(ref_h, 0.0) - pst.margin_top - pst.margin_bottom)
         ov.has_forced_bh = true
         ov.forced_bh = stretch_h
@@ -218,18 +247,7 @@ priv fn layout_pseudo_out_of_flow(
     let target_y = if has_top { ref_y + pst.top.resolve_px(ref_h, 0.0) } else { ref_y }
 
     let kb = layout_pseudo_box(doc, styles, fonts, mut boxes, origin_node, pseudo_tag, pst, raw_content, target_x, target_y, avail_w, ref_h, shrink_mode, mut pending, ov, depth + 1u64)
-    if kb.is_some() {
-        if !has_left && has_right {
-            let rpx = pst.right.resolve_px(ref_w, 0.0)
-            let want_x = ref_x + ref_w - rpx - boxes[kb.index()].margin_rect.w
-            shift_subtree(mut boxes, kb, want_x - boxes[kb.index()].margin_rect.x, 0.0)
-        }
-        if !has_top && has_bottom {
-            let bpx = pst.bottom.resolve_px(ref_h, 0.0)
-            let want_y = ref_y + ref_h - bpx - boxes[kb.index()].margin_rect.h
-            shift_subtree(mut boxes, kb, 0.0, want_y - boxes[kb.index()].margin_rect.y)
-        }
-    }
+    if kb.is_some() { position_out_of_flow_box(mut boxes, kb, ref_x, ref_y, ref_w, ref_h) }
     kb
 }
 
@@ -306,7 +324,7 @@ priv fn layout_out_of_flow_child(
     }
     let shrink = kst.width.is_auto() && !(has_left && has_right)
     let ov = LayoutOverrides {}
-    if has_top && has_bottom && kst.height.is_auto() {
+    if has_top && has_bottom && kst.height.is_auto() && !kst.height_intrinsic {
         let stretch_h = crimson.core.max_f32(0.0, ref_h - kst.top.resolve_px(ref_h, 0.0) - kst.bottom.resolve_px(ref_h, 0.0) - kst.margin_top - kst.margin_bottom)
         ov.has_forced_bh = true
         ov.forced_bh = stretch_h
@@ -316,18 +334,7 @@ priv fn layout_out_of_flow_child(
 
     let empty_floats: Vec<FloatRect> = []
     let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, target_x, target_y, avail_w, ref_h, shrink, mut pending, ov, mut empty_floats, depth + 1u64)
-    if kb.is_some() {
-        if !has_left && has_right {
-            let rpx = kst.right.resolve_px(ref_w, 0.0)
-            let want_x = ref_x + ref_w - rpx - boxes[kb.index()].margin_rect.w
-            shift_subtree(mut boxes, kb, want_x - boxes[kb.index()].margin_rect.x, 0.0)
-        }
-        if !has_top && has_bottom {
-            let bpx = kst.bottom.resolve_px(ref_h, 0.0)
-            let want_y = ref_y + ref_h - bpx - boxes[kb.index()].margin_rect.h
-            shift_subtree(mut boxes, kb, 0.0, want_y - boxes[kb.index()].margin_rect.y)
-        }
-    }
+    if kb.is_some() { position_out_of_flow_box(mut boxes, kb, ref_x, ref_y, ref_w, ref_h) }
     kb
 }
 

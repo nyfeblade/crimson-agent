@@ -1331,15 +1331,31 @@ priv fn cascade_styles(
                                     previous: var_scopes[new_scope].lookup_str(vw.prop)
                                 })
                             }
-                            var_scopes[new_scope].insert(vw.prop.clone(), vw.val.clone())
+                            // An unregistered custom property's initial value is
+                            // guaranteed-invalid. Clear even inherited bindings so
+                            // references on this element can select their fallback.
+                            if vw.val.len() == 7u64 && crimson.core.ascii_lower(vw.val) == "initial" {
+                                if local_defaults.lookup_str(vw.prop) is .Some(initial) {
+                                    var_scopes[new_scope].insert(vw.prop.clone(), initial.clone())
+                                } else {
+                                    let _ = var_scopes[new_scope].remove(vw.prop)
+                                }
+                            } else {
+                                var_scopes[new_scope].insert(vw.prop.clone(), vw.val.clone())
+                            }
                         }
-                        let computed: Vec<str> = []
+                        // Only declarations containing references need substitution.
+                        // Compute them together before replacing any raw values.
+                        let computed: Vec<(u64, str)> = []
                         for wi in var_winners {
                             let vw = lists.var_decls[wi]
-                            computed.push(resolve_var(vw.val, var_scopes[new_scope]))
+                            if vw.val.contains("var(") {
+                                computed.push((wi, resolve_var(vw.val, var_scopes[new_scope])))
+                            }
                         }
-                        for i in 0..var_winners.len() {
-                            var_scopes[new_scope].insert(lists.var_decls[var_winners[i]].prop.clone(), computed[i].clone())
+                        for entry in computed {
+                            let (wi, value) = entry
+                            var_scopes[new_scope].insert(lists.var_decls[wi].prop.clone(), value.clone())
                         }
                         node_var_scope[idx] = new_scope
                         child_scope[idx] = new_scope
@@ -1410,7 +1426,7 @@ priv fn cascade_styles(
                     }
                     if st.root_timeline && st.animation_name_id != 0u32 && st.range_end > st.range_start {
                         let name = lookup_interned_name(arena.interned_names, st.animation_name_id)
-                        st = resolve_scroll_clip(st, sheets, name, var_scopes[active_scope], root_font_px, vp_w, vp_h)
+                        st = resolve_scroll_effects(st, sheets, name, var_scopes[active_scope], root_font_px, vp_w, vp_h)
                     }
                     st.list_style_none = st.list_type is .None
                     st.list_bullet = (st.display is .ListItem) && !st.list_style_none

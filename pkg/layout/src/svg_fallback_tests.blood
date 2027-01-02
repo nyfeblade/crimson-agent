@@ -1,0 +1,25 @@
+namespace crimson.layout
+
+test "custom property initial selects nested SVG paint fallbacks" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("html")
+    let svg = doc.create_element("svg")
+    let path = doc.create_element("path")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, svg)
+    doc.append_child(svg, path)
+    doc.set_attr(svg, "style", "--ink:var(--accent)")
+    doc.set_attr(svg, "fill", "#111111")
+    doc.set_attr(path, "stroke", "var(--override,currentColor)")
+    let sheet = crimson.css.parse_stylesheet("""
+        :root { --override: initial; --accent: #aaccff; }
+        svg { --paint: var(--override, var(--ink)); fill: var(--paint); }
+    """)
+    let styles = crimson.css.compute_styles(doc, [move sheet])
+    let tree = layout_document(doc, styles, 300.0, 200.0)
+    let .Some(index) = find_box_for_node(tree, svg) else { assert false; return }
+    let markup = tree.boxes[index].svg_markup
+    assert markup.contains("fill=\"#aaccff\"")
+    assert markup.contains("stroke=\"currentColor\"")
+    assert !markup.contains("#111111")
+}

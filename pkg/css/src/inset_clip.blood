@@ -41,7 +41,20 @@ priv fn clip_insets(value: str, font: f32, root: f32, w: f32, h: f32) -> Option<
     })
 }
 
-priv fn resolve_scroll_clip(style: ComputedStyle, sheets: Vec<Stylesheet>, name: str,
+// A missing endpoint interpolates to the underlying transform. Layout has
+// already applied it, so only sample translations relative to the identity.
+priv fn scroll_translation(val: str, font: f32, root: f32, w: f32, h: f32) -> Option<crimson.core.Point> {
+    let v = crimson.core.ascii_lower(val.trim())
+    if v == "none" { return .Some(crimson.core.Point {}) }
+    if !v.ends_with(")") || !(v.starts_with("translate(") || v.starts_with("translatey(") || v.starts_with("translatex(")) { return .None }
+    if split_transform_funcs(v).len() != 1u64 { return .None }
+    let t = parse_transform_prop(v, font, root, w, h)
+    let .Px { v: x } = t.tx else { return .None }
+    let .Px { v: y } = t.ty else { return .None }
+    .Some(crimson.core.Point.new(x, y))
+}
+
+priv fn resolve_scroll_effects(style: ComputedStyle, sheets: Vec<Stylesheet>, name: str,
     vars: Map<str, str>, root: f32, w: f32, h: f32) -> ComputedStyle {
     let st = style
     let index = sheets.len()
@@ -49,16 +62,35 @@ priv fn resolve_scroll_clip(style: ComputedStyle, sheets: Vec<Stylesheet>, name:
         index -= 1u64
         let .Some(ki) = find_keyframes_by_name(sheets[index].keyframes, name) else { continue }
         let rule = sheets[index].keyframes[ki]
-        if rule.stops.len() != 2u64 { break }
+        if rule.stops.is_empty() || rule.stops.len() > 2u64 { break }
+        let translates = false
+        let supported = !st.has_transform
         let start = Insets {}
         let end = Insets {}
         for stop in rule.stops {
             for d in stop.decls {
-                if d.property != "clip-path" || d.important { continue }
+                if d.important { continue }
+                if d.property == "transform" && supported {
+                    let .Some(t) = scroll_translation(resolve_var(d.value, vars), st.font_size, root, w, h) else {
+                        supported = false
+                        continue
+                    }
+                    if stop.offset == 0.0 { st.scroll_from = t }
+                    else if stop.offset == 1.0 { st.scroll_to = t }
+                    else { supported = false }
+                    translates = true
+                }
+                if d.property != "clip-path" { continue }
                 let .Some(clip) = clip_insets(resolve_var(d.value, vars), st.font_size, root, w, h) else { continue }
                 if stop.offset == 0.0 { start = clip }
                 if stop.offset == 1.0 { end = clip }
             }
+        }
+        if supported && translates {
+            st.has_transform = true
+        } else {
+            st.scroll_from = crimson.core.Point {}
+            st.scroll_to = crimson.core.Point {}
         }
         if start.active && end.active {
             st.inset_clip = start
@@ -69,12 +101,22 @@ priv fn resolve_scroll_clip(style: ComputedStyle, sheets: Vec<Stylesheet>, name:
     st
 }
 
+priv fn scroll_progress(st: ComputedStyle, scroll_y: f32) -> f64 {
+    let p = crimson.core.clamp_f32((scroll_y - st.range_start) / (st.range_end - st.range_start), 0.0, 1.0)
+    eval_animation_timing_f64(st.animation_timing, p.to_f64())
+}
+
+pub fn ComputedStyle.scroll_translation_at(st: ComputedStyle, scroll_y: f32) -> crimson.core.Point {
+    if st.range_end <= st.range_start { return crimson.core.Point {} }
+    let t = scroll_progress(st, scroll_y)
+    crimson.core.Point.new(lerp_f32(st.scroll_from.x, st.scroll_to.x, t), lerp_f32(st.scroll_from.y, st.scroll_to.y, t))
+}
+
 pub fn ComputedStyle.insets_at(st: ComputedStyle, scroll_y: f32) -> Insets {
     let a = st.inset_clip
     let b = st.scroll_clip
     if !b.active || st.range_end <= st.range_start { return a }
-    let progress = crimson.core.clamp_f32((scroll_y - st.range_start) / (st.range_end - st.range_start), 0.0, 1.0).to_f64()
-    let t = eval_animation_timing_f64(st.animation_timing, progress)
+    let t = scroll_progress(st, scroll_y)
     Insets {
         active: true
         top: lerp_f32(a.top, b.top, t)

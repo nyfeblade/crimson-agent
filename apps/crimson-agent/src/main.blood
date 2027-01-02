@@ -39,6 +39,7 @@ priv struct Browser {
     export_bytes: Vec<u8> = []
     script_warning: str = ""
     font_unavailable: bool = false
+    font_origin: str = ""
     image_unavailable: bool = false
     style_origin: str = ""
     loopback_styles: bool = false
@@ -554,6 +555,7 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
             b.post_once = ""
             b.form_once = ""
             b.style_origin = ""
+            b.font_origin = ""
             b.module_origin = ""
             b.public_modules = ModuleCache {}
             b.cookies.clear()

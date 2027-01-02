@@ -318,3 +318,57 @@ test "HTTPS failures identify the last observed phase only on a timeout" {
         assert !envelope(b, .Ok("true")).contains("timeoutPhase")
     }
 }
+
+test "font requests require their own exact grant and carry only the document Origin" {
+    let page = "https://app.example.org"
+    let cdn = "https://cdn.example.org"
+    let url = "$cdn/font.woff2"
+    let b = Browser {
+        exporting: true
+        live_origin: page.clone()
+        style_origin: cdn.clone()
+        module_origin: cdn.clone()
+        policy: crimson.net.SecurityContext.for_child(page, "")
+    }
+    assert prepare_font(b, url).is_none()
+    b.font_origin = cdn.clone()
+    let .Some(foreign) = prepare_font(b, url) else { assert false; return }
+    assert foreign.url == url && foreign.origin == cdn
+    assert foreign.headers.len() == 1u64
+    assert foreign.headers[0u64].name == "Origin" && foreign.headers[0u64].value == page
+    let .Some(local) = prepare_font(b, "$page/font.woff2") else { assert false; return }
+    assert local.origin == page && local.headers.is_empty()
+    for denied in ["https://cdn.example.org:444/font", "https://cdn.example.org.other.net/font",
+        "https://cdn.example.org@other.net/font", "http://cdn.example.org/font", "https://127.0.0.1/font"] {
+        assert prepare_font(b, denied).is_none()
+    }
+    b.policy = crimson.net.SecurityContext.for_child(page, "font-src 'self'")
+    assert prepare_font(b, url).is_none()
+    assert prepare_font(b, "$page/font.woff2").is_some()
+    b.policy = crimson.net.SecurityContext.for_child(page, "default-src 'none'; font-src https://cdn.example.org")
+    assert prepare_font(b, url).is_some()
+    assert prepare_font(b, "$page/font.woff2").is_none()
+    assert prepare_font(b, "data:font/woff2;base64,YQ==").is_none()
+    b.exporting = false
+    assert prepare_font(b, url).is_none()
+    b.exporting = true
+    b.live_origin = ""
+    assert prepare_font(b, url).is_none()
+}
+
+test "external fonts require one matching or wildcard CORS response and a font body" {
+    let page = "https://app.example.org"
+    let cdn = "https://cdn.example.org"
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    for h in ["", "*", page.clone(), "https://other.example.org", "*, *", "*\r\nAccess-Control-Allow-Origin: *"] {
+        let raw = "Content-Type: font/woff2\r\nAccess-Control-Allow-Origin: $h\r\n"
+        let .Ok(res) = response_from_headers("$cdn/a.woff2", 200u16, raw, [], mut jar) else { assert false; return }
+        assert accepts_font(page, cdn, res) == (h == "*" || h == page)
+        assert accepts_font(cdn, cdn, res)
+        res.status = 302u16
+        assert !accepts_font(page, cdn, res)
+        res.status = 200u16
+        res.content_type = "text/css"
+        assert !accepts_font(page, cdn, res)
+    }
+}

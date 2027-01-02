@@ -41,6 +41,11 @@ blocked = red + """<script>document.body.style.background='blue'</script>
 assert capture(blocked, warning='script_unavailable') == reference
 capture(blocked, '--strict', error='script_unavailable')
 capture(red, '--style-origin', 'http://127.0.0.1:4567', error='expected a public HTTPS')
+font_grant = ('--font-origin', 'https://fonts.example.org')
+capture(red, *font_grant, error='--font-origin requires a URL')
+for invalid in ('http://127.0.0.1:4567', 'https://127.0.0.1', 'https://fonts.example.org/path'):
+    capture(red, '--font-origin', invalid, error='expected a public HTTPS font origin')
+capture(red, *font_grant, *font_grant, error='invalid option --font-origin')
 animated = '''<style>body{margin:0}div{width:100px;height:80px;background:red;
     opacity:0;animation:1s 1s forwards arrive}@keyframes arrive{from{opacity:0}to{opacity:1}}</style><div></div>'''
 assert capture(animated) == reference
@@ -65,6 +70,11 @@ assert capture(svg, '--strict') != capture('<img width="40" height="40">')
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append((self.path, self.headers.get('Cookie')))
+        if self.path == '/redirect.ttf':
+            self.send_response(302)
+            self.send_header('Location', '/secret.ttf')
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/css' if self.path.endswith('.css') else
                          'font/ttf' if self.path.endswith('.ttf') else 'text/html')
@@ -111,12 +121,18 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
             '/offsite': '<style>' + face.replace('type.ttf', foreign + '/secret.ttf') + '</style>' + label,
             '/hidden': '<style>' + face + '</style><div style="display:none;font-family:Test">X</div>',
             '/corrupt': '<style>' + face + '</style>' + label,
+            '/redirect': '<style>' + face.replace('type.ttf', 'redirect.ttf') + '</style>' + label,
             '/type.ttf': b'bad font',
         })
         capture(origin + '/no-font', '--strict', error='font_unavailable')
         capture(origin + '/offsite', '--strict', error='font_unavailable')
         capture(origin + '/hidden', '--strict')
         assert requests == [('/no-font', None), ('/offsite', None), ('/hidden', None)], requests
+        requests.clear()
+        # The separate grant neither replaces same-origin access nor follows redirects.
+        capture(origin + '/redirect', *font_grant, '--strict', error='font_unavailable')
+        capture(origin + '/offsite', *font_grant, '--strict', error='font_unavailable', pdf=True)
+        assert requests == [('/redirect', None), ('/redirect.ttf', None), ('/offsite', None)], requests
         fallback = capture(label)
         assert capture(origin + '/corrupt', warning='font_unavailable') == fallback
         assert requests[-1] == ('/type.ttf', None)
@@ -126,8 +142,10 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
             if Path(path).is_file():
                 requests.clear()
                 pages['/assets/type.ttf'] = Path(path).read_bytes()
-                assert capture(origin + '/font', '--strict') != fallback
-                assert requests == [('/font', None), ('/assets/file.css', None), ('/assets/type.ttf', None)], requests
+                own = capture(origin + '/font', '--strict')
+                assert own != fallback
+                assert capture(origin + '/font', '--strict', *font_grant) == own
+                assert requests == [('/font', None), ('/assets/file.css', None), ('/assets/type.ttf', None)] * 2, requests
                 break
     finally:
         app.shutdown()

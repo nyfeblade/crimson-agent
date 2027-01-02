@@ -47,6 +47,7 @@ pub struct FontFace {
     pub use_typo_metrics: bool = false
     pub weight_class: u16 = 400u16
     pub x_height: i16 = 0i16
+    pub has_gasp: bool = false
     pub underline_position: i16 = -100i16
     pub underline_thickness: i16 = 50i16
     pub has_post_metrics: bool = false
@@ -235,6 +236,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
     let kern_len: u64 = 0u64
     let os2_off: u64 = 0u64
     let os2_len: u64 = 0u64
+    let has_gasp = false
     let post_off: u64 = 0u64
     let post_len: u64 = 0u64
     let cff_off: u64 = 0u64
@@ -254,6 +256,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
         let t_off = be_u32(bytes, rec + 8u64).to_u64()
         let t_len = be_u32(bytes, rec + 12u64).to_u64()
         if tag_eq(bytes, rec, 104u8, 101u8, 97u8, 100u8) { head_off = t_off }                      // head
+        else if tag_eq(bytes, rec, 103u8, 97u8, 115u8, 112u8) { has_gasp = true }                   // gasp
         else if tag_eq(bytes, rec, 104u8, 104u8, 101u8, 97u8) { hhea_off = t_off }                 // hhea
         else if tag_eq(bytes, rec, 109u8, 97u8, 120u8, 112u8) { maxp_off = t_off }                 // maxp
         else if tag_eq(bytes, rec, 104u8, 109u8, 116u8, 120u8) { hmtx_off = t_off }                // hmtx
@@ -457,6 +460,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
         has_os2_typo
         use_typo_metrics
         weight_class
+        has_gasp
         x_height: if os2_off > 0u64 && os2_len >= 88u64 && os2_off + 88u64 <= bytes.len()
             && be_u16(bytes, os2_off) >= 2u16 { be_i16(bytes, os2_off + 86u64) } else { 0i16 }
         underline_position

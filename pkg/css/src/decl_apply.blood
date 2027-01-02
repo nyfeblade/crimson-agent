@@ -176,7 +176,13 @@ priv fn apply_decl(
     } else if prop == "width" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.width = l }
     } else if prop == "height" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.height = l }
+        if lv == "fit-content" || lv == "min-content" || lv == "max-content" {
+            st.height = .Auto
+            st.height_intrinsic = true
+        } else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+            st.height = l
+            st.height_intrinsic = false
+        }
     } else if prop == "min-width" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.min_width = l }
     } else if prop == "max-width" {
@@ -195,15 +201,20 @@ priv fn apply_decl(
         if lv == "none" { st.max_height = .Auto }
         else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.max_height = l }
     } else if prop == "margin" {
-        let (t, r, b, l, la, ra) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
+        let (t, r, b, l, ta, ra, ba, la) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
         st.margin_top = t
         st.margin_right = r
         st.margin_bottom = b
         st.margin_left = l
         st.margin_left_auto = la
         st.margin_right_auto = ra
-    } else if prop == "margin-top" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.margin_top = Length.resolve_px(l, 0.0, 0.0) }
+        st.margin_top_auto = ta
+        st.margin_bottom_auto = ba
+    } else if prop == "margin-top" || prop == "margin-block-start" {
+        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+            st.margin_top = l.resolve_px(0.0, 0.0)
+            st.margin_top_auto = l.is_auto()
+        }
     } else if prop == "margin-right" || prop == (if st.direction is .Rtl { "margin-inline-start" } else { "margin-inline-end" }) {
         if lv == "auto" {
             st.margin_right_auto = true
@@ -212,8 +223,11 @@ priv fn apply_decl(
             st.margin_right_auto = false
             st.margin_right = Length.resolve_px(l, 0.0, 0.0)
         }
-    } else if prop == "margin-bottom" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.margin_bottom = Length.resolve_px(l, 0.0, 0.0) }
+    } else if prop == "margin-bottom" || prop == "margin-block-end" {
+        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+            st.margin_bottom = l.resolve_px(0.0, 0.0)
+            st.margin_bottom_auto = l.is_auto()
+        }
     } else if prop == "margin-left" || prop == (if st.direction is .Rtl { "margin-inline-end" } else { "margin-inline-start" }) {
         if lv == "auto" {
             st.margin_left_auto = true
@@ -248,25 +262,19 @@ priv fn apply_decl(
         }
     } else if prop == "margin-block" {
         let parts = split_top_level_ws(val)
-        if parts.len() == 1u64 {
-            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                let px = Length.resolve_px(l, 0.0, 0.0)
-                st.margin_top = px; st.margin_bottom = px
-            }
-        } else if parts.len() >= 2u64 {
-            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l0) {
-                st.margin_top = Length.resolve_px(l0, 0.0, 0.0)
-            }
-            if parse_length_full(parts[1u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l1) {
-                st.margin_bottom = Length.resolve_px(l1, 0.0, 0.0)
+        if parts.len() == 1u64 || parts.len() == 2u64 {
+            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(start) {
+                let end: Option<Length> = if parts.len() == 1u64 { .Some(start) } else { parse_length_full(parts[1u64], elem_font_px, root_font_px, vp_w, vp_h) }
+                if end is .Some(last) {
+                    st.margin_top = start.resolve_px(0.0, 0.0)
+                    st.margin_bottom = last.resolve_px(0.0, 0.0)
+                    st.margin_top_auto = start.is_auto()
+                    st.margin_bottom_auto = last.is_auto()
+                }
             }
         }
-    } else if prop == "margin-block-start" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.margin_top = Length.resolve_px(l, 0.0, 0.0) }
-    } else if prop == "margin-block-end" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.margin_bottom = Length.resolve_px(l, 0.0, 0.0) }
     } else if prop == "padding" {
-        let (t, r, b, l, _, _) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
+        let (t, r, b, l, _, _, _, _) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
         st.padding_top = crimson.core.max_f32(0.0, t)
         st.padding_right = crimson.core.max_f32(0.0, r)
         st.padding_bottom = crimson.core.max_f32(0.0, b)
@@ -1506,9 +1514,10 @@ priv fn apply_decl(
             }
         }
     } else if prop == "animation-timeline" {
-        st.root_timeline = lv == "scroll(root)" || lv == "scroll(root block)" || lv == "scroll(root y)"
+        let timeline = first_animation_layer(lv)
+        st.root_timeline = timeline == "scroll(root)" || timeline == "scroll(root block)" || timeline == "scroll(root y)"
     } else if prop == "animation-range" {
-        let parts = split_top_level_ws(lv)
+        let parts = split_top_level_ws(first_animation_layer(lv))
         st.range_start = 0.0
         st.range_end = 0.0
         if parts.len() == 2u64 {
@@ -1542,8 +1551,9 @@ priv fn apply_decl(
     } else if prop == "animation-play-state" {
         if parse_animation_play_state(lv) is .Some(ps) { st.animation_play_state = ps }
     } else if prop == "animation-name" {
-        if lv == "none" { st.animation_name_id = 0u32 }
-        else { st.animation_name_id = intern_style_name(mut arena, val.trim()) }
+        let name = first_animation_layer(val)
+        if name.is_empty() || crimson.core.ascii_lower(name) == "none" { st.animation_name_id = 0u32 }
+        else { st.animation_name_id = intern_style_name(mut arena, name) }
     } else if prop == "animation" {
         st = apply_animation_shorthand(mut st, val, mut arena)
     }

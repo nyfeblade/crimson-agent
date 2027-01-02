@@ -32,3 +32,42 @@ test "block SVG intrinsic width is resolved before horizontal auto margins" {
     let .Some(rect) = tree.get_bounding_client_rect(mark) else { assert false; return }
     assert rect.x == 120.0 && rect.w == 60.0
 }
+
+test "an absolute intrinsic flex column centers between asymmetric insets" {
+    let doc = crimson.dom.Document.new()
+    let frame = doc.create_element("div")
+    let panel = doc.create_element("div")
+    let main = doc.create_element("div")
+    let footer = doc.create_element("div")
+    doc.append_child(doc.root, frame)
+    doc.append_child(frame, panel)
+    doc.append_child(panel, main)
+    doc.append_child(panel, footer)
+    doc.set_attr(frame, "style", "position:relative;width:360px;height:300px")
+    doc.set_attr(panel, "style", "position:absolute;right:20px;inset-block:10px 50px;margin-block:auto;height:fit-content;width:120px;display:flex;flex-direction:column;padding-bottom:6px")
+    doc.set_attr(main, "style", "height:60px")
+    doc.set_attr(footer, "style", "height:14px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(r) = tree.get_bounding_client_rect(panel) else { assert false; return }
+    let .Some(f) = tree.get_bounding_client_rect(footer) else { assert false; return }
+    assert r.x == 220.0 && r.y == 90.0 && r.h == 80.0
+    assert f.y == 150.0 && f.h == 14.0
+}
+
+test "positioned auto margins respect overrides and still stretch auto height" {
+    let doc = crimson.dom.Document.new()
+    let panel = doc.create_element("div")
+    doc.append_child(doc.root, panel)
+    doc.set_attr(panel, "style", "position:fixed;inset:20px;height:50px;margin:auto 0 10px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(r) = tree.get_bounding_client_rect(panel) else { assert false; return }
+    assert r.y == 220.0 && r.h == 50.0
+    doc.set_attr(panel, "style", "position:fixed;inset:20px;height:50px;margin-block:auto;margin-block-start:5px")
+    let start = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(s) = start.get_bounding_client_rect(panel) else { assert false; return }
+    assert s.y == 25.0 && s.h == 50.0
+    doc.set_attr(panel, "style", "position:fixed;inset:20px;height:fit-content;height:auto;margin:auto")
+    let stretch = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(a) = stretch.get_bounding_client_rect(panel) else { assert false; return }
+    assert a.y == 20.0 && a.h == 260.0
+}

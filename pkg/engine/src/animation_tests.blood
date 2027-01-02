@@ -101,3 +101,28 @@ test "opacity samples preserve a web face resolved after keyframe binding" {
     assert st.font_family is .Web { .. }
     assert st.font_instance == 2u8
 }
+
+test "root scroll translations use first layer and move paint and input together" {
+    let page = Page.load_html("about:scroll", """
+        <style>
+        body {margin:0;height:500px}
+        a {position:absolute;left:0;top:100px;width:100px;height:15px;background:#123456;
+           animation:slide linear both, other 1s;
+           animation-name:slide,other;animation-timeline:scroll(root),auto;
+           animation-range:0 50vh,normal}
+        @keyframes slide {from{transform:translateY(40px)}}
+        </style><a href="/target"></a>
+    """, [], 240.0, 160.0)
+    let fonts = crimson.font.FontSet.empty()
+    let before = page.layout_revision
+    for i in 0..3u64 {
+        let y = 145u32 - i.to_u32() * 60u32
+        let frame = page.render_scaled(1.0, mut fonts)
+        assert frame.get_pixel(20u32, y).r == 18u8
+        assert frame.get_pixel(20u32, y - 10u32).r == 255u8
+        assert page.hit_link_at(20.0, y.to_f32()).is_some()
+        assert page.hit_link_at(20.0, y.to_f32() - 10.0).is_none()
+        page.scroll_by(40.0)
+    }
+    assert page.layout_revision == before
+}

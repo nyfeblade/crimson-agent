@@ -36,23 +36,47 @@ priv fn export_faces(b: Browser, page: crimson.engine.Page) -> Vec<crimson.css.C
     move faces
 }
 
-// A stylesheet grant does not grant font access. Fetch anonymously and
-// enforce font-src even for data URLs and the CLI's loopback fixture.
-priv fn font_bytes(mut b: Browser, href: str) -> Option<Vec<u8>> needs { Https, http.Client, std.sys.Clock } {
+priv struct FontRequest {
+    url: str
+    origin: str = ""
+    headers: Vec<crimson.net.HeaderPair> = []
+}
+
+// Check font-src before decoding data or selecting a network grant. Only
+// the document origin and an explicit font grant can supply network fonts.
+priv fn prepare_font(b: Browser, href: str) -> Option<FontRequest> {
+    if !b.exporting { return .None }
     let local = b.live_origin.starts_with("http://127.0.0.1:") && permitted(b.live_origin, href)
     let prepared = if local { b.policy.prepare_request_url(href, .Font) } else { b.policy.prepare_resource(href, .Font) }
     let .Ok(url) = prepared else { return .None }
-    if url.starts_with("data:") {
-        if url.len() > 1500000u64 { return .None }
-        let .Some((_, bytes)) = crimson.net.decode_data_uri(url) else { return .None }
+    if url.starts_with("data:") { return .Some(FontRequest { url: move url }) }
+    if permitted(b.live_origin, url) { return .Some(FontRequest { url: move url, origin: b.live_origin.clone() }) }
+    if b.live_origin.is_empty() || !url.starts_with("https://") || !permitted(b.font_origin, url) { return .None }
+    .Some(FontRequest {
+        url: move url
+        origin: b.font_origin.clone()
+        headers: [crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() }]
+    })
+}
+
+priv fn accepts_font(document_origin: str, request_origin: str, res: crimson.net.FetchResponse) -> bool {
+    if res.status != 200u16 || (document_origin != request_origin && !module_cors(document_origin, res)) { return false }
+    let mime = crimson.core.ascii_lower(res.content_type)
+    mime.starts_with("font/") || mime.starts_with("application/font")
+        || mime.starts_with("application/x-font") || mime == "application/octet-stream"
+}
+
+priv fn font_bytes(mut b: Browser, href: str) -> Option<Vec<u8>> needs { Https, http.Client, std.sys.Clock } {
+    let .Some(req) = prepare_font(b, href) else { return .None }
+    if req.url.starts_with("data:") {
+        if req.url.len() > 1500000u64 { return .None }
+        let .Some((_, bytes)) = crimson.net.decode_data_uri(req.url) else { return .None }
         return .Some(move bytes)
     }
-    if !permitted(b.live_origin, url) { return .None }
+    // A fresh jar per request keeps both page and previous font cookies out.
     let jar = crimson.net.CookieJar.with_max(1u64)
-    let .Ok(res) = get(b.live_origin, url, mut jar) else { return .None }
-    let mime = crimson.core.ascii_lower(res.content_type)
-    if res.status != 200u16 || !(mime.starts_with("font/") || mime.starts_with("application/font")
-        || mime.starts_with("application/x-font") || mime == "application/octet-stream") { return .None }
+    let .Ok(res) = get_with_headers(req.origin, req.url, mut jar, move req.headers) else { return .None }
+    if !accepts_font(b.live_origin, req.origin, res) { return .None }
     .Some(move res.body)
 }
 

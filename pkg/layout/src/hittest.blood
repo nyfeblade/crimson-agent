@@ -32,6 +32,14 @@ pub fn LayoutBox.scroll_offset(b: LayoutBox, viewport_h: f32, scroll_y: f32) -> 
 
 /// Shared projection for painting, input and viewport-dependent resources.
 pub fn LayoutBox.viewport_offset(b: LayoutBox, tree: LayoutTree, parent: crimson.core.Point) -> crimson.core.Point {
+    let offset = projected_offset(b, tree, parent)
+    if !b.style.root_timeline || !b.style.has_transform { return offset }
+    let shift = b.style.scroll_translation_at(parent.y)
+    crimson.core.Point.new(offset.x - shift.x, offset.y - shift.y)
+}
+
+@inline
+priv fn projected_offset(b: LayoutBox, tree: LayoutTree, parent: crimson.core.Point) -> crimson.core.Point {
     if b.style.position is .Fixed { return crimson.core.Point {} }
     if !(b.style.position is .Sticky) { return parent }
     let start = b.border_rect.x - b.style.transform_tx.resolve_px(b.border_rect.w, 0.0)

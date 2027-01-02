@@ -408,6 +408,8 @@ pub struct ComputedStyle {
     pub margin_left: f32 = 0.0
     pub margin_left_auto: bool = false
     pub margin_right_auto: bool = false
+    pub margin_top_auto: bool = false
+    pub margin_bottom_auto: bool = false
 
     pub padding_top: f32 = 0.0
     pub padding_right: f32 = 0.0
@@ -506,6 +508,9 @@ pub struct ComputedStyle {
     pub transform_scale_x: f32 = 1.0
     pub transform_scale_y: f32 = 1.0
 
+    // Content-based heights size like auto in normal flow, but do not
+    // stretch between opposing absolute insets.
+    pub height_intrinsic: bool = false
     pub flex_wrap_reverse: bool = false
     pub flex_shrink: f32 = 1.0
     pub flex_basis: Length = .Auto
@@ -562,6 +567,8 @@ pub struct ComputedStyle {
     pub root_timeline: bool = false
     pub range_start: f32 = 0.0
     pub range_end: f32 = 0.0
+    pub scroll_from: crimson.core.Point = crimson.core.Point {}
+    pub scroll_to: crimson.core.Point = crimson.core.Point {}
     pub text_decoration_color: crimson.core.Color = crimson.core.Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
 
     // Phase 6 Real-Web CSS extensions (all Copy with backwards-compatible defaults)
