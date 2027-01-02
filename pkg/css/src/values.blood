@@ -205,7 +205,11 @@ priv fn parse_border_width_token(raw: str, elem_font_px: f32, root_font_px: f32,
     if lv == "thick" { return .Some(5.0) }
     if parse_length_full(raw, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
         if !(l is .Auto) {
-            return .Some(crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0)))
+            // Agent layout targets a 1x CSS viewport. Snap positive line
+            // widths before sizing boxes so adjacent borders do not drift.
+            let px = Length.resolve_px(l, 0.0, 0.0)
+            if px <= 0.0 { return .Some(0.0) }
+            return .Some(crimson.core.max_f32(1.0, std.f64.floor(px.to_f64()).to_f32()))
         }
     }
     .None
@@ -1102,7 +1106,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "font-size" { st.font_size = src.font_size; st.has_explicit_font_size = src.has_explicit_font_size }
     else if prop == "font-weight" { st.font_bold = src.font_bold }
     else if prop == "font-style" { st.font_italic = src.font_italic }
-    else if prop == "font-family" { st.font_mono = src.font_mono; st.font_serif = src.font_serif }
+    else if prop == "font-family" { st.font_mono = src.font_mono; st.font_serif = src.font_serif; st.font_family = src.font_family }
     else if prop == "font" {
         st.font_size = src.font_size
         st.has_explicit_font_size = src.has_explicit_font_size
@@ -1110,6 +1114,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.font_italic = src.font_italic
         st.font_mono = src.font_mono
         st.font_serif = src.font_serif
+        st.font_family = src.font_family
         st.line_height_factor = src.line_height_factor
         st.line_height = if src.line_height_factor >= 0.0 { src.line_height_factor * st.font_size } else { src.line_height }
     } else if prop == "line-height" {

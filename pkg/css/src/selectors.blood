@@ -209,6 +209,10 @@ priv fn name_end(s: str, start: u64) -> u64 {
 // Unescape at the lookup boundary only. Index keys and the matcher must
 // agree, while escaped punctuation stays opaque during selector parsing.
 priv fn selector_name(move raw: str) -> str {
+    decode_css_escapes(move raw, false)
+}
+
+priv fn decode_css_escapes(move raw: str, quoted: bool) -> str {
     if !raw.contains("\\") { return move raw }
     let out = std.bytes.Bytes.with_capacity(raw.len())
     let i = 0u64
@@ -228,6 +232,9 @@ priv fn selector_name(move raw: str) -> str {
             }
             if cp == 0u32 || cp > 0x10ffffu32 || (cp >= 0xd800u32 && cp <= 0xdfffu32) { cp = 0xfffdu32 }
             out.push_str(std.text.from_scalar(cp))
+        } else if quoted && (raw.byte(i) == 10u8 || raw.byte(i) == 12u8 || raw.byte(i) == 13u8) {
+            // A backslash followed by a newline continues the quoted string.
+            if raw.byte(i) == 13u8 && end < raw.len() && raw.byte(end) == 10u8 { i = end + 1u64; continue }
         } else { out.push_byte(raw.byte(i)) }
         i = end
     }
@@ -1314,17 +1321,18 @@ priv fn extract_rightmost_key(tokens: Vec<str>, depth: u64) -> BucketKey {
     nested_key
 }
 
-// Reject expensive unkeyed selectors only when a necessary class is absent
-// on the whole path. Bit collisions only cause extra full matches. Stop at a
-// sibling axis and require a guarantee from *every* alternative of :is/:where.
-priv fn path_filter(tokens: Vec<str>, mut bits: Map<str, u64>, depth: u64) -> u64 {
+// Reject a selector only when a necessary class is absent on the path.
+// Bit collisions only cause extra full matches. Stop at a sibling axis
+// and require a guarantee from *every* alternative of :is/:where.
+priv fn path_filter(tokens: Vec<str>, mut bits: Map<str, u64>, depth: u64, skip_subject: bool = false) -> u64 {
     if depth > 8u64 { return 0u64 }
     let i = tokens.len()
     while i > 0u64 {
         i -= 1u64
         let s = tokens[i]
         if s == "+" || s == "~" { break }
-        if s.starts_with(".") {
+        let subject = skip_subject && i + 1u64 == tokens.len()
+        if !subject && s.starts_with(".") {
             let name = selector_name(s[1u64..name_end(s, 1u64)].clone())
             if name.is_empty() || name != name.trim() { return 0u64 }
             if bits.lookup(name) is .Some(bit) { return bit }
@@ -1345,7 +1353,7 @@ priv fn path_filter(tokens: Vec<str>, mut bits: Map<str, u64>, depth: u64) -> u6
             if level != 0u64 { return 0u64 }
             let mask = 0u64
             for arm in split_top_level(s[start..end], 44u8) {
-                let required = path_filter(tokenize_complex_selector(arm), mut bits, depth + 1u64)
+                let required = path_filter(tokenize_complex_selector(arm), mut bits, depth + 1u64, subject)
                 if required == 0u64 { mask = 0u64; break }
                 mask = mask | required
             }
@@ -1401,7 +1409,9 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
                 let entry_idx = entries.len()
                 let tokens = tokenize_complex_selector(base_sel)
                 let key = extract_rightmost_key(tokens, 0u64)
-                let class_filter = if key is .Universal { path_filter(tokens, mut filter_bits, 0u64) } else { 0u64 }
+                // Keyed buckets already constrain the subject. Their filter
+                // uses strict ancestors, available before processing this node.
+                let class_filter = path_filter(tokens, mut filter_bits, 0u64, !(key is .Universal))
                 entries.push(IndexedSelector {
                     class_filter
                     sheet_idx: si

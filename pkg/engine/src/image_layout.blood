@@ -26,8 +26,7 @@ priv fn sync_image_sizes(mut page: Page, probed: Vec<crimson.paint.ProbedImage> 
             if previous is .Some(old) && old == next { continue }
             page.styles.image_sizes.insert(index, next)
         } else {
-            let known = false
-            for img in probed {
+            let known = for img in probed {
                 if img.key != box.img_src { continue }
                 let w = img.w.to_f32()
                 let h = img.h.to_f32()
@@ -36,9 +35,8 @@ priv fn sync_image_sizes(mut page: Page, probed: Vec<crimson.paint.ProbedImage> 
                     page.styles.image_sizes.insert(index, next)
                     changed = true
                 }
-                known = true
-                break
-            }
+                break true
+            } else { false }
             if known || previous.is_none() { continue }
             let _ = page.styles.image_sizes.remove(index)
         }

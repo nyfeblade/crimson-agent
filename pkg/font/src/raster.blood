@@ -282,6 +282,12 @@ pub fn FontFace.rasterize_glyph(face: FontFace, cp: u32, size_px: f32, style: Ra
     face.rasterize_gid(face.glyph_id(cp), size_px, style)
 }
 
+pub struct LocalFace {
+    pub family: crimson.core.LocalFamily
+    pub bold: bool
+    pub face: FontFace
+}
+
 /// Collection of parsed TrueType/OpenType faces (Regular, Bold, Italic, Monospace, Serif, Fallback)
 /// plus a bounded O(1) LRU glyph bitmap cache (default 2,048 glyphs for low-RAM multi-tab browsing).
 pub struct FontSet {
@@ -291,6 +297,7 @@ pub struct FontSet {
     pub mono: Option<FontFace>
     pub mono_ascent_adjust: f32 = 0.0
     pub serif: Option<FontFace> = .None
+    pub local_faces: Vec<LocalFace> = []
     pub fallback: Option<FontFace> = .None
     pub cache_keys: Vec<u64>
     pub cache_vals: Vec<GlyphBitmap>
@@ -327,7 +334,7 @@ priv fn clear_glyph_cache(mut fs: FontSet) {
 }
 
 pub fn FontSet.has_fonts(fs: FontSet) -> bool {
-    fs.regular.is_some() || fs.fallback.is_some() || fs.serif.is_some()
+    fs.regular.is_some() || fs.fallback.is_some() || fs.serif.is_some() || !fs.local_faces.is_empty()
 }
 
 pub fn FontSet.cache_len(fs: FontSet) -> u64 {
@@ -375,6 +382,23 @@ pub fn FontSet.load_owned(mut fs: FontSet, slot: FontSlot, move bytes: Vec<u8>) 
     let .Some(face) = parse_face_metadata(bytes.view_of(), 0u64) else { return false }
     face.data = move bytes
     install_face(mut fs, slot, move face)
+    true
+}
+
+pub fn FontSet.local_index(fs: FontSet, spec: crimson.core.FontSpec) -> Option<u64> {
+    if spec.family is .Default { return .None }
+    for i in 0..fs.local_faces.len() {
+        if fs.local_faces[i].family == spec.family && fs.local_faces[i].bold == spec.bold { return .Some(i) }
+    }
+    .None
+}
+
+pub fn FontSet.load_local(mut fs: FontSet, spec: crimson.core.FontSpec, move bytes: Vec<u8>) -> bool {
+    if spec.family is .Default || fs.local_index(spec).is_some() { return false }
+    let .Some(face) = parse_face_metadata(bytes.view_of(), 0u64) else { return false }
+    face.data = move bytes
+    fs.local_faces.push(LocalFace { family: spec.family, bold: spec.bold, face: move face })
+    clear_glyph_cache(mut fs)
     true
 }
 
@@ -427,6 +451,7 @@ pub fn FontSet.load_fallback_ttc(mut fs: FontSet, bytes: [u8], index: u64) -> bo
 /// Return TrueType `kern` Format 0 / OpenType `GPOS` pair kerning adjustment in CSS pixels between
 /// `prev_cp` and `cur_cp` for `spec` (e.g., tightening pairs like `AV`, `To`, `Wa`, `LT`).
 pub fn FontSet.kern_advance_px(fs: FontSet, prev_cp: u32, cur_cp: u32, spec: crimson.core.FontSpec) -> f32 {
+    if fs.local_index(spec) is .Some(i) { return fs.local_faces[i].face.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
     if spec.serif && fs.serif is .Some(f) { return f.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
     if spec.monospace {
         if fs.mono is .Some(f) { return f.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
@@ -491,6 +516,7 @@ priv fn rasterize_missing_glyph(primary: FontFace, cp: u32, phys_size_px: f32, s
 }
 
 pub fn FontSet.glyph_advance_px(fs: FontSet, cp: u32, spec: crimson.core.FontSpec) -> f32 {
+    if fs.local_index(spec) is .Some(i) { if fs.local_faces[i].face.glyph_id(cp) != 0u16 { return fs.local_faces[i].face.advance_px(cp, spec.size_px) } }
     if spec.serif && fs.serif is .Some(f) && f.glyph_id(cp) != 0u16 { return f.advance_px(cp, spec.size_px) }
     if spec.monospace {
         if fs.mono is .Some(f) {
@@ -558,6 +584,7 @@ priv fn css_line_metrics(face: FontFace, size: f32, include_gap: bool) -> (f32, 
 /// Baseline and line height. Native popup controls use the ascent and
 /// descent without the extra leading between lines of paragraph text.
 pub fn FontSet.line_metrics(fs: FontSet, spec: crimson.core.FontSpec, include_gap: bool = true) -> (f32, f32) {
+    if fs.local_index(spec) is .Some(i) { return css_line_metrics(fs.local_faces[i].face, spec.size_px, include_gap) }
     if spec.serif && fs.serif is .Some(f) { return css_line_metrics(f, spec.size_px, include_gap) }
     if spec.monospace && fs.mono is .Some(f) {
         let (asc, height) = css_line_metrics(f, spec.size_px, include_gap)
@@ -649,6 +676,10 @@ priv fn measure_with_fallback(primary: FontFace, fb: FontFace, text: str, size_p
 }
 
 pub fn FontSet.text_width(fs: FontSet, text: str, spec: crimson.core.FontSpec) -> f32 {
+    if fs.local_index(spec) is .Some(i) {
+        if fs.regular is .Some(r) { return measure_with_fallback(fs.local_faces[i].face, r, text, spec.size_px, 0.0) }
+        return measure_single_face_with_symbols(fs.local_faces[i].face, text, spec.size_px, 0.0)
+    }
     if !fs.has_fonts() {
         let w: f32 = 0.0
         for cp in text.chars() {
@@ -703,6 +734,9 @@ priv fn rasterize_with_fallback_chain(fs: FontSet, cp: u32, spec: crimson.core.F
     let style = RasterStyle { x_phase: phase, fake_bold: spec.bold, fake_italic: spec.italic }
     let bold = RasterStyle { x_phase: phase, fake_bold: false, fake_italic: spec.italic }
     let italic = RasterStyle { x_phase: phase, fake_bold: spec.bold, fake_italic: false }
+    if fs.local_index(spec) is .Some(i) && fs.local_faces[i].face.glyph_id(cp) != 0u16 {
+        return .Some(fs.local_faces[i].face.rasterize_glyph(cp, phys_size_px, bold))
+    }
     if spec.serif && fs.serif is .Some(f) && f.glyph_id(cp) != 0u16 {
         return .Some(f.rasterize_glyph(cp, phys_size_px, style))
     }
@@ -741,7 +775,13 @@ priv fn rasterize_with_fallback_chain(fs: FontSet, cp: u32, spec: crimson.core.F
 /// ZERO heap allocations on warmed cache hits.
 pub fn FontSet.get_or_rasterize(mut fs: FontSet, cp: u32, spec: crimson.core.FontSpec, phys_size_px: f32, x_phase: u8 = 0u8) -> Option<u64> {
     if !fs.has_fonts() { return .None }
-    let style_bits: u64 = (if spec.serif { 8u64 } else { 0u64 })
+    let family_bits = match spec.family {
+        .Default => 0u64
+        .Verdana => 16u64
+        .Georgia => 32u64
+        .HelveticaNeue => 48u64
+    }
+    let style_bits: u64 = family_bits | (if spec.serif { 8u64 } else { 0u64 })
         | (if spec.monospace { 4u64 } else { 0u64 })
         | (if spec.bold { 2u64 } else { 0u64 })
         | (if spec.italic { 1u64 } else { 0u64 })

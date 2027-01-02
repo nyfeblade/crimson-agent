@@ -3691,3 +3691,18 @@ test "sliding blur matches clamped channel averages on short lines and across ri
         }
     }
 }
+
+test "frame assets use transformed bounds and preserve a visible sibling" {
+    let dl = DisplayList { commands: [
+        .PushTransform2D { cx: 0.0, cy: 700.0, scale_x: 2.0, scale_y: 2.0, rotate_deg: 0.0 }
+        .DrawImage { rect: crimson.core.Rect.new(10.0, 710.0, 20.0, 30.0), key: "below" }
+        .PopTransform2D
+        .PushTransform2D { cx: 100.0, cy: 50.0, scale_x: 1.0, scale_y: 1.0, rotate_deg: 180.0 }
+        .DrawImage { rect: crimson.core.Rect.new(135.0, 60.0, 10.0, 10.0), key: "rotated" }
+        .PopTransform2D
+        .DrawImage { rect: crimson.core.Rect.new(5.0, 5.0, 10.0, 10.0), key: "sibling" }
+    ] }
+    let keys = dl.frame_images(crimson.core.Rect.new(0.0, 0.0, 100.0, 100.0))
+    assert keys.lookup_str("below").is_none()
+    assert keys.lookup_str("rotated").is_some() && keys.lookup_str("sibling").is_some()
+}

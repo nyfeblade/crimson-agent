@@ -6,6 +6,21 @@ pub fn is_monospace_family(family: str) -> bool {
     name.contains("mono") || name.contains("courier") || name.contains("consolas") || name.contains("menlo")
 }
 
+// Only names mapped to trusted host resources can select a local face.
+// Honor an earlier recognized generic or default face in the fallback list.
+priv fn local_family(name: str) -> crimson.core.LocalFamily {
+    for token in name.split(",") {
+        let family = token.trim()
+        if family == "verdana" || family == "'verdana'" || family == "\"verdana\"" { return .Verdana }
+        if family == "georgia" || family == "'georgia'" || family == "\"georgia\"" { return .Georgia }
+        if family == "helvetica neue" || family == "'helvetica neue'" || family == "\"helvetica neue\"" { return .HelveticaNeue }
+        if family == "arial" || family == "'arial'" || family == "\"arial\"" || family == "helvetica"
+            || family == "sans-serif" || family == "serif" || family == "system-ui" || family == "ui-sans-serif"
+            || family == "-apple-system" || family == "times" || family == "times new roman" { break }
+    }
+    .Default
+}
+
 // Map known families in fallback order to the available generic faces.
 priv fn is_serif_family(name: str) -> bool {
     for token in name.split(",") {
@@ -292,6 +307,7 @@ priv fn apply_decl(
         st.line_height = -1.0
         st.font_mono = false
         st.font_serif = is_serif_family(lv)
+        st.font_family = .Default
         // Parse shorthand e.g. `bold 16px/1.6 system-ui, sans-serif`
         for part in split_top_level_ws(val) {
             let tp = crimson.core.ascii_lower(part.trim())
@@ -309,12 +325,14 @@ priv fn apply_decl(
                         if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
                     }
                     apply_line_height(mut st, lh_part, root_font_px, vp_w, vp_h)
+                    if (try { lv.find(tp)? }) is .Ok(pos) { st.font_family = local_family(lv[pos + tp.len()..lv.len()]) }
                 }
             } else if tp.ends_with("px") || tp.ends_with("rem") || tp.ends_with("em") || tp.ends_with("pt")
                 || tp.ends_with("ch") || tp.ends_with("vw") || tp.ends_with("vh")
                 || tp.starts_with("calc(") || tp.starts_with("clamp(") || tp.starts_with("min(") || tp.starts_with("max(")
             {
                 if parse_length_full(tp, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+                    if (try { lv.find(tp)? }) is .Ok(pos) { st.font_family = local_family(lv[pos + tp.len()..lv.len()]) }
                     let px = Length.resolve_px(l, elem_font_px, 16.0)
                     if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
                 }
@@ -818,6 +836,7 @@ priv fn apply_decl(
     } else if prop == "font-style" {
         st.font_italic = lv == "italic" || lv == "oblique"
     } else if prop == "font-family" {
+        st.font_family = local_family(lv)
         st.font_mono = is_monospace_family(val)
         st.font_serif = is_serif_family(lv)
     } else if prop == "line-height" {

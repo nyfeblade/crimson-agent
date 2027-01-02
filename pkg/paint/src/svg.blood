@@ -1279,11 +1279,11 @@ priv fn extract_svg_url_id(raw: str) -> Option<str> {
 
 priv fn rgba_blend_over_px(mut dst: Vec<u8>, off: u64, sr: u8, sg: u8, sb: u8, sa: u8) {
     if sa == 0u8 || off + 3u64 >= dst.len() { return }
-    if sa == 255u8 {
+    if sa == 255u8 || dst[off + 3u64] == 0u8 {
         dst[off] = sr
         dst[off + 1u64] = sg
         dst[off + 2u64] = sb
-        dst[off + 3u64] = 255u8
+        dst[off + 3u64] = sa
         return
     }
     let src_c = crimson.core.Color.rgba(sr, sg, sb, sa)
@@ -1426,16 +1426,30 @@ priv fn render_gradient_shape_mask(
     let dy = gy2 - gy1
     let len2 = dx * dx + dy * dy
 
+    // Axis-aligned gradients share a color across the entire scanline.
+    // Reuse the ramp, but apply mask coverage independently at each pixel.
+    let horizontal = dx != 0.0 && dy == 0.0 && len2 > 0.000001
+    let ramp: Vec<crimson.core.Color> = []
+    if horizontal {
+        for px in min_x..(max_x + 1u64) {
+            ramp.push(eval_svg_linear_grad(grad, ((px.to_f64() + 0.5 - gx1) * dx) / len2))
+        }
+    }
     for py in min_y..(max_y + 1u64) {
-        let fy = py.to_f64() + 0.5
+        let y_term = (py.to_f64() + 0.5 - gy1) * dy
         let row = py * w * 4u64
+        let constant = dx == 0.0 || len2 <= 0.000001
+        let color = if constant {
+            eval_svg_linear_grad(grad, if len2 > 0.000001 { y_term / len2 } else { 0.0 })
+        } else { crimson.core.Color.transparent() }
+        if constant && color.a == 0u8 { continue }
         for px in min_x..(max_x + 1u64) {
             let off = row + px * 4u64
             let ma = surf.pixels[off + 3u64]
             if ma == 0u8 { continue }
-            let fx = px.to_f64() + 0.5
-            let t = if len2 > 0.000001 { ((fx - gx1) * dx + (fy - gy1) * dy) / len2 } else { 0.0 }
-            let gc = eval_svg_linear_grad(grad, t)
+            let gc = if constant { color } else if horizontal { ramp[px - min_x] } else {
+                eval_svg_linear_grad(grad, ((px.to_f64() + 0.5 - gx1) * dx + y_term) / len2)
+            }
             let sa = ((gc.a.to_f64() * (ma.to_f64() / 255.0) * eff_op) + 0.5).to_u8()
             if sa > 0u8 {
                 rgba_blend_over_px(mut dst, off, gc.r, gc.g, gc.b, sa)

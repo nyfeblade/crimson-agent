@@ -74,3 +74,86 @@ test "inline decoration can paint beyond a line without changing its height" {
     let .Some(b) = tree.get_bounding_client_rect(child) else { assert false; return }
     assert a.h == 24.0 && b.h == 44.0 && b.y == a.y - 10.0
 }
+
+test "shrink-to-fit float lays out nested blocks at the resolved content width" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.set_attr(body, "style", "margin:0;text-align:center")
+    doc.append_child(doc.root, body)
+    let outer = doc.create_element("div")
+    doc.set_attr(outer, "style", "float:right")
+    doc.append_child(body, outer)
+    let inner = doc.create_element("div")
+    doc.append_child(outer, inner)
+    let item = doc.create_element("span")
+    doc.set_attr(item, "style", "display:inline-block;width:40px;height:20px")
+    doc.append_child(inner, item)
+    let sibling = doc.create_element("div")
+    doc.set_attr(sibling, "style", "float:right;width:80px;height:20px")
+    doc.append_child(inner, sibling)
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = layout_document(doc, styles, 500.0, 300.0)
+    let oi = find_box_for_node(tree, outer) ?? 0u64
+    let ii = find_box_for_node(tree, inner) ?? 0u64
+    let si = find_box_for_node(tree, sibling) ?? 0u64
+    let ai = find_box_for_node(tree, item) ?? 0u64
+    assert tree.boxes[oi].border_rect.w == 120.0
+    assert tree.boxes[ii].border_rect.w == 120.0
+    assert tree.boxes[ai].border_rect.x == 380.0
+    assert tree.boxes[si].border_rect.x == 420.0
+}
+
+test "intrinsic pseudo widths include horizontal margins outside the border box" {
+    let fonts = crimson.font.FontSet.empty()
+    let style = crimson.css.ComputedStyle { margin_left: 8.0, margin_right: 6.0, padding_left: 3.0 }
+    let (minimum, preferred) = estimate_pseudo_min_max(fonts, style, "")
+    assert minimum == 17.0 && preferred == 17.0
+    style.width = .Px { v: 20.0 }
+    let (_, fixed) = estimate_pseudo_min_max(fonts, style, "")
+    assert fixed == 37.0
+}
+
+test "late column growth realigns nested flex rows and respects a capped item" {
+    let doc = crimson.dom.Document.new()
+    let parent = doc.create_element("div")
+    let panel = doc.create_element("div")
+    let row = doc.create_element("div")
+    let badge = doc.create_element("div")
+    let footer = doc.create_element("div")
+    doc.set_attr(parent, "style", "display:flex;flex-direction:column;min-height:320px")
+    doc.set_attr(panel, "style", "display:flex;flex-direction:column;flex-grow:1")
+    doc.set_attr(row, "style", "display:flex;align-items:center;flex-grow:1;max-height:240px")
+    doc.set_attr(badge, "style", "width:30px;height:40px")
+    doc.set_attr(footer, "style", "height:50px")
+    doc.append_child(doc.root, parent)
+    doc.append_child(parent, panel)
+    doc.append_child(panel, row)
+    doc.append_child(row, badge)
+    doc.append_child(panel, footer)
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = layout_document(doc, styles, 600.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(row) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(badge) else { assert false; return }
+    let .Some(c) = tree.get_bounding_client_rect(footer) else { assert false; return }
+    assert a.h == 240.0 && b.y == a.y + 100.0 && c.y == a.bottom()
+}
+
+test "trailing collapsed whitespace does not force a float below an adjacent box" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    doc.set_attr(row, "style", "width:100px")
+    doc.append_child(doc.root, row)
+    let item = doc.create_element("span")
+    doc.set_attr(item, "style", "display:inline-block;width:60px;height:20px")
+    doc.append_child(row, item)
+    let space = doc.create_text(" ")
+    doc.append_child(row, space)
+    let side = doc.create_element("div")
+    doc.set_attr(side, "style", "float:right;width:40px;height:20px")
+    doc.append_child(row, side)
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = layout_document(doc, styles, 640.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(row) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(side) else { assert false; return }
+    assert b.x == a.x + 60.0 && b.y == a.y
+}

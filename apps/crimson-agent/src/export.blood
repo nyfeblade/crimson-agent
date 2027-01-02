@@ -51,7 +51,39 @@ priv fn partial_frame(b: Browser, reason: str) -> bool {
         reason == "module_cors" || reason == "module_parse" || reason == "script_encoding")
 }
 
-priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut fonts: crimson.font.FontSet) -> Result<str, str> needs { Https, http.Client, std.sys.Clock } {
+// Only read known local faces actually requested by computed styles.
+priv fn capture_local_faces(styles: crimson.css.StyleTable, mut fonts: crimson.font.FontSet) -> bool needs { std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return false }
+    let tried: u64 = 0u64
+    let collection: Vec<u8> = []
+    let changed = false
+    for st in styles.styles {
+        if st.font_family is .Default || st.font_mono { continue }
+        let spec = st.font_spec()
+        let (slot, path) = match spec.family {
+            .Default => continue
+            .Verdana => (0u64, if spec.bold { "/System/Library/Fonts/Supplemental/Verdana Bold.ttf" } else { "/System/Library/Fonts/Supplemental/Verdana.ttf" })
+            .Georgia => (2u64, if spec.bold { "/System/Library/Fonts/Supplemental/Georgia Bold.ttf" } else { "/System/Library/Fonts/Supplemental/Georgia.ttf" })
+            .HelveticaNeue => (4u64, "/System/Library/Fonts/HelveticaNeue.ttc")
+        }
+        let bit = 1u64 << (slot + (if spec.bold { 1u64 } else { 0u64 }))
+        if (tried & bit) != 0u64 { continue }
+        tried |= bit
+        if spec.family is .HelveticaNeue {
+            if collection.is_empty() {
+                let .Ok(data) = (try { std.sys.Fs.read(path)? }) else { continue }
+                collection = move data
+            }
+            let index = if spec.bold { 1u64 } else { 0u64 }
+            if fonts.load_collection_face(spec, collection.view_of(), index) { changed = true }
+        } else if (try { std.sys.Fs.read(path)? }) is .Ok(data) && fonts.load_local(spec, move data) {
+            changed = true
+        }
+    }
+    changed
+}
+
+priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut fonts: crimson.font.FontSet) -> Result<str, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
     if r.width < 32u64 || r.height < 32u64 { return .Err("invalid_viewport") }
     if b.exporting {
         if b.style_scan_revision != page.doc.revision {
@@ -65,12 +97,13 @@ priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut f
         // A persistent page may have been laid out without capture fonts.
         page.resize_with_fonts(r.width.to_f32(), r.height.to_f32(), fonts)
     }
+    if capture_local_faces(page.styles, mut fonts) { page.reflow_with_fonts(fonts) }
     viewport_images(mut b, mut page, fonts)
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
     page.prepare_inline_svgs(b.exporting)
     let fb = page.render_scaled(1.0, mut fonts, .Hidden)
     let bytes = if r.op == "pdf" { pdf_page(fb) } else {
-        let .Ok(png) = (try { crimson.paint.encode_png(fb)? }) else { return .Err("png_error") }
+        let .Ok(png) = (try { crimson.paint.encode_png_owned(move fb)? }) else { return .Err("png_error") }
         move png
     }
     if b.exporting {

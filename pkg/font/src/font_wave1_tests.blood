@@ -370,6 +370,11 @@ test "TrueType Collection (.ttc) parses multiple faces by index and rejects out-
 
     // Load Regular (face 0) and Bold (face 1) from the same TTC into FontSet
     let fs = FontSet.empty()
+    let local = crimson.core.FontSpec { size_px: 20.0, family: .HelveticaNeue, bold: true }
+    assert !fs.load_collection_face(local, ttc.view_of(), 2u64)
+    assert fs.load_collection_face(local, ttc.view_of(), 1u64)
+    assert fs.local_faces[0u64].face.data.len() < ttc.len()
+    assert fs.glyph_advance_px(65u32, local) == face1.advance_px(65u32, 20.0)
     assert fs.load_regular_ttc(ttc.view_of(), 0u64)
     assert fs.load_bold_ttc(ttc.view_of(), 1u64)
     let reg_spec = crimson.core.FontSpec { size_px: 20.0, bold: false, italic: false, monospace: false }
@@ -655,4 +660,25 @@ test "GPOS extension pair offsets respect table boundaries" {
     assert collect_pair_offsets(b.view_of(), 0u64, 39u64).is_empty()
     b[25u64] = 4u8
     assert collect_pair_offsets(b.view_of(), 0u64, 40u64).is_empty()
+}
+
+test "named faces separate advances, weights and cached glyphs" {
+    let fonts = FontSet.empty()
+    let basic = crimson.core.FontSpec { size_px: 20.0 }
+    let named = crimson.core.FontSpec { size_px: 20.0, family: .Verdana }
+    let heavy = crimson.core.FontSpec { size_px: 20.0, family: .Verdana, bold: true }
+    let a = build_ttf_with_metrics(65u32, 500u16, 400u16, 800i16, -200i16, 0i16, -100i16, 50i16)
+    let b = build_ttf_with_metrics(65u32, 700u16, 400u16, 800i16, -200i16, 0i16, -100i16, 50i16)
+    let c = build_ttf_with_metrics(65u32, 750u16, 400u16, 800i16, -200i16, 0i16, -100i16, 50i16)
+    assert fonts.load_owned(.Regular, move a)
+    assert fonts.text_width("AA", named) == 20.0
+    assert fonts.load_local(named, move b)
+    assert fonts.load_local(heavy, move c)
+    assert fonts.text_width("AA", named) == 28.0
+    assert fonts.text_width("AA", heavy) == 30.0
+    assert fonts.glyph_advance_px(65u32, named) == 14.0
+    let .Some(i) = fonts.get_or_rasterize(65u32, basic, 20.0) else { assert false; return }
+    let .Some(j) = fonts.get_or_rasterize(65u32, named, 20.0) else { assert false; return }
+    let .Some(k) = fonts.get_or_rasterize(65u32, heavy, 20.0) else { assert false; return }
+    assert i != j && j != k && fonts.cache_len() == 3u64
 }

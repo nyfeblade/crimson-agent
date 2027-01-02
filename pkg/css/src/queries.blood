@@ -235,6 +235,10 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
             || lv.contains("invert(") || lv.contains("saturate(")
             || lv.contains("opacity(")
     }
+    if p == "white-space" {
+        return lv == "normal" || lv == "nowrap" || lv == "pre" || lv == "pre-wrap"
+            || lv == "pre-line" || lv == "break-spaces" || lv == "revert" || lv == "revert-layer"
+    }
     if p == "z-index" { return lv == "auto" || parse_z_index(lv).is_some() }
     if p == "isolation" { return lv == "auto" || lv == "isolate" }
     if p == "mix-blend-mode" {

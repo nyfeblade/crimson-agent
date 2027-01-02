@@ -449,6 +449,39 @@ priv fn apply_justify_vertical(mut boxes: Vec<LayoutBox>, col_boxes: Vec<crimson
     }
 }
 
+// The initial layout already accounted for margins and gaps. Redistribute
+// only the additional space, respecting each child's max-height.
+priv fn distribute_column_space(mut boxes: Vec<LayoutBox>, ids: Vec<crimson.core.BoxId>, height: f32, free: f32, jc: crimson.css.JustifyContent) {
+    let grow = for id in ids {
+        if boxes[id.index()].style.flex_grow > 0.0 { break true }
+    } else { false }
+    if !grow { apply_justify_vertical(mut boxes, ids, jc, free); return }
+    let items: Vec<FlexSolveItem> = []
+    let total = free
+    for id in ids {
+        let child = boxes[id.index()]
+        let h = child.border_rect.h
+        let (has_max, limit) = item_max_border_height(child.style, height)
+        items.push(FlexSolveItem {
+            base_size: h, margin_sum: 0.0, min_size: h, max_size: limit, has_max
+            grow: child.style.flex_grow, shrink: 0.0, has_explicit: true
+        })
+        total += h
+    }
+    let (heights, _) = solve_flex_line_sizes(items, total, 0.0)
+    let offset: f32 = 0.0
+    for i in 0..ids.len() {
+        let id = ids[i]
+        if offset > 0.01 { shift_subtree(mut boxes, id, 0.0, offset) }
+        let delta = heights[i] - boxes[id.index()].border_rect.h
+        if delta > 0.01 {
+            stretch_item(mut boxes, id, delta)
+            offset += delta
+        }
+    }
+    apply_justify_vertical(mut boxes, ids, jc, free - offset)
+}
+
 /// A wrapping column can form a line wider than its container, even when
 /// only one line fits. A definite item size (or its minimum) establishes a
 /// lower bound for the cross space available to its auto-width siblings.
@@ -809,7 +842,6 @@ priv fn layout_flex_container(
         let cursor_y = cy
         let max_used_w: f32 = 0.0
         let col_boxes: Vec<crimson.core.BoxId> = []
-        let col_vis_idx: Vec<u64> = []
         for pos in 0..vn {
             let vi = ordered_indices[pos]
             let vk = visible_kids[vi]
@@ -852,59 +884,14 @@ priv fn layout_flex_container(
             cursor_y += mh
             if pos + 1u64 < vn { cursor_y += rgap }
             col_boxes.push(kb)
-            col_vis_idx.push(vi)
             boxes[box_id.index()].children.push(kb)
         }
 
         align_column_items(mut boxes, col_boxes, st, line_w, max_used_w, shrink_ref)
         let sum_h = cursor_y - cy
         if min_container_h > sum_h + 0.5 && !col_boxes.is_empty() {
-            let has_grow = for ci in 0..col_boxes.len() {
-                if styles.get(visible_kids[col_vis_idx[ci]]).flex_grow > 0.0 { break true }
-            } else {
-                false
-            }
-            if has_grow {
-                let grow_items: Vec<FlexSolveItem> = []
-                for ci in 0..col_boxes.len() {
-                    let kb = col_boxes[ci]
-                    let kst = styles.get(visible_kids[col_vis_idx[ci]])
-                    let cur_bh = boxes[kb.index()].border_rect.h
-                    let (has_mx, max_bh) = item_max_border_height(kst, min_container_h)
-                    grow_items.push(FlexSolveItem {
-                        base_size: cur_bh
-                        margin_sum: kst.margin_top + kst.margin_bottom
-                        min_size: cur_bh
-                        max_size: max_bh
-                        has_max: has_mx
-                        grow: kst.flex_grow
-                        shrink: 0.0
-                        has_explicit: true
-                    })
-                }
-                let (resolved_hs, _) = solve_flex_line_sizes(grow_items, min_container_h, rgap)
-                let cum_shift: f32 = 0.0
-                for ci in 0..col_boxes.len() {
-                    let kb = col_boxes[ci]
-                    if cum_shift > 0.01 || cum_shift < -0.01 {
-                        shift_subtree(mut boxes, kb, 0.0, cum_shift)
-                    }
-                    let delta = resolved_hs[ci] - boxes[kb.index()].border_rect.h
-                    if delta > 0.01 {
-                        stretch_item(mut boxes, kb, delta)
-                        cum_shift += delta
-                    }
-                }
-                cursor_y += cum_shift
-                let leftover = min_container_h - (cursor_y - cy)
-                if leftover > 0.5 {
-                    apply_justify_vertical(mut boxes, col_boxes, eff_jc, leftover)
-                }
-                return (crimson.core.max_f32(cursor_y - cy, min_container_h), max_used_w)
-            } else {
-                apply_justify_vertical(mut boxes, col_boxes, eff_jc, min_container_h - sum_h)
-                return (min_container_h, max_used_w)
-            }
+            distribute_column_space(mut boxes, col_boxes, min_container_h, min_container_h - sum_h, eff_jc)
+            return (min_container_h, max_used_w)
         }
         return (sum_h, max_used_w)
     }

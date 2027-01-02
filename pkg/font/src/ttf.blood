@@ -175,6 +175,39 @@ pub fn FontFace.parse_ttc(bytes: [u8], index: u64) -> Option<FontFace> {
     .Some(move face)
 }
 
+/// Retain only the requested face of a trusted system collection. Table
+/// offsets in TTC directories are file-relative. Rebase them to a private
+/// SFNT buffer for the existing reader, bounding the copy by the source size.
+pub fn FontSet.load_collection_face(mut fs: FontSet, spec: crimson.core.FontSpec, bytes: [u8], index: u64) -> bool {
+    if bytes.len() < 12u64 || !tag_eq(bytes, 0u64, 116u8, 116u8, 99u8, 102u8) || index >= FontFace.ttc_face_count(bytes) { return false }
+    let base = be_u32(bytes, 12u64 + index * 4u64).to_u64()
+    if base + 12u64 > bytes.len() { return false }
+    let count = be_u16(bytes, base + 4u64).to_u64()
+    let header = 12u64 + count * 16u64
+    if base + header > bytes.len() { return false }
+    let size = header
+    for i in 0..count {
+        let entry = base + 12u64 + i * 16u64
+        let start = be_u32(bytes, entry + 8u64).to_u64()
+        let len = be_u32(bytes, entry + 12u64).to_u64()
+        if start + len > bytes.len() { return false }
+        size += (len + 3u64) / 4u64 * 4u64
+        if size > bytes.len() || size > 0xffffffffu64 { return false }
+    }
+    let face = Vec.with_capacity<u8>(size)
+    face.push_bytes(bytes[base..base + header])
+    for i in 0..count {
+        let field = 20u64 + i * 16u64
+        let start = be_u32(bytes, base + field).to_u64()
+        let len = be_u32(bytes, base + field + 4u64).to_u64()
+        let off = face.len()
+        for j in 0..4u64 { face[field + j] = ((off >> ((3u64 - j) * 8u64)) & 255u64).to_u8() }
+        face.push_bytes(bytes[start..start + len])
+        while face.len() % 4u64 != 0u64 { face.push(0u8) }
+    }
+    fs.load_local(spec, move face)
+}
+
 // Both borrowed and owned loaders attach the backing bytes only after validation.
 priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
     if bytes.len() < 12u64 { return .None }

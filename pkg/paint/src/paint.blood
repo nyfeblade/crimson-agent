@@ -154,23 +154,37 @@ pub struct DisplayList {
     pub commands: Vec<DisplayCommand>
 }
 
-/// Image keys for a single frame. Draw commands already include scrolling
-/// and fixed positioning. Keep transformed subtrees conservatively, since
-/// the compositing pass can move an offscreen source into the viewport.
+/// Use the same padded bounds for rasterization and image discovery.
+/// A transform can bring an offscreen image into view. Cull the group
+/// only when its projected bounds miss the viewport entirely.
+priv fn projected_bounds(rect: crimson.core.Rect, cx: f32, cy: f32, sx: f32, sy: f32, angle: f32) -> crimson.core.Rect {
+    let r = transform_2d_rect_aabb(rect, cx, cy, sx, sy, angle)
+    crimson.core.Rect.new(r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0)
+}
+
 pub fn DisplayList.frame_images(dl: DisplayList, viewport: crimson.core.Rect) -> Map<str, bool> {
     let keys = Map.new<str, bool>()
-    let transforms = 0u64
-    for cmd in dl.commands {
-        match cmd {
-            .PushTransform2D { .. } => { transforms += 1u64 }
-            .PopTransform2D => { if transforms > 0u64 { transforms -= 1u64 } }
+    let group_end = 0u64
+    let i = 0u64
+    while i < dl.commands.len() {
+        match dl.commands[i] {
+            .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg } => {
+                if i >= group_end && (abs_f32(rotate_deg) > 0.001 || abs_f32(scale_x - 1.0) > 0.001 || abs_f32(scale_y - 1.0) > 0.001) {
+                    group_end = find_matching_transform_pop(dl, i, dl.commands.len())
+                    let local = subtree_logical_bounds(dl, i + 1u64, group_end)
+                    if local.is_empty() || rect_culled(projected_bounds(local, cx, cy, scale_x, scale_y, rotate_deg), viewport) {
+                        i = group_end
+                    }
+                }
+            }
             .DrawImage { rect, key, .. } => {
-                if transforms > 0u64 || !viewport.intersect(rect).is_empty() {
+                if i < group_end || !viewport.intersect(rect).is_empty() {
                     keys.insert(key.clone(), true)
                 }
             }
             _ => {}
         }
+        i += 1u64
     }
     move keys
 }
@@ -1949,6 +1963,9 @@ priv fn face_has_colr_tables(face: crimson.font.FontFace) -> bool {
 }
 
 priv fn fontset_has_any_colr(fonts: crimson.font.FontSet) -> bool {
+    for local in fonts.local_faces {
+        if face_has_colr_tables(local.face) { return true }
+    }
     if fonts.regular is .Some(f) && face_has_colr_tables(f) { return true }
     if fonts.fallback is .Some(f) && face_has_colr_tables(f) { return true }
     if fonts.bold is .Some(f) && face_has_colr_tables(f) { return true }
@@ -1979,6 +1996,9 @@ priv fn resolve_color_glyph(
     phys_size: f32
     fg_color: crimson.core.Color
 ) -> Option<crimson.font.ColorGlyphBitmap> {
+    if fonts.local_index(spec) is .Some(i) && fonts.local_faces[i].face.glyph_id(cp) != 0u16 {
+        return try_face_color_glyph(fonts.local_faces[i].face, cp, phys_size, fg_color)
+    }
     if spec.serif && fonts.serif is .Some(f) && f.glyph_id(cp) != 0u16 {
         return try_face_color_glyph(f, cp, phys_size, fg_color)
     }
@@ -2921,6 +2941,7 @@ priv fn rasterize_commands_range(
                             italic: font.italic
                             monospace: font.monospace
                             serif: font.serif
+                            family: font.family
                         }
                         draw_text_run(mut fb, text, px, py, w * s, h * s, color, scaled_font, underline, strike, cur_clip, rclip)
                     }
@@ -3117,13 +3138,7 @@ priv fn rasterize_commands_range(
                             let local_phys = scale_shift_rect(local_log, s, off_x, off_y)
                             let pcx = cx * s - off_x
                             let pcy = cy * s - off_y
-                            let dest_raw = transform_2d_rect_aabb(local_phys, pcx, pcy, scale_x, scale_y, rotate_deg)
-                            let dest_aabb = crimson.core.Rect.new(
-                                dest_raw.x - 1.5
-                                dest_raw.y - 1.5
-                                dest_raw.w + 3.0
-                                dest_raw.h + 3.0
-                            )
+                            let dest_aabb = projected_bounds(local_phys, pcx, pcy, scale_x, scale_y, rotate_deg)
                             if !rect_culled(dest_aabb, cur_clip) {
                                 let lx0 = std.f64.floor(local_phys.x.to_f64()).to_i64() - 1
                                 let ly0 = std.f64.floor(local_phys.y.to_f64()).to_i64() - 1
@@ -3444,26 +3459,22 @@ priv fn draw_track(mut fb: Framebuffer, track: crimson.core.Rect, thumb: crimson
 /// Encode a `Framebuffer` as a PNG byte buffer using Blood's `pkg/image`.
 /// Automatically converts BGRA8 framebuffers back to RGBA8 for valid PNG output.
 pub fn encode_png(fb: Framebuffer) -> Vec<u8> fails { image.Error } {
-    let pixels = if fb.bgra_order {
-        let n = fb.rgba.len()
-        let out: Vec<u8> = Vec.with_capacity<u8>(n)
-        let i: u64 = 0u64
-        while i + 3u64 < n {
-            out.push(fb.rgba[i + 2u64])
-            out.push(fb.rgba[i + 1u64])
-            out.push(fb.rgba[i])
-            out.push(fb.rgba[i + 3u64])
+    let copy = Framebuffer { width: fb.width, height: fb.height, rgba: fb.rgba.clone(), bgra_order: fb.bgra_order }
+    encode_png_owned(move copy)?
+}
+
+/// One-shot captures can transfer their pixel buffer directly to the encoder.
+pub fn encode_png_owned(move fb: Framebuffer) -> Vec<u8> fails { image.Error } {
+    if fb.bgra_order {
+        let i = 0u64
+        while i + 3u64 < fb.rgba.len() {
+            let b = fb.rgba[i]
+            fb.rgba[i] = fb.rgba[i + 2u64]
+            fb.rgba[i + 2u64] = b
             i += 4u64
         }
-        out
-    } else {
-        fb.rgba.clone()
     }
-    let img = image.Image {
-        w: fb.width
-        h: fb.height
-        pixels: move pixels
-    }
+    let img = image.Image { w: fb.width, h: fb.height, pixels: move fb.rgba }
     image.png_encode(img)?
 }
 

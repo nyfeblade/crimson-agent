@@ -423,25 +423,7 @@ priv fn format_counter_value(v: i64, raw_style: str) -> str {
 priv fn unquote_css_str(raw: str) -> str {
     let t = raw.trim()
     if t.len() >= 2u64 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) {
-        let inner = t[1..t.len() - 1u64]
-        let out = std.bytes.Bytes.with_capacity(inner.len())
-        let j: u64 = 0u64
-        while j < inner.len() {
-            let b = inner.byte(j)
-            if b == 92u8 && j + 1u64 < inner.len() {
-                let nb = inner.byte(j + 1u64)
-                if nb == 110u8 || nb == 97u8 || nb == 65u8 {
-                    out.push_byte(10u8)
-                } else {
-                    out.push_byte(nb)
-                }
-                j += 2u64
-            } else {
-                out.push_byte(b)
-                j += 1u64
-            }
-        }
-        return out.to_str() ?? ""
+        return decode_css_escapes(t[1..t.len() - 1u64].clone(), true)
     }
     t
 }
@@ -930,10 +912,15 @@ priv fn apply_presentational_attrs(
     st
 }
 
+priv struct SavedVariable {
+    name: str
+    previous: Option<str>
+}
+
 @derive(Copy)
 priv enum CascadeWalkStep {
     Enter { id: crimson.core.NodeId, depth: u64, scope_idx: u64, path_classes: u64 }
-    Leave { id: crimson.core.NodeId, depth: u64, has_after: bool }
+    Leave { id: crimson.core.NodeId, depth: u64, has_after: bool, mark: u64 }
 }
 
 priv fn pop_child_counters(mut counters: Vec<CounterEntry>, parent_depth: u64) {
@@ -1025,12 +1012,16 @@ priv fn cascade_styles(
     let has_shadows = doc.has_shadow_roots()
     let shadow_scopes: Vec<CascadeTreeScope> = []
 
-    // Copy-on-write custom property scopes indexed per DOM node
+    // A depth-first walk can undo variable bindings on exit. Slots may
+    // outlive their subtree, and non-inheriting properties require separate
+    // element and child environments, so keep persistent scopes for those.
     let var_scopes: Vec<Map<str, str>> = []
     let local_defaults = Map.new<str, str>()
     for sh in sheets {
         for d in sh.local_lengths { local_defaults.insert(d.property.clone(), d.value.clone()) }
     }
+    let scoped_vars = !has_shadows && local_defaults.is_empty()
+    let saved_vars: Vec<SavedVariable> = []
     var_scopes.push(clone_var_map(local_defaults))
     let child_scope: Vec<u64> = Vec.filled<u64>(n, 0u64)
     let node_var_scope: Vec<u64> = Vec.filled<u64>(n, 0u64)
@@ -1044,23 +1035,34 @@ priv fn cascade_styles(
     let stack: Vec<CascadeWalkStep> = []
     stack.push(.Enter { id: doc.root, depth: 0u64, scope_idx: 0u64, path_classes: 0u64 })
     while !stack.is_empty() {
-        let step = stack.pop() ?? .Leave { id: doc.root, depth: 0u64, has_after: false }
+        let step = stack.pop() ?? .Leave { id: doc.root, depth: 0u64, has_after: false, mark: 0u64 }
         match step {
-            .Leave { id, depth, has_after } => {
+            .Leave { id, depth, has_after, mark } => {
                 if !list_items.is_empty() { number_children(doc, id, mut list_items, mut styles) }
                 pop_child_counters(mut counters, depth)
-                if !has_after || after_stack.is_empty() { continue }
-                let after_matched = after_stack.pop() ?? []
-                if doc.is_valid(id) {
-                    let idx = id.index()
-                    let active_scope = node_var_scope[idx]
-                    let (ast, acont) = compute_pseudo_element(doc, id, styles.get(id), after_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
-                    store_pseudo(mut after_styles, mut after_contents, styles.styles.len(), styles.style_slot(id), ast, move acont)
-                    pop_child_counters(mut counters, depth)
+                if has_after && !after_stack.is_empty() {
+                    let after_matched = after_stack.pop() ?? []
+                    if doc.is_valid(id) {
+                        let idx = id.index()
+                        let active_scope = node_var_scope[idx]
+                        let (ast, acont) = compute_pseudo_element(doc, id, styles.get(id), after_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
+                        store_pseudo(mut after_styles, mut after_contents, styles.styles.len(), styles.style_slot(id), ast, move acont)
+                        pop_child_counters(mut counters, depth)
+                    }
+                }
+                // ::after still reads this element's computed properties.
+                while saved_vars.len() > mark {
+                    let saved = saved_vars.pop() ?? SavedVariable { name: "", previous: .None }
+                    if saved.previous is .Some(value) {
+                        var_scopes[0u64].insert(saved.name.clone(), value.clone())
+                    } else {
+                        let _ = var_scopes[0u64].remove(saved.name)
+                    }
                 }
                 continue
             }
             .Enter { id, depth, scope_idx, path_classes } => {
+                let mark = saved_vars.len()
                 let classes = path_classes
                 if !doc.is_valid(id) { continue }
                 let idx = id.index()
@@ -1166,7 +1168,7 @@ priv fn cascade_styles(
                         let none_host = crimson.core.NodeId.none()
                         if doc.get_attr(id, "id") is .Some(el_id) {
                             if doc_index.id_map.lookup(el_id) is .Some(bi) {
-                                test_bucket(doc, id, sheets, doc_index, doc_index.id_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                                test_bucket(doc, id, sheets, doc_index, doc_index.id_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, path_classes)
                             }
                         }
                         if doc.get_attr(id, "class") is .Some(cls_attr) {
@@ -1175,22 +1177,22 @@ priv fn cascade_styles(
                                 if cls.is_empty() { continue }
                                 if doc_index.filter_bits.lookup(cls) is .Some(bit) { classes = classes | bit }
                                 if doc_index.class_map.lookup(cls) is .Some(bi) {
-                                    test_bucket(doc, id, sheets, doc_index, doc_index.class_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                                    test_bucket(doc, id, sheets, doc_index, doc_index.class_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, path_classes)
                                 }
                             }
                         }
                         if doc_index.tag_map.lookup(tag) is .Some(bi) {
-                            test_bucket(doc, id, sheets, doc_index, doc_index.tag_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                            test_bucket(doc, id, sheets, doc_index, doc_index.tag_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, path_classes)
                         }
                         if !doc_index.attr_buckets.is_empty() {
                             for attr in doc.nodes[id.index()].attrs {
                                 if doc_index.attr_map.lookup(crimson.core.ascii_lower(attr.name)) is .Some(bi) {
-                                    test_bucket(doc, id, sheets, doc_index, doc_index.attr_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                                    test_bucket(doc, id, sheets, doc_index, doc_index.attr_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, path_classes)
                                 }
                             }
                         }
                         if !doc_index.roots.is_empty() && is_root_element(doc, id) {
-                            test_bucket(doc, id, sheets, doc_index, doc_index.roots, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                            test_bucket(doc, id, sheets, doc_index, doc_index.roots, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, path_classes)
                         }
                         if !doc_index.universal.is_empty() {
                             test_bucket(doc, id, sheets, doc_index, doc_index.universal, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, classes)
@@ -1282,26 +1284,34 @@ priv fn cascade_styles(
                         }
                     }
 
-                    // Resolve cascading custom properties on this element (copy-on-write scope)
+                    // Resolve cascading custom properties on this element.
                     if !lists.var_decls.is_empty() {
                         let var_winners = resolve_winners(lists.var_decls, true)
-                        let elem_vars = clone_var_map(var_scopes[parent_scope_idx])
+                        let new_scope = if scoped_vars { 0u64 } else { var_scopes.len() }
+                        if !scoped_vars {
+                            let copy = clone_var_map(var_scopes[parent_scope_idx])
+                            var_scopes.push(move copy)
+                        }
                         // References see all winners on this element, even later
                         // declarations and overrides from matching media queries.
                         for wi in var_winners {
                             let vw = lists.var_decls[wi]
-                            elem_vars.insert(vw.prop.clone(), vw.val.clone())
+                            if scoped_vars {
+                                saved_vars.push(SavedVariable {
+                                    name: vw.prop.clone()
+                                    previous: var_scopes[new_scope].lookup_str(vw.prop)
+                                })
+                            }
+                            var_scopes[new_scope].insert(vw.prop.clone(), vw.val.clone())
                         }
                         let computed: Vec<str> = []
                         for wi in var_winners {
                             let vw = lists.var_decls[wi]
-                            computed.push(resolve_var(vw.val, elem_vars))
+                            computed.push(resolve_var(vw.val, var_scopes[new_scope]))
                         }
                         for i in 0..var_winners.len() {
-                            elem_vars.insert(lists.var_decls[var_winners[i]].prop.clone(), computed[i].clone())
+                            var_scopes[new_scope].insert(lists.var_decls[var_winners[i]].prop.clone(), computed[i].clone())
                         }
-                        let new_scope = var_scopes.len()
-                        var_scopes.push(move elem_vars)
                         node_var_scope[idx] = new_scope
                         child_scope[idx] = new_scope
                         let reset = for wi in var_winners {
@@ -1416,7 +1426,7 @@ priv fn cascade_styles(
                     styles.styles[slot] = st
                 }
 
-                stack.push(.Leave { id, depth, has_after })
+                stack.push(.Leave { id, depth, has_after, mark })
 
                 // Push light-DOM children in reverse (staying in outer `scope_idx`), then push attached ShadowRoot
                 // on top of the stack so the ShadowRoot and its `<slot>` elements are styled FIRST before slotted light-DOM children!

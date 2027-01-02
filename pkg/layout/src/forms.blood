@@ -238,14 +238,15 @@ priv fn measure_text_min_max(fonts: crimson.font.FontSet, raw: str, st: crimson.
 
 priv fn estimate_pseudo_min_max(fonts: crimson.font.FontSet, pst: crimson.css.ComputedStyle, raw_content: str) -> (f32, f32) {
     if pst.display is .None || is_out_of_flow(pst) { return (0.0, 0.0) }
+    let margin = pst.margin_left + pst.margin_right
     let extra = pst.padding_left + pst.padding_right + pst.border_left + pst.border_right
     if pst.width is .Px { v } {
         let ew = if pst.box_sizing is .BorderBox { crimson.core.max_f32(extra, v) } else { crimson.core.max_f32(0.0, v) + extra }
-        return (ew, ew)
+        return (ew + margin, ew + margin)
     }
     let (tmin, tmax) = measure_text_min_max(fonts, raw_content, pst)
     if pseudo_needs_box(pst) || block_display(pst) {
-        (tmin + extra, tmax + extra)
+        (tmin + extra + margin, tmax + extra + margin)
     } else {
         (tmin, tmax)
     }
@@ -384,6 +385,14 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         flex_row_min += kmin
                     }
                     flex_vis_cnt += 1u64
+                } else if doc.nodes[k.index()].kind is .Element && !(kst.float_mode is .None) && !(st.display is .Flex || st.display is .Grid) {
+                    // Floats share the horizontal span with inline content.
+                    if !(kst.clear_mode is .None) {
+                        if inline_max_acc > best_max { best_max = inline_max_acc }
+                        inline_max_acc = 0.0
+                    }
+                    inline_max_acc += kmax
+                    if kmin > best_min { best_min = kmin }
                 } else if breaks_inline_flow(doc, styles, k, kst, 0u64) {
                     if inline_max_acc > best_max { best_max = inline_max_acc }
                     if inline_min_acc > best_min { best_min = inline_min_acc }

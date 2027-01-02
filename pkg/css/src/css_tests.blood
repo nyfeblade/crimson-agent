@@ -3161,3 +3161,109 @@ test "indexed matches preserve specificity across attributes, alternatives, sibl
     assert st.padding_top == 5.0 && st.margin_left == 7.0 && st.margin_top == 11.0
     assert st.margin_right == 13.0 && st.margin_bottom == 17.0 && st.gap == 19.0
 }
+
+test "indexed ancestor filters respect siblings, alternatives and nested subjects" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let prev = doc.create_element("i")
+    let item = doc.create_element("span")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, prev)
+    doc.append_child(body, item)
+    doc.set_attr(body, "class", "other\tgroup")
+    doc.set_attr(prev, "class", "prev")
+    doc.set_attr(item, "id", "target")
+    doc.set_attr(item, "class", "item")
+    let css = """
+    .prev + #target { padding-top: 7px }
+    :is(.absent,.group) > .item { padding-bottom: 8px }
+    :where(.group span) { padding-left: 9px }
+    :is(.absent,body) [id] { padding-right: 10px }
+    .absent span { padding: 99px !important }
+    """
+    let sheets: Vec<Stylesheet> = [parse_stylesheet(css)]
+    let styles = compute_styles(doc, sheets)
+    let st = styles.get(item)
+    assert st.padding_top == 7.0 && st.padding_bottom == 8.0
+    assert st.padding_left == 9.0 && st.padding_right == 10.0
+}
+
+test "custom property overrides remain local through descendants, after and siblings" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("body")
+    let outer = doc.create_element("section")
+    let inner = doc.create_element("span")
+    let sibling = doc.create_element("div")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, outer)
+    doc.append_child(outer, inner)
+    doc.append_child(root, sibling)
+    let css = """
+    body { --size: 11px }
+    section { --size: var(--local); --local: 22px }
+    span { --size: 33px; padding: var(--size) }
+    section::after { content: 'after'; padding: var(--size) }
+    div { padding: var(--size); margin: var(--local, 4px) }
+    """
+    let sheets: Vec<Stylesheet> = [parse_stylesheet(css)]
+    let styles = compute_styles(doc, sheets)
+    assert styles.get(inner).padding_left == 33.0
+    let .Some(after) = styles.after_style(outer) else { assert false; return }
+    assert after.padding_left == 22.0
+    assert styles.get(sibling).padding_left == 11.0
+    assert styles.get(sibling).margin_top == 4.0
+}
+
+test "pre keeps its whitespace and transparent box through unsupported fallback declarations" {
+    let doc = crimson.dom.Document.new()
+    let pre = doc.create_element("pre")
+    let plain = doc.create_element("pre")
+    doc.set_attr(pre, "style", "white-space: pre-wrap; white-space: -moz-pre-wrap !important; white-space: -o-pre-wrap")
+    doc.append_child(doc.root, pre)
+    doc.append_child(doc.root, plain)
+    let sheets: Vec<Stylesheet> = []
+    let styles = compute_styles(doc, sheets)
+    assert styles.get(pre).white_space is .PreWrap
+    let s = styles.get(plain)
+    assert s.white_space is .Pre && s.font_mono
+    assert s.padding_left == 0.0 && s.padding_top == 0.0 && s.bg_color.a == 0u8
+    assert s.margin_top == s.font_size && s.margin_bottom == s.font_size
+    assert supports_declaration("white-space", "var(--wrapping)") && !supports_declaration("white-space", "invalid")
+}
+
+test "named faces respect fallback order, inheritance and shorthand" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let inherited = doc.create_element("b")
+    let sans = doc.create_element("div")
+    let serif = doc.create_element("span")
+    doc.set_attr(body, "style", "font:16px/1.3 'VeRdAnA', Geneva, sans-serif")
+    doc.set_attr(sans, "style", "font-family:Arial, Verdana, sans-serif")
+    doc.set_attr(serif, "style", "font-family:Unknown, Georgia, serif")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, inherited)
+    doc.append_child(body, sans)
+    doc.append_child(body, serif)
+    let styles = compute_styles(doc, [])
+    assert styles.get(body).font_spec().family is .Verdana
+    assert styles.get(inherited).font_spec().family is .Verdana
+    assert styles.get(sans).font_spec().family is .Default
+    assert styles.get(serif).font_spec().family is .Georgia
+}
+
+test "CSS content decodes hexadecimal escapes and consumes only the terminator" {
+    assert unquote_css_str("'\\e613'") == std.text.from_scalar(0xe613u32)
+    assert unquote_css_str("'\\000041 \\42  c'") == "AB c"
+    assert unquote_css_str("'a\\A b'") == "a\nb"
+    assert unquote_css_str("'\\D800'") == std.text.from_scalar(0xfffdu32)
+}
+
+test "fractional border widths resolve before box layout at unit scale" {
+    let doc = crimson.dom.Document.new()
+    let box = doc.create_element("div")
+    doc.append_child(doc.root, box)
+    doc.set_attr(box, "style", "border: 1.5px solid; border-top-width: 0.25px; border-bottom-width: 0; border-left: 2.8px solid")
+    let styles = compute_styles(doc, [])
+    let s = styles.get(box)
+    assert s.border_top == 1.0 && s.border_right == 1.0 && s.border_bottom == 0.0 && s.border_left == 2.0
+}

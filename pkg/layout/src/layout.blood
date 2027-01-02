@@ -193,6 +193,38 @@ priv fn stretch_item(mut boxes: Vec<LayoutBox>, id: crimson.core.BoxId, delta: f
     boxes[idx].padding_rect.h += delta
     boxes[idx].border_rect.h += delta
     boxes[idx].margin_rect.h += delta
+    let st = boxes[idx].style
+    if st.display is .Flex && !st.flex_wrap && !boxes[idx].children.is_empty() {
+        // A late stretch changes the alignment space of a nested flexbox.
+        // Propagate the extra height without laying out its content twice.
+        let row = st.flex_direction is .Row || st.flex_direction is .RowReverse
+        let ids: Vec<crimson.core.BoxId> = []
+        for child in boxes[idx].children {
+            if !is_out_of_flow(boxes[child.index()].style) { ids.push(child) }
+        }
+        let h = boxes[idx].content_rect.h
+        if !row {
+            let jc = if st.flex_direction is .ColumnReverse { flip_justify_for_reverse(st.justify_content) } else { st.justify_content }
+            distribute_column_space(mut boxes, ids, h, delta, jc)
+        } else {
+            for child in ids {
+                let cs = boxes[child.index()].style
+                match effective_item_align(st.align_items, cs.align_self) {
+                    .Center => shift_subtree(mut boxes, child, 0.0, delta * 0.5)
+                    .FlexEnd => shift_subtree(mut boxes, child, 0.0, delta)
+                    .Stretch => {
+                        if cs.height.is_auto() {
+                            let current = boxes[child.index()].border_rect.h
+                            let extra = clamp_border_height(cs, current + delta, h) - current
+                            if extra > 0.01 { stretch_item(mut boxes, child, extra) }
+                        }
+                    }
+                    _ => ()
+                }
+            }
+        }
+        return
+    }
     if boxes[idx].tag == "button" || boxes[idx].tag == "input" || boxes[idx].tag == "select" {
         shift_contents(mut boxes, idx, 0.0, delta * 0.5)
     }
@@ -371,10 +403,15 @@ priv fn layout_node_with_floats(
         resolve_width(st, avail_w)
     }
 
+    // An auto-width float establishes its own formatting context. Its
+    // normal-flow descendants must fill the resolved width, even when
+    // text-align or a nested float depends on the right content edge.
+    let auto_float = shrink_requested && st.width.is_auto() && st.display is .Block
+        && !(st.float_mode is .None) && !is_inline_atomic_tag(tag)
     // Descendants that consume available width (including ratio-only SVGs)
     // need the shrink-to-fit width before they can be laid out.
     if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width &&
-        (tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
+        (auto_float || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
         let (minimum, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node_id, 0u64, false)
         let border_w = crimson.core.min_f32(preferred, crimson.core.max_f32(minimum, cw + horiz_extra))
         cw = clamp_content_width(st, crimson.core.max_f32(0.0, border_w - horiz_extra), avail_w)
@@ -640,7 +677,7 @@ priv fn layout_node_with_floats(
         max_used_w = fw
     } else {
         // Normal Block / InlineBlock / ListItem / TableCell flow with BFC floats, clear, inline-block, and margin collapsing
-        let pass_shrink = shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
+        let pass_shrink = !auto_float && shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
         // Each flex item establishes an independent formatting context.
         // Its auto height includes its floats, even with visible overflow.
         let parent = doc.nodes[node_id.index()].parent
@@ -658,7 +695,7 @@ priv fn layout_node_with_floats(
         }
     }
 
-    let final_w = if ov.has_forced_bw || has_ar_width {
+    let final_w = if ov.has_forced_bw || has_ar_width || auto_float {
         cw
     } else if st.display is .Table && !table_has_explicit_w && max_used_w > 0.0 {
         clamp_content_width(st, crimson.core.min_f32(cw, max_used_w), avail_w)

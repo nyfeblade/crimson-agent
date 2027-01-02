@@ -1126,6 +1126,10 @@ priv fn layout_inline_items(
     let all_floats: Vec<crimson.core.BoxId> = []
     let any_content = false
 
+    // Whitespace between siblings belongs to the next in-flow fragment.
+    // A float consumes no text space, and a trailing space at the end of a
+    // line must not make a float drop to a new line.
+    let pending_space: f32 = 0.0
     for item in items {
         let item_style = if item.container_style { container_st }
             else if item.pseudo_tag == "::before" { styles.before_style(item.node) ?? container_st }
@@ -1137,6 +1141,19 @@ priv fn layout_inline_items(
             item_style.line_height
         } else {
             fonts.line_height_px(font)
+        }
+
+        let collapse = item_style.white_space is .Normal || item_style.white_space is .NoWrap
+        if item.kind is .Text && collapse && item.text == " " {
+            if pending_space == 0.0 && cur_x > line_x { pending_space = fonts.glyph_advance_px(32u32, font) + ls }
+            continue
+        }
+        let had_space = pending_space != 0.0
+        if had_space && !(item.kind is .FloatBox) {
+            if !(item.kind is .LineBreak) && cur_x > line_x && cur_x + pending_space <= line_right {
+                cur_x += pending_space
+            }
+            pending_space = 0.0
         }
 
         if item.kind is .Spacer {
@@ -1419,7 +1436,7 @@ priv fn layout_inline_items(
                 if end == start {
                     if start == 0u64 && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
                         let prev_ends_space = runs.len() > line_start_idx && runs[runs.len() - 1u64].text.ends_with(" ")
-                        if !prev_ends_space { cur_x += space_w }
+                        if !prev_ends_space && !(had_space && nli == 0u64) { cur_x += space_w }
                     }
                     continue
                 }
@@ -1537,7 +1554,7 @@ priv fn layout_inline_items(
         // Preserve trailing space for subsequent inline sibling (e.g. `hello <a href>world</a>`),
         // without double-counting whitespace-only text nodes already spaced in the word loop above.
         if !(item_style.white_space is .PreLine) && item.text.ends_with(" ") && !item.text.trim().is_empty() && cur_x > line_x && (no_wrap || cur_x + space_w <= line_right) {
-            cur_x += space_w
+            pending_space = space_w
         }
     }
 
