@@ -130,9 +130,11 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-On [14 saved pages replayed three times](docs/capture-accuracy.md), median PNG capture took **101.5 ms** for Crimson and **191.7 ms** for blood-browser. Crimson used **43.0 MiB** median peak RSS. Blood-browser led on p95 latency and visual accuracy. Median pixel mismatch against Chromium fell from 4.69% to **4.31%** for Crimson. Blood-browser measured 0.63%. Two pages met the under-1% target in Crimson.
+Across [14 saved pages, three rounds each](docs/capture-fonts.md), Crimson’s median pixel mismatch against Chromium fell from **4.31% to 0.96%**. Seven pages were below 1%. Mean mismatch was 1.94%, with MDN at 5.63%. Blood-browser had a lower median mismatch of 0.63%.
 
-Six of Crimson’s 42 captures flagged missing images. A 15th URL, Product Hunt, denied the original source capture. Replays use saved DOMs with scripts disabled. See [live loads and limitations](docs/visual-capture.md) for the earlier network test.
+Median PNG capture took **108.6 ms** in Crimson and **183.5 ms** in blood-browser. The previous Crimson build took 106.8 ms. Crimson’s p95 improved from 597.6 to 493.2 ms, and its highest sampled memory use fell from 382.6 to 149.5 MiB. Median peak memory was 44.0 MiB, previously 43.9 MiB.
+
+These pages were also used to find bugs. Replay used saved DOMs and assets with scripts disabled. Nine Crimson screenshots reported missing images or fonts and remain in the scores. A 15th URL, Product Hunt, returned HTTP 403 when the sources were collected. See the [earlier live comparison](docs/visual-capture.md) for network results.
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
