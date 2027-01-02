@@ -1729,9 +1729,22 @@ priv fn draw_image_rect_rclipped(
     let max_ix = iw - 1u64
     let max_iy = ih - 1u64
 
+    // A vertical fade covering the scanline has constant alpha along x.
+    let row_mask = !ramps.is_empty()
+    for ramp in ramps {
+        if ramp.radial || ramp.dx != 0.0 ||
+            (x0.to_f32() + 0.5 - origin.x) * inverse_scale < ramp.tile.x ||
+            (x1.to_f32() - 0.5 - origin.x) * inverse_scale >= ramp.tile.right() {
+            row_mask = false
+            break
+        }
+    }
+    let clipped = rclip_touches_corners(rc, vis)
     let y = y0
     while y < y1 {
         let fy_px = y.to_f32() + 0.5
+        let alpha = if row_mask { image_alpha(ramps, ramps[0u64].tile.x, (fy_px - origin.y) * inverse_scale) } else { 1.0 }
+        if alpha == 0.0 { y += 1; continue }
         let raw_sy = (fy_px - sr.y) * inv_sh - 0.5
         let clamped_sy = crimson.core.clamp_f32(raw_sy, 0.0, max_sy)
         let iy0 = clamped_sy.to_u64()
@@ -1746,8 +1759,8 @@ priv fn draw_image_rect_rclipped(
         let x = x0
         while x < x1 {
             let fx_px = x.to_f32() + 0.5
-            let ccov = rclip_coverage(rc, fx_px, fy_px)
-            if !ramps.is_empty() {
+            let ccov = if clipped { rclip_coverage(rc, fx_px, fy_px) * alpha } else { alpha }
+            if !row_mask && !ramps.is_empty() {
                 ccov *= image_alpha(ramps, (fx_px - origin.x) * inverse_scale, (fy_px - origin.y) * inverse_scale)
             }
             if ccov > 0.0 {

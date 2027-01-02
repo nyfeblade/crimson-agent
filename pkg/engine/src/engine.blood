@@ -488,7 +488,7 @@ pub fn Page.from_document(
     seed_js_dom_snapshot(doc, title, mut js_session)
     let realms = start_window_runtime(doc, url, title, source.response_csp, mut js_session)
     if !source.inert && source.host_tasks { schedule_host_scripts(doc, realms.tree.frames[0u64], mut script_queue) }
-    js_session.init_style_surface(external_css, viewport_w, viewport_h)
+    js_session.init_style_surface(external_css, viewport_w, viewport_h, source.stylesheet_bases)
     if !linked.is_empty() { install_linked_styles(mut js_session, doc, "", linked) }
     let console_logs: Vec<str> = []
     let js_errors: Vec<str> = []
@@ -1024,7 +1024,7 @@ priv fn install_linked_styles(mut session: crimson.js.JsSession, doc: crimson.do
                 if active_document_node(doc, inline[seen]) { before += 1u64 }
                 seen += 1u64
             }
-            projected.push(crimson.dom.LinkedStyle { before, source: link.source.clone() })
+            projected.push(crimson.dom.LinkedStyle { before, source: link.source.clone(), base_url: link.base_url.clone() })
         }
     }
     session.set_projected_css(css, projected)

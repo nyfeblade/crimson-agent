@@ -88,6 +88,8 @@ priv fn controls(b: Browser, doc: crimson.dom.Document, r: Request, scripting_di
 // references, their current positions, and the original sheet boundaries.
 priv struct LoadedStyle {
     url: str
+    // CSP may have upgraded the link before the permitted request.
+    base_url: str = ""
     source: str
 }
 
@@ -130,7 +132,7 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
         if res.status != 200u16 || res.body.len() + bytes > byte_limit ||
             (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
         bytes += res.body.len()
-        b.loaded_styles.push(LoadedStyle { url: href.clone(), source: res.body_text() })
+        b.loaded_styles.push(LoadedStyle { url: href.clone(), base_url: move url, source: res.body_text() })
     }
 }
 
@@ -162,7 +164,8 @@ priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f3
         for sheet in b.loaded_styles {
             if sheet.url != url { continue }
             if bytes + sheet.source.len() > byte_limit { break }
-            order.push(crimson.dom.LinkedStyle { before, source: sheet.source.clone() })
+            let base_url = if sheet.base_url.is_empty() { sheet.url.clone() } else { sheet.base_url.clone() }
+            order.push(crimson.dom.LinkedStyle { before, base_url, source: sheet.source.clone() })
             bytes += sheet.source.len()
             found = true
             break
@@ -172,7 +175,8 @@ priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f3
     let same = order.len() == b.style_order.len()
     if same {
         for i in 0..order.len() {
-            if order[i].before != b.style_order[i].before || order[i].source != b.style_order[i].source {
+            if order[i].before != b.style_order[i].before || order[i].base_url != b.style_order[i].base_url ||
+                order[i].source != b.style_order[i].source {
                 same = false
                 break
             }

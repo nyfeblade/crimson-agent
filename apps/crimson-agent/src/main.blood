@@ -194,7 +194,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         }
     }
     let sheets = if (!b.exporting && is_render(r.op)) || b.channel == "--cdp" || b.channel == "--webdriver" {
-        appearance(mut b, source)
+        appearance(mut b, mut source)
     } else { [] }
     let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
     page.enable_agent_style_storage()

@@ -1345,11 +1345,7 @@ priv fn layout_inline_items(
                     line_max_w = crimson.core.max_f32(0.0, line_right - line_x)
                     tx
                 }
-                let dx = target_x - boxes[kb.index()].margin_rect.x
-                let dy = cur_y - boxes[kb.index()].margin_rect.y
-                shift_subtree(mut boxes, kb, dx, dy)
-                let mr = boxes[kb.index()].margin_rect
-                floats.push(FloatRect { x: mr.x, y: mr.y, w: mr.w, h: mr.h, is_left })
+                position_float(mut boxes, mut floats, kb, target_x, cur_y, container_w, avail_h, is_left)
                 all_floats.push(kb)
                 if fw > max_line_w { max_line_w = fw }
             } else {
@@ -1366,11 +1362,7 @@ priv fn layout_inline_items(
                     guard += 1u64
                 }
                 let target_x = if is_left { avail_l } else { crimson.core.max_f32(avail_l, avail_r - fw) }
-                let dx = target_x - boxes[kb.index()].margin_rect.x
-                let dy = fy - boxes[kb.index()].margin_rect.y
-                shift_subtree(mut boxes, kb, dx, dy)
-                let mr = boxes[kb.index()].margin_rect
-                floats.push(FloatRect { x: mr.x, y: mr.y, w: mr.w, h: mr.h, is_left })
+                position_float(mut boxes, mut floats, kb, target_x, fy, container_w, avail_h, is_left)
                 all_floats.push(kb)
                 if fw > max_line_w { max_line_w = fw }
                 if cur_x == line_x && fy <= cur_y + 0.5 {

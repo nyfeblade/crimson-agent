@@ -1,0 +1,16 @@
+namespace crimson.css
+
+test "percentage font shorthand resolves against parent and retains the family list" {
+    let doc = crimson.dom.Document.new()
+    let section = doc.create_element("div")
+    let caption = doc.create_element("span")
+    doc.append_child(doc.root, section)
+    doc.append_child(section, caption)
+    doc.set_attr(section, "style", "font-size:20px")
+    doc.set_attr(caption, "style", "font:normal 125% Example, sans-serif")
+    let table = compute_styles(doc, [])
+    let st = table.get(caption)
+    assert st.has_explicit_font_size && st.font_size == 25.0
+    assert st.font_list_id != 0u32
+    assert table.interned_names[st.font_list_id.to_u64() - 1u64] == "example, sans-serif"
+}

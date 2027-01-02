@@ -1656,6 +1656,8 @@ pub fn Document.title(doc: Document) -> str {
 pub struct LinkedStyle {
     pub before: u64
     pub source: str
+    /// Resource base only. A linked sheet never grants permission to fetch an image.
+    pub base_url: str = ""
 }
 
 pub fn Document.extract_style_sheets(doc: Document) -> Vec<str> {

@@ -1,5 +1,42 @@
 namespace crimson.engine
 
+test "linked CSS image keys follow the winning stylesheet and leave inline values alone" {
+    let page = Page.load_html("https://example.org/docs/page.html", """
+        <style>div{height:10px}#inline{background:url(icon.png)}</style>
+        <div id="first"></div><div id="second"></div><div id="inline"></div>
+        <div id="local" style="background-image:url(icon.png)"></div>
+    """, [], 320.0, 200.0)
+    page.set_projected_css("", crimson.font.FontSet.empty(), [
+        crimson.dom.LinkedStyle {
+            before: 1u64, base_url: "https://example.org/media/css/theme.css?v=1"
+            source: "#first{background:url('../icon.png?size=2') no-repeat} #second{background-image:url(loser.png)}"
+        },
+        crimson.dom.LinkedStyle {
+            before: 1u64, base_url: "https://cdn.example.org/sub/theme.css"
+            source: """
+                #second{--art:url(icon.png);background-image:var(--art)}
+                #local{background-image:url(unused.png);mask-image:url(#silhouette)}
+                #second::before{content:'mark';mask-image:url(/mask.svg)}
+                #first::after{content:'dot';background-image:url(data:image/png;base64,AA==)}
+            """
+        }
+    ])
+    let .Some(first) = page.doc.find_by_id("first") else { assert false; return }
+    let .Some(second) = page.doc.find_by_id("second") else { assert false; return }
+    let .Some(local) = page.doc.find_by_id("local") else { assert false; return }
+    let .Some(before) = page.styles.before_style(second) else { assert false; return }
+    let .Some(after) = page.styles.after_style(first) else { assert false; return }
+    assert page.styles.interned_name(before.mask_url_id) == "https://cdn.example.org/mask.svg"
+    assert page.styles.interned_name(after.bg_image_url_id) == "data:image/png;base64,AA=="
+    assert page.styles.interned_name(page.styles.get(local).mask_url_id) == "#silhouette"
+    assert page.styles.interned_name(page.styles.get(local).bg_image_url_id) == "icon.png"
+    let urls: Vec<str> = []
+    for task in page.take_image_loads() { urls.push(task.url.clone()) }
+    assert urls.contains("https://example.org/media/icon.png?size=2")
+    assert urls.contains("https://cdn.example.org/sub/icon.png")
+    assert urls.contains("https://example.org/docs/icon.png")
+}
+
 test "lazy images cross lookahead in either direction without duplicate requests" {
     let page = Page.load_html("https://example.org/", """
         <style>body{margin:0}img{display:block;width:40px;height:20px}</style>
@@ -228,4 +265,16 @@ test "capture spends its bounded batch on visible area and keeps the rest pendin
     let next = page.take_image_loads(2u64, true)
     assert next.len() == 2u64 && next[0u64].key == "sliver.png" && next[1u64].key == "offscreen.png"
     assert !page.has_pending_images() && page.take_image_requests().is_empty()
+}
+
+test "accepted external sheet uses its own base when the first link failed" {
+    let doc = PreparedDocument.parse("https://example.org/docs/page.html", """
+        <link rel=stylesheet href="/missing.css">
+        <link rel=stylesheet href="/assets/theme.css">
+        <div id="hero">News</div>
+    """)
+    doc.stylesheet_bases.push("https://example.org/assets/theme.css")
+    let page = Page.from_document(move doc, ["#hero{background-image:url(card.png)}"], [], crimson.font.FontSet.empty(), 320.0, 200.0)
+    let .Some(hero) = page.doc.find_by_id("hero") else { assert false; return }
+    assert page.styles.interned_name(page.styles.get(hero).bg_image_url_id) == "https://example.org/assets/card.png"
 }

@@ -172,9 +172,15 @@ priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, 
     if b.strict_export && b.font_unavailable { return .Err("font_unavailable") }
     let scripts = capture_script_faces(page, mut fonts)
     if capture_local_faces(mut page.styles, mut fonts) || web || scripts { page.reflow_with_fonts(fonts) }
-    let frame_keys = viewport_images(mut b, mut page, fonts)
+    let prepared = viewport_images(mut b, mut page, fonts)
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
-    page.prepare_inline_svgs(b.exporting, frame_keys)
+    if prepared is .Some((dl, bg)) {
+        let fb = crimson.paint.Framebuffer.empty()
+        crimson.paint.rasterize_into_with_images(dl, page.viewport_w.to_u32(), page.viewport_h.to_u32(),
+            1.0, bg, false, mut fonts, page.images, mut fb)
+        return .Ok(move fb)
+    }
+    page.prepare_inline_svgs(b.exporting)
     .Ok(page.render_scaled(1.0, mut fonts, .Hidden))
 }
 
@@ -213,7 +219,7 @@ priv fn capture_fonts() -> crimson.font.FontSet needs { std.sys.Fs } {
     move fonts
 }
 
-priv fn appearance(mut b: Browser, source: crimson.engine.PreparedDocument) -> Vec<str> needs { Https, http.Client, std.sys.Clock } {
+priv fn appearance(mut b: Browser, mut source: crimson.engine.PreparedDocument) -> Vec<str> needs { Https, http.Client, std.sys.Clock } {
     let css: Vec<str> = []
     if b.live_origin.is_empty() { return move css }
     let budget = 8388608u64
@@ -225,6 +231,7 @@ priv fn appearance(mut b: Browser, source: crimson.engine.PreparedDocument) -> V
         let mime = crimson.core.ascii_lower(res.content_type)
         if mime != "text/css" && !mime.starts_with("text/css;") { continue }
         budget -= res.body.len()
+        source.stylesheet_bases.push(move url)
         css.push(res.body_text())
     }
     move css
@@ -245,7 +252,7 @@ priv fn image_body(mut b: Browser, href: str) -> Option<(str, Vec<u8>)> needs { 
     .Some((move res.content_type, move res.body))
 }
 
-priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) -> Option<Map<str, bool>> needs { Https, http.Client, std.sys.Clock } {
+priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) -> Option<(crimson.paint.DisplayList, crimson.core.Color)> needs { Https, http.Client, std.sys.Clock } {
     let budget = 8388608u64
     let pixels = 8388608u64
     let changed = false
@@ -281,7 +288,10 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
         let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
     }
     if probed.is_empty() { return .None }
-    let keys = page.frame_images()
+    // Display commands store image keys, not decoded bytes. Unless a failed
+    // decode changes geometry, culling and rasterization can use the same list.
+    let (dl, bg) = page.build_display_list()
+    let keys = dl.frame_images(crimson.core.Rect.new(0.0, 0.0, page.viewport_w, page.viewport_h))
     let failed = false
     for asset in probed {
         if keys.lookup_str(asset.key).is_none() { continue }
@@ -296,7 +306,8 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
         page.finish_images(fonts)
         return .None
     }
-    .Some(move keys)
+    page.prepare_inline_svgs(true, .Some(move keys))
+    .Some((move dl, bg))
 }
 
 priv fn install_probed(mut page: crimson.engine.Page, asset: crimson.paint.ProbedImage) -> bool {

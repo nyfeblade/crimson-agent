@@ -265,6 +265,27 @@ priv fn layout_pseudo_out_of_flow(
     kb
 }
 
+// Keep the exclusion area in normal flow. Relative insets move the
+// rendered float and its descendants, never the adjacent line or clear.
+priv fn position_float(
+    mut boxes: Vec<LayoutBox>, mut floats: Vec<FloatRect>, id: crimson.core.BoxId
+    x: f32, y: f32, container_w: f32, avail_h: f32, is_left: bool
+) {
+    let rect = boxes[id.index()].margin_rect
+    floats.push(FloatRect { x, y, w: rect.w, h: rect.h, is_left })
+    let dx = x - rect.x
+    let dy = y - rect.y
+    if boxes[id.index()].style.position is .Relative {
+        let st = boxes[id.index()].style
+        if st.left.is_auto() || (st.direction is .Rtl && !st.right.is_auto()) {
+            dx -= st.right.resolve_px(container_w, 0.0)
+        } else { dx += st.left.resolve_px(container_w, 0.0) }
+        if st.top.is_auto() { dy -= st.bottom.resolve_px(avail_h, 0.0) }
+        else { dy += st.top.resolve_px(avail_h, 0.0) }
+    }
+    shift_subtree(mut boxes, id, dx, dy)
+}
+
 priv fn place_pseudo_float(
     doc: crimson.dom.Document
     styles: crimson.css.StyleTable
@@ -300,9 +321,7 @@ priv fn place_pseudo_float(
         guard += 1u64
     }
     let target_x = if is_left { avail_l } else { crimson.core.max_f32(avail_l, avail_r - fw) }
-    shift_subtree(mut boxes, kb, target_x - boxes[kb.index()].margin_rect.x, fy - boxes[kb.index()].margin_rect.y)
-    let mr = boxes[kb.index()].margin_rect
-    floats.push(FloatRect { x: mr.x, y: mr.y, w: mr.w, h: mr.h, is_left })
+    position_float(mut boxes, mut floats, kb, target_x, fy, container_w, avail_h, is_left)
     kb
 }
 
@@ -311,6 +330,7 @@ priv fn layout_out_of_flow_child(
     styles: crimson.css.StyleTable
     fonts: crimson.font.FontSet
     mut boxes: Vec<LayoutBox>
+    host: crimson.core.BoxId
     k: crimson.core.NodeId
     ctx: LayoutCtx
     mut pending: Vec<PositionedGroup>
@@ -343,12 +363,24 @@ priv fn layout_out_of_flow_child(
         ov.has_forced_bh = true
         ov.forced_bh = stretch_h
     }
-    let target_x = if has_left { ref_x + kst.left.resolve_px(ref_w, 0.0) } else { ref_x }
+    // Auto inline insets use the static position inside the immediate
+    // block. Explicit insets and percentages still use the containing block.
+    let display = boxes[host.index()].style.display
+    let static_x = !is_fixed && !has_left && !has_right && boxes[host.index()].style.writing_mode is .HorizontalTb
+        && (display is .Block || display is .InlineBlock || display is .ListItem || display is .TableCell)
+    let target_x = if static_x { boxes[host.index()].content_rect.x }
+        else if has_left { ref_x + kst.left.resolve_px(ref_w, 0.0) } else { ref_x }
     let target_y = if has_top { ref_y + kst.top.resolve_px(ref_h, 0.0) } else { ref_y }
 
     let empty_floats: Vec<FloatRect> = []
     let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, k, target_x, target_y, avail_w, ref_h, shrink, mut pending, ov, mut empty_floats, depth + 1u64)
-    if kb.is_some() { position_out_of_flow_box(mut boxes, kb, ref_x, ref_y, ref_w, ref_h) }
+    if kb.is_some() {
+        position_out_of_flow_box(mut boxes, kb, ref_x, ref_y, ref_w, ref_h)
+        if static_x && boxes[host.index()].style.direction is .Rtl {
+            let dx = boxes[host.index()].content_rect.right() - boxes[kb.index()].margin_rect.right()
+            shift_subtree(mut boxes, kb, dx, 0.0)
+        }
+    }
     kb
 }
 
@@ -396,18 +428,7 @@ priv fn place_float_child(
     } else {
         crimson.core.max_f32(avail_l, avail_r - fw)
     }
-    let dx = target_x - boxes[kb.index()].margin_rect.x
-    let dy = fy - boxes[kb.index()].margin_rect.y
-    shift_subtree(mut boxes, kb, dx, dy)
-
-    let mr = boxes[kb.index()].margin_rect
-    floats.push(FloatRect {
-        x: mr.x
-        y: mr.y
-        w: mr.w
-        h: mr.h
-        is_left
-    })
+    position_float(mut boxes, mut floats, kb, target_x, fy, container_w, avail_h, is_left)
     kb
 }
 
@@ -527,10 +548,10 @@ priv fn layout_block_flow(
             pending_inline.clear()
             let fb = place_float_child(doc, styles, fonts, mut boxes, k, cx, cw, cursor_y, avail_h, mut pending, mut active_floats, depth)
             if fb.is_some() {
-                let rect = boxes[fb.index()].margin_rect
+                let rect = active_floats[active_floats.len() - 1u64]
                 // Shrink-to-fit includes the occupied span of adjacent floats.
                 let fw = if !shrink_children { rect.w }
-                    else if kst.float_mode is .Left { rect.right() - cx }
+                    else if kst.float_mode is .Left { rect.x + rect.w - cx }
                     else { cx + cw - rect.x }
                 if fw > max_used_w { max_used_w = fw }
                 boxes[box_id.index()].children.push(fb)

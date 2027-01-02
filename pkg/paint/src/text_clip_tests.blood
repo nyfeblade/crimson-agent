@@ -83,3 +83,26 @@ test "intersected gradient masks use the positioned mask tile and preserve the e
     assert image_alpha(layers, 60.0, 45.0) == 0.25
     assert image_alpha(layers, 79.0, 59.0) > 0.9
 }
+
+test "vertical alpha ramp clips to a partial tile and shades a complete row uniformly" {
+    let bank = ImageBank.new()
+    assert bank.insert_decoded("white", DecodedImage { w: 1u32, h: 1u32, rgba: [255,255,255,255] })
+    let ramp = crimson.css.AlphaRamp {
+        tile: crimson.core.Rect.new(0.0, 0.0, 8.0, 8.0)
+        dy: 1.0, start: 0.0, end: 8.0, a: 0.0, b: 1.0
+    }
+    let dl = DisplayList { commands: [
+        .DrawImage { rect: crimson.core.Rect.new(0.0, 0.0, 8.0, 8.0), key: "white", ramps: [ramp] }
+        .DrawImage { rect: crimson.core.Rect.new(8.0, 0.0, 16.0, 8.0), key: "white", ramps: [ramp] }
+    ] }
+    let fb = Framebuffer.empty()
+    let fonts = crimson.font.FontSet.empty()
+    rasterize_into_with_images(dl, 24u32, 8u32, 1.0, crimson.core.Color.black(), false, mut fonts, bank, mut fb)
+    for y in 0..8u32 {
+        let pixel = fb.get_pixel(0u32, y)
+        assert pixel == fb.get_pixel(7u32, y)
+        assert pixel == fb.get_pixel(15u32, y)
+        assert fb.get_pixel(16u32, y).r == 0u8
+    }
+    assert fb.get_pixel(0u32, 1u32).r < fb.get_pixel(0u32, 7u32).r
+}

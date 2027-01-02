@@ -436,8 +436,8 @@ priv fn layout_node_with_floats(
     // An auto-width float establishes its own formatting context. Its
     // normal-flow descendants must fill the resolved width, even when
     // text-align or a nested float depends on the right content edge.
-    let auto_float = shrink_requested && st.width.is_auto() && st.display is .Block
-        && !(st.float_mode is .None) && !is_inline_atomic_tag(tag)
+    let auto_float = shrink_requested && st.width.is_auto() && (st.display is .Block || st.display is .Inline)
+        && !(st.float_mode is .None) && !is_out_of_flow(st) && !is_inline_atomic_tag(tag)
     // A single implicit grid column stretches to the resolved width.
     // Measure it before track layout when the grid itself must shrink.
     let implicit_grid = st.display is .Grid && st.grid_cols == 0u8 && st.grid_min_col_px == 0.0
@@ -447,10 +447,13 @@ priv fn layout_node_with_floats(
     // containing block. Shrinking each line independently loses alignment.
     let aligned_block = shrink_requested && st.display is .Block && !is_inline_atomic_tag(tag)
         && (st.text_align is .Center || st.text_align is .Right)
+    // Out-of-flow auto-width flex containers resolve their intrinsic width
+    // before distributing free space to growing and aligned children.
+    let positioned_flex = shrink_requested && st.display is .Flex && is_out_of_flow(st) && st.width.is_auto()
     // Descendants that consume available width (including ratio-only SVGs)
     // need the shrink-to-fit width before they can be laid out.
     if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width &&
-        (auto_float || aligned_block || implicit_grid || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
+        (auto_float || aligned_block || positioned_flex || implicit_grid || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
         let (minimum, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node_id, 0u64, false)
         let border_w = crimson.core.min_f32(preferred, crimson.core.max_f32(minimum, cw + horiz_extra))
         cw = clamp_content_width(st, crimson.core.max_f32(0.0, border_w - horiz_extra), avail_w)
@@ -512,20 +515,26 @@ priv fn layout_node_with_floats(
         let (vb_w, vb_h) = parse_svg_viewbox(doc.get_attr(node_id, "viewbox") ?? "")
         let nat_w = svg_auto_width(st, attr_w, attr_h, vb_w, vb_h, if vb_w > 0.0 { cw } else { 300.0 })
         let nat_h = if attr_h > 0.0 { attr_h } else { 150.0 }
-        let final_w = if ov.has_forced_bw || has_ar_width {
+        let used_w = if ov.has_forced_bw || has_ar_width {
             cw
         } else if st.width.is_auto() {
             clamp_content_width(st, crimson.core.min_f32(cw, nat_w), avail_w)
         } else {
             cw
         }
+        // Snap a definite inline size before transferring the ratio. A
+        // shrink-to-fit ancestor may pass a fractional content width. Keep
+        // that auto width and its derived height at the same precision.
+        let snap = !st.width.is_auto() && !ov.has_forced_bw
+        let final_w = if snap { std.f32.floor(used_w * 64.0) / 64.0 } else { used_w }
         // A percentage against an indefinite block size behaves as auto.
         // Transfer the final width after flex shrinking through the viewBox.
         let auto_h = !height_is_definite(st.height, avail_h)
         let ih = if auto_h && st.aspect_ratio > 0.0 {
             aspect_ratio_content_h(st, final_w)
         } else if auto_h && vb_w > 0.0 && attr_h <= 0.0 {
-            final_w * (vb_h / vb_w)
+            let transferred = final_w * (vb_h / vb_w)
+            if snap { std.f32.floor(transferred * 64.0) / 64.0 } else { transferred }
         } else {
             nat_h
         }
@@ -750,7 +759,7 @@ priv fn layout_node_with_floats(
         content_h = crimson.core.max_f32(0.0, content_h - outside_top)
     }
 
-    let final_w = if ov.has_forced_bw || has_ar_width || auto_float || aligned_block {
+    let final_w = if ov.has_forced_bw || has_ar_width || auto_float || aligned_block || positioned_flex {
         cw
     } else if st.display is .Table && !table_has_explicit_w && max_used_w > 0.0 {
         clamp_content_width(st, crimson.core.min_f32(cw, max_used_w), avail_w)
@@ -883,7 +892,7 @@ priv fn place_positioned_children(
                 offset_index += 1u64
             }
         }
-        let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, ak, child_ctx, mut pending, group.depth)
+        let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, box_id, ak, child_ctx, mut pending, group.depth)
         if ab.is_some() {
             boxes[box_id.index()].children.push(ab)
         }

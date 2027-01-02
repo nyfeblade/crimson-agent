@@ -192,6 +192,7 @@ priv struct MatchedDecl {
     layer_rank: u32
     order: u64
     context_depth: u8 = 0u8
+    sheet_id: u32 = 0u32
 }
 
 /// W3C CSS Cascade Level 5 winner comparison:
@@ -590,6 +591,7 @@ priv fn test_bucket(
         let mres = ent.matches(doc, id, shadow_host)
         if mres is .Some(sp) {
             let decls = sheets[ent.sheet_idx].rules[ent.rule_idx].declarations
+            let sheet_id = if sheets[ent.sheet_idx].base_url.is_empty() { 0u32 } else { ent.sheet_idx.to_u32() + 1u32 }
             let dn = decls.len()
             let base_ord = ent.rule_order * 65536u64
             let lrank = if ent.layer_name.is_empty() { 0u32 } else { layer_ranks.lookup(ent.layer_name) ?? 0u32 }
@@ -601,6 +603,7 @@ priv fn test_bucket(
                         val: d.value.clone()
                         spec: sp
                         important: d.important
+                        sheet_id
                         layer_rank: lrank
                         order: base_ord + di
                         context_depth
@@ -620,6 +623,7 @@ priv fn test_bucket(
                         val: d.value.clone()
                         spec: pe_spec
                         important: d.important
+                        sheet_id
                         layer_rank: lrank
                         order: base_ord + di
                         context_depth
@@ -766,7 +770,7 @@ priv fn resolve_pseudo_content(
     for wi in winners {
         let w = matched[wi]
         if !w.prop.starts_with("--") && w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "writing-mode" && w.prop != "color" && w.prop != "content" {
-            pst = apply_decl(mut pst, w.prop, w.val, pst.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena)
+            pst = apply_decl(mut pst, w.prop, w.val, pst.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena, w.sheet_id)
         }
     }
     (.Some(pst), .Some(parsed_content))
@@ -1087,7 +1091,11 @@ priv fn cascade_styles(
     // changed on the current element before descending to its children.
     let var_scopes: Vec<Map<str, str>> = []
     let local_defaults = Map.new<str, str>()
-    for sh in sheets {
+    for i in 0..sheets.len() {
+        let sh = sheets[i]
+        if !sh.base_url.is_empty() && crimson.core.Url.parse(sh.base_url) is .Some(base) {
+            arena.sheet_bases.insert(i + 1u64, move base)
+        }
         for d in sh.local_lengths { local_defaults.insert(d.property.clone(), d.value.clone()) }
     }
     let scoped_vars = !has_shadows
@@ -1484,7 +1492,7 @@ priv fn cascade_styles(
                     for wi in winners {
                         let w = lists.matched[wi]
                         if w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "writing-mode" && w.prop != "color" {
-                            st = apply_decl(mut st, w.prop, w.val, st.font_size, root_font_px, vp_w, vp_h, parent_st, var_scopes[active_scope], mut arena)
+                            st = apply_decl(mut st, w.prop, w.val, st.font_size, root_font_px, vp_w, vp_h, parent_st, var_scopes[active_scope], mut arena, w.sheet_id)
                         }
                     }
                     if st.root_timeline && st.animation_name_id != 0u32 && st.range_end > st.range_start {

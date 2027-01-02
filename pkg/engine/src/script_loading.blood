@@ -9,6 +9,9 @@ pub struct PreparedDocument {
     priv doc: crimson.dom.Document
     priv url: str
     pub stylesheets: Vec<str>
+    // One base per accepted external CSS response, in application order.
+    // Failed requests have no entry, even if a later link was accepted.
+    pub stylesheet_bases: Vec<str> = []
     pub scripts: Vec<str>
     pub modules: Vec<crimson.js.ModuleSource> = []
     // Only move storage from the same browsing session and network origin.

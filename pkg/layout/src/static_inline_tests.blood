@@ -1,0 +1,53 @@
+namespace crimson.layout
+
+test "absolute auto inline insets follow the centered static block, explicit insets skip it" {
+    let doc = crimson.dom.Document.new()
+    let frame = doc.create_element("div")
+    let host = doc.create_element("div")
+    let label = doc.create_element("div")
+    let badge = doc.create_element("div")
+    doc.append_child(doc.root, frame)
+    doc.append_child(frame, host)
+    doc.append_child(host, label)
+    doc.append_child(host, badge)
+    doc.set_attr(frame, "style", "position:relative;height:200px")
+    doc.set_attr(host, "style", "width:200px;margin:0 auto;padding:0 10px")
+    doc.set_attr(label, "style", "position:absolute;top:10px;margin-left:-5px;width:25%;height:20px")
+    doc.set_attr(badge, "style", "position:absolute;right:10px;bottom:20px;width:30px;height:20px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(a) = tree.get_bounding_client_rect(label) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(badge) else { assert false; return }
+    assert a.x == 95.0 && a.y == 10.0 && a.w == 100.0
+    assert b.x == 360.0 && b.y == 160.0
+    doc.set_attr(host, "style", "direction:rtl;width:200px;margin:0 auto;padding:0 10px")
+    let rtl = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(c) = rtl.get_bounding_client_rect(label) else { assert false; return }
+    assert c.x == 200.0 && c.y == 10.0
+}
+
+test "inline floats shrink before nesting and relative offsets leave float exclusions in place" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    let group = doc.create_element("span")
+    let item = doc.create_element("span")
+    let peer = doc.create_element("div")
+    let next = doc.create_element("div")
+    doc.append_child(doc.root, row)
+    doc.append_child(row, group)
+    doc.append_child(group, item)
+    doc.append_child(row, peer)
+    doc.append_child(row, next)
+    doc.set_attr(group, "style", "display:inline;float:right;position:relative;top:30px;right:5px")
+    doc.set_attr(item, "style", "float:right;width:60px;height:20px")
+    doc.set_attr(peer, "style", "float:right;width:40px;height:10px")
+    doc.set_attr(next, "style", "clear:both;height:10px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 300.0, 200.0)
+    let .Some(a) = tree.get_bounding_client_rect(group) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(item) else { assert false; return }
+    let .Some(c) = tree.get_bounding_client_rect(peer) else { assert false; return }
+    let .Some(d) = tree.get_bounding_client_rect(next) else { assert false; return }
+    assert a.w == 60.0 && a.x == 235.0 && a.y == 30.0
+    assert b.x == a.x && b.y == a.y
+    assert c.x == 200.0 && c.y == 0.0
+    assert d.y == 20.0
+}

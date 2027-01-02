@@ -98,6 +98,7 @@ priv struct StyleArena {
     object_positions: Vec<(Length, Length)> = []
     grid_template_areas: Vec<GridAreaTemplate>
     interned_names: Vec<str>
+    sheet_bases: Map<u64, crimson.core.Url> = Map.new<u64, crimson.core.Url>()
 }
 
 priv fn intern_style_name(mut arena: StyleArena, name: str) -> u32 {
@@ -110,6 +111,22 @@ priv fn intern_style_name(mut arena: StyleArena, name: str) -> u32 {
     }
     arena.interned_names.push(clean)
     arena.interned_names.len().to_u32()
+}
+
+// Resolve only the winning declaration, after var() substitution. Two
+// sheets can name different images with the same relative path. Inline
+// declarations keep their document-relative keys for the host to resolve.
+priv fn intern_style_image(mut arena: StyleArena, sheet_id: u32, value: str) -> u32 {
+    let raw = value.trim()
+    if sheet_id == 0u32 || raw.is_empty() || raw.starts_with("#") || raw.starts_with("data:") ||
+        raw.starts_with("https://") || raw.starts_with("http://") {
+        return intern_style_name(mut arena, raw)
+    }
+    let .Some(base) = arena.sheet_bases.lookup(sheet_id.to_u64()) else { return 0u32 }
+    // Preserve the raw authority for the host's exact-origin check.
+    if raw.starts_with("//") { return intern_style_name(mut arena, "${base.scheme}:$raw") }
+    let .Some(url) = base.resolve(raw) else { return 0u32 }
+    intern_style_name(mut arena, url.to_string())
 }
 
 priv fn lookup_interned_name(names: Vec<str>, name_id: u32) -> str {
@@ -179,6 +196,7 @@ priv fn apply_decl(
     parent_st: ComputedStyle
     vars: Map<str, str>
     mut arena: StyleArena
+    sheet_id: u32 = 0u32
 ) -> ComputedStyle {
     // Logical sizes map to the same cascade slots as physical dimensions.
     // The writing mode is resolved in the first pass, regardless of order.
@@ -404,7 +422,7 @@ priv fn apply_decl(
                     }
                 }
             } else if tp.ends_with("px") || tp.ends_with("rem") || tp.ends_with("em") || tp.ends_with("pt")
-                || tp.ends_with("ch") || tp.ends_with("vw") || tp.ends_with("vh")
+                || tp.ends_with("%") || tp.ends_with("ch") || tp.ends_with("vw") || tp.ends_with("vh")
                 || tp.starts_with("calc(") || tp.starts_with("clamp(") || tp.starts_with("min(") || tp.starts_with("max(")
             {
                 if parse_length_full(tp, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
@@ -752,7 +770,7 @@ priv fn apply_decl(
             } else { true }
             if clear && extract_css_url(val) is .Some(bg_url) {
                 st.gradient_id = 0u32
-                st.bg_image_url_id = intern_style_name(mut arena, bg_url)
+                st.bg_image_url_id = intern_style_image(mut arena, sheet_id, bg_url)
             } else {
                 arena.gradients.push(move gdef)
                 st.gradient_id = arena.gradients.len().to_u32()
@@ -763,7 +781,7 @@ priv fn apply_decl(
             st.grad_end = crimson.core.Color.transparent()
             st.grad_horiz = false
             st.gradient_id = 0u32
-            st.bg_image_url_id = intern_style_name(mut arena, bg_url)
+            st.bg_image_url_id = intern_style_image(mut arena, sheet_id, bg_url)
         }
     } else if prop == "background-color" {
         if lv == "none" || lv == "transparent" {
@@ -903,7 +921,7 @@ priv fn apply_decl(
                     st.gradient_id = 0u32
                 }
                 if has_url {
-                    st.bg_image_url_id = intern_style_name(mut arena, found_url)
+                    st.bg_image_url_id = intern_style_image(mut arena, sheet_id, found_url)
                 } else if !has_grad {
                     st.bg_image_url_id = 0u32
                 }
@@ -1539,7 +1557,7 @@ priv fn apply_decl(
         st.mask_url_id = 0u32
         if lv.starts_with("url(") && lv.ends_with(")") && split_top_level(val, 44u8).len() == 1u64 {
             if extract_css_url(val) is .Some(src) && !src.is_empty() {
-                st.mask_url_id = intern_style_name(mut arena, src)
+                st.mask_url_id = intern_style_image(mut arena, sheet_id, src)
             }
         }
     } else if prop == "mask-size" || prop == "-webkit-mask-size" {

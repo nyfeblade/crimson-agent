@@ -88,7 +88,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header('Content-Type', 'text/css' if self.path.endswith('.css') else
+                         'image/png' if self.path.endswith('.png') else
                          'font/ttf' if self.path.endswith('.ttf') else 'text/html')
+        if self.path == '/deny-art':
+            self.send_header('Content-Security-Policy', "img-src 'none'")
         if self.path == '/no-font':
             self.send_header('Content-Security-Policy', "font-src 'none'")
         self.send_header('Set-Cookie', 'hidden=secret; Path=/')
@@ -122,6 +125,26 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
         capture(origin + '/denied', '--strict', error='image_unavailable')
         capture(origin + '/wrong', '--strict', error='stylesheet_unavailable')
         assert requests == [('/blocked', None), ('/blocked', None), ('/denied', None), ('/wrong', None)], requests
+        requests.clear()
+        # Nested CSS can name its own images, but it cannot authorize any
+        # additional origin, bypass img-src, or start a recursive CSS fetch.
+        theme = '<link rel="stylesheet" href="/assets/css/theme.css">'
+        pages.update({
+            '/shop/page': theme, '/deny-art': theme,
+            '/assets/css/theme.css': 'body{background-image:url(../art.png)}',
+            '/assets/art.png': reference,
+        })
+        assert capture(origin + '/shop/page', '--strict') == reference
+        assert requests == [('/shop/page', None), ('/assets/css/theme.css', None), ('/assets/art.png', None)], requests
+        requests.clear()
+        capture(origin + '/deny-art', '--strict', error='image_unavailable')
+        pages['/assets/css/theme.css'] = f'body{{background:url({foreign}/secret)}}'
+        capture(origin + '/shop/page', '--strict', error='image_unavailable')
+        pages['/assets/css/theme.css'] = '@import "secret.css";'
+        capture(origin + '/shop/page', '--strict', error='stylesheet_unavailable')
+        assert requests == [('/deny-art', None), ('/assets/css/theme.css', None),
+                            ('/shop/page', None), ('/assets/css/theme.css', None),
+                            ('/shop/page', None), ('/assets/css/theme.css', None)], requests
         requests.clear()
         face = '@font-face{font-family:Test;src:url(type.ttf)}'
         label = '<style>body{font-family:Test}</style><b>iiiii</b>'

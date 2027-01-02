@@ -47,6 +47,7 @@ pub struct CssImport {
 }
 
 pub struct Stylesheet {
+    pub base_url: str = ""
     pub stylesets: Vec<(str, str, u8)> = []
     pub rules: Vec<Rule>
     pub layer_order: Vec<str> = []

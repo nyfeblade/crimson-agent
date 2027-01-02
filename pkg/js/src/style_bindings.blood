@@ -85,16 +85,14 @@ priv fn style_constructor(mut vm: Vm, name: str, native_id: u32) -> crimson.core
 }
 
 /// Called only for a browser document. A standalone JS VM or worker has no layout.
-pub fn JsSession.init_style_surface(mut sess: JsSession, external_css: Vec<str>, w: f32, h: f32) {
+pub fn JsSession.init_style_surface(mut sess: JsSession, external_css: Vec<str>, w: f32, h: f32, bases: Vec<str> = []) {
     sess.vm.style_surface.enabled = true
     sess.vm.style_surface.width = w
     sess.vm.style_surface.height = h
-    for source in external_css {
-        sess.vm.style_surface.sheets.push(LiveSheet {
-            owner: ""
-            source: ""
-            sheet: crimson.css.parse_stylesheet(source)
-        })
+    for i in 0..external_css.len() {
+        let sheet = crimson.css.parse_stylesheet(external_css[i])
+        if i < bases.len() { sheet.base_url = bases[i].clone() }
+        sess.vm.style_surface.sheets.push(LiveSheet { owner: "", source: "", sheet: move sheet })
     }
     sess.vm.style_surface.external_count = external_css.len()
     sync_live_sheets(mut sess.vm)
@@ -198,7 +196,9 @@ pub fn JsSession.set_projected_css(mut sess: JsSession, css: str, linked: Vec<cr
     sess.vm.style_surface.projected.clear()
     if !css.is_empty() { sess.vm.style_surface.projected.push((0u64, crimson.css.parse_stylesheet(css))) }
     for link in linked {
-        sess.vm.style_surface.projected.push((link.before, crimson.css.parse_stylesheet(link.source)))
+        let sheet = crimson.css.parse_stylesheet(link.source)
+        sheet.base_url = link.base_url.clone()
+        sess.vm.style_surface.projected.push((link.before, move sheet))
     }
     style_changed(mut sess.vm)
 }
