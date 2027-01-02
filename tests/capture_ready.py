@@ -118,6 +118,13 @@ pages = {
         setTimeout(() => fetch('/load').then(r => r.text()).then(t =>
             requestAnimationFrame(() => {document.head.innerHTML = t})), 15);
         </script>""",
+    '/exact': page("fetch('/load');" * 16 + blue),
+    '/over': page("fetch('/load');" * 16 + "fetch('/skipped').then(() => {" + blue + "});"
+                  "window.addEventListener('load', () => fetch('/later'));"),
+    '/over-late': page("fetch('/load');" * 16 + "window.addEventListener('load', () => {"
+                       + blue + ";fetch('/later');});"),
+    '/skipped': 'never requested',
+    '/later': 'never requested',
     '/load': '<link rel="stylesheet" href="/blue.css">',
     '/blue.css': 'body {background:blue}',
     '/old.png': after,
@@ -186,6 +193,18 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert render(origin + '/mixed', warning='script_error,post_denied') == after
         render(origin + '/write', '--strict', error='post_denied')
         assert seen == ['/write', '/mixed', '/write'], seen
+        # The cap covers the whole capture, including window.load. Default
+        # mode warns, strict mode withholds the file, and neither sends #17.
+        for path, expected in [('/exact', after), ('/over', before), ('/over-late', after)]:
+            for strict in (False, True):
+                seen.clear()
+                if strict and path != '/exact':
+                    render(origin + path, '--strict', error='request_limit')
+                else:
+                    flags = ['--strict'] if strict else []
+                    warning = None if path == '/exact' else 'partial frame, request_limit'
+                    assert render(origin + path, *flags, warning=warning) == expected, path
+                assert seen == [path] + ['/load'] * 16, seen
         # A source-changing listener cannot reset the page budget. Even
         # alternating cached images must end in a diagnostic, never a hang.
         pages['/churn'] = lifecycle('let a=false;p.onload=()=>{a=!a;p.src=a?"/pic2.png":"/old.png"};')

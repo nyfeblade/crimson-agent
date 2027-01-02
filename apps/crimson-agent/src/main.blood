@@ -44,6 +44,7 @@ priv struct Browser {
     capture_loaded: bool = false
     capture_ticks: u64 = 0u64
     capture_requests: u64 = 0u64
+    capture_request_limit: bool = false
     capture_bytes: u64 = 8388608u64
     capture_post_denied: bool = false
     export_bytes: Vec<u8> = []
@@ -272,7 +273,14 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             let tasks = page.take_pending_fetches()
             for task in tasks {
                 count += 1u64
-                if count > 16u64 { return .Err("request_limit") }
+                if count > 16u64 {
+                    if !b.exporting || b.strict_export { return .Err("request_limit") }
+                    // Keep the last completed turn. Discard the rest of this
+                    // batch without dispatching requests or rejection handlers.
+                    // Later checkpoints inherit the exhausted page budget.
+                    b.capture_request_limit = true
+                    break
+                }
                 if b.exporting { b.capture_requests = count }
                 if b.exporting && !b.strict_export && task.method == "POST" && b.post_once.is_empty() {
                     if reject_capture_fetch(mut b, mut page, task, "post_denied", fonts) is .Err(err) { return .Err(err) }
