@@ -1,0 +1,21 @@
+namespace crimson.css
+
+test "logical dimensions follow the final writing mode and physical cascade order" {
+    let doc = crimson.dom.Document.new()
+    let outer = doc.create_element("div")
+    let panel = doc.create_element("div")
+    doc.append_child(doc.root, outer)
+    doc.append_child(outer, panel)
+    doc.set_attr(outer, "style", "inline-size:200px;block-size:120px;writing-mode:vertical-rl")
+    doc.set_attr(panel, "style", "width:100px;block-size:85px;inline-size:75px;height:90px;min-inline-size:40px;max-block-size:130px")
+    let styles = compute_styles(doc, [])
+    let a = styles.get(outer)
+    let b = styles.get(panel)
+    assert a.width.resolve_px(0.0, 0.0) == 120.0 && a.height.resolve_px(0.0, 0.0) == 200.0
+    assert b.width.resolve_px(0.0, 0.0) == 85.0 && b.height.resolve_px(0.0, 0.0) == 90.0
+    assert b.min_height.resolve_px(0.0, 0.0) == 40.0 && b.max_width.resolve_px(0.0, 0.0) == 130.0
+    doc.set_attr(panel, "style", "inline-size:calc(100% - 20px);min-block-size:60px;max-inline-size:250px;writing-mode:horizontal-tb")
+    let h = compute_styles(doc, []).get(panel)
+    assert h.width.resolve_px(120.0, 0.0) == 100.0
+    assert h.min_height.resolve_px(0.0, 0.0) == 60.0 && h.max_width.resolve_px(0.0, 0.0) == 250.0
+}

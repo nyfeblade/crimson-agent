@@ -266,3 +266,31 @@ test "a two-position color stop fills its entire interval" {
     assert fb.get_pixel(42u32, 5u32) == crimson.core.Color.rgb(255u8, 0u8, 0u8)
     assert fb.get_pixel(58u32, 5u32) == crimson.core.Color.rgb(0u8, 0u8, 255u8)
 }
+
+test "an image mask tints a generated icon by alpha and leaves alternate text unpainted" {
+    let doc = crimson.dom.Document.new()
+    let host = doc.create_element("div")
+    doc.append_child(doc.root, host)
+    let sheets: Vec<crimson.css.Stylesheet> = [crimson.css.parse_stylesheet("""
+        div::before{display:block;content:''/'decorative icon';width:2px;height:1px;
+            background-color:#ee3366;mask-image:url(data:image/png;base64,AAAA);mask-size:cover}
+        div::after{content:'a/b' / 'accessible name'}
+    """)]
+    let styles = crimson.css.compute_styles(doc, sheets)
+    assert (styles.before_content(host) ?? "missing") == ""
+    assert (styles.after_content(host) ?? "") == "a/b"
+    let tree = crimson.layout.layout_document(doc, styles, 32.0, 32.0)
+    let dl = build_display_list_with_doc(tree, doc, styles, 0.0)
+    let copy = clone_display_list(dl)
+    assert diff_display_lists_dirty_rect(dl, copy).is_none()
+    let bank = ImageBank.new()
+    let rgba: Vec<u8> = [0u8,255u8,0u8,255u8,0u8,0u8,255u8,0u8]
+    assert bank.add_rgba("data:image/png;base64,AAAA", 2u32, 1u32, move rgba)
+    let fonts = crimson.font.FontSet.empty()
+    let fb = Framebuffer.empty()
+    for bgra in [false, true] {
+        rasterize_into_with_images(copy, 32u32, 32u32, 1.0, crimson.core.Color.white(), bgra, mut fonts, bank, mut fb)
+        assert fb.get_pixel(0u32, 0u32) == crimson.core.Color.rgb(238u8, 51u8, 102u8)
+        assert fb.get_pixel(1u32, 0u32) == crimson.core.Color.white()
+    }
+}

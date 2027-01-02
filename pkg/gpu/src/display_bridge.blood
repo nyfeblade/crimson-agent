@@ -23,6 +23,7 @@ priv fn blend_mode_from_paint_tag(tag: u8) -> BlendMode {
     if tag == 3u8 { return .Overlay }
     if tag == 4u8 { return .Darken }
     if tag == 5u8 { return .Lighten }
+    if tag == 6u8 { return .HardLight }
     .Normal
 }
 

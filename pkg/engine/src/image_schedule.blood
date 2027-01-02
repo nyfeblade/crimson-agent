@@ -19,7 +19,9 @@ priv fn image_request(box: crimson.layout.LayoutBox, background: bool, key: str,
         key: key.clone()
         url: move url
         area: if background { box.border_rect } else { box.content_rect }
-        background: if background { .Some(box.style.bg_size) } else { .None }
+        background: if !background { .None }
+            else if box.style.mask_url_id != 0u32 && box.style.bg_image_url_id == 0u32 && box.style.mask_cover { .Some(.Cover) }
+            else { .Some(box.style.bg_size) }
         tint: box.style.color
         sampling: if box.style.aspect_ratio > 0.0 && box.style.object_fit is .Fill { .Box }
             else if box.style.height.is_auto() && !box.style.width.is_auto() { .FromWidth }
@@ -113,7 +115,10 @@ priv fn collect_images(
         }
     }
     if !b.bg_img_src.is_empty() {
-        schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+        let mask = b.style.mask_url_id != 0u32 && b.style.bg_image_url_id == 0u32
+        if !mask || near_image(page, b.border_rect, offset, mut plan) {
+            schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+        }
     }
     for kid in b.children {
         if plan.pending || plan.attempted.len() >= IMAGE_LIMIT { break }

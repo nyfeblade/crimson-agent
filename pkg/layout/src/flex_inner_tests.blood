@@ -1,0 +1,23 @@
+namespace crimson.layout
+
+test "block child of a flex row resolves percentage descendants against its assigned width" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    let block = doc.create_element("div")
+    let nested = doc.create_element("div")
+    let fixed = doc.create_element("div")
+    let last = doc.create_element("div")
+    doc.append_child(doc.root, row)
+    doc.append_child(row, block)
+    doc.append_child(block, nested)
+    doc.append_child(nested, fixed)
+    doc.append_child(row, last)
+    doc.set_attr(row, "style", "display:flex;width:300px")
+    doc.set_attr(nested, "style", "display:flex;width:100%")
+    doc.set_attr(fixed, "style", "width:100px;height:20px")
+    doc.set_attr(last, "style", "margin-left:auto;width:50px;height:20px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 200.0)
+    let .Some(content) = tree.get_bounding_client_rect(nested) else { assert false; return }
+    let .Some(button) = tree.get_bounding_client_rect(last) else { assert false; return }
+    assert content.w == 100.0 && button.x == 250.0
+}

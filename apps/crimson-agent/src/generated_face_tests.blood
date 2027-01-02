@@ -1,0 +1,21 @@
+namespace crimson.agent
+
+test "captured face matches generated content by family weight style and optical size" {
+    let styles: Vec<Option<crimson.css.ComputedStyle>> = [
+        .None,
+        .Some(crimson.css.ComputedStyle { font_list_id: 1u32, font_size: 16.0, font_weight: 500u16 }),
+        .Some(crimson.css.ComputedStyle { font_list_id: 1u32, font_size: 18.0, font_weight: 500u16 }),
+        .Some(crimson.css.ComputedStyle { font_list_id: 1u32, font_size: 16.0, font_weight: 500u16, font_italic: true })
+    ]
+    let uses: Vec<FaceUse> = [FaceUse {
+        list_id: 1u32, weight: 500u16, optical_size: 16.0, instance: 4u8, size_adjust: 0.75, italic: false, face: 0u64, slot: .Some(3u8)
+    }]
+    assign_generated_faces(mut styles, uses)
+    assert styles[0u64].is_none()
+    let .Some(first) = styles[1u64] else { assert false; return }
+    assert first.font_family == .Web { slot: 3u8 } && first.font_instance == 4u8
+    assert first.font_size == 16.0 && first.font_spec().size_px == 12.0
+    let .Some(larger) = styles[2u64] else { assert false; return }
+    let .Some(italic) = styles[3u64] else { assert false; return }
+    assert !(larger.font_family is .Web { .. }) && !(italic.font_family is .Web { .. })
+}

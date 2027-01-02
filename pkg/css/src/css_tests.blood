@@ -3289,3 +3289,19 @@ test "language selectors inherit the nearest language and compare whole subtags"
     assert matches_selector(doc, title, ":lang(en)").is_none()
     assert matches_selector(doc, title, ":lang('')").is_some()
 }
+
+test "system UI respects earlier explicit fonts and generic fallback order" {
+    assert local_family("system-ui, sans-serif") is .SystemUi
+    assert local_family("-apple-system, georgia") is .SystemUi
+    assert local_family("unknown, blinkmacsystemfont, arial") is .SystemUi
+    assert local_family("verdana, system-ui") is .Verdana
+    assert local_family("sans-serif, system-ui") is .Default
+}
+
+test "a named monospace face takes precedence over the generic fallback" {
+    assert local_family("consolas, 'courier new', monospace") is .CourierNew
+    assert local_family("menlo, courier new") is .Default
+    assert local_family("monospace, courier new") is .Default
+    let st = ComputedStyle { font_family: .CourierNew, font_mono: true }
+    assert st.font_spec().family is .CourierNew
+}

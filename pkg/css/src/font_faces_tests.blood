@@ -135,3 +135,16 @@ test "font optical sizing inherits, accepts none and resets to auto" {
     assert eval_supports_query("(font-optical-sizing: auto)")
     assert !eval_supports_query("(font-optical-sizing: 12px)")
 }
+
+test "size-adjust scales the selected font without changing the CSS em size" {
+    let faces = extract_font_faces("""
+        @font-face { font-family: Small; src: url(s.ttf); size-adjust: 95% }
+        @font-face { font-family: Invalid; src: url(i.ttf); size-adjust: -80%; size-adjust: 7 }
+        """, "https://example.org/", 640.0, 480.0)
+    assert faces.len() == 2u64
+    assert faces[0u64].size_adjust == 0.95
+    assert faces[1u64].size_adjust == 1.0
+    let style = ComputedStyle { font_size: 20.0, font_face_scale: faces[0u64].size_adjust }
+    assert style.font_spec().size_px == 19.0
+    assert style.font_size == 20.0
+}

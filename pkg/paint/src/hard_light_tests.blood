@@ -1,0 +1,19 @@
+namespace crimson.paint
+
+test "hard-light branches on source color and preserves alpha compositing" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let layer = doc.create_element("div")
+    doc.set_attr(body, "style", "margin:0;background:rgb(192,64,0)")
+    doc.set_attr(layer, "style", "width:8px;height:8px;background:rgb(32,224,255);mix-blend-mode:hard-light")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, layer)
+    let styles = crimson.css.compute_styles(doc, [])
+    assert styles.get(layer).mix_blend_mode is .HardLight
+    let tree = crimson.layout.layout_document(doc, styles, 8.0, 8.0)
+    let list = build_display_list_with_doc(tree, doc, styles, 0.0)
+    let frame = rasterize(list, 8u32, 8u32, crimson.core.Color.white())
+    assert frame.get_pixel(4u32, 4u32) == crimson.core.Color.rgb(48u8, 209u8, 255u8)
+    let base = crimson.core.Color.rgb(192u8, 64u8, 0u8)
+    assert blend_rgba_pixel(base, crimson.core.Color.transparent(), .HardLight) == base
+}

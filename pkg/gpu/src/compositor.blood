@@ -15,6 +15,7 @@ pub enum BlendMode {
     Overlay
     Darken
     Lighten
+    HardLight
 }
 
 @inline
@@ -605,10 +606,11 @@ priv fn gpu_blend_channel(dst: u8, src: u8, mode: BlendMode) -> u8 {
         .Normal => src
         .Multiply => gpu_div255_round(dst.to_u64() * src.to_u64())
         .Screen => 255u8 - gpu_div255_round((255u64 - dst.to_u64()) * (255u64 - src.to_u64()))
-        .Overlay => {
+        .Overlay | .HardLight => {
             let d = dst.to_f32() / 255.0
             let s = src.to_f32() / 255.0
-            let res = if d <= 0.5 { 2.0 * d * s } else { 1.0 - 2.0 * (1.0 - d) * (1.0 - s) }
+            let control = if mode is .HardLight { s } else { d }
+            let res = if control <= 0.5 { 2.0 * d * s } else { 1.0 - 2.0 * (1.0 - d) * (1.0 - s) }
             crimson.core.clamp_f32(res * 255.0 + 0.5, 0.0, 255.0).to_u8()
         }
         .Darken => if dst < src { dst } else { src }

@@ -1,0 +1,10 @@
+namespace crimson.paint
+
+test "explicit closing tags do not add black gradient stops to a serialized SVG" {
+    let markup = r##"<svg><defs><linearGradient id="tone"><stop offset="0" stop-color="#ee3344"></stop><stop offset="0.5" stop-color="#ee3344" stop-opacity="0"></stop><stop offset="1" stop-color="#ee3344" stop-opacity="0"/></linearGradient></defs></svg>"##
+    let gradients = parse_svg_linear_gradients(markup, crimson.core.Color.black())
+    assert gradients.len() == 1u64 && gradients[0u64].stops.len() == 3u64
+    let quarter = eval_svg_linear_grad(gradients[0u64], 0.25)
+    assert quarter.r == 238u8 && quarter.g == 51u8 && quarter.b == 68u8
+    assert quarter.a == 127u8 || quarter.a == 128u8
+}

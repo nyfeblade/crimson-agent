@@ -535,6 +535,23 @@ priv fn align_column_items(
     }
 }
 
+// Generated boxes take part in the row's regular flex solver. For equal
+// orders ::before precedes the DOM items and ::after follows them.
+priv fn insert_generated_row_item(styles: crimson.css.StyleTable, mut kids: Vec<crimson.core.NodeId>,
+    host: crimson.core.NodeId, order: i32, before: bool, before_index: u64) -> u64 {
+    let i = kids.len()
+    kids.push(host)
+    while i > 0u64 {
+        let prev = if i - 1u64 == before_index { (styles.before_style(host) ?? styles.get(host)).order }
+            else { styles.get(kids[i - 1u64]).order }
+        if prev < order || (prev == order && !before) { break }
+        kids[i] = kids[i - 1u64]
+        i -= 1u64
+    }
+    kids[i] = host
+    i
+}
+
 priv fn layout_flex_container(
     doc: crimson.dom.Document
     styles: crimson.css.StyleTable
@@ -572,12 +589,24 @@ priv fn layout_flex_container(
         visible_kids.push(k)
     }
 
+    sort_nodes_by_order(styles, mut visible_kids)
+    let is_row = (st.flex_direction is .Row) || (st.flex_direction is .RowReverse)
+    let host = boxes[box_id.index()].node
+    let before_index = visible_kids.len() + 2u64
+    let after_index = before_index
+    if is_row {
+        if styles.before_style(host) is .Some(pst) && !(pst.display is .None) && !is_out_of_flow(pst)
+            && !pst.width.is_auto() && styles.before_content(host).is_some() {
+            before_index = insert_generated_row_item(styles, mut visible_kids, host, pst.order, true, before_index)
+        }
+        if styles.after_style(host) is .Some(pst) && !(pst.display is .None) && !is_out_of_flow(pst)
+            && !pst.width.is_auto() && styles.after_content(host).is_some() {
+            after_index = insert_generated_row_item(styles, mut visible_kids, host, pst.order, false, before_index)
+            if after_index <= before_index { before_index += 1u64 }
+        }
+    }
     let vn = visible_kids.len()
     if vn == 0u64 { return (0.0, 0.0) }
-
-    sort_nodes_by_order(styles, mut visible_kids)
-
-    let is_row = (st.flex_direction is .Row) || (st.flex_direction is .RowReverse)
     let is_rev = (st.flex_direction is .RowReverse) || (st.flex_direction is .ColumnReverse)
     let rgap = eff_row_gap(st)
     let cgap = eff_col_gap(st)
@@ -590,10 +619,12 @@ priv fn layout_flex_container(
         let has_explicit: Vec<bool> = Vec.filled<bool>(vn, false)
         for vi in 0..vn {
             let vk = visible_kids[vi]
-            let kst = styles.get(vk)
+            let kst = if vi == before_index { styles.before_style(host) ?? st }
+                    else if vi == after_index { styles.after_style(host) ?? st }
+                    else { styles.get(vk) }
             let (bw, exp) = flex_item_base_border_w(doc, styles, fonts, vk, kst, cw)
             base_bws[vi] = bw
-            base_outers[vi] = bw + kst.margin_left + kst.margin_right
+            base_outers[vi] = bw + kst.margin_left + kst.margin_right + (kst.margin_left_fraction + kst.margin_right_fraction) * cw
             has_explicit[vi] = exp
         }
 
@@ -670,12 +701,16 @@ priv fn layout_flex_container(
             let solve_items: Vec<FlexSolveItem> = []
             for idx in line_indices {
                 let vk = visible_kids[idx]
-                let kst = styles.get(vk)
-                let min_bw = item_min_border_width(doc, styles, fonts, vk, kst, row_w, base_bws[idx])
+                let kst = if idx == before_index { styles.before_style(host) ?? st }
+                    else if idx == after_index { styles.after_style(host) ?? st }
+                    else { styles.get(vk) }
+                let min_bw = if idx == before_index || idx == after_index {
+                    clamp_border_width(kst, 0.0, row_w)
+                } else { item_min_border_width(doc, styles, fonts, vk, kst, row_w, base_bws[idx]) }
                 let (has_mx, max_bw) = item_max_border_width(kst, row_w)
                 solve_items.push(FlexSolveItem {
                     base_size: base_bws[idx]
-                    margin_sum: kst.margin_left + kst.margin_right
+                    margin_sum: kst.margin_left + kst.margin_right + (kst.margin_left_fraction + kst.margin_right_fraction) * row_w
                     min_size: min_bw
                     max_size: max_bw
                     has_max: has_mx
@@ -694,13 +729,16 @@ priv fn layout_flex_container(
             for li_pos in 0..ln {
                 let vi = line_indices[li_pos]
                 let vk = visible_kids[vi]
-                let kst = styles.get(vk)
+                let kst = if vi == before_index { styles.before_style(host) ?? st }
+                    else if vi == after_index { styles.after_style(host) ?? st }
+                    else { styles.get(vk) }
                 // Resolve a nested formatting context against the item's
                 // allocated width before laying out its own descendants.
-                let forced_w = is_forced_bw[li_pos] || kst.display is .Flex || kst.display is .Grid
+                let forced_w = vi == before_index || vi == after_index || is_forced_bw[li_pos] || kst.display is .Flex || kst.display is .Grid || kst.display is .Block
                 let target_bw = resolved_bws[li_pos]
                 let want_shrink = !forced_w
                 let ov = LayoutOverrides {
+                    margin_basis: row_w
                     has_forced_bw: forced_w
                     forced_bw: if forced_w { target_bw } else { 0.0 }
                     suppress_auto_margins: true
@@ -714,12 +752,18 @@ priv fn layout_flex_container(
                     ov.forced_bh = clamp_border_height(kst, dh - kst.margin_top - kst.margin_bottom, dh)
                 }
                 let item_avail = if forced_w {
-                    target_bw + kst.margin_left + kst.margin_right
+                    target_bw + kst.margin_left + kst.margin_right + (kst.margin_left_fraction + kst.margin_right_fraction) * row_w
                 } else {
                     row_w
                 }
                 let empty_floats: Vec<FloatRect> = []
-                let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail, line_child_avail_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
+                let kb = if vi == before_index || vi == after_index {
+                    let pseudo = if vi == before_index { "::before" } else { "::after" }
+                    let text = if vi == before_index { styles.before_content(host) ?? "" } else { styles.after_content(host) ?? "" }
+                    layout_pseudo_box(doc, styles, fonts, mut boxes, host, pseudo, kst, text, cursor_x, cursor_y, item_avail, line_child_avail_h, ShrinkMode.Fill, mut pending, ov, depth + 1u64)
+                } else {
+                    layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail, line_child_avail_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
+                }
                 if kb.is_none() { continue }
                 let kw = boxes[kb.index()].margin_rect.w
                 let kh = boxes[kb.index()].margin_rect.h

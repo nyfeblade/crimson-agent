@@ -510,7 +510,7 @@ priv fn parse_single_decl(raw_decl: str) -> Option<Declaration> {
             important = true
             val = val[0..val.len() - 10u64].trim()
         }
-        if !prop.is_empty() && !val.is_empty() {
+        if !prop.is_empty() && (!val.is_empty() || prop.starts_with("--")) {
             // Apply the same validation to inline and stylesheet declarations.
             // Invalid values must not displace an earlier supported fallback.
             if (prop == "z-index" || prop == "isolation" || prop == "white-space") && !supports_declaration(prop, val) { return .None }

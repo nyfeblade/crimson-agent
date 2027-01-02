@@ -14,7 +14,7 @@ priv fn rect_union_paint(a: crimson.core.Rect, b: crimson.core.Rect) -> crimson.
 }
 
 /// Convert `crimson.css.MixBlendMode` into a compact `u8` discriminant for downstream crates (`crimson.gpu`).
-/// Mapping: 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=Darken, 5=Lighten.
+/// Mapping: 0=Normal, 1=Multiply, 2=Screen, 3=Overlay, 4=Darken, 5=Lighten, 6=HardLight.
 pub fn mix_blend_mode_tag(mode: crimson.css.MixBlendMode) -> u8 {
     match mode {
         .Normal => 0u8
@@ -23,6 +23,7 @@ pub fn mix_blend_mode_tag(mode: crimson.css.MixBlendMode) -> u8 {
         .Overlay => 3u8
         .Darken => 4u8
         .Lighten => 5u8
+        .HardLight => 6u8
     }
 }
 
@@ -437,10 +438,10 @@ pub fn display_command_eq(a: DisplayCommand, b: DisplayCommand, scroll_delta: f3
                 translated_rect(rect, br, scroll_delta) && dx == bdx && dy == bdy && blur == bbl && color == bc && radius == brad
             } else { false }
         }
-        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning } => {
-            if b is .DrawImage { rect: br, key: bk, opacity: bo, object_fit: bof, is_background: bib, bg_size: bgs, bg_repeat: bgr, bg_pos_x: bpx, bg_pos_y: bpy, positioning: area } {
+        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } => {
+            if b is .DrawImage { rect: br, key: bk, opacity: bo, object_fit: bof, is_background: bib, bg_size: bgs, bg_repeat: bgr, bg_pos_x: bpx, bg_pos_y: bpy, positioning: area, mask_color: bmask } {
                 translated_rect(rect, br, scroll_delta) && key == bk && opacity == bo && object_fit == bof && is_background == bib
-                    && bg_size == bgs && bg_repeat == bgr && bg_pos_x == bpx && bg_pos_y == bpy && translated_area(positioning, area, scroll_delta)
+                    && mask_color == bmask && bg_size == bgs && bg_repeat == bgr && bg_pos_x == bpx && bg_pos_y == bpy && translated_area(positioning, area, scroll_delta)
             } else { false }
         }
         .PushClip { rect } => {
@@ -578,8 +579,8 @@ pub fn clone_display_command(cmd: DisplayCommand) -> DisplayCommand {
             .FillGradient { rect, start, end, horiz, radius }
         .DrawShadow { rect, dx, dy, blur, color, radius } =>
             .DrawShadow { rect, dx, dy, blur, color, radius }
-        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning } =>
-            .DrawImage { rect, key: key.clone(), opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning }
+        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } =>
+            .DrawImage { rect, key: key.clone(), opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color }
         .PushClip { rect } => .PushClip { rect }
         .PopClip => .PopClip
         .FillMultiGradient { rect, kind, angle_deg, cx_frac, cy_frac, rx_px, ry_px, stops, radius, pattern } =>

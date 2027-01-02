@@ -5,6 +5,7 @@ priv struct WebInstance {
     // In fvar axis order, expressed in F2DOT14 units after avar mapping.
     coords: Vec<f32>
     units: Vec<u16>
+    tracking: f32 = 0.0
 }
 
 priv fn variation_table(b: [u8], tag: u32) -> (u64, u64) {
@@ -156,8 +157,14 @@ pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, opti
     let i = slot.to_u64()
     if i >= fs.local_faces.len() { return 0u8 }
     let .Some(coords) = web_coordinates(fs.local_faces[i].face.data.view_of(), weight, optical_size) else { return 0u8 }
+    // Tracking is specific to this face. Fallback scripts should retain
+    // their own advance widths even inside a system-ui paragraph.
+    let tracking = if fs.local_faces[i].family is .SystemUi && optical_size > 0.0 {
+        tracking_units(fs.local_faces[i].face, optical_size)
+    } else { 0.0 }
     let count = fs.local_faces[i].instances.len()
     for j in 0..count {
+        if fs.local_faces[i].instances[j].tracking != tracking { continue }
         let prev = fs.local_faces[i].instances[j].coords
         if prev.len() != coords.len() { continue }
         let same = for k in 0..coords.len() {
@@ -167,6 +174,46 @@ pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, opti
     }
     if count >= 8u64 { return 0u8 }
     let units = instance_widths(fs.local_faces[i].face, coords) ?? []
-    fs.local_faces[i].instances.push(WebInstance { coords: move coords, units: move units })
+    if tracking != 0.0 {
+        for j in 0..units.len() {
+            if units[j] > 0u16 { units[j] = crimson.core.clamp_f32(units[j].to_f32() + tracking + 0.5, 0.0, 65535.0).to_u16() }
+        }
+    }
+    fs.local_faces[i].instances.push(WebInstance { coords: move coords, units: move units, tracking })
     (count + 1u64).to_u8()
+}
+
+/// Horizontal tracking for the default AAT track, interpolated at this size.
+/// System fonts can use this in addition to their optical-size axis.
+priv fn tracking_units(face: FontFace, size: f32) -> f32 {
+    let b = face.data.view_of()
+    let (start, end) = variation_table(b, 0x7472616bu32)
+    if start + 12u64 > end || be_u32(b, start) != 0x00010000u32 { return 0.0 }
+    let table = start + be_u16(b, start + 6u64).to_u64()
+    if table == start || table + 8u64 > end { return 0.0 }
+    let n = be_u16(b, table).to_u64()
+    let count = be_u16(b, table + 2u64).to_u64()
+    let sizes = start + be_u32(b, table + 4u64).to_u64()
+    if n > 64u64 || table + 8u64 + n * 8u64 > end || count > 256u64 || sizes + count * 4u64 > end { return 0.0 }
+    for i in 0..n {
+        let track = table + 8u64 + i * 8u64
+        if be_u32(b, track) != 0u32 { continue }
+        let values = start + be_u16(b, track + 6u64).to_u64()
+        if values + count * 2u64 > end { return 0.0 }
+        let prev: f32 = 0.0
+        let units: f32 = 0.0
+        for j in 0..count {
+            let next = be_u32(b, sizes + j * 4u64).to_f32() / 65536.0
+            let delta = be_i16(b, values + j * 2u64).to_f32()
+            if j > 0u64 && next <= prev { return 0.0 }
+            if size <= next {
+                units = if j == 0u64 { delta } else { units + (delta - units) * (size - prev) / (next - prev) }
+                break
+            }
+            prev = next
+            units = delta
+        }
+        return units
+    }
+    0.0
 }

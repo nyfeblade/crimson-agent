@@ -33,6 +33,17 @@ priv fn emit_background(
     radius: f32, rtl: f32, rtr: f32, rbr: f32, rbl: f32, opacity: f32
     mut cmds: Vec<DisplayCommand>
 ) {
+    // A single alpha mask on a solid fill can be sampled directly without
+    // allocating an intermediate layer. Missing mask pixels are transparent.
+    if st.mask_url_id != 0u32 && st.bg_image_url_id == 0u32 && st.gradient_id == 0u32 && !st.bg_color.is_transparent() {
+        if !image.is_empty() {
+            cmds.push(.DrawImage {
+                rect: bounds, key: image.clone(), opacity, mask_color: .Some(st.bg_color)
+                object_fit: if st.mask_cover { .Cover } else { .Fill }
+            })
+        }
+        return
+    }
     // Excluding the content box from an opaque border-box mask leaves a
     // ring. A flat fill can use the existing rounded border rasterizer.
     if st.mask_opaque_pair && st.mask_border_content && st.mask_exclude && image.is_empty() &&

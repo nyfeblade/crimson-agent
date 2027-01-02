@@ -12,6 +12,7 @@ pub struct CssFontFace {
     pub weight_min: u32 = 400u32
     pub weight_max: u32 = 400u32
     pub italic: bool = false
+    pub size_adjust: f32 = 1.0
     pub urls: Vec<str> = []
     pub media_query: str = ""
     ranges: Vec<FontCoverage> = []
@@ -108,6 +109,10 @@ priv fn parse_font_face(body: str, base: Option<crimson.core.Url>, media: str) -
             face.family = crimson.core.ascii_lower(decode_css_escapes(move name, quoted))
         } else if key == "src" {
             face.urls = face_sources(value, base)
+        } else if key == "size-adjust" && value.len() <= 64u64 && value.ends_with("%") {
+            if parse_filter_number_or_pct(value) is .Some(factor) && factor > 0.0 && factor <= 10.0 {
+                face.size_adjust = factor
+            }
         } else if key == "font-weight" && value.len() <= 64u64 {
             let parts = split_top_level_ws(crimson.core.ascii_lower(value))
             if parts.is_empty() || parts.len() > 2u64 { continue }

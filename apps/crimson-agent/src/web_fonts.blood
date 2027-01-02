@@ -88,6 +88,7 @@ priv struct FaceUse {
     instance: u8 = 0u8
     italic: bool
     face: u64
+    size_adjust: f32 = 1.0
     slot: Option<u8> = .None
 }
 
@@ -112,11 +113,37 @@ priv fn visible_faces(page: crimson.engine.Page, faces: Vec<crimson.css.CssFontF
             if sample == 0u32 { continue }
             let names = page.styles.interned_names[st.font_list_id.to_u64() - 1u64]
             let .Some(index) = crimson.css.select_font_face(faces, names, st.font_weight.to_u32(), st.font_italic, sample) else { continue }
-            uses.push(FaceUse { list_id: st.font_list_id, weight: st.font_weight, optical_size, italic: st.font_italic, face: index })
+            uses.push(FaceUse { list_id: st.font_list_id, weight: st.font_weight, optical_size, italic: st.font_italic, face: index, size_adjust: faces[index].size_adjust })
             if uses.len() >= 32u64 { return move uses }
         }
     }
     move uses
+}
+
+priv fn captured_face(st: crimson.css.ComputedStyle, uses: Vec<FaceUse>) -> Option<FaceUse> {
+    if st.font_list_id == 0u32 { return .None }
+    let size = if st.font_optical_sizing { st.font_size } else { 0.0 }
+    for item in uses {
+        if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.optical_size == size {
+            return .Some(item)
+        }
+    }
+    .None
+}
+
+// Generated content gets a separate computed style. Resolve it to the same
+// captured face as ordinary runs so they share line metrics.
+priv fn assign_generated_faces(mut styles: Vec<Option<crimson.css.ComputedStyle>>, uses: Vec<FaceUse>) {
+    for i in 0..styles.len() {
+        let .Some(st) = styles[i] else { continue }
+        let .Some(item) = captured_face(st, uses) else { continue }
+        if item.slot is .Some(slot) {
+            st.font_family = .Web { slot }
+            st.font_instance = item.instance
+            st.font_face_scale = item.size_adjust
+            styles[i] = .Some(st)
+        }
+    }
 }
 
 priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fonts: crimson.font.FontSet) -> bool needs { Https, http.Client, std.sys.Clock } {
@@ -159,17 +186,14 @@ priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fon
         }
     }
     for i in 0..page.styles.styles.len() {
-        let st = page.styles.styles[i]
-        if st.font_list_id == 0u32 { continue }
-        for item in uses {
-            if item.list_id != st.font_list_id || item.weight != st.font_weight || item.italic != st.font_italic { continue }
-            if item.optical_size != (if st.font_optical_sizing { st.font_size } else { 0.0 }) { continue }
-            if item.slot is .Some(slot) {
-                page.styles.styles[i].font_family = .Web { slot }
-                page.styles.styles[i].font_instance = item.instance
-            }
-            break
+        let .Some(item) = captured_face(page.styles.styles[i], uses) else { continue }
+        if item.slot is .Some(slot) {
+            page.styles.styles[i].font_family = .Web { slot }
+            page.styles.styles[i].font_instance = item.instance
+            page.styles.styles[i].font_face_scale = item.size_adjust
         }
     }
+    assign_generated_faces(mut page.styles.before_styles, uses)
+    assign_generated_faces(mut page.styles.after_styles, uses)
     true
 }

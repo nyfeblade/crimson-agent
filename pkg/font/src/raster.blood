@@ -410,7 +410,7 @@ pub fn FontSet.local_index(fs: FontSet, spec: crimson.core.FontSpec) -> Option<u
         return .None
     }
     for i in 0..fs.local_faces.len() {
-        if fs.local_faces[i].family == spec.family && fs.local_faces[i].bold == spec.bold { return .Some(i) }
+        if fs.local_faces[i].family == spec.family && (spec.family is .SystemUi || fs.local_faces[i].bold == spec.bold) { return .Some(i) }
     }
     .None
 }
@@ -711,7 +711,7 @@ priv fn measure_with_fallback(primary: FontFace, fb: FontFace, text: str, size_p
 
 pub fn FontSet.text_width(fs: FontSet, text: str, spec: crimson.core.FontSpec) -> f32 {
     if fs.local_index(spec) is .Some(i) {
-        if spec.instance != 0u8 && spec.instance.to_u64() <= fs.local_faces[i].instances.len() {
+        if fs.fallback.is_some() || (spec.instance != 0u8 && spec.instance.to_u64() <= fs.local_faces[i].instances.len()) {
             let width: f32 = 0.0
             let prev = 0u32
             for cp in text.chars() {
@@ -785,7 +785,9 @@ priv fn rasterize_with_fallback_chain(fs: FontSet, cp: u32, spec: crimson.core.F
             let coords = local.instances[spec.instance.to_u64() - 1u64].coords
             if local.face.glyph_outline(gid, coords) is .Some(outline) {
                 let advance = fs.glyph_advance_px(cp, spec) * phys_size_px / crimson.core.max_f32(1.0, spec.size_px)
-                return .Some(rasterize_outline(outline, advance, local.face.scale_for_px(phys_size_px), bold))
+                let scale = local.face.scale_for_px(phys_size_px)
+                let vertical = small_text_scale(scale, local.face.x_height, local.face.has_gasp)
+                return .Some(raster_outline(outline, advance, scale, vertical, bold))
             }
         }
         return .Some(local.face.rasterize_glyph(cp, phys_size_px, bold))
@@ -834,6 +836,8 @@ pub fn FontSet.get_or_rasterize(mut fs: FontSet, cp: u32, spec: crimson.core.Fon
         .Georgia => 32u64
         .HelveticaNeue => 48u64
         .HoeflerText => 8192u64
+        .SystemUi => 8208u64
+        .CourierNew => 8224u64
         .Web { slot } => (4u64 + slot.to_u64()) << 4u64
     }
     let style_bits: u64 = family_bits | (if spec.serif { 8u64 } else { 0u64 })

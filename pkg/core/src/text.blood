@@ -88,13 +88,15 @@ pub enum LocalFamily {
     Georgia
     HelveticaNeue
     HoeflerText
+    SystemUi
+    CourierNew
     Web { slot: u8 }
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub struct FontSpec {
     pub family: LocalFamily = .Default
-    /// One-based variation index in a web face. Zero uses its default instance.
+    /// One-based variation index in a variable face. Zero uses its default instance.
     pub instance: u8 = 0u8
     pub letter_spacing: f32 = 0.0
     pub size_px: f32 = 16.0

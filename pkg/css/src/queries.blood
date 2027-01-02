@@ -116,14 +116,18 @@ pub fn is_standard_style_property(name: str) -> bool {
 
 priv fn is_known_css_property(p: str) -> bool {
     if p.starts_with("--") { return true }
-    p == "display" || p == "position" || p == "box-sizing" || p == "overflow" || p == "overflow-x" || p == "overflow-y"
+    if p == "display" || p == "position" || p == "box-sizing" || p == "overflow" || p == "overflow-x" || p == "overflow-y"
         || p == "visibility" || p == "width" || p == "height" || p == "min-width" || p == "max-width"
+        || p == "inline-size" || p == "min-inline-size" || p == "max-inline-size"
+        || p == "block-size" || p == "min-block-size" || p == "max-block-size"
         || p == "min-height" || p == "max-height" || p == "margin" || p == "margin-top" || p == "margin-right"
         || p == "margin-bottom" || p == "margin-left" || p == "margin-inline" || p == "margin-block"
         || p == "margin-inline-start" || p == "margin-inline-end" || p == "margin-block-start" || p == "margin-block-end"
         || p == "padding" || p == "padding-top" || p == "padding-right"
         || p == "padding-bottom" || p == "padding-left" || p == "padding-inline" || p == "padding-block"
         || p == "padding-inline-start" || p == "padding-inline-end" || p == "padding-block-start" || p == "padding-block-end" || p == "border" || p == "border-top" || p == "border-right"
+        || p == "border-inline" || p == "border-inline-start" || p == "border-inline-end"
+        || p == "border-block" || p == "border-block-start" || p == "border-block-end"
         || p == "border-bottom" || p == "border-left" || p == "border-color" || p == "border-top-color"
         || p == "border-right-color" || p == "border-bottom-color" || p == "border-left-color"
         || p == "border-width" || p == "border-top-width" || p == "border-right-width" || p == "border-bottom-width"
@@ -135,8 +139,8 @@ priv fn is_known_css_property(p: str) -> bool {
         || p == "background" || p == "background-color" || p == "background-image"
         || p == "background-size" || p == "background-attachment" || p == "background-repeat" || p == "background-position"
         || p == "background-position-x" || p == "background-position-y" || p == "box-shadow" || p == "color"
-        || p == "accent-color" || p == "object-fit" || p == "counter-reset" || p == "counter-increment" || p == "counter-set"
-        || p == "opacity" || p == "font" || p == "font-size" || p == "font-weight" || p == "font-style" || p == "font-optical-sizing"
+        || p == "accent-color" || p == "object-fit" || p == "counter-reset" || p == "counter-increment" || p == "counter-set" { return true }
+    p == "opacity" || p == "font" || p == "font-size" || p == "font-weight" || p == "font-style" || p == "font-optical-sizing"
         || p == "font-family" || p == "line-height" || p == "text-align" || p == "text-transform"
         || p == "text-decoration" || p == "text-decoration-line" || p == "text-decoration-color"
         || p == "text-decoration-thickness" || p == "text-decoration-style" || p == "text-underline-offset"
@@ -146,7 +150,7 @@ priv fn is_known_css_property(p: str) -> bool {
         || p == "list-style" || p == "list-style-type" || p == "list-style-position" || p == "grid-template-columns" || p == "grid-template-rows"
         || p == "grid-template-areas" || p == "grid-column" || p == "grid-column-start" || p == "grid-column-end"
         || p == "grid-row" || p == "grid-row-start" || p == "grid-row-end" || p == "grid-area"
-        || p == "grid-auto-flow" || p == "grid-auto-columns" || p == "justify-items" || p == "align-content" || p == "flex" || p == "flex-direction"
+        || p == "grid-auto-flow" || p == "grid-auto-columns" || p == "place-items" || p == "justify-items" || p == "align-content" || p == "flex" || p == "flex-direction"
         || p == "justify-content" || p == "align-items" || p == "align-self" || p == "flex-wrap" || p == "flex-grow"
         || p == "flex-shrink" || p == "flex-basis" || p == "order" || p == "gap" || p == "row-gap" || p == "column-gap"
         || p == "top" || p == "left" || p == "right" || p == "bottom" || p == "inset"
@@ -174,6 +178,7 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
     if !is_known_css_property(p) { return false }
     if lv == "inherit" || lv == "initial" || lv == "unset" || lv.contains("var(") { return true }
 
+    if p == "place-items" { return parse_place_items(lv).is_some() }
     if p == "font-optical-sizing" { return lv == "auto" || lv == "none" }
     if p == "display" {
         return lv == "none" || lv == "block" || lv == "inline" || lv == "inline-block"
@@ -247,7 +252,7 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
     if p == "isolation" { return lv == "auto" || lv == "isolate" }
     if p == "mix-blend-mode" {
         return lv == "normal" || lv == "multiply" || lv == "screen"
-            || lv == "overlay" || lv == "darken" || lv == "lighten"
+            || lv == "overlay" || lv == "hard-light" || lv == "darken" || lv == "lighten"
     }
     if p == "will-change" {
         return lv == "auto" || lv.contains("transform") || lv.contains("opacity")

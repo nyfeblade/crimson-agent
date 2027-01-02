@@ -71,3 +71,83 @@ test "positioned auto margins respect overrides and still stretch auto height" {
     let .Some(a) = stretch.get_bounding_client_rect(panel) else { assert false; return }
     assert a.y == 20.0 && a.h == 260.0
 }
+
+test "absolute block auto insets retain each preceding in-flow position after centering" {
+    let doc = crimson.dom.Document.new()
+    let frame = doc.create_element("div")
+    let group = doc.create_element("div")
+    let label = doc.create_element("div")
+    let flyout = doc.create_element("div")
+    let next = doc.create_element("div")
+    let last = doc.create_element("div")
+    doc.append_child(doc.root, frame)
+    doc.append_child(frame, group)
+    for child in [label, flyout, next, last] { doc.append_child(group, child) }
+    doc.set_attr(frame, "style", "position:relative;display:flex;height:200px;align-items:center")
+    doc.set_attr(group, "style", "width:160px")
+    doc.set_attr(label, "style", "height:30px")
+    doc.set_attr(next, "style", "height:20px")
+    doc.set_attr(flyout, "style", "position:absolute;left:0;right:0;height:30px;margin-top:-1px")
+    doc.set_attr(last, "style", "position:absolute;left:0;right:0;height:30px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(flyout) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(last) else { assert false; return }
+    assert a.y == 104.0 && b.y == 125.0
+}
+
+test "centered shrink-to-fit block gives its shorter lines the same content width" {
+    let doc = crimson.dom.Document.new()
+    let frame = doc.create_element("div")
+    let group = doc.create_element("div")
+    doc.append_child(doc.root, frame)
+    doc.append_child(frame, group)
+    doc.set_attr(frame, "style", "display:flex;flex-direction:column;align-items:center")
+    doc.set_attr(group, "style", "text-align:center")
+    let narrow = doc.create_element("div")
+    let wide = doc.create_element("div")
+    doc.append_child(group, wide)
+    doc.append_child(group, narrow)
+    doc.append_child(wide, doc.create_text("A long first line"))
+    doc.append_child(narrow, doc.create_text("Short"))
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(narrow) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(wide) else { assert false; return }
+    assert a.w == b.w && a.w > 0.0 && a.w < 400.0
+}
+
+test "fixed generated row items participate in flex sizing ordering and gaps" {
+    let doc = crimson.dom.Document.new()
+    let group = doc.create_element("button")
+    let item = doc.create_element("span")
+    doc.append_child(doc.root, group)
+    doc.append_child(group, item)
+    let sheets: Vec<crimson.css.Stylesheet> = [crimson.css.parse_stylesheet("button{display:flex;gap:2px;padding:0;border:none}button::before,button::after{content:'';width:20px;height:20px}button::after{margin-right:-4px}span{display:block;width:40px;height:16px;order:-1}")]
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, sheets), 400.0, 400.0)
+    let .Some(g) = tree.get_bounding_client_rect(group) else { assert false; return }
+    let .Some(c) = tree.get_bounding_client_rect(item) else { assert false; return }
+    assert g.w == 80.0 && c.x == g.x && c.w == 40.0
+}
+
+test "percentage side margins resolve against the container on each layout" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    let a = doc.create_element("div")
+    let b = doc.create_element("div")
+    doc.append_child(doc.root, row)
+    doc.append_child(row, a)
+    doc.append_child(row, b)
+    doc.set_attr(a, "style", "width:40%;height:16px;float:left;margin:0 10% 0 0")
+    doc.set_attr(b, "style", "width:40%;height:16px;float:left;margin-inline:calc(5% + 1px) 0")
+    let styles = crimson.css.compute_styles(doc, [])
+    for width in [200.0f32, 400.0f32] {
+        let tree = layout_document(doc, styles, width, 100.0)
+        let .Some(rect) = tree.get_bounding_client_rect(b) else { assert false; return }
+        assert rect.x == width * 0.55 + 1.0 && rect.y == 0.0
+    }
+    doc.set_attr(row, "style", "display:flex;width:300px")
+    doc.set_attr(a, "style", "display:flex;width:100px;margin-right:10%")
+    doc.set_attr(b, "style", "display:flex;width:80px;margin:0 10%;margin-left:initial")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 100.0)
+    let .Some(rect) = tree.get_bounding_client_rect(b) else { assert false; return }
+    assert rect.x == 130.0
+}

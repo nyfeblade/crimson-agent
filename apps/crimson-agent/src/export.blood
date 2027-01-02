@@ -51,15 +51,54 @@ priv fn partial_frame(b: Browser, reason: str) -> bool {
         reason == "module_cors" || reason == "module_parse" || reason == "script_encoding")
 }
 
+priv fn mapped_system_face(path: str, chars: Vec<u32>, variable: bool) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let .Ok(mapping) = (try { std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))? }) else { return .None }
+    let result = crimson.font.compact_system_font(mapping.view_of(), chars, variable)
+    if (try { std.ReadMap.close(move mapping)? }).is_err() { return .None }
+    move result
+}
+
+// Bound font preparation by visible text, keeping a margin for reflow.
+priv fn capture_script_faces(page: crimson.engine.Page, mut fonts: crimson.font.FontSet) -> bool needs { std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return false }
+    let ui: Vec<u32> = []
+    let fallback: Vec<u32> = []
+    for box in page.layout.boxes {
+        if box.style.visibility_hidden || box.style.opacity == 0.0 { continue }
+        for run in box.text_runs {
+            if run.y + run.h < page.scroll_y - page.viewport_h || run.y > page.scroll_y + 2.0 * page.viewport_h { continue }
+            let system = page.styles.get(run.node).font_family is .SystemUi
+            for cp in run.text.chars() {
+                if system && ui.len() < 16384u64 { ui.push(cp + 0u32) }
+                if fallback.len() < 4096u64 && ((cp >= 0x2e80u32 && cp <= 0xd7afu32) ||
+                    (cp >= 0xf900u32 && cp <= 0xfaffu32) || (cp >= 0xff01u32 && cp <= 0xffefu32)) {
+                    fallback.push(cp + 0u32)
+                }
+            }
+        }
+    }
+    let changed = false
+    if !ui.is_empty() && mapped_system_face("/System/Library/Fonts/SFNS.ttf", ui, true) is .Some(data) {
+        changed = fonts.load_local(crimson.core.FontSpec { family: .SystemUi }, move data)
+    }
+    if !fallback.is_empty() && mapped_system_face("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", fallback, false) is .Some(data) {
+        if fonts.load_owned(.Fallback, move data) { changed = true }
+    }
+    changed
+}
+
 // Only read known local faces actually requested by computed styles.
-priv fn capture_local_faces(styles: crimson.css.StyleTable, mut fonts: crimson.font.FontSet) -> bool needs { std.sys.Fs } {
+priv fn capture_local_faces(mut styles: crimson.css.StyleTable, mut fonts: crimson.font.FontSet) -> bool needs { std.sys.Fs } {
     let mac = std.os.target() is .MacOs
     let tried: u64 = 0u64
     let collection: Vec<u8> = []
+    let instances: Vec<(u16, f32, u8)> = []
     let changed = false
-    for st in styles.styles {
+    for i in 0..styles.styles.len() {
+        let st = styles.styles[i]
         if st.font_family is .Web { .. } { continue }
-        if st.font_mono && (tried & 64u64) == 0u64 {
+        let generic_mono = st.font_mono && (!mac || !(st.font_family is .CourierNew))
+        if generic_mono && (tried & 64u64) == 0u64 {
             tried |= 64u64
             let path = if mac { "/System/Library/Fonts/Menlo.ttc" } else { "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf" }
             if (try { std.sys.Fs.read(path)? }) is .Ok(data) {
@@ -67,11 +106,28 @@ priv fn capture_local_faces(styles: crimson.css.StyleTable, mut fonts: crimson.f
                 else if fonts.load_owned(.Mono, move data) { changed = true }
             }
         }
-        if !mac || st.font_family is .Default || st.font_mono { continue }
+        if !mac || st.font_family is .Default || generic_mono { continue }
         let spec = st.font_spec()
         let (slot, path) = match spec.family {
             .Default => continue
             .Web { .. } => continue
+            .SystemUi => {
+                // One variable face covers all weights. Resolve the same
+                // instance for both character advances and glyph outlines.
+                if fonts.local_index(spec) is .Some(index) {
+                    let size = if st.font_optical_sizing { st.font_size } else { 0.0 }
+                    let instance = for (weight, optical, id) in instances {
+                        if weight == st.font_weight && optical == size { break id }
+                    } else {
+                        let id = fonts.prepare_web_instance(index.to_u8(), st.font_weight, size)
+                        if instances.len() < 32u64 { instances.push((st.font_weight, size, id)) }
+                        id
+                    }
+                    styles.styles[i].font_instance = instance
+                }
+                continue
+            }
+            .CourierNew => (10u64, if spec.bold { "/System/Library/Fonts/Supplemental/Courier New Bold.ttf" } else { "/System/Library/Fonts/Supplemental/Courier New.ttf" })
             .Verdana => (0u64, if spec.bold { "/System/Library/Fonts/Supplemental/Verdana Bold.ttf" } else { "/System/Library/Fonts/Supplemental/Verdana.ttf" })
             .Georgia => (2u64, if spec.bold { "/System/Library/Fonts/Supplemental/Georgia Bold.ttf" } else { "/System/Library/Fonts/Supplemental/Georgia.ttf" })
             .HelveticaNeue => (4u64, "/System/Library/Fonts/HelveticaNeue.ttc")
@@ -114,7 +170,8 @@ priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, 
     }
     let web = capture_web_faces(mut b, mut page, mut fonts)
     if b.strict_export && b.font_unavailable { return .Err("font_unavailable") }
-    if capture_local_faces(page.styles, mut fonts) || web { page.reflow_with_fonts(fonts) }
+    let scripts = capture_script_faces(page, mut fonts)
+    if capture_local_faces(mut page.styles, mut fonts) || web || scripts { page.reflow_with_fonts(fonts) }
     viewport_images(mut b, mut page, fonts)
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
     page.prepare_inline_svgs(b.exporting)

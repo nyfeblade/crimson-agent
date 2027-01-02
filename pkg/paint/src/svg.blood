@@ -320,7 +320,7 @@ priv fn resolve_svg_current_color(src: str, current_color: crimson.core.Color) -
             i += 1u64
             continue
         }
-        if in_tag && svg_matches_ci(src, i, "currentcolor") {
+        if in_tag && (b == 67u8 || b == 99u8) && svg_matches_ci(src, i, "currentcolor") {
             let prev_ok = i == 0u64 || !svg_is_ident_byte(src.byte(i - 1u64))
             let next_ok = i + 12u64 == n || !svg_is_ident_byte(src.byte(i + 12u64))
             if prev_ok && next_ok {
@@ -548,8 +548,6 @@ priv fn expand_svg_uses_once(src: str, id_map: Map<str, str>) -> (str, bool) {
 }
 
 priv fn expand_svg_uses(src: str) -> str {
-    let lower = crimson.core.ascii_lower(src)
-    if !lower.contains("<use") { return src.clone() }
     let id_map = collect_svg_id_elements(src)
     let cur = src.clone()
     for _ in 0..4u64 {
@@ -936,8 +934,6 @@ priv fn rewrite_path_tag_d_attr(tag_hdr: str) -> str {
 }
 
 priv fn expand_svg_path_arcs(src: str) -> str {
-    let lower = crimson.core.ascii_lower(src)
-    if !lower.contains("<path") { return src.clone() }
     let n = src.len()
     let out = std.bytes.Bytes.with_capacity(n + 64u64)
     let i: u64 = 0u64
@@ -1132,8 +1128,6 @@ priv fn parse_grad_coord(raw_opt: Option<str>, default_val: f64, user_space: boo
 
 priv fn parse_svg_linear_gradients(src: str, current_color: crimson.core.Color) -> Vec<SvgLinearGrad> {
     let out: Vec<SvgLinearGrad> = []
-    let lower = crimson.core.ascii_lower(src)
-    if !lower.contains("<lineargradient") { return out }
     let n = src.len()
     let i: u64 = 0u64
     while i < n {
@@ -1158,7 +1152,10 @@ priv fn parse_svg_linear_gradients(src: str, current_color: crimson.core.Color) 
                         while bi < body.len() {
                             if body.byte(bi) == 60u8 {
                                 let bgt = svg_find_tag_end(body, bi)
-                                if bgt < body.len() && svg_tag_name(body, bi, bgt) == "stop" {
+                                // DOM serialization uses explicit </stop> tags.
+                                // A closing tag has no attributes or color.
+                                if bgt < body.len() && bi + 1u64 < bgt && body.byte(bi + 1u64) != 47u8
+                                    && svg_tag_name(body, bi, bgt) == "stop" {
                                     let shdr = body[bi..bgt + 1u64]
                                     let off_s = (svg_get_attr(shdr, "offset") ?? "0").trim()
                                     let off_v = if off_s.ends_with("%") {
@@ -1638,8 +1635,6 @@ priv fn strip_xml_tags_to_text(inner: str) -> str {
 /// string with `<text>...</text>` removed so `svg.render` renders only shapes cleanly.
 priv fn extract_svg_texts(src: str, current_color: crimson.core.Color) -> (str, Vec<SvgTextItem>) {
     let texts: Vec<SvgTextItem> = []
-    let lower = crimson.core.ascii_lower(src)
-    if !lower.contains("<text") { return (src.clone(), move texts) }
 
     let n = src.len()
     let cleaned = std.bytes.Bytes.with_capacity(n)
@@ -2541,11 +2536,15 @@ pub fn render_svg_decoded(
     }
 
     // 1. Resolve `currentColor`, expand `<use>`, expand `<path>` `A`/`a` elliptical arcs
-    let s1 = resolve_svg_current_color(raw_str, current_color)
-    let s2 = expand_svg_uses(flatten_svg_viewports(move s1))
-    let s3 = expand_svg_path_arcs(s2)
+    // The transforms below only expand elements already present in the input.
+    // Reuse the initial case-folded scan instead of copying the whole SVG at
+    // each stage, especially for small icons with neither gradients nor text.
+    let resolved = if low_check.contains("currentcolor") { resolve_svg_current_color(raw_str, current_color) } else { move raw_str }
+    let normalized = flatten_svg_viewports(move resolved)
+    if low_check.contains("<use") { normalized = expand_svg_uses(normalized) }
+    if low_check.contains("<path") { normalized = expand_svg_path_arcs(normalized) }
 
-    let geom = parse_svg_root_geom(s3, w, h)
+    let geom = parse_svg_root_geom(normalized, w, h)
     if !geom.has_svg_root || geom.out_w == 0u32 || geom.out_h == 0u32 {
         return .None
     }
@@ -2567,14 +2566,18 @@ pub fn render_svg_decoded(
         let major = crimson.core.max_f32(1.0, long + 0.5).to_u32()
         let minor = crimson.core.max_f32(1.0, long / factor + 0.5).to_u32()
         let (tw, th) = if wide { (major, minor) } else { (minor, major) }
-        if tw != w || th != h { geom = parse_svg_root_geom(s3, tw, th) }
+        if tw != w || th != h { geom = parse_svg_root_geom(normalized, tw, th) }
     }
 
     // 2. Parse `<defs>`/`<linearGradient>` definitions and extract `<text>` items
-    let grads = parse_svg_linear_gradients(s3, current_color)
-    let (cleaned_svg, texts) = extract_svg_texts(s3, current_color)
+    let grads: Vec<SvgLinearGrad> = if low_check.contains("<lineargradient") {
+        parse_svg_linear_gradients(normalized, current_color)
+    } else { [] }
+    let (cleaned_svg, texts) = if low_check.contains("<text") {
+        extract_svg_texts(normalized, current_color)
+    } else { (move normalized, Vec.new<SvgTextItem>()) }
 
-    let has_grad_shape = !grads.is_empty() && crimson.core.ascii_lower(cleaned_svg).contains("url(")
+    let has_grad_shape = !grads.is_empty() && low_check.contains("url(")
     let out_w = geom.out_w
     let out_h = geom.out_h
     let needed = out_w.to_u64() * out_h.to_u64() * 4u64
@@ -2611,7 +2614,7 @@ pub fn render_svg_decoded(
         let text_geom = if out_w == geom.out_w && out_h == geom.out_h {
             geom
         } else {
-            parse_svg_root_geom(s3, out_w, out_h)
+            parse_svg_root_geom(cleaned_svg, out_w, out_h)
         }
         for t in texts {
             rasterize_svg_text_item(t, text_geom, grads, mut pixels)

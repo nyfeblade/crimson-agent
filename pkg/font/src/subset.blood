@@ -1,0 +1,102 @@
+/// Compact the large per-glyph table of a fixed local system font for one
+/// capture. Keep glyph numbers and all metrics stable. The result is private
+/// parser input, never a downloadable or serialized font.
+namespace crimson.font
+
+priv fn put_offset(mut out: Vec<u8>, pos: u64, n: u64) {
+    for j in 0..4u64 { out[pos + j] = ((n >> ((3u64 - j) * 8u64)) & 255u64).to_u8() }
+}
+
+// Include component outlines even if their codepoints never appeared in text.
+priv fn select_glyph(b: [u8], face: FontFace, mut keep: Vec<bool>, gid: u64, depth: u64) {
+    if depth > 8u64 || gid >= keep.len() || keep[gid] { return }
+    keep[gid] = true
+    let p = face.loca_offset + 4u64 * gid
+    let base = face.glyf_offset + be_u32(b, p).to_u64()
+    let end = face.glyf_offset + be_u32(b, p + 4u64).to_u64()
+    if base + 10u64 > end || end > b.len() || be_i16(b, base) >= 0i16 { return }
+    let pos = base + 10u64
+    for _ in 0..128u64 {
+        if pos + 4u64 > end { break }
+        let flags = be_u16(b, pos)
+        select_glyph(b, face, mut keep, be_u16(b, pos + 2u64).to_u64(), depth + 1u64)
+        if (flags & 32u16) == 0u16 { break }
+        pos += if (flags & 1u16) != 0u16 { 8u64 } else { 6u64 }
+        if (flags & 8u16) != 0u16 { pos += 2u64 }
+        else if (flags & 64u16) != 0u16 { pos += 4u64 }
+        else if (flags & 128u16) != 0u16 { pos += 8u64 }
+    }
+}
+
+pub fn compact_system_font(b: [u8], chars: Vec<u32>, variations: bool) -> Option<Vec<u8>> {
+    if b.len() > 134217728u64 || be_u32(b, 0u64) != 0x00010000u32 { return .None }
+    let n = be_u16(b, 4u64).to_u64()
+    let header = 12u64 + 16u64 * n
+    if n > 128u64 || header > b.len() { return .None }
+    let .Some(f) = parse_face_metadata(b, 0u64) else { return .None }
+    let count = f.num_glyphs.to_u64()
+    let (start, end) = if variations { variation_table(b, 0x67766172u32) } else { (f.glyf_offset, f.glyf_offset + f.glyf_len) }
+    if start < header || start >= end || end > b.len() || b.len() - (end - start) > 4194304u64 { return .None }
+    let data = start
+    let index = f.loca_offset
+    if variations {
+        if be_u16(b, start + 12u64).to_u64() != count || (be_u16(b, start + 14u64) & 1u16) == 0u16 { return .None }
+        index = start + 20u64
+        data = start + be_u32(b, start + 16u64).to_u64()
+        if data > end || index + (count + 1u64) * 4u64 > data { return .None }
+        // This compact form preserves shared tuples in the gvar prefix.
+        let tuples = be_u16(b, start + 6u64).to_u64()
+        let axes = be_u16(b, start + 4u64).to_u64()
+        let shared = start + be_u32(b, start + 8u64).to_u64()
+        if shared + tuples * axes * 2u64 > data || b.len() - (end - data) > 4194304u64 { return .None }
+    } else if f.index_to_loc_format != 1i16 { return .None }
+    if index + (count + 1u64) * 4u64 > b.len() { return .None }
+    let keep = Vec.filled<bool>(count, false)
+    for cp in chars {
+        let gid = cmap_lookup_gid(b, f.cmap_subtable_offset, f.cmap_format, cp).to_u64()
+        if variations {
+            if gid < count { keep[gid] = true }
+        } else { select_glyph(b, f, mut keep, gid, 0u64) }
+    }
+    // The internal parser needs no device metrics, signatures, names,
+    // metadata or GDEF. Skip these tables before allocating glyph storage.
+    let out = Vec.with_capacity<u8>(b.len() - (end - data) + 65536u64)
+    out.push_bytes(b[0..header])
+    let offsets = 0u64
+    let record = 0u64
+    for i in 0..n {
+        let field = 20u64 + i * 16u64
+        let tag = be_u32(b, field - 8u64)
+        let pos = be_u32(b, field).to_u64()
+        let len = be_u32(b, field + 4u64).to_u64()
+        if pos == start { record = field; continue }
+        if tag == 0x47444546u32 || tag == 0x68646d78u32 || tag == 0x4c545348u32 ||
+            tag == 0x44534947u32 || tag == 0x6e616d65u32 || tag == 0x6d657461u32 {
+            put_offset(mut out, field, 0u64)
+            put_offset(mut out, field + 4u64, 0u64)
+            continue
+        }
+        if pos + len > b.len() || out.len() + len > 4194304u64 { return .None }
+        if pos == index { offsets = out.len() }
+        put_offset(mut out, field, out.len())
+        out.push_bytes(b[pos..pos + len])
+    }
+    if record == 0u64 { return .None }
+    let base = out.len()
+    out.push_bytes(b[start..data])
+    if variations { offsets = base + 20u64 }
+    if offsets < header || offsets + (count + 1u64) * 4u64 > out.len() { return .None }
+    let first = out.len()
+    for j in 0..count {
+        put_offset(mut out, offsets + j * 4u64, out.len() - first)
+        if !keep[j] { continue }
+        let lo = data + be_u32(b, index + j * 4u64).to_u64()
+        let hi = data + be_u32(b, index + j * 4u64 + 4u64).to_u64()
+        if hi < lo || hi > end || out.len() + (hi - lo) > 8388608u64 { return .None }
+        out.push_bytes(b[lo..hi])
+    }
+    put_offset(mut out, offsets + count * 4u64, out.len() - first)
+    put_offset(mut out, record, base)
+    put_offset(mut out, record + 4u64, out.len() - base)
+    .Some(move out)
+}

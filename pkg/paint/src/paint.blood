@@ -60,6 +60,7 @@ pub enum DisplayCommand {
     }
     DrawImage {
         positioning: Option<crimson.core.Rect> = .None
+        mask_color: Option<crimson.core.Color> = .None
         rect: crimson.core.Rect
         key: str
         opacity: f32 = 1.0
@@ -1676,6 +1677,7 @@ priv fn draw_image_rect_rclipped(
     clip: crimson.core.Rect
     rc: RoundedClipState
     opacity: f32
+    mask_color: Option<crimson.core.Color> = .None
 ) {
     if img.w == 0u32 || img.h == 0u32 || sr.is_empty() || opacity <= 0.001 { return }
     let op_clamped = crimson.core.clamp_f32(opacity, 0.0, 1.0)
@@ -1741,7 +1743,14 @@ priv fn draw_image_rect_rclipped(
                 let a11 = src_bytes[o11 + 3u64].to_u64()
                 let sa = (a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11 + 32768u64) >> 16u64
                 if sa > 0u64 {
-                    if a00 == 255u64 && a10 == 255u64 && a01 == 255u64 && a11 == 255u64 {
+                    if mask_color is .Some(ink) {
+                        let ea = mul_alpha_cov(div255_round(ink.a.to_u64() * sa), ccov * op_clamped)
+                        if ea > 0u8 {
+                            let c0 = if fb.bgra_order { ink.b } else { ink.r }
+                            let c2 = if fb.bgra_order { ink.r } else { ink.b }
+                            blend_swizzled_at(mut fb, d_row + x.to_u64() * 4u64, c0, ink.g, c2, ea)
+                        }
+                    } else if a00 == 255u64 && a10 == 255u64 && a01 == 255u64 && a11 == 255u64 {
                         let r0 = (src_bytes[o00 + s0_off].to_u64() * w00 + src_bytes[o10 + s0_off].to_u64() * w10 + src_bytes[o01 + s0_off].to_u64() * w01 + src_bytes[o11 + s0_off].to_u64() * w11 + 32768u64) >> 16u64
                         let r1 = (src_bytes[o00 + 1u64].to_u64() * w00 + src_bytes[o10 + 1u64].to_u64() * w10 + src_bytes[o01 + 1u64].to_u64() * w01 + src_bytes[o11 + 1u64].to_u64() * w11 + 32768u64) >> 16u64
                         let r2 = (src_bytes[o00 + s2_off].to_u64() * w00 + src_bytes[o10 + s2_off].to_u64() * w10 + src_bytes[o01 + s2_off].to_u64() * w01 + src_bytes[o11 + s2_off].to_u64() * w11 + 32768u64) >> 16u64
@@ -3009,12 +3018,21 @@ priv fn rasterize_commands_range(
                     draw_shadow(mut fb, srect, sdx, sdy, sblur, color, radius * s, cur_clip, opaque_next)
                 }
             }
-            .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning } => {
+            .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } => {
                 let sr = scale_shift_rect(rect, s, off_x, off_y)
                 if !rect_culled(sr, cur_clip) {
                     if images.get_index(key) is .Some(img_idx) {
                         if img_idx < images.images.len() {
-                            if is_background {
+                            if mask_color.is_some() {
+                                let img = images.images[img_idx]
+                                let dest = sr
+                                if object_fit is .Cover && img.w > 0u32 && img.h > 0u32 {
+                                    let k = crimson.core.max_f32(sr.w / img.w.to_f32(), sr.h / img.h.to_f32())
+                                    dest.w = img.w.to_f32() * k
+                                    dest.h = img.h.to_f32() * k
+                                }
+                                draw_image_rect_rclipped(mut fb, dest, img, cur_clip.intersect(sr), rclip, opacity, mask_color)
+                            } else if is_background {
                                 let shifted_logical = (positioning ?? rect).offset(-log_off_x, -log_off_y)
                                 draw_background_image(mut fb, shifted_logical, sr, s, images.images[img_idx], bg_size, bg_repeat, bg_pos_x, bg_pos_y, cur_clip, rclip, opacity)
                             } else {

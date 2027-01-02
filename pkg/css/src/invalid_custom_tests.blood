@@ -1,0 +1,22 @@
+namespace crimson.css
+
+test "missing variable invalidates sibling tokens while empty values preserve them" {
+    let doc = crimson.dom.Document.new()
+    let first = doc.create_element("div")
+    let second = doc.create_element("span")
+    doc.append_child(doc.root, first)
+    doc.append_child(first, second)
+    let sheet = parse_stylesheet("""
+        div, span {
+            --toggle: var(--enabled) hidden;
+            visibility: var(--toggle, visible);
+            --side: var(--absent,) 12px;
+            padding-left: var(--side, 20px);
+        }
+        span { --enabled: ; }
+    """)
+    let table = compute_styles(doc, [move sheet])
+    assert !table.get(first).visibility_hidden
+    assert table.get(second).visibility_hidden
+    assert table.get(first).padding_left == 12.0
+}

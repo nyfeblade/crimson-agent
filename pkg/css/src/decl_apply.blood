@@ -15,9 +15,12 @@ priv fn local_family(name: str) -> crimson.core.LocalFamily {
         if family == "verdana" || family == "'verdana'" || family == "\"verdana\"" { return .Verdana }
         if family == "georgia" || family == "'georgia'" || family == "\"georgia\"" { return .Georgia }
         if family == "helvetica neue" || family == "'helvetica neue'" || family == "\"helvetica neue\"" { return .HelveticaNeue }
+        if family == "courier new" || family == "'courier new'" || family == "\"courier new\"" { return .CourierNew }
+        if family == "menlo" || family == "monospace" || family == "ui-monospace" || family == "sfmono-regular" { break }
+        if family == "system-ui" || family == "-apple-system" || family == "blinkmacsystemfont" { return .SystemUi }
         if family == "arial" || family == "'arial'" || family == "\"arial\"" || family == "helvetica"
-            || family == "sans-serif" || family == "serif" || family == "system-ui" || family == "ui-sans-serif"
-            || family == "-apple-system" || family == "times" || family == "times new roman" { break }
+            || family == "sans-serif" || family == "serif" || family == "ui-sans-serif"
+            || family == "times" || family == "times new roman" { break }
     }
     .Default
 }
@@ -37,15 +40,21 @@ priv fn is_serif_family(name: str) -> bool {
 }
 
 priv fn resolve_var(val: str, vars: Map<str, str>) -> str {
+    substitute_vars(val, vars) ?? ""
+}
+
+// A missing reference with no fallback invalidates the whole value, even
+// when it has other tokens. A comma with an empty fallback is valid.
+priv fn substitute_vars(val: str, vars: Map<str, str>) -> Option<str> {
     let cur = val.trim()
     for _ in 0..16u64 {
-        if !cur.contains("var(") { return cur }
-        if cur.len() > 65536u64 { return "" }
+        if !cur.contains("var(") { return .Some(cur) }
+        if cur.len() > 65536u64 { return .None }
         let out = std.bytes.Bytes.with_capacity(cur.len())
         let n = cur.len()
         let i: u64 = 0
         while i < n {
-            if out.len() >= 65536u64 { return "" }
+            if out.len() >= 65536u64 { return .None }
             if cur.byte(i) == 118u8 && i + 4u64 <= n && cur[i..i + 4u64] == "var(" {
                 let start = i + 4u64
                 let j = start
@@ -60,8 +69,10 @@ priv fn resolve_var(val: str, vars: Map<str, str>) -> str {
                 let comma = try { inner.find(",")? }
                 let var_name = if comma is .Ok(ci) { inner[0..ci].trim() } else { inner.clone() }
                 let fallback = if comma is .Ok(ci) { inner[ci + 1..inner.len()].trim() } else { "" }
-                let resolved = vars.lookup(var_name) ?? fallback
-                if resolved.len() > 65536u64 - out.len() { return "" }
+                let binding = vars.lookup(var_name)
+                if binding.is_none() && !(comma is .Ok(_)) { return .None }
+                let resolved = binding ?? fallback
+                if resolved.len() > 65536u64 - out.len() { return .None }
                 out.push_str(resolved)
                 i = j
             } else {
@@ -70,10 +81,10 @@ priv fn resolve_var(val: str, vars: Map<str, str>) -> str {
             }
         }
         let next = out.to_str() ?? cur
-        if next == cur { return "" }
+        if next == cur { return .None }
         cur = next.trim()
     }
-    if cur.contains("var(") { "" } else { cur }
+    if cur.contains("var(") { .None } else { .Some(cur) }
 }
 
 priv struct StyleArena {
@@ -106,6 +117,46 @@ priv fn lookup_interned_name(names: Vec<str>, name_id: u32) -> str {
     if idx < names.len() { names[idx].clone() } else { "" }
 }
 
+priv fn item_alignment(value: str, inline_axis: bool) -> Option<AlignItems> {
+    if value == "normal" || value == "stretch" { return .Some(.Stretch) }
+    if value == "center" { return .Some(.Center) }
+    if value == "baseline" || value == "first baseline" { return .Some(.Baseline) }
+    if value == "start" || value == "flex-start" || (inline_axis && value == "left") { return .Some(.FlexStart) }
+    if value == "end" || value == "flex-end" || (inline_axis && value == "right") { return .Some(.FlexEnd) }
+    .None
+}
+
+priv fn parse_place_items(value: str) -> Option<(AlignItems, AlignItems)> {
+    let parts = split_top_level_ws(value)
+    if parts.is_empty() { return .None }
+    let first = if parts.len() >= 2u64 && parts[0u64] == "first" && parts[1u64] == "baseline" { 2u64 } else { 1u64 }
+    let .Some(a) = item_alignment(if first == 2u64 { "first baseline" } else { parts[0u64] }, false) else { return .None }
+    if parts.len() == first { return .Some((a, a)) }
+    if parts.len() == first + 2u64 && parts[first] == "first" && parts[first + 1u64] == "baseline" {
+        return .Some((a, .Baseline))
+    }
+    if parts.len() != first + 1u64 { return .None }
+    let .Some(j) = item_alignment(parts[first], true) else { return .None }
+    .Some((a, j))
+}
+
+// Return physical sides in top/right/bottom/left order. Direction reverses
+// the inline axis, while the writing mode determines the block axis.
+priv fn border_sides(prop: str, mode: WritingMode, direction: TextDirection) -> Option<(bool, bool, bool, bool)> {
+    if prop == "border-top" { return .Some((true, false, false, false)) }
+    if prop == "border-right" { return .Some((false, true, false, false)) }
+    if prop == "border-bottom" { return .Some((false, false, true, false)) }
+    if prop == "border-left" { return .Some((false, false, false, true)) }
+    let inline = prop == "border-inline" || prop == "border-inline-start" || prop == "border-inline-end"
+    let block = prop == "border-block" || prop == "border-block-start" || prop == "border-block-end"
+    if !inline && !block { return .None }
+    let reverse = if inline { direction is .Rtl } else { mode is .VerticalRl }
+    let first = !prop.ends_with(if reverse { "-start" } else { "-end" })
+    let last = !prop.ends_with(if reverse { "-end" } else { "-start" })
+    if inline == (mode is .HorizontalTb) { .Some((false, last, false, first)) }
+    else { .Some((first, false, last, false)) }
+}
+
 priv fn overflow_keyword(raw: str) -> Option<Overflow> {
     match raw {
         "visible" => .Some(.Visible)
@@ -118,7 +169,7 @@ priv fn overflow_keyword(raw: str) -> Option<Overflow> {
 
 priv fn apply_decl(
     mut st: ComputedStyle
-    prop: str
+    property: str
     raw_val: str
     elem_font_px: f32
     root_font_px: f32
@@ -128,6 +179,16 @@ priv fn apply_decl(
     vars: Map<str, str>
     mut arena: StyleArena
 ) -> ComputedStyle {
+    // Logical sizes map to the same cascade slots as physical dimensions.
+    // The writing mode is resolved in the first pass, regardless of order.
+    let horizontal = st.writing_mode is .HorizontalTb
+    let prop = if property == "inline-size" { if horizontal { "width" } else { "height" } }
+        else if property == "block-size" { if horizontal { "height" } else { "width" } }
+        else if property == "min-inline-size" { if horizontal { "min-width" } else { "min-height" } }
+        else if property == "min-block-size" { if horizontal { "min-height" } else { "min-width" } }
+        else if property == "max-inline-size" { if horizontal { "max-width" } else { "max-height" } }
+        else if property == "max-block-size" { if horizontal { "max-height" } else { "max-width" } }
+        else { property }
     let val = resolve_var(raw_val, vars)
     let lv = crimson.core.ascii_lower(val)
     if lv == "inherit" || lv == "initial" || lv == "unset" {
@@ -169,6 +230,10 @@ priv fn apply_decl(
             if prop == "overflow-x" { let y = st.overflow_y; set_overflow(mut st, value, y) }
             else { let x = st.overflow_x; set_overflow(mut st, x, value) }
         }
+    } else if prop == "scrollbar-gutter" {
+        if lv == "auto" { st.scrollbar_gutter_edges = 0u8 }
+        else if lv == "stable" { st.scrollbar_gutter_edges = 1u8 }
+        else if lv == "stable both-edges" || lv == "both-edges stable" { st.scrollbar_gutter_edges = 2u8 }
     } else if prop == "overflow-anchor" {
         if lv == "none" || lv == "auto" { st.overflow_anchor_none = lv == "none" }
     } else if prop == "visibility" {
@@ -201,63 +266,37 @@ priv fn apply_decl(
         if lv == "none" { st.max_height = .Auto }
         else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.max_height = l }
     } else if prop == "margin" {
-        let (t, r, b, l, ta, ra, ba, la) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
-        st.margin_top = t
-        st.margin_right = r
-        st.margin_bottom = b
-        st.margin_left = l
-        st.margin_left_auto = la
-        st.margin_right_auto = ra
-        st.margin_top_auto = ta
-        st.margin_bottom_auto = ba
+        if parse_four_length_edges(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some((t, r, b, l)) {
+            st.margin_top = t.resolve_px(0.0, 0.0)
+            st.margin_bottom = b.resolve_px(0.0, 0.0)
+            st.margin_top_auto = t.is_auto()
+            st.margin_bottom_auto = b.is_auto()
+            set_side_margin(mut st, l, true)
+            set_side_margin(mut st, r, false)
+        }
     } else if prop == "margin-top" || prop == "margin-block-start" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
             st.margin_top = l.resolve_px(0.0, 0.0)
             st.margin_top_auto = l.is_auto()
-        }
-    } else if prop == "margin-right" || prop == (if st.direction is .Rtl { "margin-inline-start" } else { "margin-inline-end" }) {
-        if lv == "auto" {
-            st.margin_right_auto = true
-            st.margin_right = 0.0
-        } else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-            st.margin_right_auto = false
-            st.margin_right = Length.resolve_px(l, 0.0, 0.0)
         }
     } else if prop == "margin-bottom" || prop == "margin-block-end" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
             st.margin_bottom = l.resolve_px(0.0, 0.0)
             st.margin_bottom_auto = l.is_auto()
         }
-    } else if prop == "margin-left" || prop == (if st.direction is .Rtl { "margin-inline-end" } else { "margin-inline-start" }) {
-        if lv == "auto" {
-            st.margin_left_auto = true
-            st.margin_left = 0.0
-        } else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-            st.margin_left_auto = false
-            st.margin_left = Length.resolve_px(l, 0.0, 0.0)
+    } else if prop == "margin-left" || prop == "margin-right" || prop == "margin-inline-start" || prop == "margin-inline-end" {
+        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+            let left = prop == "margin-left" || prop == (if st.direction is .Rtl { "margin-inline-end" } else { "margin-inline-start" })
+            set_side_margin(mut st, l, left)
         }
     } else if prop == "margin-inline" {
         let parts = split_top_level_ws(val)
-        if parts.len() == 1u64 {
-            if crimson.core.ascii_lower(parts[0u64]) == "auto" {
-                st.margin_left_auto = true; st.margin_right_auto = true
-                st.margin_left = 0.0; st.margin_right = 0.0
-            } else if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                let px = Length.resolve_px(l, 0.0, 0.0)
-                st.margin_left_auto = false; st.margin_right_auto = false
-                st.margin_left = px; st.margin_right = px
-            }
-        } else if parts.len() == 2u64 {
-            let (left, right) = if st.direction is .Rtl { (1u64, 0u64) } else { (0u64, 1u64) }
-            if crimson.core.ascii_lower(parts[left]) == "auto" {
-                st.margin_left_auto = true; st.margin_left = 0.0
-            } else if parse_length_full(parts[left], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                st.margin_left_auto = false; st.margin_left = Length.resolve_px(l, 0.0, 0.0)
-            }
-            if crimson.core.ascii_lower(parts[right]) == "auto" {
-                st.margin_right_auto = true; st.margin_right = 0.0
-            } else if parse_length_full(parts[right], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                st.margin_right_auto = false; st.margin_right = Length.resolve_px(l, 0.0, 0.0)
+        if parts.len() == 1u64 || parts.len() == 2u64 {
+            let (a, b) = if st.direction is .Rtl { (parts.len() - 1u64, 0u64) } else { (0u64, parts.len() - 1u64) }
+            if parse_length_full(parts[a], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l)
+                && parse_length_full(parts[b], elem_font_px, root_font_px, vp_w, vp_h) is .Some(r) {
+                set_side_margin(mut st, l, true)
+                set_side_margin(mut st, r, false)
             }
         }
     } else if prop == "margin-block" {
@@ -412,7 +451,7 @@ priv fn apply_decl(
             st.border_bottom = eff
             st.border_left = eff
         }
-    } else if prop == "border-top" || prop == "border-right" || prop == "border-bottom" || prop == "border-left" {
+    } else if prop.starts_with("border-") && border_sides(prop, st.writing_mode, st.direction) is .Some((top, right, bottom, left)) {
         let has_w = false
         let saw_style = false
         let is_none = false
@@ -428,10 +467,10 @@ priv fn apply_decl(
                 if parse_border_style_value(ltp) is .Some(bs) { st.border_style = bs }
             } else if parse_color_with_current(tp, st.color) is .Some(c) {
                 st.border_color = c
-                if prop == "border-top" { st.border_top_color = c }
-                else if prop == "border-right" { st.border_right_color = c }
-                else if prop == "border-bottom" { st.border_bottom_color = c }
-                else { st.border_left_color = c }
+                if top { st.border_top_color = c }
+                if right { st.border_right_color = c }
+                if bottom { st.border_bottom_color = c }
+                if left { st.border_left_color = c }
             } else if parse_border_width_token(tp, elem_font_px, root_font_px, vp_w, vp_h) is .Some(px) {
                 bw = px
                 has_w = true
@@ -439,10 +478,10 @@ priv fn apply_decl(
         }
         if is_none || has_w || saw_style {
             let eff = if is_none { 0.0 } else if has_w { bw } else { 3.0 }
-            if prop == "border-top" { st.border_top = eff }
-            else if prop == "border-right" { st.border_right = eff }
-            else if prop == "border-bottom" { st.border_bottom = eff }
-            else { st.border_left = eff }
+            if top { st.border_top = eff }
+            if right { st.border_right = eff }
+            if bottom { st.border_bottom = eff }
+            if left { st.border_left = eff }
         }
     } else if prop == "border-color" {
         let parts = split_top_level_ws(val)
@@ -1126,10 +1165,12 @@ priv fn apply_decl(
         st.grid_auto_flow_column = lv.contains("column")
         st.grid_auto_flow_dense = lv.contains("dense")
     } else if prop == "justify-items" {
-        if lv == "center" { st.justify_items = .Center }
-        else if lv == "flex-start" || lv == "start" || lv == "left" { st.justify_items = .FlexStart }
-        else if lv == "flex-end" || lv == "end" || lv == "right" { st.justify_items = .FlexEnd }
-        else { st.justify_items = .Stretch }
+        st.justify_items = item_alignment(lv, true) ?? .Stretch
+    } else if prop == "place-items" {
+        if parse_place_items(lv) is .Some((a, j)) {
+            st.align_items = a
+            st.justify_items = j
+        }
     } else if prop == "align-content" {
         if lv == "normal" { st.align_content = .Normal }
         else if lv == "stretch" { st.align_content = .Stretch }
@@ -1198,11 +1239,7 @@ priv fn apply_decl(
         else if lv == "space-evenly" { st.justify_content = .SpaceEvenly }
         else { st.justify_content = .FlexStart }
     } else if prop == "align-items" {
-        if lv == "center" { st.align_items = .Center }
-        else if lv == "baseline" || lv == "first baseline" { st.align_items = .Baseline }
-        else if lv == "flex-start" || lv == "start" { st.align_items = .FlexStart }
-        else if lv == "flex-end" || lv == "end" { st.align_items = .FlexEnd }
-        else { st.align_items = .Stretch }
+        st.align_items = item_alignment(lv, false) ?? .Stretch
     } else if prop == "align-self" {
         if lv == "auto" { st.align_self = .Auto }
         else if lv == "center" { st.align_self = .Center }
@@ -1455,6 +1492,14 @@ priv fn apply_decl(
         }
     } else if prop == "mask-image" || prop == "-webkit-mask-image" {
         st.mask_opaque_pair = opaque_mask_pair(lv, st.color)
+        st.mask_url_id = 0u32
+        if lv.starts_with("url(") && lv.ends_with(")") && split_top_level(val, 44u8).len() == 1u64 {
+            if extract_css_url(val) is .Some(src) && !src.is_empty() {
+                st.mask_url_id = intern_style_name(mut arena, src)
+            }
+        }
+    } else if prop == "mask-size" || prop == "-webkit-mask-size" {
+        st.mask_cover = lv == "cover"
     } else if prop == "mask-clip" || prop == "-webkit-mask-clip" {
         let clips = split_top_level(lv, 44u8)
         st.mask_border_content = clips.len() == 2u64 &&
@@ -1463,6 +1508,8 @@ priv fn apply_decl(
     } else if prop == "mask-composite" || prop == "-webkit-mask-composite" {
         st.mask_exclude = lv == "exclude" || lv == "xor"
     } else if prop == "mask" || prop == "-webkit-mask" {
+        st.mask_url_id = 0u32
+        st.mask_cover = false
         st.mask_opaque_pair = false
         st.mask_border_content = false
         st.mask_exclude = false

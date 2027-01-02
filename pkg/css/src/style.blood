@@ -193,6 +193,7 @@ pub enum MixBlendMode {
     Overlay
     Darken
     Lighten
+    HardLight
 }
 
 @derive(Copy, Eq, Show)
@@ -404,6 +405,8 @@ pub struct ComputedStyle {
 
     pub margin_top: f32 = 0.0
     pub margin_right: f32 = 0.0
+    pub margin_left_fraction: f32 = 0.0
+    pub margin_right_fraction: f32 = 0.0
     pub margin_bottom: f32 = 0.0
     pub margin_left: f32 = 0.0
     pub margin_left_auto: bool = false
@@ -431,6 +434,7 @@ pub struct ComputedStyle {
     pub has_explicit_font_size: bool = false
     pub font_optical_sizing: bool = true
     pub font_instance: u8 = 0u8
+    pub font_face_scale: f32 = 1.0
     pub font_list_id: u32 = 0u32
     pub font_weight: u16 = 400u16
     pub font_bold: bool = false
@@ -470,6 +474,8 @@ pub struct ComputedStyle {
     pub grid_cols: u8 = 0u8
     pub grid_min_col_px: f32 = 0.0
     pub text_transform: TextTransform = .None
+    // Number of stable inline gutters requested by scrollbar-gutter.
+    pub scrollbar_gutter_edges: u8 = 0u8
     pub overflow_anchor_none: bool = false
     pub visibility_hidden: bool = false
     pub shadow_dx: f32 = 0.0
@@ -597,6 +603,8 @@ pub struct ComputedStyle {
     pub filter_invert: f32 = 0.0
     pub filter_saturate: f32 = 1.0
     pub mix_blend_mode: MixBlendMode = .Normal
+    pub mask_url_id: u32 = 0u32
+    pub mask_cover: bool = false
     pub mask_opaque_pair: bool = false
     pub mask_border_content: bool = false
     pub mask_exclude: bool = false
@@ -618,14 +626,14 @@ pub struct ComputedStyle {
 
 pub fn ComputedStyle.font_spec(st: ComputedStyle) -> crimson.core.FontSpec {
     crimson.core.FontSpec {
-        size_px: st.font_size
+        size_px: st.font_size * st.font_face_scale
         bold: st.font_bold
         instance: st.font_instance
         italic: st.font_italic
         letter_spacing: st.letter_spacing
         monospace: st.font_mono
         serif: st.font_serif && !st.font_mono
-        family: if st.font_mono && !(st.font_family is .Web { .. }) { .Default } else { st.font_family }
+        family: if st.font_mono && !(st.font_family is .Web { .. }) && !(st.font_family is .CourierNew) { .Default } else { st.font_family }
     }
 }
 

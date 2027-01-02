@@ -1,0 +1,17 @@
+namespace crimson.css
+
+test "logical borders map both axes after writing mode and direction resolve" {
+    let doc = crimson.dom.Document.new()
+    let first = doc.create_element("div")
+    let second = doc.create_element("div")
+    doc.append_child(doc.root, first)
+    doc.append_child(first, second)
+    doc.set_attr(first, "style", "border-inline:1px solid red; border-inline-start:2px solid blue; border-block-end:4px solid green; direction:rtl")
+    doc.set_attr(second, "style", "border-inline:3px solid red; border-inline-start:initial; border-block-start:5px solid blue; writing-mode:vertical-rl")
+    let styles = compute_styles(doc, [])
+    let a = styles.get(first)
+    assert a.border_top == 0.0 && a.border_right == 2.0 && a.border_bottom == 4.0 && a.border_left == 1.0
+    assert a.border_left_color.r == 255u8 && a.border_right_color.b == 255u8
+    let b = styles.get(second)
+    assert b.border_top == 3.0 && b.border_right == 5.0 && b.border_bottom == 0.0 && b.border_left == 0.0
+}

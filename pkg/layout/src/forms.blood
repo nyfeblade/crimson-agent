@@ -370,7 +370,16 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             if styles.before_style(id) is .Some(bst) {
                 if styles.before_content(id) is .Some(bcont) {
                     let (pmin, pmax) = estimate_pseudo_min_max(fonts, bst, bcont)
-                    if block_display(bst) {
+                    if is_row_flex && pmax > 0.0 {
+                        if flex_vis_cnt > 0u64 {
+                            flex_row_max += flex_cgap
+                            if !st.flex_wrap { flex_row_min += flex_cgap }
+                        }
+                        flex_row_max += pmax
+                        if st.flex_wrap { flex_row_min = crimson.core.max_f32(flex_row_min, pmin) }
+                        else { flex_row_min += pmin }
+                        flex_vis_cnt += 1u64
+                    } else if block_display(bst) {
                         if pmin > best_min { best_min = pmin }
                         if pmax > best_max { best_max = pmax }
                     } else if pmax > 0.0 {
@@ -467,7 +476,16 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             if styles.after_style(id) is .Some(ast) {
                 if styles.after_content(id) is .Some(acont) {
                     let (pmin, pmax) = estimate_pseudo_min_max(fonts, ast, acont)
-                    if block_display(ast) {
+                    if is_row_flex && pmax > 0.0 {
+                        if flex_vis_cnt > 0u64 {
+                            flex_row_max += flex_cgap
+                            if !st.flex_wrap { flex_row_min += flex_cgap }
+                        }
+                        flex_row_max += pmax
+                        if st.flex_wrap { flex_row_min = crimson.core.max_f32(flex_row_min, pmin) }
+                        else { flex_row_min += pmin }
+                        flex_vis_cnt += 1u64
+                    } else if block_display(ast) {
                         if inline_max_acc > best_max { best_max = inline_max_acc }
                         if inline_min_acc > best_min { best_min = inline_min_acc }
                         inline_max_acc = 0.0

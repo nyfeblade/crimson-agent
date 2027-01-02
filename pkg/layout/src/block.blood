@@ -413,6 +413,7 @@ priv fn layout_block_flow(
     shrink_children: bool
     mut pending: Vec<PositionedGroup>
     mut abs_kids: Vec<crimson.core.NodeId>
+    mut static_offsets: Vec<(u64, f32)>
     mut active_floats: Vec<FloatRect>
     depth: u64
 ) -> (f32, f32) {
@@ -488,6 +489,13 @@ priv fn layout_block_flow(
 
         // Position: absolute / fixed children are out of flow
         if doc.nodes[k.index()].kind is .Element && is_out_of_flow(kst) {
+            // Auto block insets retain the normal flow position. Store it
+            // relative to the host so late flex/grid placement moves it too.
+            if kst.position is .Absolute && kst.top.is_auto() && kst.bottom.is_auto()
+                && !has_non_ws_inline_items(pending_inline) {
+                let outside = boxes[box_id.index()].style.margin_top - st.margin_top
+                static_offsets.push((abs_kids.len(), cursor_y - cy - outside))
+            }
             abs_kids.push(k)
             continue
         }

@@ -1,6 +1,24 @@
 /// CSS property value parsers (box edges, URLs, transforms, gradients, shadows, backgrounds, durations, filters) (`crimson.css`).
 namespace crimson.css
 
+// Keep the affine part of percentage margins until the containing block is known.
+priv fn set_side_margin(mut st: ComputedStyle, length: Length, left: bool) {
+    let fraction = match length {
+        .Percent { v } => v / 100.0
+        .Calc { pct, .. } => pct / 100.0
+        _ => 0.0
+    }
+    if left {
+        st.margin_left = length.resolve_px(0.0, 0.0)
+        st.margin_left_fraction = fraction
+        st.margin_left_auto = length.is_auto()
+    } else {
+        st.margin_right = length.resolve_px(0.0, 0.0)
+        st.margin_right_fraction = fraction
+        st.margin_right_auto = length.is_auto()
+    }
+}
+
 priv fn parse_four_edges(val: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> (f32, f32, f32, f32, bool, bool, bool, bool) {
     let parts = split_top_level_ws(val)
     let vals: Vec<f32> = []
@@ -328,6 +346,7 @@ priv fn parse_mix_blend_mode(lv: str) -> MixBlendMode {
     if lv == "multiply" { .Multiply }
     else if lv == "screen" { .Screen }
     else if lv == "overlay" { .Overlay }
+    else if lv == "hard-light" { .HardLight }
     else if lv == "darken" { .Darken }
     else if lv == "lighten" { .Lighten }
     else { .Normal }
@@ -1060,6 +1079,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "overflow" { set_overflow(mut st, src.overflow_x, src.overflow_y) }
     else if prop == "overflow-x" { let y = st.overflow_y; set_overflow(mut st, src.overflow_x, y) }
     else if prop == "overflow-y" { let x = st.overflow_x; set_overflow(mut st, x, src.overflow_y) }
+    else if prop == "scrollbar-gutter" { st.scrollbar_gutter_edges = src.scrollbar_gutter_edges }
     else if prop == "overflow-anchor" { st.overflow_anchor_none = src.overflow_anchor_none }
     else if prop == "visibility" { st.visibility_hidden = src.visibility_hidden }
     else if prop == "width" { st.width = src.width }
@@ -1071,21 +1091,38 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "margin" {
         st.margin_top = src.margin_top
         st.margin_right = src.margin_right
+        st.margin_right_fraction = src.margin_right_fraction
+        st.margin_left_fraction = src.margin_left_fraction
         st.margin_bottom = src.margin_bottom
         st.margin_left = src.margin_left
         st.margin_left_auto = src.margin_left_auto
         st.margin_right_auto = src.margin_right_auto
         st.margin_top_auto = src.margin_top_auto
         st.margin_bottom_auto = src.margin_bottom_auto
+    } else if prop == "margin-inline" {
+        st.margin_left = src.margin_left
+        st.margin_right = src.margin_right
+        st.margin_left_fraction = src.margin_left_fraction
+        st.margin_right_fraction = src.margin_right_fraction
+        st.margin_left_auto = src.margin_left_auto
+        st.margin_right_auto = src.margin_right_auto
     } else if prop == "margin-block" {
         st.margin_top = src.margin_top
         st.margin_bottom = src.margin_bottom
         st.margin_top_auto = src.margin_top_auto
         st.margin_bottom_auto = src.margin_bottom_auto
     } else if prop == "margin-top" || prop == "margin-block-start" { st.margin_top = src.margin_top; st.margin_top_auto = src.margin_top_auto }
-    else if prop == "margin-right" { st.margin_right = src.margin_right; st.margin_right_auto = src.margin_right_auto }
+    else if prop == "margin-right" || prop == (if st.direction is .Rtl { "margin-inline-start" } else { "margin-inline-end" }) {
+        st.margin_right = src.margin_right
+        st.margin_right_fraction = src.margin_right_fraction
+        st.margin_right_auto = src.margin_right_auto
+    }
     else if prop == "margin-bottom" || prop == "margin-block-end" { st.margin_bottom = src.margin_bottom; st.margin_bottom_auto = src.margin_bottom_auto }
-    else if prop == "margin-left" { st.margin_left = src.margin_left; st.margin_left_auto = src.margin_left_auto }
+    else if prop == "margin-left" || prop == (if st.direction is .Rtl { "margin-inline-end" } else { "margin-inline-start" }) {
+        st.margin_left = src.margin_left
+        st.margin_left_fraction = src.margin_left_fraction
+        st.margin_left_auto = src.margin_left_auto
+    }
     else if prop == "padding" {
         st.padding_top = src.padding_top
         st.padding_right = src.padding_right
@@ -1179,6 +1216,11 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.border_right_color = src.border_right_color
         st.border_bottom_color = src.border_bottom_color
         st.border_left_color = src.border_left_color
+    } else if prop.starts_with("border-") && border_sides(prop, st.writing_mode, st.direction) is .Some((top, right, bottom, left)) {
+        if top { st.border_top = src.border_top; st.border_top_color = src.border_top_color }
+        if right { st.border_right = src.border_right; st.border_right_color = src.border_right_color }
+        if bottom { st.border_bottom = src.border_bottom; st.border_bottom_color = src.border_bottom_color }
+        if left { st.border_left = src.border_left; st.border_left_color = src.border_left_color }
     } else if prop == "border-color" {
         st.border_color = src.border_color
         st.border_top_color = src.border_top_color
@@ -1248,6 +1290,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         }
     } else if prop == "flex-direction" { st.flex_direction = src.flex_direction }
     else if prop == "justify-content" { st.justify_content = src.justify_content }
+    else if prop == "place-items" { st.align_items = src.align_items; st.justify_items = src.justify_items }
     else if prop == "align-items" { st.align_items = src.align_items }
     else if prop == "align-self" { st.align_self = src.align_self }
     else if prop == "flex-wrap" {
@@ -1284,6 +1327,17 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     } else if prop == "inset-block" {
         st.top = src.top
         st.bottom = src.bottom
+    } else if prop == "mask" || prop == "-webkit-mask" {
+        st.mask_url_id = src.mask_url_id
+        st.mask_cover = src.mask_cover
+        st.mask_opaque_pair = src.mask_opaque_pair
+        st.mask_border_content = src.mask_border_content
+        st.mask_exclude = src.mask_exclude
+    } else if prop == "mask-image" || prop == "-webkit-mask-image" {
+        st.mask_url_id = src.mask_url_id
+        st.mask_opaque_pair = src.mask_opaque_pair
+    } else if prop == "mask-size" || prop == "-webkit-mask-size" {
+        st.mask_cover = src.mask_cover
     } else if prop == "clip" || prop == "clip-path" {
         st.sr_clipped = src.sr_clipped
         if prop == "clip-path" { st.inset_clip = src.inset_clip }

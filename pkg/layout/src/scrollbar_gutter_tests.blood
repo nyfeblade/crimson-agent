@@ -1,0 +1,21 @@
+namespace crimson.layout
+
+test "only the root reserves a stable viewport gutter, even before overflow" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, body)
+    doc.set_attr(body, "style", "margin:0;height:10px;scrollbar-gutter:stable both-edges")
+    let plain = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(p) = plain.get_bounding_client_rect(body) else { assert false; return }
+    assert p.x == 0.0 && p.w == 400.0
+    doc.set_attr(html, "style", "scrollbar-gutter:stable")
+    let one = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(a) = one.get_bounding_client_rect(body) else { assert false; return }
+    assert a.x == 0.0 && a.w == 385.0 && one.viewport_w == 400.0
+    doc.set_attr(html, "style", "scrollbar-gutter:stable both-edges")
+    let both = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(b) = both.get_bounding_client_rect(body) else { assert false; return }
+    assert b.x == 15.0 && b.w == 370.0 && both.viewport_w == 400.0
+}

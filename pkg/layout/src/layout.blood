@@ -83,6 +83,7 @@ priv enum ShrinkMode {
 
 @derive(Copy)
 priv struct LayoutOverrides {
+    margin_basis: f32 = -1.0
     has_forced_bw: bool = false
     forced_bw: f32 = 0.0
     has_forced_bh: bool = false
@@ -101,6 +102,7 @@ priv struct LayoutOverrides {
 priv struct PositionedGroup {
     order: Vec<crimson.core.NodeId> = []
     children: Vec<crimson.core.NodeId> = []
+    static_offsets: Vec<(u64, f32)> = []
     before: bool = false
     after: bool = false
     depth: u64 = 0u64
@@ -119,7 +121,13 @@ priv struct LayoutCtx {
 priv fn alloc_box(mut boxes: Vec<LayoutBox>, styles: crimson.css.StyleTable, node: crimson.core.NodeId, tag: str, st: crimson.css.ComputedStyle) -> crimson.core.BoxId {
     let idx = boxes.len()
     let id = crimson.core.BoxId.from_index(idx)
-    let bg_img = if st.bg_image_url_id > 0u32 { styles.bg_image_url(st.bg_image_url_id) } else { "" }
+    // A solid fill masked by a single image needs only that image, so it
+    // shares the normal request budget, decoder and deduplicated paint key.
+    let bg_img = if st.bg_image_url_id > 0u32 { styles.bg_image_url(st.bg_image_url_id) }
+        else if st.mask_url_id != 0u32 && st.gradient_id == 0u32 && !st.bg_color.is_transparent() {
+            let url = styles.bg_image_url(st.mask_url_id)
+            if url == "data:," { "" } else { url }
+        } else { "" }
     boxes.push(LayoutBox {
         id
         node
@@ -367,6 +375,9 @@ priv fn layout_node_with_floats(
     if st.display is .None {
         return crimson.core.BoxId.none()
     }
+    let basis = if ov.margin_basis >= 0.0 { ov.margin_basis } else { avail_w }
+    st.margin_left += st.margin_left_fraction * basis
+    st.margin_right += st.margin_right_fraction * basis
     if st.max_width_ch > 0.0 {
         st.max_width = .Px { v: st.max_width_ch * fonts.glyph_advance_px(48u32, st.font_spec()) }
     }
@@ -416,10 +427,14 @@ priv fn layout_node_with_floats(
     let implicit_grid = st.display is .Grid && st.grid_cols == 0u8 && st.grid_min_col_px == 0.0
         && st.grid_col_tracks_id == 0u32 && st.grid_auto_col_tracks_id == 0u32
         && st.grid_template_areas_id == 0u32 && !st.grid_auto_flow_column
+    // Aligned lines in auto-width child blocks share the width of the
+    // containing block. Shrinking each line independently loses alignment.
+    let aligned_block = shrink_requested && st.display is .Block && !is_inline_atomic_tag(tag)
+        && (st.text_align is .Center || st.text_align is .Right)
     // Descendants that consume available width (including ratio-only SVGs)
     // need the shrink-to-fit width before they can be laid out.
     if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width &&
-        (auto_float || implicit_grid || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
+        (auto_float || aligned_block || implicit_grid || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
         let (minimum, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node_id, 0u64, false)
         let border_w = crimson.core.min_f32(preferred, crimson.core.max_f32(minimum, cw + horiz_extra))
         cw = clamp_content_width(st, crimson.core.max_f32(0.0, border_w - horiz_extra), avail_w)
@@ -650,6 +665,7 @@ priv fn layout_node_with_floats(
         move raw_kids
     }
     let abs_kids: Vec<crimson.core.NodeId> = []
+    let static_offsets: Vec<(u64, f32)> = []
     let content_h: f32 = 0.0
     let max_used_w: f32 = 0.0
 
@@ -690,19 +706,19 @@ priv fn layout_node_with_floats(
         max_used_w = fw
     } else {
         // Normal Block / InlineBlock / ListItem / TableCell flow with BFC floats, clear, inline-block, and margin collapsing
-        let pass_shrink = !auto_float && !(st.display is .InlineBlock) && shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
+        let pass_shrink = !auto_float && !aligned_block && !(st.display is .InlineBlock) && shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
         // Each flex item establishes an independent formatting context.
         // Its auto height includes its floats, even with visible overflow.
         let parent = doc.nodes[node_id.index()].parent
         let flex_item = doc.is_valid(parent) && styles.get(parent).display is .Flex
         if flex_item || establishes_new_bfc(st, depth) {
             let bfc_floats: Vec<FloatRect> = []
-            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut bfc_floats, depth)
+            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut static_offsets, mut bfc_floats, depth)
             let float_h = crimson.core.max_f32(0.0, max_float_bottom(bfc_floats) - cy)
             content_h = crimson.core.max_f32(bh, float_h)
             max_used_w = bw
         } else {
-            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut parent_floats, depth)
+            let (bh, bw) = layout_block_flow(doc, styles, fonts, mut boxes, box_id, node_id, st, kids, cx, cy, cw, child_avail_h, pass_shrink, mut pending, mut abs_kids, mut static_offsets, mut parent_floats, depth)
             content_h = bh
             max_used_w = bw
         }
@@ -714,7 +730,7 @@ priv fn layout_node_with_floats(
         content_h = crimson.core.max_f32(0.0, content_h - outside_top)
     }
 
-    let final_w = if ov.has_forced_bw || has_ar_width || auto_float {
+    let final_w = if ov.has_forced_bw || has_ar_width || auto_float || aligned_block {
         cw
     } else if st.display is .Table && !table_has_explicit_w && max_used_w > 0.0 {
         clamp_content_width(st, crimson.core.min_f32(cw, max_used_w), avail_w)
@@ -804,7 +820,7 @@ priv fn layout_node_with_floats(
     if !abs_kids.is_empty() || has_oof_before || has_oof_after {
         let order: Vec<crimson.core.NodeId> = if boxes[box_id.index()].children.is_empty() { [] } else { move kids }
         pending.push(PositionedGroup {
-            order: move order, children: move abs_kids, before: has_oof_before, after: has_oof_after, depth
+            order: move order, children: move abs_kids, static_offsets: move static_offsets, before: has_oof_before, after: has_oof_after, depth
         })
         boxes[box_id.index()].positioned_slot = pending.len().to_u32()
     }
@@ -836,8 +852,18 @@ priv fn place_positioned_children(
             }
         }
     }
-    for ak in group.children {
-        let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, ak, ctx, mut pending, group.depth)
+    let offset_index = 0u64
+    for i in 0..group.children.len() {
+        let ak = group.children[i]
+        let child_ctx = ctx
+        if offset_index < group.static_offsets.len() {
+            let (slot_index, offset) = group.static_offsets[offset_index]
+            if slot_index == i {
+                child_ctx.cb_y = boxes[box_id.index()].content_rect.y + offset
+                offset_index += 1u64
+            }
+        }
+        let ab = layout_out_of_flow_child(doc, styles, fonts, mut boxes, ak, child_ctx, mut pending, group.depth)
         if ab.is_some() {
             boxes[box_id.index()].children.push(ab)
         }
@@ -955,7 +981,17 @@ pub fn layout_document_reusing_boxes(
     let start_node = doc.find_first_tag("body") ?? (doc.find_first_tag("html") ?? doc.root)
     let pending: Vec<PositionedGroup> = []
     let root_floats: Vec<FloatRect> = []
-    let root = layout_node_with_floats(doc, styles, fonts, mut boxes, start_node, 0.0, 0.0, viewport_w, viewport_h, false, mut pending, LayoutOverrides {}, mut root_floats, 0u64)
+    // Only the document element propagates scrollbar-gutter to the viewport.
+    // Reserve classic scrollbars even before overflow without shrinking the
+    // backing surface or the viewport-unit reference.
+    let html_node = if doc.nodes[start_node.index()].tag == "body" { doc.nodes[start_node.index()].parent } else { start_node }
+    let edges = if doc.is_valid(html_node) && doc.nodes[html_node.index()].tag == "html" {
+        styles.get(html_node).scrollbar_gutter_edges
+    } else { 0u8 }
+    let gutter = if edges > 0u8 { 15.0 } else { 0.0 }
+    let left_gutter = if edges == 2u8 { gutter } else { 0.0 }
+    let available_w = crimson.core.max_f32(0.0, viewport_w - left_gutter - gutter)
+    let root = layout_node_with_floats(doc, styles, fonts, mut boxes, start_node, left_gutter, 0.0, available_w, viewport_h, false, mut pending, LayoutOverrides {}, mut root_floats, 0u64)
     let images = ImageSelection { vp_w: viewport_w, vp_h: viewport_h }
     if root.is_some() { finish_layout(doc, styles, fonts, mut boxes, root, mut images, mut pending, crimson.core.BoxId.none()) }
     let content_w = viewport_w
@@ -965,7 +1001,7 @@ pub fn layout_document_reusing_boxes(
         let bounds = boxes[root.index()].margin_rect
         content_w = crimson.core.max_f32(viewport_w, crimson.core.max_f32(bounds.right(), right))
         content_h = crimson.core.max_f32(viewport_h, crimson.core.max_f32(bounds.bottom(), bottom))
-        let html = if doc.nodes[start_node.index()].tag == "body" { doc.nodes[start_node.index()].parent } else { start_node }
+        let html = html_node
         let overflow = boxes[root.index()].style.overflow_x
         if doc.is_valid(html) && !(styles.get(html).overflow is .Visible) {
             overflow = styles.get(html).overflow_x
@@ -983,8 +1019,7 @@ pub fn layout_document_reusing_boxes(
         let bg = styles.get(canvas_node)
         if bg.bg_image_url_id > 0u32 { canvas_image = styles.bg_image_url(bg.bg_image_url_id) }
         if bg.gradient_id > 0u32 || !canvas_image.is_empty() {
-            let html_id = if doc.nodes[start_node.index()].tag == "body" { doc.nodes[start_node.index()].parent } else { start_node }
-            let html = styles.get(html_id)
+            let html = styles.get(html_node)
             let auto_h = if root.is_some() { boxes[root.index()].margin_rect.bottom() } else { 0.0 }
             area = crimson.core.Rect.new(0.0, 0.0, html.width.resolve_px(viewport_w, viewport_w), html.height.resolve_px(viewport_h, auto_h))
         }

@@ -1,0 +1,9 @@
+namespace crimson.gpu
+
+test "hard-light display bridge and GPU match software blending" {
+    let mode = blend_mode_from_paint_tag(crimson.paint.mix_blend_mode_tag(.HardLight))
+    assert mode is .HardLight
+    for src in [32u8, 127u8, 128u8, 224u8] {
+        assert gpu_blend_channel(192u8, src, mode) == crimson.paint.blend_channel(192u8, src, .HardLight)
+    }
+}

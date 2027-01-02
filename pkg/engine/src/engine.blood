@@ -428,6 +428,12 @@ pub fn Page.frame_images(page: Page) -> Map<str, bool> {
 pub fn Page.prepare_inline_svgs(mut page: Page, single_frame: bool = false) {
     if !page.defer_inline_svgs { return }
     if single_frame {
+        // Building a second display list to cull inline SVGs is unnecessary
+        // when layout produced none.
+        let any_svg = for i in 0..page.layout.boxes.len() {
+            if !page.layout.boxes[i].svg_markup.is_empty() { break true }
+        } else { false }
+        if !any_svg { return }
         let keys = page.frame_images()
         rasterize_inline_svgs(page.layout, mut page.images, .Some(move keys))
         return

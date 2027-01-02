@@ -1,5 +1,5 @@
 /// W3C Filter Effects Level 1 color/blur post-processing and W3C Compositing Level 1
-/// separable blend modes (`Multiply`, `Screen`, `Overlay`, `Darken`, `Lighten`) for `crimson.paint`.
+/// separable blend modes (`Multiply`, `Screen`, `Overlay`, `HardLight`, `Darken`, `Lighten`) for `crimson.paint`.
 /// Strictly `caps: []`, zero `unsafe`, zero per-frame heap allocations for filters, RGBA8 == BGRA8 parity.
 namespace crimson.paint
 
@@ -14,10 +14,11 @@ pub fn blend_channel(dst: u8, src: u8, mode: crimson.css.MixBlendMode) -> u8 {
             let inv_s = 255u64 - src.to_u64()
             255u8 - div255_round(inv_d * inv_s)
         }
-        .Overlay => {
+        .Overlay | .HardLight => {
             let d = dst.to_f32() / 255.0
             let s = src.to_f32() / 255.0
-            let res = if d <= 0.5 {
+            let control = if mode is .HardLight { s } else { d }
+            let res = if control <= 0.5 {
                 2.0 * d * s
             } else {
                 1.0 - 2.0 * (1.0 - d) * (1.0 - s)
