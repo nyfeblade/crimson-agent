@@ -128,7 +128,11 @@ crimson screenshot https://example.org/ -o page.png --strict
 crimson screenshot https://shop.example/ -o shop.png --style-origin https://static.example
 ```
 
-The optional HTTPS origin grants anonymous stylesheet requests only. On [14 saved pages replayed three times](docs/capture-replay.md), median PNG capture took **225 ms** for Crimson and **224 ms** for blood-browser. Median pixel mismatch against Chromium fell from 9.44% to **4.69%**. Blood-browser measured 0.63%. Six of Crimson’s 42 PNGs reported missing images. Replays use a saved DOM with scripts disabled. See [live loads and limitations](docs/visual-capture.md) for the earlier network test.
+The optional HTTPS origin grants anonymous stylesheet requests only.
+
+On [14 saved pages replayed three times](docs/capture-accuracy.md), median PNG capture took **101.5 ms** for Crimson and **191.7 ms** for blood-browser. Crimson used **43.0 MiB** median peak RSS. Blood-browser led on p95 latency and visual accuracy. Median pixel mismatch against Chromium fell from 4.69% to **4.31%** for Crimson. Blood-browser measured 0.63%. Two pages met the under-1% target in Crimson.
+
+Six of Crimson’s 42 captures flagged missing images. A 15th URL, Product Hunt, denied the original source capture. Replays use saved DOMs with scripts disabled. See [live loads and limitations](docs/visual-capture.md) for the earlier network test.
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
