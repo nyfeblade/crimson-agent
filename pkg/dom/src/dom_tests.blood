@@ -1225,3 +1225,16 @@ test "only the first legend escapes a disabled fieldset" {
         assert doc.is_disabled(edit) == expected
     }
 }
+
+test "stylesheet lookup follows late insertion and removal" {
+    let doc = Document.new()
+    assert doc.find_all_tag("style").is_empty() && doc.find_all_tag("link").is_empty()
+    let sheet = doc.create_foreign_element("STYLE")
+    let link = doc.create_element("LINK")
+    assert doc.find_all_tag("style").is_empty()
+    doc.append_child(doc.root, sheet)
+    doc.append_child(doc.root, link)
+    assert doc.find_all_tag("style").len() == 1u64 && doc.find_all_tag("link").len() == 1u64
+    assert doc.remove_child(doc.root, sheet)
+    assert doc.find_all_tag("style").is_empty()
+}

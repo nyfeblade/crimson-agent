@@ -223,6 +223,7 @@ priv fn scan_balanced_block(src: str, start: u64) -> u64 {
 }
 
 priv struct ParseState {
+    text_only: bool = false
     rules: Vec<Rule>
     layer_order: Vec<str>
     keyframes: Vec<CssKeyframesRule>
@@ -497,16 +498,20 @@ priv fn declaration_name(name: str) -> str {
     if name.starts_with("--") { name.clone() } else { crimson.core.ascii_lower(name) }
 }
 
-priv fn parse_single_decl(raw_decl: str) -> Option<Declaration> {
+priv fn parse_single_decl(raw_decl: str, text_only: bool = false) -> Option<Declaration> {
     let d = raw_decl.trim()
     if d.is_empty() { return .None }
     let colon = try { d.find(":")? }
     if colon is .Ok(ci) {
         let prop = declaration_name(d[0..ci].trim())
+        // Discard irrelevant declarations before allocating values and rule
+        // lists. Custom properties can feed the visible cascade via var().
+        if text_only && prop != "display" && prop != "visibility" && prop != "text-transform" &&
+            prop != "position" && prop != "float" && prop != "content" && prop != "content-visibility" && !prop.starts_with("--") { return .None }
         let val = d[ci + 1..d.len()].trim()
         let important = false
-        let lower_val = crimson.core.ascii_lower(val)
-        if lower_val.ends_with("!important") {
+        if val.len() >= 10u64 && val.byte(val.len() - 10u64) == 33u8 &&
+            crimson.core.ascii_lower(val[val.len() - 10u64..val.len()].clone()) == "!important" {
             important = true
             val = val[0..val.len() - 10u64].trim()
         }
@@ -640,7 +645,7 @@ priv fn parse_rule_body_nested(
                         register_layer_name(mut state.layer_order, full)
                     }
                 }
-            } else if parse_single_decl(raw_stmt) is .Some(d) {
+            } else if parse_single_decl(raw_stmt, state.text_only) is .Some(d) {
                 cur_decls.push(move d)
             }
         }
@@ -870,7 +875,7 @@ pub fn extract_stylesheet_imports(css: str) -> Vec<CssImport> {
     imports
 }
 
-pub fn parse_stylesheet(css_source: str) -> Stylesheet {
+pub fn parse_stylesheet(css_source: str, text_only: bool = false) -> Stylesheet {
     // XHTML and SVG embedded styles can arrive as a complete XML CDATA section.
     let text = css_source.trim()
     let raw_css = if text.len() >= 12u64 && text.starts_with("<![CDATA[") && text.ends_with("]]>") {
@@ -878,6 +883,7 @@ pub fn parse_stylesheet(css_source: str) -> Stylesheet {
     } else { css_source.clone() }
     let src = strip_comments(raw_css)
     let state = ParseState {
+        text_only
         rules: []
         layer_order: []
         keyframes: []

@@ -22,25 +22,6 @@ pub struct VisibleText {
     scripting_disabled: bool
 }
 
-/// Keep only the properties this projection can resolve.
-priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
-    let sheet = crimson.css.parse_stylesheet(source)
-    let rules: Vec<crimson.css.Rule> = []
-    for rule in sheet.rules {
-        let declarations: Vec<crimson.css.Declaration> = []
-        for d in rule.declarations {
-            if d.property.starts_with("--") || d.property == "display" || d.property == "visibility" || d.property == "text-transform" || d.property == "content" || d.property == "content-visibility" {
-                declarations.push(crimson.css.Declaration { property: d.property.clone(), value: d.value.clone(), important: d.important })
-            }
-        }
-        if declarations.is_empty() { continue }
-        let selectors: Vec<str> = []
-        for selector in rule.selectors { selectors.push(selector.clone()) }
-        rules.push(crimson.css.Rule { selectors: move selectors, declarations: move declarations, media_query: rule.media_query.clone() })
-    }
-    crimson.css.Stylesheet { rules: move rules }
-}
-
 priv fn inside_html(doc: crimson.dom.Document, id: crimson.core.NodeId, tag: str) -> bool {
     let parent = doc.nodes[id.index()].parent
     while doc.is_valid(parent) {
@@ -78,20 +59,20 @@ pub fn inline_import(doc: crimson.dom.Document, width: f32, height: f32, scripti
 // Text and deferred geometry must use identical stylesheet precedence.
 priv fn projection_sheets(doc: crimson.dom.Document, width: f32, height: f32, scripting_disabled: bool, css: str, linked: Vec<crimson.dom.LinkedStyle>, full: bool) -> Vec<crimson.css.Stylesheet> {
     let sheets: Vec<crimson.css.Stylesheet> = []
-    if !css.is_empty() { sheets.push(if full { crimson.css.parse_stylesheet(css) } else { text_sheet(css) }) }
+    if !css.is_empty() { sheets.push(crimson.css.parse_stylesheet(css, !full)) }
     let ids = doc.find_all_tag("style")
     let next = 0u64
     for i in 0..(ids.len() + 1u64) {
         while next < linked.len() && linked[next].before <= i {
             let source = linked[next].source
-            sheets.push(if full { crimson.css.parse_stylesheet(source) } else { text_sheet(source) })
+            sheets.push(crimson.css.parse_stylesheet(source, !full))
             next += 1u64
         }
         if i == ids.len() { break }
         let id = ids[i]
         if !active_style(doc, id, width, height, scripting_disabled) { continue }
         let source = doc.text_content(id)
-        sheets.push(if full { crimson.css.parse_stylesheet(source) } else { text_sheet(source) })
+        sheets.push(crimson.css.parse_stylesheet(source, !full))
     }
     move sheets
 }
@@ -109,6 +90,9 @@ priv struct TextStyle {
     block: bool = false
     atomic: bool = false
     items: bool = false
+    contents: bool = false
+    positioned: bool = false
+    floated: bool = false
     trailing_space: bool = false
     automatic: bool = false
     locked: bool = false
@@ -137,6 +121,8 @@ priv fn wins(mut old: Rank, rank: Rank) -> bool {
 priv struct TextCascade {
     style: TextStyle
     display: Rank = Rank {}
+    position: Rank = Rank {}
+    float_value: Rank = Rank {}
     visibility: Rank = Rank {}
     transform: Rank = Rank {}
     after: Rank = Rank {}
@@ -200,13 +186,15 @@ priv fn text_keyword(rules: VisibleText, doc: crimson.dom.Document, id: crimson.
 
 priv fn apply_text(mut c: TextCascade, rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, ua: TextStyle, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
     for d in declarations {
-        if d.property != "display" && d.property != "visibility" && d.property != "content-visibility" && d.property != "text-transform" { continue }
+        if d.property != "display" && d.property != "position" && d.property != "float" && d.property != "visibility" && d.property != "content-visibility" && d.property != "text-transform" { continue }
         let v = if d.value.starts_with("var(") { text_keyword(rules, doc, id, d.value) } else { crimson.core.ascii_lower(d.value) }
         let revert = v == "revert" || v == "revert-layer"
         let wide = revert || v == "inherit" || v == "initial" || v == "unset"
         // A literal syntax error loses the cascade. A variable that turns
         // out to be unsupported at computed-value time still won it.
         let supported = wide || (if d.property == "display" { text_display(v) }
+            else if d.property == "position" { v == "static" || v == "relative" || v == "sticky" || v == "absolute" || v == "fixed" }
+            else if d.property == "float" { v == "none" || v == "left" || v == "right" || v == "inline-start" || v == "inline-end" }
             else if d.property == "content-visibility" { v == "visible" || v == "hidden" || v == "auto" }
             else if d.property == "visibility" { v == "visible" || v == "hidden" || v == "collapse" }
             else { v == "none" || v == "uppercase" || v == "lowercase" || v == "capitalize" })
@@ -219,12 +207,22 @@ priv fn apply_text(mut c: TextCascade, rules: VisibleText, doc: crimson.dom.Docu
                 c.style.skip = base.skip && !revert
                 c.style.atomic = base.atomic
                 c.style.items = base.items
+                c.style.contents = base.contents
                 c.style.block = base.block
             } else {
                 c.style.skip = v == "none"
+                c.style.contents = v == "contents"
                 c.style.items = v == "flex" || v == "grid" || v.ends_with("-flex") || v.ends_with("-grid") || v.ends_with(" flex") || v.ends_with(" grid")
                 c.style.atomic = c.style.items || v == "inline-block" || v == "inline flow-root" || v == "inline-table"
                 c.style.block = v != "contents" && !v.starts_with("inline") && v != "ruby" && v != "-webkit-inline-box"
+            }
+        } else if d.property == "position" {
+            if wins(mut c.position, rank) {
+                c.style.positioned = v == "absolute" || v == "fixed" || v == "inherit" && parent.positioned
+            }
+        } else if d.property == "float" {
+            if wins(mut c.float_value, rank) {
+                c.style.floated = !wide && v != "none" || v == "inherit" && parent.floated
             }
         } else if d.property == "content-visibility" {
             if !wins(mut c.content, rank) { continue }
@@ -290,8 +288,10 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
         apply_text(mut c, rules, doc, id, parent, ua, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
     }
     // A winning unresolved reference must withhold the answer.
-    c.style.unresolved = c.display.unresolved || c.visibility.unresolved || c.content.unresolved || c.transform.unresolved
-    if parent.items { c.style.block = true }
+    c.style.unresolved = c.display.unresolved || c.position.unresolved || c.float_value.unresolved || c.visibility.unresolved || c.content.unresolved || c.transform.unresolved
+    // Position and float affect the outer display after the cascade. A
+    // display:contents wrapper has no box of its own to blockify.
+    if !c.style.contents && (parent.items || c.style.positioned || c.style.floated) { c.style.block = true }
     // A non-atomic inline box cannot establish containment.
     if !c.style.block && !c.style.atomic { c.style.locked = false }
     c.style

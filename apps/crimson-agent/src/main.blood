@@ -634,8 +634,10 @@ pub fn main() -> u8 {
         let style_origin = ""
         let module_origin = ""
         let interactive = channel.is_empty() || channel == "mcp"
-        let visible_default = !cli && (interactive || channel == "--with-source") && args.len() > skip && args[skip] == "--visible"
-        if visible_default { skip += 1u64 }
+        let agent = !cli && (interactive || channel == "--with-source")
+        let policy = agent && args.len() > skip && (args[skip] == "--visible" || args[skip] == "--dom")
+        let visible_default = channel == "--worker" || agent && (!policy || args[skip] != "--dom")
+        if policy { skip += 1u64 }
         let sandbox = !cli && interactive && args.len() == skip + 1u64 && args[skip] == "--offline-sandbox"
         if !cli && !sandbox && args.len() > skip {
             if args.len() < skip + 2u64 || args[skip] != "--origin" || !valid_origin(args[skip + 1u64]) { return cli_error(USAGE) }

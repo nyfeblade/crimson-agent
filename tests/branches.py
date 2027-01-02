@@ -82,7 +82,8 @@ class Branches(unittest.TestCase):
     def test_visible_read_requires_projection_acknowledgement(self):
         with Client(EXE) as client:
             page = client.document('<p><i hidden>$98</i>$24</p>')
-            self.assertEqual(page.call('text', selector='p'), '$98$24')
+            self.assertEqual(page.call('text', selector='p'), '$24')
+            self.assertEqual(page.call('text', selector='p', visible=False), '$98$24')
             for policy in (None, 'dom'):
                 reply = dict(revision=1, result='$98$24')
                 if policy:

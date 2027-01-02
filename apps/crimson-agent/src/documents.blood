@@ -98,15 +98,17 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
     b.css_unavailable = false
     b.styles_width = 0u64
     b.styles_revision = doc.revision
-    let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
     let same = local || b.exporting
+    // No resource grant. Let check_projection inspect just the active links
+    // at the requested viewport without constructing a queue of every URL.
+    if (!same && b.style_origin.is_empty()) || b.live_origin.is_empty() { return }
+    let sheets = crimson.engine.document_stylesheets(doc, doc.base_url)
     let loopback = same && b.live_origin.starts_with("http://127.0.0.1:")
     let request_limit = if b.exporting { 96u64 } else { 8u64 }
     let byte_limit = if b.exporting { 8388608u64 } else { 2097152u64 }
     let bytes = 0u64
     for saved in b.loaded_styles { bytes += saved.source.len() }
     for href in sheets {
-        if (!same && b.style_origin.is_empty()) || b.live_origin.is_empty() { b.css_unavailable = true; break }
         if b.style_requests.contains(href) { continue }
         if b.style_requests.len() >= request_limit { b.css_unavailable = true; break }
         // Interactive loopback sessions can load anonymous sheets from the
@@ -137,6 +139,15 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
 priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f32, height: f32) {
     b.styles_revision = doc.revision
     b.css_unavailable = false
+    if b.loaded_styles.is_empty() && b.style_order.is_empty() {
+        for id in doc.find_all_tag("link") {
+            if !crimson.engine.projected_stylesheet_url(doc, id, width, height).is_empty() {
+                b.css_unavailable = true
+                break
+            }
+        }
+        return
+    }
     let order: Vec<crimson.dom.LinkedStyle> = []
     let request_limit = if b.exporting { 96u64 } else { 8u64 }
     let byte_limit = if b.exporting { 8388608u64 } else { 2097152u64 }
@@ -178,11 +189,7 @@ priv fn check_projection(mut b: Browser, doc: crimson.dom.Document, r: Request, 
     if !changed && b.styles_width == r.width && b.styles_height == r.height { return }
     let w = r.width.to_f32()
     let h = r.height.to_f32()
-    if !b.loaded_styles.is_empty() || !b.style_requests.is_empty() || b.css_unavailable { check_linked_styles(mut b, doc, w, h) }
-    else if changed || b.styles_width != 0u64 {
-        b.styles_revision = doc.revision
-        b.css_unavailable = !crimson.engine.document_stylesheets(doc, doc.base_url).is_empty()
-    }
+    check_linked_styles(mut b, doc, w, h)
     b.styles_width = r.width
     b.styles_height = r.height
     if b.css_unavailable { return }

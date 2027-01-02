@@ -60,8 +60,10 @@ pub struct Document {
     priv last_value_revision: u64 = 0u64
     live_values: Map<u64, str> = Map.new<u64, str>()
     // A negative hint stays valid across arbitrary reparenting. Once an
-    // iframe exists in the arena (even detached), use normal traversal.
+    // matching element exists in the arena (even detached), use normal traversal.
     priv has_iframe: bool = false
+    priv has_style: bool = false
+    priv has_link: bool = false
     pub has_duplicate_ids: bool = false
     pub shadow_root_count: u64 = 0u64
 }
@@ -123,6 +125,8 @@ pub fn Document.create_element(mut doc: Document, tag: str) -> crimson.core.Node
     let id = crimson.core.NodeId.from_index(idx)
     let lower_tag = crimson.core.ascii_lower(tag)
     if lower_tag == "iframe" { doc.has_iframe = true }
+    if lower_tag == "link" { doc.has_link = true }
+    if lower_tag == "style" { doc.has_style = true }
     doc.nodes.push(Node {
         id
         kind: .Element
@@ -142,6 +146,8 @@ pub fn Document.create_element(mut doc: Document, tag: str) -> crimson.core.Node
 /// Create an element preserving exact tag casing (used for foreign SVG and MathML elements).
 pub fn Document.create_foreign_element(mut doc: Document, tag: str) -> crimson.core.NodeId {
     if same_ascii_name(tag, "iframe") { doc.has_iframe = true }
+    if same_ascii_name(tag, "link") { doc.has_link = true }
+    if same_ascii_name(tag, "style") { doc.has_style = true }
     let idx = doc.nodes.len()
     let id = crimson.core.NodeId.from_index(idx)
     doc.nodes.push(Node {
@@ -1173,6 +1179,8 @@ priv fn collect_tag_dfs(doc: Document, id: crimson.core.NodeId, lower_tag: str, 
 
 pub fn Document.find_all_tag(doc: Document, tag: str) -> Vec<crimson.core.NodeId> {
     if !doc.has_iframe && tag == "iframe" { return [] }
+    if !doc.has_link && tag == "link" { return [] }
+    if !doc.has_style && tag == "style" { return [] }
     let lower = crimson.core.ascii_lower(tag)
     let out: Vec<crimson.core.NodeId> = []
     collect_tag_dfs(doc, doc.root, lower, false, mut out, 0u64)

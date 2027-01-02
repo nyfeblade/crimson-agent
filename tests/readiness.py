@@ -14,8 +14,8 @@ def invoke(args, data):
                           capture_output=True, timeout=10)
 
 
-def send(*requests, mcp=False, visible=False):
-    args = (['mcp'] if mcp else []) + (['--visible'] if visible else []) + sandbox
+def send(*requests, mcp=False, visible=False, dom=False):
+    args = (['mcp'] if mcp else []) + (['--visible'] if visible else ['--dom'] if dom else []) + sandbox
     call = invoke(args, ''.join(json.dumps(q) + '\n' for q in requests))
     call.check_returncode()
     return [json.loads(line) for line in call.stdout.splitlines()]
@@ -36,7 +36,7 @@ cards = """<style>.off{display:none}.price{display:flex}</style>
 <a href="mailto:help@example.org"><span hidden>Contact</span></a>
 <nav hidden><a href="#extra"><span hidden>Extra</span>3</a></nav>"""
 links = dict(op='links', base='https://example.org/', html=cards)
-raw, shown, limited, empty = send(links, dict(links, visible=True),
+raw, shown, limited, empty = send(dict(links, visible=False), links,
                                  dict(links, visible=True, limit=3),
                                  dict(links, visible=True, html='<a>No href</a>'))
 assert [i['text'] for i in raw['result']] == ['Partner$5$8', 'Count2', 'Contact', 'Extra3'], raw
@@ -175,11 +175,15 @@ assert json.loads(good['result']['content'][0]['text'])['result'] == '$24', good
 price = dict(op='text', mode='static', html=html, selector='h1')
 rows = dict(op='extract', selector='h1', fields=[dict(name='label')])
 policies = [price, dict(price, visible=False), dict(price, readable=True), rows, links]
-expected = send(dict(price, visible=True), price, policies[2], dict(rows, visible=True), dict(links, visible=True))
-assert send(*policies, visible=True) == expected
+expected = send(dict(price, visible=True), policies[1], policies[2], dict(rows, visible=True), dict(links, visible=True))
+assert send(*policies) == send(*policies, visible=True) == expected
+assert send(price, dom=True) == send(policies[1])
+assert invoke(['text', '-', '--selector', 'main'], '<main>a<b style="display:none">b</b>c</main>').stdout.strip() == 'ac'
+assert invoke(['text', '-', '--dom', '--selector', 'main'], '<main>a<b style="display:none">b</b>c</main>').stdout.strip() == 'abc'
+assert invoke(['text', '-', '--dom', '--visible'], html).returncode != 0
 assert expected[0]['result'] == 'Now $24' and 'wrong' in expected[1]['result']
 _, *calls = send(*rpc[:2], *[dict(jsonrpc='2.0', id=i, method='tools/call',
-    params=dict(name='browse', arguments=q)) for i, q in enumerate(policies, 2)], mcp=True, visible=True)
+    params=dict(name='browse', arguments=q)) for i, q in enumerate(policies, 2)], mcp=True)
 assert [json.loads(c['result']['content'][0]['text']) for c in calls] == expected
 large = dict(price, html=html + ' ' * 140000)
 assert send(large, visible=True) == send(dict(large, visible=True))
@@ -215,7 +219,11 @@ setTimeout(()=>{document.head.innerHTML='<link rel="stylesheet" href="sale.css">
 opts = ['text', '-', '--live', '--require-settled', '--selector', 'main']
 blocked = invoke([*opts, '--visible'], late_css)
 assert blocked.returncode == 2 and not blocked.stdout and 'stylesheet_unavailable' in blocked.stderr, blocked
-normal = invoke(opts, late_css)
+guarded = invoke(opts, late_css)
+assert guarded.returncode == 2 and not guarded.stdout and 'stylesheet_unavailable' in guarded.stderr, guarded
+partial = invoke(['text', '-', '--live'], late_css)
+assert partial.stdout.strip() == '$99' and 'stylesheet_unavailable' in partial.stderr, partial
+normal = invoke([*opts, '--dom'], late_css)
 assert normal.returncode == 0 and normal.stdout.strip() == '$99' and not normal.stderr, normal
 ignored = invoke([*opts, '--visible'], late_css.replace('<link ', '<link disabled '))
 assert ignored.returncode == 0 and ignored.stdout.strip() == '$99' and not ignored.stderr, ignored
