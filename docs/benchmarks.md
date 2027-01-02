@@ -1,6 +1,6 @@
 # Crimson Agent benchmark results
 
-[Latest rendering and visible-text comparison](agent-4347627.md) · [Per-page screenshot results](capture-layout.md)
+[Latest rendering and visible-text comparison](agent-9afc3cc.md) · [Per-page screenshot results](capture-default.md)
 
 ## January 1, 2027 · Crimson Agent 18a2892
 

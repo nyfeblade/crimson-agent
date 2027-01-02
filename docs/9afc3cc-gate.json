@@ -1,0 +1,71 @@
+{
+  "hashes": {
+    "previous": "279ffc5617388b9e87d39332c461ec420ed97d515005857e71655b01bd59675f",
+    "current": "854dea85b8ec4ffb7969dae532ece816cb4eef14f37330f4708048f30a3bf4ac"
+  },
+  "metrics": {
+    "previous": {
+      "edit_cpu_ms": 2.821744791666667,
+      "mean_edit_cpu_ms": 2.8516798177083333,
+      "edit_cpu_pct": 26.4272541699117,
+      "cpu_batch_edit_ms": 85.27199999999999,
+      "load_cpu_ms": 19.37,
+      "mean_load_cpu_ms": 19.459688425925926,
+      "load_cpu_pct": 26.76905299819005,
+      "cpu_batch_load_ms": 72.12100000000001,
+      "edit_p50_ms": 6.8740000000000006,
+      "edit_p95_ms": 12.026,
+      "batch_load_ms": 60.4385,
+      "batch_edit_ms": 66.40950000000001,
+      "loaded_mib": 12.949630737304688,
+      "sampled_peak_mib": 14.284787559509276,
+      "peak_p50_mib": 14.219161987304688,
+      "peak_p95_mib": 15.281661987304688,
+      "peak_max_mib": 15.969161987304688,
+      "peaks_at_or_over_20": 0
+    },
+    "current": {
+      "edit_cpu_ms": 3.31771875,
+      "mean_edit_cpu_ms": 3.3338683738425927,
+      "edit_cpu_pct": 26.66235403641974,
+      "cpu_batch_edit_ms": 99.262,
+      "load_cpu_ms": 18.549229166666663,
+      "mean_load_cpu_ms": 18.785295601851853,
+      "load_cpu_pct": 28.295573112335447,
+      "cpu_batch_load_ms": 65.5745,
+      "edit_p50_ms": 7.3155,
+      "edit_p95_ms": 22.502,
+      "batch_load_ms": 58.775000000000006,
+      "batch_edit_ms": 82.85,
+      "loaded_mib": 12.973464012145996,
+      "sampled_peak_mib": 14.417996406555176,
+      "peak_p50_mib": 14.328536987304688,
+      "peak_p95_mib": 15.359786987304688,
+      "peak_max_mib": 15.953536987304688,
+      "peaks_at_or_over_20": 0
+    }
+  },
+  "failures": [
+    "accuracy: saved DOM regression",
+    "live: b5e321bf9378-table1 live answer differs on identical HTML",
+    "steady: steady answer mismatch",
+    "edit_cpu_pct 26.6624 must be <= 18",
+    "load_cpu_pct 28.2956 must be <= 20",
+    "edit_cpu_ms 3.31772 must be <= 1.8",
+    "mean_edit_cpu_ms 3.33387 must be <= 1.8",
+    "edit_p95_ms 22.502 must be < 10",
+    "edit_cpu_ms regressed from 2.82174 to 3.31772",
+    "mean_edit_cpu_ms regressed from 2.85168 to 3.33387",
+    "cpu_batch_edit_ms regressed from 85.272 to 99.262",
+    "edit_p50_ms regressed from 6.874 to 7.3155",
+    "edit_p95_ms regressed from 12.026 to 22.502",
+    "batch_edit_ms regressed from 66.4095 to 82.85",
+    "loaded_mib regressed from 12.9496 to 12.9735",
+    "sampled_peak_mib regressed from 14.2848 to 14.418",
+    "peak_p50_mib regressed from 14.2192 to 14.3285",
+    "peak_p95_mib regressed from 15.2817 to 15.3598"
+  ],
+  "accuracy": null,
+  "live": null,
+  "passed": false
+}

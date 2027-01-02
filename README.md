@@ -130,32 +130,32 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-On [14 saved pages replayed three times](docs/capture-layout.md), **8/14 pages** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.96% to **0.89%**. Mean mismatch fell from 1.94% to 1.31%. MDN had the largest remaining mismatch at 4.34%. Blood Browser’s median was 0.63%.
+On [14 saved pages replayed three times](docs/capture-default.md), **14/14 pages** and **42/42 captures** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.89% to **0.47%**. The worst capture measured 0.88%. Blood Browser’s median was 0.63%.
 
-Median PNG capture took **162.4 ms** in Crimson, 131.9 ms in the previous build and 282.7 ms in Blood Browser. Crimson was faster on 13/14 page medians. Median peak RSS was 43.59 MiB, previously 43.13 MiB. See [seven additional rounds](docs/capture-layout.md#seven-round-png-retest) for CPU and tail latency.
+Median PNG capture took **114.3 ms** in Crimson, 127.5 ms in the previous build and 229.8 ms in Blood Browser. Crimson was faster than Blood Browser on 14/14 page medians. The [seven-round retest](docs/capture-default.md#seven-round-png-retest) measured median elapsed time and peak RSS at 113.40 ms / 36.88 MiB for this build and 129.32 ms / 43.31 MiB previously.
 
-These are development pages with saved DOMs and scripts disabled. The scores include all 12 Crimson captures with warnings. Product Hunt, the 15th URL, returned HTTP 403 during collection and has no pixel score. The [previous capture report](docs/capture-fonts.md) and [earlier live comparison](docs/visual-capture.md) remain available.
+The test uses known, script-free DOM snapshots at 1280 × 800, with the same assets and Chromium reference images. A pixel counts if any RGB channel differs by more than 32/255. The score includes 12 Crimson captures with warnings. Product Hunt, the 15th URL, returned HTTP 403 during collection and has no pixel score. Small missing elements can still matter. See [earlier rendering results](docs/capture-layout.md) and the [live comparison](docs/visual-capture.md).
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
 ## Benchmarks
 
-### January 1, 2027 · Rendering and visible reads
+### January 2, 2027 · Default visible text and rendering
 
-[Source `4347627`](https://github.com/nyfeblade/crimson-agent/tree/4347627e2b6c947c690db919e93d6edb6603314a) · [Full task and resource report](docs/agent-4347627.md) · [Screenshots and timings](docs/capture-layout.md) · [Every task](docs/4347627-results.csv)
+[Source `9afc3cc`](https://github.com/nyfeblade/crimson-agent/tree/9afc3cc3f11a8a77c9d7cc6a628600ee305a46f8) · [Task and resource report](docs/agent-9afc3cc.md) · [Screenshot comparison](docs/capture-default.md) · [Every task](docs/9afc3cc-results.csv)
 
 | Test | Crimson Agent | Blood Browser 0.1.12 |
 | --- | ---: | ---: |
-| Original tasks, either complete reference | 953/1,000 | 902/1,000 |
-| Same original requests scored against visible text only | 801/1,000 | 900/1,000 |
-| [CSS-aware reads on matching saved inputs](docs/4347627-visible.csv) | 1,000/1,000 | 958/1,000 |
-| [Visible reads on the same current HTML](docs/4347627-responses.csv) | 597/600 | 555/600 |
+| **Default reads, visible text only** | **952/1,000** | **900/1,000** |
+| Same run, either DOM or visible text | 952/1,000 | 902/1,000 |
+| [Default reads on matching saved inputs](docs/9afc3cc-visible.csv) | 1000/1,000 | 958/1,000 |
+| [Visible text from identical current HTML](docs/9afc3cc-responses.csv) | 597/600 | 555/600 |
 
-Use `crimson --visible` for a JSONL session or `crimson mcp --visible` for MCP on this source build. This selects CSS-aware reads by default. The original benchmark still requests DOM text. Scoring on the same HTML isolates extraction from network differences. The browser could not load linked stylesheets on 595 reads in the saved replay. With [strict checks](docs/4347627-strict.csv), Crimson withheld 599 answers.
+In **this source build**, text, extracted fields and link labels use available CSS by default. Use `--dom` or `"visible":false` for legacy reads. Missing styles, pending timers and hidden targets can make results unreliable. On the saved replay, 595 replies warned about styles. With [strict checks](docs/9afc3cc-strict.csv) Crimson returned 401 answers, matched 401 and withheld 599. See [how to check a read](docs/AGENT-READS.md).
 
-The previous rendering build completed the 729-task paired replay in 2.39 ms per warm read at the median. This build took 2.55 ms. Both returned all 729 answers correctly in all three rounds. The [seven-round capture check](docs/capture-layout.md#seven-round-png-retest) also shows a regression, from 109.33 to 114.27 ms per PNG.
+The 1,000 tasks include 600 public reads on 378 URLs, 300 local application workflows and 100 local authenticated sessions. Of 48 Crimson misses, 45 matched Chromium on the actual responses and three had no target. We kept all 48 misses. On the [729-task warm run](docs/agent-9afc3cc.md#warm-reads-with-and-without-css), median default latency changed from 2.925 to 3.047 ms, and median sampled RSS from 17.28 to 17.91 MiB.
 
-**17 release checks failed.** The installer still delivers `0.4.5-preview`. See the [release decision](docs/agent-4347627.md#release-decision) and [20-worker reuse test](docs/agent-4347627.md#reused-react-workers) before deploying this build.
+**Packaging remains blocked.** The [unchanged gate](docs/9afc3cc-gate.json) recorded 18 failed checks, including the requirement that default reads still return every raw DOM answer. The installer delivers `0.4.5-preview`. See the [previous run](docs/agent-4347627.md) and [20-worker reuse results](docs/agent-9afc3cc.md#reused-react-workers).
 
 ### Earlier on January 1, 2027 · Verified edits and Enter
 
@@ -262,7 +262,7 @@ Subtracting independent medians would give a misleading estimate of engine time.
 
 ### What the agent actually reads
 
-The table below covers the December 30 candidate. For the new build, see [the visible-text run](docs/benchmarks.md#visible-text-on-identical-inputs--18a2892).
+The table below covers the December 30 candidate. For the latest source build, see [default visible reads](docs/agent-9afc3cc.md#what-a-default-read-returned).
 
 Consider `<main><i hidden>$98</i><b>$24</b></main>`. Both prices are in the page’s document tree (DOM). Only **$24** is visible. A preview JSONL read of `main` returns `$98$24` without warning, even with `"visible":true`. The preview can ignore unknown options. For this markup, `main b` returns `$24`. On a live app, also check that the price has finished updating.
 
@@ -652,12 +652,12 @@ For JSONL or MCP, pair [`"requireSettled":true`](docs/AGENT-READS.md#check-a-res
 
 ### Try the measured candidate
 
-The candidate and main share a version label. To try the exact source from the [latest comparison](docs/benchmarks.md#january-1-2027--crimson-agent-18a2892), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
+The candidate and main share a version label. To try the exact source from the [latest comparison](docs/agent-9afc3cc.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
 
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach 18a2892eea52114f7596bac9272c2d8e51406d7d
+git switch --detach 9afc3cc3f11a8a77c9d7cc6a628600ee305a46f8
 make profiled
 ./bin/crimson-profiled --version
 ```
