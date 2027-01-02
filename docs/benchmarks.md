@@ -1,5 +1,7 @@
 # Crimson Agent benchmark results
 
+[Latest rendering and visible-text comparison](agent-4347627.md) · [Per-page screenshot results](capture-layout.md)
+
 ## January 1, 2027 · Crimson Agent 18a2892
 
 **Crimson 955/1,000 · Blood Browser 905/1,000 · Package gate blocked.** [Task ledger](18a2892-results.csv) · [Candidate 18a2892](https://github.com/nyfeblade/crimson-agent/commit/18a2892eea52114f7596bac9272c2d8e51406d7d) · [Control 500e1ca](https://github.com/nyfeblade/crimson-agent/commit/500e1ca14d14d48b632b8e73e3640b7a7a671675) · [Release rules](RELEASE-GATE.md)

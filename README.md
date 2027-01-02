@@ -130,21 +130,38 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-Across [14 saved pages, three rounds each](docs/capture-fonts.md), Crimson’s median pixel mismatch against Chromium fell from **4.31% to 0.96%**. Seven pages were below 1%. Mean mismatch was 1.94%, with MDN at 5.63%. Blood-browser had a lower median mismatch of 0.63%.
+On [14 saved pages replayed three times](docs/capture-layout.md), **8/14 pages** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.96% to **0.89%**. Mean mismatch fell from 1.94% to 1.31%. MDN had the largest remaining mismatch at 4.34%. Blood Browser’s median was 0.63%.
 
-Median PNG capture took **108.6 ms** in Crimson and **183.5 ms** in blood-browser. The previous Crimson build took 106.8 ms. Crimson’s p95 improved from 597.6 to 493.2 ms, and its highest sampled memory use fell from 382.6 to 149.5 MiB. Median peak memory was 44.0 MiB, previously 43.9 MiB.
+Median PNG capture took **162.4 ms** in Crimson, 131.9 ms in the previous build and 282.7 ms in Blood Browser. Crimson was faster on 13/14 page medians. Median peak RSS was 43.59 MiB, previously 43.13 MiB. See [seven additional rounds](docs/capture-layout.md#seven-round-png-retest) for CPU and tail latency.
 
-These pages were also used to find bugs. Replay used saved DOMs and assets with scripts disabled. Nine Crimson screenshots reported missing images or fonts and remain in the scores. A 15th URL, Product Hunt, returned HTTP 403 when the sources were collected. See the [earlier live comparison](docs/visual-capture.md) for network results.
+These are development pages with saved DOMs and scripts disabled. The scores include all 12 Crimson captures with warnings. Product Hunt, the 15th URL, returned HTTP 403 during collection and has no pixel score. The [previous capture report](docs/capture-fonts.md) and [earlier live comparison](docs/visual-capture.md) remain available.
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
 ## Benchmarks
 
-### January 1, 2027 · Verified edits and Enter
+### January 1, 2027 · Rendering and visible reads
+
+[Source `4347627`](https://github.com/nyfeblade/crimson-agent/tree/4347627e2b6c947c690db919e93d6edb6603314a) · [Full task and resource report](docs/agent-4347627.md) · [Screenshots and timings](docs/capture-layout.md) · [Every task](docs/4347627-results.csv)
+
+| Test | Crimson Agent | Blood Browser 0.1.12 |
+| --- | ---: | ---: |
+| Original tasks, either complete reference | 953/1,000 | 902/1,000 |
+| Same original requests scored against visible text only | 801/1,000 | 900/1,000 |
+| [CSS-aware reads on matching saved inputs](docs/4347627-visible.csv) | 1,000/1,000 | 958/1,000 |
+| [Visible reads on the same current HTML](docs/4347627-responses.csv) | 597/600 | 555/600 |
+
+Use `crimson --visible` for a JSONL session or `crimson mcp --visible` for MCP on this source build. This selects CSS-aware reads by default. The original benchmark still requests DOM text. Scoring on the same HTML isolates extraction from network differences. The browser could not load linked stylesheets on 595 reads in the saved replay. With [strict checks](docs/4347627-strict.csv), Crimson withheld 599 answers.
+
+The previous rendering build completed the 729-task paired replay in 2.39 ms per warm read at the median. This build took 2.55 ms. Both returned all 729 answers correctly in all three rounds. The [seven-round capture check](docs/capture-layout.md#seven-round-png-retest) also shows a regression, from 109.33 to 114.27 ms per PNG.
+
+**17 release checks failed.** The installer still delivers `0.4.5-preview`. See the [release decision](docs/agent-4347627.md#release-decision) and [20-worker reuse test](docs/agent-4347627.md#reused-react-workers) before deploying this build.
+
+### Earlier on January 1, 2027 · Verified edits and Enter
 
 [Source `18a2892`](https://github.com/nyfeblade/crimson-agent/tree/18a2892eea52114f7596bac9272c2d8e51406d7d) · [Full report](docs/benchmarks.md#january-1-2027--crimson-agent-18a2892) · [1,000 tasks](docs/18a2892-results.csv) · [Edit samples](docs/18a2892-edits.csv) · [Release checks](docs/18a2892-gate.json)
 
-**Packaging remains blocked.** Of the 16 previous failures, 6 cleared and 10 persisted. With 4 new failures, [the current total is 14](docs/benchmarks.md#release-decision--18a2892). The installer still delivers `0.4.5-preview`.
+**Packaging was blocked on this build.** Of the 16 previous failures, 6 cleared and 10 persisted. With 4 new failures, [that run recorded 14 failures](docs/benchmarks.md#release-decision--18a2892). The installer still delivers `0.4.5-preview`.
 
 The new [`commit` request](https://github.com/nyfeblade/crimson-agent/blob/18a2892eea52114f7596bac9272c2d8e51406d7d/docs/COMMIT.md) verifies that a list gained exactly one item. It stops after filling if the requested change already happened. In [offline tests](docs/benchmarks.md#verified-list-edits-and-enter--18a2892) it verified **80/80 additions** across ten apps. Against Chromium, plain Enter went from 14 to **33 matching successes on 35 cases**. Crimson refused two cases. Incorrect successes fell from three to zero.
 
