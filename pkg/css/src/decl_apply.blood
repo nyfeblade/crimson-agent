@@ -1382,6 +1382,19 @@ priv fn apply_decl(
                 }
             }
         }
+    } else if prop == "mask-image" || prop == "-webkit-mask-image" {
+        st.mask_opaque_pair = opaque_mask_pair(lv, st.color)
+    } else if prop == "mask-clip" || prop == "-webkit-mask-clip" {
+        let clips = split_top_level(lv, 44u8)
+        st.mask_border_content = clips.len() == 2u64 &&
+            ((clips[0u64] == "content-box" && clips[1u64] == "border-box") ||
+             (clips[1u64] == "content-box" && clips[0u64] == "border-box"))
+    } else if prop == "mask-composite" || prop == "-webkit-mask-composite" {
+        st.mask_exclude = lv == "exclude" || lv == "xor"
+    } else if prop == "mask" || prop == "-webkit-mask" {
+        st.mask_opaque_pair = false
+        st.mask_border_content = false
+        st.mask_exclude = false
     } else if prop == "mix-blend-mode" {
         st.mix_blend_mode = parse_mix_blend_mode(lv)
     } else if prop == "will-change" {
@@ -1472,4 +1485,21 @@ priv fn apply_decl(
         st = apply_animation_shorthand(mut st, val, mut arena)
     }
     st
+}
+
+
+// Two fully opaque alpha masks can be combined geometrically. Never infer
+// coverage from the endpoints alone, since middle stops can be translucent.
+priv fn opaque_mask_pair(value: str, current: crimson.core.Color) -> bool {
+    let layers = split_top_level(value, 44u8)
+    if layers.len() != 2u64 { return false }
+    for layer in layers {
+        if !layer.starts_with("linear-gradient(") { return false }
+        let .Some(g) = parse_gradient_def(layer, current) else { return false }
+        if g.stops.len() < 2u64 { return false }
+        for stop in g.stops {
+            if stop.color.a != 255u8 { return false }
+        }
+    }
+    true
 }

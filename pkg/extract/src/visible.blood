@@ -210,8 +210,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
         return TextStyle { skip: true }
     }
     let ua = TextStyle {
-        skip: doc.hidden_by_default(id) || tag == "datalist" || tag == "rp" ||
-            (tag == "dialog" && !doc.has_attribute(id, "open")),
+        skip: doc.hidden_by_default(id) || tag == "datalist" || tag == "rp",
         block: separates_text(tag) || tag == "details" || tag == "summary" || tag == "form" ||
             tag == "option" || tag == "optgroup" || tag == "fieldset" || tag == "legend",
         invisible: parent.invisible, transform: parent.transform
@@ -223,7 +222,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
             // Generated glyphs are absent from innerText, but whitespace at the
             // end of ::after still collapses the following DOM whitespace.
             if entry.pseudo_elem == "after" {
-                if crimson.css.matches_selector(doc, id, entry.base_selector) is .Some(spec) {
+                if entry.matches(doc, id, crimson.core.NodeId.none()) is .Some(spec) {
                     for d in rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations {
                         if d.property != "content" { continue }
                         let rank = Rank { spec, order: entry.rule_order, important: d.important }
@@ -236,7 +235,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
                 }
             }
             if !entry.pseudo_elem.is_empty() { continue }
-            if crimson.css.matches_selector(doc, id, entry.selector) is .Some(spec) {
+            if entry.matches(doc, id, crimson.core.NodeId.none()) is .Some(spec) {
                 apply_text(mut c, parent, ua, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
             }
         }

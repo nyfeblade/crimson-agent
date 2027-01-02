@@ -23,7 +23,10 @@ priv fn sticky_axis(
 pub fn LayoutBox.scroll_offset(b: LayoutBox, viewport_h: f32, scroll_y: f32) -> f32 {
     if b.style.position is .Fixed { return 0.0 }
     if !(b.style.position is .Sticky) { return scroll_y }
-    sticky_axis(scroll_y, viewport_h, b.border_rect.y, b.border_rect.h, b.style.top, b.style.bottom,
+    // Sticky constraints apply before transforms. finish_layout already
+    // translated this box and its descendants into their painted positions.
+    let y = b.border_rect.y - b.style.transform_ty.resolve_px(b.border_rect.h, 0.0)
+    sticky_axis(scroll_y, viewport_h, y, b.border_rect.h, b.style.top, b.style.bottom,
         b.has_sticky_bounds, b.sticky_min_y, b.sticky_max_y)
 }
 
@@ -31,7 +34,8 @@ pub fn LayoutBox.scroll_offset(b: LayoutBox, viewport_h: f32, scroll_y: f32) -> 
 pub fn LayoutBox.viewport_offset(b: LayoutBox, tree: LayoutTree, parent: crimson.core.Point) -> crimson.core.Point {
     if b.style.position is .Fixed { return crimson.core.Point {} }
     if !(b.style.position is .Sticky) { return parent }
-    let x = sticky_axis(parent.x, tree.viewport_w, b.border_rect.x, b.border_rect.w, b.style.left, b.style.right,
+    let start = b.border_rect.x - b.style.transform_tx.resolve_px(b.border_rect.w, 0.0)
+    let x = sticky_axis(parent.x, tree.viewport_w, start, b.border_rect.w, b.style.left, b.style.right,
         b.has_sticky_bounds, b.sticky_min_x, b.sticky_max_x)
     crimson.core.Point.new(x, b.scroll_offset(tree.viewport_h, parent.y))
 }

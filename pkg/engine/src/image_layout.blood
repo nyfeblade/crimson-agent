@@ -14,8 +14,8 @@ priv fn image_dimensions(img: crimson.paint.DecodedImage, density: f32) -> crims
 
 // A single URL can be selected at different densities by different elements.
 // Reconcile the selected keys on every fresh layout, including src changes.
-priv fn sync_image_sizes(mut page: Page) -> bool {
-    if page.images.is_empty() && page.styles.image_sizes.is_empty() { return false }
+priv fn sync_image_sizes(mut page: Page, probed: Vec<crimson.paint.ProbedImage> = []) -> bool {
+    if probed.is_empty() && page.images.is_empty() && page.styles.image_sizes.is_empty() { return false }
     let changed = false
     for placement in page.layout.image_placements {
         let box = page.layout.boxes[placement.box_id.index()]
@@ -26,7 +26,20 @@ priv fn sync_image_sizes(mut page: Page) -> bool {
             if previous is .Some(old) && old == next { continue }
             page.styles.image_sizes.insert(index, next)
         } else {
-            if previous.is_none() { continue }
+            let known = false
+            for img in probed {
+                if img.key != box.img_src { continue }
+                let w = img.w.to_f32()
+                let h = img.h.to_f32()
+                let next = crimson.css.ImageDimensions { width: w / placement.density, height: h / placement.density, ratio: w / h }
+                if previous != .Some(next) {
+                    page.styles.image_sizes.insert(index, next)
+                    changed = true
+                }
+                known = true
+                break
+            }
+            if known || previous.is_none() { continue }
             let _ = page.styles.image_sizes.remove(index)
         }
         changed = true
@@ -71,10 +84,10 @@ priv fn focus_anchor(page: Page) -> Option<f32> {
 
 // Only clamp and update the animation index once the layout has settled.
 // A provisional image size can temporarily make the document narrower.
-priv fn rebuild_layout(mut page: Page, fonts: crimson.font.FontSet, resolve_images: bool = true) {
+priv fn rebuild_layout(mut page: Page, fonts: crimson.font.FontSet, resolve_images: bool = true, probed: Vec<crimson.paint.ProbedImage> = []) {
     let anchor = focus_anchor(page)
     layout_pass(mut page, fonts)
-    if resolve_images && sync_image_sizes(mut page) { layout_pass(mut page, fonts) }
+    if resolve_images && sync_image_sizes(mut page, probed) { layout_pass(mut page, fonts) }
     if anchor is .Some(before) && flow_top(page.layout, page.layout.root, page.doc.focused_node, 0u64) is .Some(after) {
         page.scroll_y += after - before
     }
@@ -98,8 +111,8 @@ pub fn Page.queue_image(mut page: Page, key: str, move img: crimson.paint.Decode
     true
 }
 
-pub fn Page.finish_images(mut page: Page, fonts: crimson.font.FontSet) {
-    if !sync_image_sizes(mut page) { return }
+pub fn Page.finish_images(mut page: Page, fonts: crimson.font.FontSet, probed: Vec<crimson.paint.ProbedImage> = []) {
+    if !sync_image_sizes(mut page, probed) { return }
     rebuild_layout(mut page, fonts, false)
     finish_reflow(mut page, fonts)
 }

@@ -431,9 +431,6 @@ priv fn layout_node_with_floats(
     }
 
     if tag == "svg" {
-        let svg_buf = std.bytes.Bytes.new()
-        serialize_outer_svg(doc, node_id, mut svg_buf, 0u64)
-        boxes[box_id.index()].svg_markup = svg_buf.to_str() ?? ""
         let attr_w = parse_html_dim(doc.get_attr(node_id, "width") ?? "0")
         let attr_h = parse_html_dim(doc.get_attr(node_id, "height") ?? "0")
         let (vb_w, vb_h) = parse_svg_viewbox(doc.get_attr(node_id, "viewbox") ?? "")
@@ -454,6 +451,9 @@ priv fn layout_node_with_floats(
             nat_h
         }
         let final_h = if ov.has_forced_bh { crimson.core.max_f32(0.0, ov.forced_bh - vert_extra) } else { resolve_height(st, ih, avail_h) }
+        let svg_buf = std.bytes.Bytes.new()
+        serialize_outer_svg(doc, node_id, mut svg_buf, 0u64, final_w, final_h)
+        boxes[box_id.index()].svg_markup = svg_buf.to_str() ?? ""
         set_box_rects(mut boxes, box_id, cx, cy, final_w, final_h)
         return box_id
     }
@@ -568,6 +568,11 @@ priv fn layout_node_with_floats(
         .Some(crimson.core.max_f32(0.0, ov.forced_bh - vert_extra))
     } else if height_is_definite(st.height, avail_h) {
         .Some(resolve_height(st, 0.0, avail_h))
+    } else if st.height.is_auto() && st.aspect_ratio > 0.0 && cw > 0.0 &&
+        (ov.has_forced_bw || !shrink_to_fit || !st.width.is_auto()) {
+        // A definite inline size transfers through the preferred ratio before
+        // resolving percentage heights. Shrink-to-fit widths may still change.
+        .Some(resolve_height(st, aspect_ratio_content_h(st, cw), avail_h))
     } else {
         .None
     }

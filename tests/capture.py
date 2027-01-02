@@ -45,6 +45,19 @@ animated = '''<style>body{margin:0}div{width:100px;height:80px;background:red;
     opacity:0;animation:1s 1s forwards arrive}@keyframes arrive{from{opacity:0}to{opacity:1}}</style><div></div>'''
 assert capture(animated) == reference
 assert capture(animated, '--animations', 'start') != reference
+# Synthetic 8x8 red AVIF. A hidden image can enter the first frame at the
+# end of its animation. Compare deferred decoding with strict eager decoding.
+avif = ('data:image/avif;base64,'
+        'AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGlj'
+        'dAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAKAAAAChp'
+        'aW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAA'
+        'AAAACAAAAAgAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGAAAAABdpcG1h'
+        'AAAAAAAAAAEAAQQBAoMEAAAAMG1kYXQSAAoIGAi/aICGgwIyGheHh4YhhJJJJkEAAJA+tbGCzoDZD9IT23QY')
+photo = '<img style="display:block;width:100px;height:80px" src="' + avif + '">'
+fade = animated.replace('<div></div>', '<div>' + photo + '</div>')
+assert capture(fade) == capture(fade, '--strict')
+assert capture(fade) != capture(fade, '--animations', 'start')
+assert capture(fade, pdf=True) == capture(fade, '--strict', pdf=True)
 svg = '<img width="40" height="40" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2040%27%3E%3Crect%20width=%2740%27%20height=%2740%27%20fill=%27red%27/%3E%3C/svg%3E">'
 assert capture(svg, '--strict') != capture('<img width="40" height="40">')
 

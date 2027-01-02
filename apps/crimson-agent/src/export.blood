@@ -67,10 +67,7 @@ priv fn capture(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut f
     }
     viewport_images(mut b, mut page, fonts)
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
-    if b.exporting && page.has_active_animations {
-        let _ = page.tick_css_animations(0.0, fonts, b.finish_css)
-    }
-    page.prepare_inline_svgs()
+    page.prepare_inline_svgs(b.exporting)
     let fb = page.render_scaled(1.0, mut fonts, .Hidden)
     let bytes = if r.op == "pdf" { pdf_page(fb) } else {
         let .Ok(png) = (try { crimson.paint.encode_png(fb)? }) else { return .Err("png_error") }
@@ -133,6 +130,8 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
     let budget = 8388608u64
     let pixels = 8388608u64
     let changed = false
+    let probed: Vec<crimson.paint.ProbedImage> = []
+    let defer_pixels = b.exporting && !b.strict_export
     let pending = page.take_image_loads(16u64)
     b.image_unavailable = page.has_pending_images()
     for task in pending {
@@ -140,6 +139,13 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
         let .Some((mime, body)) = move image_body(mut b, task.url) else { b.image_unavailable = true; continue }
         if body.len() > budget { b.image_unavailable = true; continue }
         budget -= body.len()
+        if defer_pixels && crimson.paint.avif_dimensions(body.view_of()) is .Some((w, h)) {
+            let area = w.to_u64() * h.to_u64()
+            if area > pixels { b.image_unavailable = true; continue }
+            pixels -= area
+            probed.push(crimson.paint.ProbedImage { key: task.key.clone(), w, h, body: move body })
+            continue
+        }
         let decoded = if crimson.core.ascii_lower(mime).starts_with("image/svg+xml") {
             task.decode_svg(body.view_of())
         } else { crimson.paint.decode_capped(body.view_of(), pixels) }
@@ -149,5 +155,32 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
         pixels -= area
         if page.queue_image(task.key, move img) { changed = true }
     }
-    if changed { page.finish_images(fonts) }
+    if changed || !probed.is_empty() { page.finish_images(fonts, probed) }
+    // Animation can move an image into view or reveal a transparent subtree.
+    // Decide which pixels to materialize only after sampling the capture frame.
+    if b.exporting && page.has_active_animations {
+        let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
+    }
+    if probed.is_empty() { return }
+    let keys = page.frame_images()
+    let failed = false
+    for asset in probed {
+        if keys.lookup_str(asset.key).is_none() { continue }
+        if !install_probed(mut page, asset) { failed = true }
+    }
+    if failed {
+        // Dropping invalid dimensions can bring another image into view.
+        b.image_unavailable = true
+        for asset in probed {
+            if keys.lookup_str(asset.key).is_none() { let _ = install_probed(mut page, asset) }
+        }
+        page.finish_images(fonts)
+    }
+}
+
+priv fn install_probed(mut page: crimson.engine.Page, asset: crimson.paint.ProbedImage) -> bool {
+    let area = asset.w.to_u64() * asset.h.to_u64()
+    let .Some(img) = move crimson.paint.decode_capped(asset.body.view_of(), area) else { return false }
+    if img.w != asset.w || img.h != asset.h { return false }
+    page.queue_image(asset.key, move img)
 }

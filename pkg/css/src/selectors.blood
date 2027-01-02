@@ -5,6 +5,8 @@ pub struct IndexedSelector {
     pub sheet_idx: u64
     pub rule_idx: u64
     pub selector: str
+    tokens: Vec<str> = []
+    class_filter: u64 = 0u64
     pub rule_order: u64
     pub base_selector: str = ""
     pub pseudo_elem: str = ""
@@ -20,6 +22,10 @@ pub struct RuleIndex {
     pub class_buckets: Vec<Vec<u64>>
     pub tag_map: Map<str, u64>
     pub tag_buckets: Vec<Vec<u64>>
+    pub attr_map: Map<str, u64>
+    pub attr_buckets: Vec<Vec<u64>>
+    pub roots: Vec<u64>
+    filter_bits: Map<str, u64>
     pub universal: Vec<u64>
     pub total_rules: u64
 }
@@ -369,9 +375,7 @@ priv fn is_empty_element(doc: crimson.dom.Document, id: crimson.core.NodeId) -> 
     true
 }
 
-priv fn matches_attr_expr(doc: crimson.dom.Document, id: crimson.core.NodeId, raw_inner: str) -> bool {
-    let inner = raw_inner.trim()
-    if inner.is_empty() { return false }
+priv fn attr_parts(inner: str) -> (str, u8, Option<u64>) {
     // Locate first '=' outside quotes
     let eq_idx: Option<u64> = .None
     let quote: u8 = 0u8
@@ -387,7 +391,7 @@ priv fn matches_attr_expr(doc: crimson.dom.Document, id: crimson.core.NodeId, ra
         }
     }
     let .Some(ei) = eq_idx else {
-        return doc.get_attr(id, inner).is_some()
+        return (inner.clone(), 0u8, .None)
     }
 
     let op: u8 = 0u8
@@ -400,6 +404,14 @@ priv fn matches_attr_expr(doc: crimson.dom.Document, id: crimson.core.NodeId, ra
         }
     }
     let aname = inner[0..name_end].trim()
+    (aname.clone(), op, eq_idx)
+}
+
+priv fn matches_attr_expr(doc: crimson.dom.Document, id: crimson.core.NodeId, raw_inner: str) -> bool {
+    let inner = raw_inner.trim()
+    if inner.is_empty() { return false }
+    let (aname, op, idx) = attr_parts(inner)
+    let .Some(ei) = idx else { return doc.has_attribute(id, aname) }
     let rhs = inner[ei + 1..inner.len()].trim()
     let case_i = false
     if rhs.len() >= 2u64 {
@@ -928,9 +940,7 @@ priv fn matches_simple_depth_scoped(
             let elem_tag = doc.nodes[idx].tag
             if pseudo == "root" {
                 spec.class_attr += 1u32
-                let pid = doc.nodes[idx].parent
-                let is_doc_root_el = elem_tag == "html" || (pid.is_some() && doc.is_valid(pid) && doc.nodes[pid.index()].kind is .Document)
-                if !is_doc_root_el { return (false, spec) }
+                if !is_root_element(doc, id) { return (false, spec) }
             } else if pseudo == "link" || pseudo == "any-link" {
                 spec.class_attr += 1u32
                 if (elem_tag != "a" && elem_tag != "area") || doc.get_attr(id, "href").is_none() { return (false, spec) }
@@ -1197,21 +1207,36 @@ pub fn matches_selector_in_shadow(
     matches_tokens_at_scoped(doc, id, tokens, tokens.len() - 1u64, 0u64, .AllowHas, shadow_host)
 }
 
+/// Evaluate the same matcher as matches_selector, reusing the tokens built for indexing.
+pub fn IndexedSelector.matches(entry: IndexedSelector, doc: crimson.dom.Document, id: crimson.core.NodeId, host: crimson.core.NodeId) -> Option<Specificity> {
+    if entry.tokens.is_empty() { return .None }
+    matches_tokens_at_scoped(doc, id, entry.tokens, entry.tokens.len() - 1u64, 0u64, .AllowHas, host)
+}
+
+priv fn is_root_element(doc: crimson.dom.Document, id: crimson.core.NodeId) -> bool {
+    let pid = doc.nodes[id.index()].parent
+    doc.nodes[id.index()].tag == "html" || (pid.is_some() && doc.is_valid(pid) && doc.nodes[pid.index()].kind is .Document)
+}
+
 priv enum BucketKey {
     Id { key: str }
     Class { key: str }
     Tag { key: str }
+    Attr { key: str }
+    Root
     Universal
 }
 
-priv fn extract_rightmost_key(selector: str) -> BucketKey {
-    let tokens = tokenize_complex_selector(selector)
+priv fn extract_rightmost_key(tokens: Vec<str>, depth: u64) -> BucketKey {
     if tokens.is_empty() { return .Universal }
     let compound = tokens[tokens.len() - 1u64]
     if compound == ">" || compound == "+" || compound == "~" { return .Universal }
 
     let found_id = ""
     let found_class = ""
+    if compound == ":root" { return .Root }
+    let found_attr = ""
+    let nested_key = BucketKey.Universal
     let found_tag = ""
     let n = compound.len()
     let i: u64 = 0
@@ -1229,6 +1254,7 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
             if found_class.is_empty() && i > start { found_class = selector_name(compound[start..i].clone()) }
         } else if b == 91u8 {
             i += 1u64
+            let attr_start = i
             let q: u8 = 0u8
             while i < n {
                 let cb = compound.byte(i)
@@ -1237,6 +1263,10 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
                 } else if cb == 34u8 || cb == 39u8 {
                     q = cb
                 } else if cb == 93u8 {
+                    if found_attr.is_empty() {
+                        let (attr, _, _) = attr_parts(compound[attr_start..i].trim())
+                        found_attr = crimson.core.ascii_lower(attr)
+                    }
                     i += 1u64
                     break
                 }
@@ -1244,17 +1274,28 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
             }
         } else if b == 58u8 {
             i += 1u64
+            let pseudo_start = i
             if i < n && compound.byte(i) == 58u8 { i += 1u64 }
             while i < n && compound.byte(i) != 40u8 && compound.byte(i) != 46u8 && compound.byte(i) != 35u8 && compound.byte(i) != 58u8 && compound.byte(i) != 91u8 {
                 i += 1u64
             }
             if i < n && compound.byte(i) == 40u8 {
                 i += 1u64
+                let arg_start = i
                 let pd: i32 = 1
                 while i < n && pd > 0 {
                     if compound.byte(i) == 40u8 { pd += 1 }
                     else if compound.byte(i) == 41u8 { pd -= 1 }
                     i += 1u64
+                }
+                // Only a single positive arm supplies a mandatory key. A list,
+                // :not() or :has() must never filter out a possible match.
+                let pseudo = compound[pseudo_start..arg_start - 1u64]
+                if depth < 8u64 && pd == 0 && (pseudo == "is" || pseudo == "where") {
+                    let arg = compound[arg_start..i - 1u64]
+                    if !arg.contains(",") {
+                        nested_key = extract_rightmost_key(tokenize_complex_selector(arg), depth + 1u64)
+                    }
                 }
             }
         } else {
@@ -1268,7 +1309,50 @@ priv fn extract_rightmost_key(selector: str) -> BucketKey {
     if !found_id.is_empty() { return .Id { key: found_id } }
     if !found_class.is_empty() { return .Class { key: found_class } }
     if !found_tag.is_empty() { return .Tag { key: found_tag } }
-    .Universal
+    if compound.contains(":host") { return .Universal }
+    if !found_attr.is_empty() { return .Attr { key: found_attr } }
+    nested_key
+}
+
+// Reject expensive unkeyed selectors only when a necessary class is absent
+// on the whole path. Bit collisions only cause extra full matches. Stop at a
+// sibling axis and require a guarantee from *every* alternative of :is/:where.
+priv fn path_filter(tokens: Vec<str>, mut bits: Map<str, u64>, depth: u64) -> u64 {
+    if depth > 8u64 { return 0u64 }
+    let i = tokens.len()
+    while i > 0u64 {
+        i -= 1u64
+        let s = tokens[i]
+        if s == "+" || s == "~" { break }
+        if s.starts_with(".") {
+            let name = selector_name(s[1u64..name_end(s, 1u64)].clone())
+            if name.is_empty() || name != name.trim() { return 0u64 }
+            if bits.lookup(name) is .Some(bit) { return bit }
+            let bit = 1u64 << (bits.len() % 64u64)
+            bits.insert(move name, bit)
+            return bit
+        }
+        if s.starts_with(":is(") || s.starts_with(":where(") {
+            let start = if s.starts_with(":is(") { 4u64 } else { 7u64 }
+            let end = start
+            let level = 1u64
+            while end < s.len() {
+                if s.byte(end) == 40u8 { level += 1u64 }
+                if s.byte(end) == 41u8 { level -= 1u64 }
+                if level == 0u64 { break }
+                end += 1u64
+            }
+            if level != 0u64 { return 0u64 }
+            let mask = 0u64
+            for arm in split_top_level(s[start..end], 44u8) {
+                let required = path_filter(tokenize_complex_selector(arm), mut bits, depth + 1u64)
+                if required == 0u64 { mask = 0u64; break }
+                mask = mask | required
+            }
+            if mask != 0u64 { return mask }
+        }
+    }
+    0u64
 }
 
 priv fn insert_bucket(mut map: Map<str, u64>, mut buckets: Vec<Vec<u64>>, key: str, entry_idx: u64) {
@@ -1283,7 +1367,7 @@ priv fn insert_bucket(mut map: Map<str, u64>, mut buckets: Vec<Vec<u64>>, key: s
     }
 }
 
-/// Build an indexed lookup table of active stylesheet rules bucketed by `#id`, `.class`, `tag`, and `universal`.
+/// Build an indexed lookup table of active stylesheet rules bucketed by `#id`, `.class`, `tag`, `[attr]`, `:root`, and `universal`.
 pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleIndex {
     let entries: Vec<IndexedSelector> = []
     let id_map = Map.new<str, u64>()
@@ -1292,6 +1376,10 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
     let class_buckets: Vec<Vec<u64>> = []
     let tag_map = Map.new<str, u64>()
     let tag_buckets: Vec<Vec<u64>> = []
+    let attr_map = Map.new<str, u64>()
+    let attr_buckets: Vec<Vec<u64>> = []
+    let roots: Vec<u64> = []
+    let filter_bits = Map.new<str, u64>()
     let universal: Vec<u64> = []
     let rule_order: u64 = 0
 
@@ -1311,10 +1399,14 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
                 let (base_sel, pseudo_elem) = split_trailing_pseudo_element(sel)
                 if pseudo_elem == "other" { continue }
                 let entry_idx = entries.len()
-                let key = extract_rightmost_key(base_sel)
+                let tokens = tokenize_complex_selector(base_sel)
+                let key = extract_rightmost_key(tokens, 0u64)
+                let class_filter = if key is .Universal { path_filter(tokens, mut filter_bits, 0u64) } else { 0u64 }
                 entries.push(IndexedSelector {
+                    class_filter
                     sheet_idx: si
                     rule_idx: ri
+                    tokens: move tokens
                     selector: sel
                     rule_order
                     base_selector: base_sel
@@ -1326,6 +1418,8 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
                     .Id { key: k } => insert_bucket(mut id_map, mut id_buckets, k, entry_idx)
                     .Class { key: k } => insert_bucket(mut class_map, mut class_buckets, k, entry_idx)
                     .Tag { key: k } => insert_bucket(mut tag_map, mut tag_buckets, k, entry_idx)
+                    .Attr { key: k } => insert_bucket(mut attr_map, mut attr_buckets, k, entry_idx)
+                    .Root => roots.push(entry_idx)
                     .Universal => universal.push(entry_idx)
                 }
             }
@@ -1340,12 +1434,16 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
         class_buckets: move class_buckets
         tag_map: move tag_map
         tag_buckets: move tag_buckets
+        attr_map: move attr_map
+        attr_buckets: move attr_buckets
+        roots: move roots
+        filter_bits: move filter_bits
         universal: move universal
         total_rules: rule_order
     }
 }
 
-/// Return candidate entry indices from matching `#id`, `.class`, `tag`, and `universal` buckets for element `id`.
+/// Return candidate entry indices from matching `#id`, `.class`, `tag`, `[attr]`, `:root`, and `universal` buckets for element `id`.
 pub fn RuleIndex.candidates_for(index: RuleIndex, doc: crimson.dom.Document, id: crimson.core.NodeId) -> Vec<u64> {
     let out: Vec<u64> = []
     if !doc.is_valid(id) { return out }
@@ -1369,6 +1467,16 @@ pub fn RuleIndex.candidates_for(index: RuleIndex, doc: crimson.dom.Document, id:
     let tag = doc.nodes[idx].tag
     if index.tag_map.lookup(tag) is .Some(bi) {
         for ei in index.tag_buckets[bi] { out.push(ei) }
+    }
+    if !index.attr_buckets.is_empty() {
+        for attr in doc.nodes[idx].attrs {
+            if index.attr_map.lookup(crimson.core.ascii_lower(attr.name)) is .Some(bi) {
+                for ei in index.attr_buckets[bi] { out.push(ei) }
+            }
+        }
+    }
+    if is_root_element(doc, id) {
+        for ei in index.roots { out.push(ei) }
     }
     for ei in index.universal { out.push(ei) }
     out

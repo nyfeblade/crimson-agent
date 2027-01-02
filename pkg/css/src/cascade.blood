@@ -230,70 +230,44 @@ priv fn matched_wins(cand: MatchedDecl, cur: MatchedDecl) -> bool {
     cand.order >= cur.order
 }
 
-priv fn resolve_winners(matched: Vec<MatchedDecl>) -> Vec<MatchedDecl> {
-    let winners: Vec<MatchedDecl> = []
-    for m in matched {
-        let wn = winners.len()
-        let replaced = for wi in 0..wn {
-            if winners[wi].prop == m.prop {
-                if matched_wins(m, winners[wi]) {
-                    winners[wi] = MatchedDecl {
-                        prop: m.prop.clone()
-                        val: m.val.clone()
-                        spec: m.spec
-                        important: m.important
-                        layer_rank: m.layer_rank
-                        order: m.order
-                        context_depth: m.context_depth
-                    }
-                }
+// Keep the declaration strings in place. For ordinary properties the list
+// is short and shorthands require cascade order. Custom properties can
+// number in the thousands and are resolved together, independent of order.
+priv fn resolve_winners(matched: Vec<MatchedDecl>, custom: bool = false) -> Vec<u64> {
+    let winners: Vec<u64> = []
+    if custom {
+        let slots = Map.new<str, u64>()
+        for i in 0..matched.len() {
+            let prop = matched[i].prop
+            if slots.lookup_str(prop) is .Some(slot) {
+                if matched_wins(matched[i], matched[winners[slot]]) { winners[slot] = i }
+            } else {
+                slots.insert(prop.clone(), winners.len())
+                winners.push(i)
+            }
+        }
+        return move winners
+    }
+    for i in 0..matched.len() {
+        let found = for slot in 0..winners.len() {
+            let prev = winners[slot]
+            if matched[prev].prop == matched[i].prop {
+                if matched_wins(matched[i], matched[prev]) { winners[slot] = i }
                 break true
             }
-        } else {
-            false
-        }
-        if !replaced {
-            winners.push(MatchedDecl {
-                prop: m.prop.clone()
-                val: m.val.clone()
-                spec: m.spec
-                important: m.important
-                layer_rank: m.layer_rank
-                order: m.order
-                context_depth: m.context_depth
-            })
-        }
+        } else { false }
+        if !found { winners.push(i) }
     }
-
-    // Sort winning declarations in ascending cascade priority order so shorthands/longhands apply accurately
-    let wlen = winners.len()
-    for wi in 1..wlen {
-        let key_m = MatchedDecl {
-            prop: winners[wi].prop.clone()
-            val: winners[wi].val.clone()
-            spec: winners[wi].spec
-            important: winners[wi].important
-            layer_rank: winners[wi].layer_rank
-            order: winners[wi].order
-            context_depth: winners[wi].context_depth
+    for i in 1..winners.len() {
+        let key = winners[i]
+        let j = i
+        while j > 0u64 && !matched_wins(matched[key], matched[winners[j - 1u64]]) {
+            winners[j] = winners[j - 1u64]
+            j -= 1u64
         }
-        let wj = wi
-        while wj > 0u64 {
-            if matched_wins(key_m, winners[wj - 1u64]) { break }
-            winners[wj] = MatchedDecl {
-                prop: winners[wj - 1u64].prop.clone()
-                val: winners[wj - 1u64].val.clone()
-                spec: winners[wj - 1u64].spec
-                important: winners[wj - 1u64].important
-                layer_rank: winners[wj - 1u64].layer_rank
-                order: winners[wj - 1u64].order
-                context_depth: winners[wj - 1u64].context_depth
-            }
-            wj -= 1u64
-        }
-        winners[wj] = move key_m
+        winners[j] = key
     }
-    winners
+    move winners
 }
 
 priv struct CounterEntry {
@@ -612,11 +586,13 @@ priv fn test_bucket(
     host_only: bool
     context_depth: u8
     mut lists: CascadeNodeLists
+    path_classes: u64 = 18446744073709551615u64
 ) {
     let bn = bucket.len()
     for bi in 0..bn {
         let ei = bucket[bi]
         let ent = index.entries[ei]
+        if ent.class_filter != 0u64 && (ent.class_filter & path_classes) == 0u64 { continue }
         let sel_to_match = if ent.pseudo_elem.is_empty() { ent.selector } else { ent.base_selector }
         if host_only && !selector_rightmost_mentions_host(sel_to_match) {
             continue
@@ -626,11 +602,7 @@ priv fn test_bucket(
                 continue
             }
         }
-        let mres = if shadow_host.is_some() {
-            matches_selector_in_shadow(doc, id, sel_to_match, shadow_host)
-        } else {
-            matches_selector(doc, id, sel_to_match)
-        }
+        let mres = ent.matches(doc, id, shadow_host)
         if mres is .Some(sp) {
             let decls = sheets[ent.sheet_idx].rules[ent.rule_idx].declarations
             let dn = decls.len()
@@ -717,24 +689,28 @@ priv fn compute_pseudo_element(
     if matched.is_empty() { return (.None, .None) }
     let winners = resolve_winners(matched)
     let raw_content: Option<str> = .None
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "content" {
             raw_content = .Some(w.val.clone())
         }
     }
     let .Some(cval) = raw_content else { return (.None, .None) }
     // Apply any counter-reset / counter-set / counter-increment on the pseudo-element before evaluating content
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "counter-reset" {
             apply_counter_decl(mut counters, w.val, .Reset, scope_depth, vars)
         }
     }
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "counter-set" {
             apply_counter_decl(mut counters, w.val, .Set, scope_depth, vars)
         }
     }
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "counter-increment" {
             apply_counter_decl(mut counters, w.val, .Increment, scope_depth, vars)
         }
@@ -743,17 +719,20 @@ priv fn compute_pseudo_element(
 
     let pst = ComputedStyle.inherit_from(elem_st)
     pst.display = .Inline
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "font" || w.prop == "font-size" || w.prop == "direction" {
             pst = apply_decl(mut pst, w.prop, w.val, elem_st.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena)
         }
     }
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop == "color" {
             pst = apply_decl(mut pst, w.prop, w.val, pst.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena)
         }
     }
-    for w in winners {
+    for wi in winners {
+        let w = matched[wi]
         if w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "color" && w.prop != "content" {
             pst = apply_decl(mut pst, w.prop, w.val, pst.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena)
         }
@@ -953,7 +932,7 @@ priv fn apply_presentational_attrs(
 
 @derive(Copy)
 priv enum CascadeWalkStep {
-    Enter { id: crimson.core.NodeId, depth: u64, scope_idx: u64 }
+    Enter { id: crimson.core.NodeId, depth: u64, scope_idx: u64, path_classes: u64 }
     Leave { id: crimson.core.NodeId, depth: u64, has_after: bool }
 }
 
@@ -1063,7 +1042,7 @@ priv fn cascade_styles(
 
     // Compute top-down via stack (Enter -> children -> Leave guarantees counter scoping & ::after evaluation)
     let stack: Vec<CascadeWalkStep> = []
-    stack.push(.Enter { id: doc.root, depth: 0u64, scope_idx: 0u64 })
+    stack.push(.Enter { id: doc.root, depth: 0u64, scope_idx: 0u64, path_classes: 0u64 })
     while !stack.is_empty() {
         let step = stack.pop() ?? .Leave { id: doc.root, depth: 0u64, has_after: false }
         match step {
@@ -1081,7 +1060,8 @@ priv fn cascade_styles(
                 }
                 continue
             }
-            .Enter { id, depth, scope_idx } => {
+            .Enter { id, depth, scope_idx, path_classes } => {
+                let classes = path_classes
                 if !doc.is_valid(id) { continue }
                 let idx = id.index()
                 let slot = if !packed { idx } else if styles.slots[idx] == 0u32 {
@@ -1193,6 +1173,7 @@ priv fn cascade_styles(
                             let collapsed = crimson.core.collapse_whitespace(cls_attr)
                             for cls in collapsed.split(" ") {
                                 if cls.is_empty() { continue }
+                                if doc_index.filter_bits.lookup(cls) is .Some(bit) { classes = classes | bit }
                                 if doc_index.class_map.lookup(cls) is .Some(bi) {
                                     test_bucket(doc, id, sheets, doc_index, doc_index.class_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
                                 }
@@ -1201,8 +1182,18 @@ priv fn cascade_styles(
                         if doc_index.tag_map.lookup(tag) is .Some(bi) {
                             test_bucket(doc, id, sheets, doc_index, doc_index.tag_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
                         }
+                        if !doc_index.attr_buckets.is_empty() {
+                            for attr in doc.nodes[id.index()].attrs {
+                                if doc_index.attr_map.lookup(crimson.core.ascii_lower(attr.name)) is .Some(bi) {
+                                    test_bucket(doc, id, sheets, doc_index, doc_index.attr_buckets[bi], doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                                }
+                            }
+                        }
+                        if !doc_index.roots.is_empty() && is_root_element(doc, id) {
+                            test_bucket(doc, id, sheets, doc_index, doc_index.roots, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                        }
                         if !doc_index.universal.is_empty() {
-                            test_bucket(doc, id, sheets, doc_index, doc_index.universal, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists)
+                            test_bucket(doc, id, sheets, doc_index, doc_index.universal, doc_layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, none_host, false, 0u8, mut lists, classes)
                         }
                         doc_index.total_rules
                     } else {
@@ -1223,6 +1214,16 @@ priv fn cascade_styles(
                         }
                         if sc.index.tag_map.lookup(tag) is .Some(bi) {
                             test_bucket(doc, id, sc.sheets, sc.index, sc.index.tag_buckets[bi], sc.layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, sc.shadow_host, false, 0u8, mut lists)
+                        }
+                        if !sc.index.attr_buckets.is_empty() {
+                            for attr in doc.nodes[id.index()].attrs {
+                                if sc.index.attr_map.lookup(crimson.core.ascii_lower(attr.name)) is .Some(bi) {
+                                    test_bucket(doc, id, sc.sheets, sc.index, sc.index.attr_buckets[bi], sc.layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, sc.shadow_host, false, 0u8, mut lists)
+                                }
+                            }
+                        }
+                        if !sc.index.roots.is_empty() && is_root_element(doc, id) {
+                            test_bucket(doc, id, sc.sheets, sc.index, sc.index.roots, sc.layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, sc.shadow_host, false, 0u8, mut lists)
                         }
                         if !sc.index.universal.is_empty() {
                             test_bucket(doc, id, sc.sheets, sc.index, sc.index.universal, sc.layer_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, sc.shadow_host, false, 0u8, mut lists)
@@ -1283,25 +1284,28 @@ priv fn cascade_styles(
 
                     // Resolve cascading custom properties on this element (copy-on-write scope)
                     if !lists.var_decls.is_empty() {
-                        let var_winners = resolve_winners(lists.var_decls)
+                        let var_winners = resolve_winners(lists.var_decls, true)
                         let elem_vars = clone_var_map(var_scopes[parent_scope_idx])
                         // References see all winners on this element, even later
                         // declarations and overrides from matching media queries.
-                        for vw in var_winners {
+                        for wi in var_winners {
+                            let vw = lists.var_decls[wi]
                             elem_vars.insert(vw.prop.clone(), vw.val.clone())
                         }
                         let computed: Vec<str> = []
-                        for vw in var_winners {
+                        for wi in var_winners {
+                            let vw = lists.var_decls[wi]
                             computed.push(resolve_var(vw.val, elem_vars))
                         }
                         for i in 0..var_winners.len() {
-                            elem_vars.insert(var_winners[i].prop.clone(), computed[i].clone())
+                            elem_vars.insert(lists.var_decls[var_winners[i]].prop.clone(), computed[i].clone())
                         }
                         let new_scope = var_scopes.len()
                         var_scopes.push(move elem_vars)
                         node_var_scope[idx] = new_scope
                         child_scope[idx] = new_scope
-                        let reset = for vw in var_winners {
+                        let reset = for wi in var_winners {
+                            let vw = lists.var_decls[wi]
                             if local_defaults.lookup(vw.prop).is_some() { break true }
                         } else { false }
                         if reset {
@@ -1317,7 +1321,8 @@ priv fn cascade_styles(
                     let winners = resolve_winners(lists.matched)
 
                     // Resolve font-relative lengths and logical sides before applying box properties.
-                    for w in winners {
+                    for wi in winners {
+                        let w = lists.matched[wi]
                         if w.prop == "font" || w.prop == "font-size" || w.prop == "direction" {
                             st = apply_decl(mut st, w.prop, w.val, parent_st.font_size, root_font_px, vp_w, vp_h, parent_st, var_scopes[active_scope], mut arena)
                         }
@@ -1345,13 +1350,15 @@ priv fn cascade_styles(
                         root_font_px = st.font_size
                     }
                     // Pass 2: apply `color` before other properties so `currentColor` sees computed color
-                    for w in winners {
+                    for wi in winners {
+                        let w = lists.matched[wi]
                         if w.prop == "color" {
                             st = apply_decl(mut st, w.prop, w.val, st.font_size, root_font_px, vp_w, vp_h, parent_st, var_scopes[active_scope], mut arena)
                         }
                     }
                     // Pass 3: apply all remaining properties
-                    for w in winners {
+                    for wi in winners {
+                        let w = lists.matched[wi]
                         if w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "color" {
                             st = apply_decl(mut st, w.prop, w.val, st.font_size, root_font_px, vp_w, vp_h, parent_st, var_scopes[active_scope], mut arena)
                         }
@@ -1366,17 +1373,20 @@ priv fn cascade_styles(
 
                     // Apply CSS Counters (reset -> set -> increment) for non-`display: none` elements
                     if !(st.display is .None) {
-                        for w in winners {
+                        for wi in winners {
+                            let w = lists.matched[wi]
                             if w.prop == "counter-reset" {
                                 apply_counter_decl(mut counters, w.val, .Reset, depth, var_scopes[active_scope])
                             }
                         }
-                        for w in winners {
+                        for wi in winners {
+                            let w = lists.matched[wi]
                             if w.prop == "counter-set" {
                                 apply_counter_decl(mut counters, w.val, .Set, depth, var_scopes[active_scope])
                             }
                         }
-                        for w in winners {
+                        for wi in winners {
+                            let w = lists.matched[wi]
                             if w.prop == "counter-increment" {
                                 apply_counter_decl(mut counters, w.val, .Increment, depth, var_scopes[active_scope])
                             }
@@ -1414,10 +1424,10 @@ priv fn cascade_styles(
                 let k = kids.len()
                 while k > 0u64 {
                     k -= 1u64
-                    stack.push(.Enter { id: kids[k], depth: depth + 1u64, scope_idx })
+                    stack.push(.Enter { id: kids[k], depth: depth + 1u64, scope_idx, path_classes: classes })
                 }
                 if pending_shadow_root.is_some() {
-                    stack.push(.Enter { id: pending_shadow_root, depth: depth + 1u64, scope_idx: pending_shadow_scope_idx })
+                    stack.push(.Enter { id: pending_shadow_root, depth: depth + 1u64, scope_idx: pending_shadow_scope_idx, path_classes: 0u64 })
                 }
             }
         }

@@ -33,6 +33,22 @@ priv fn emit_background(
     radius: f32, rtl: f32, rtr: f32, rbr: f32, rbl: f32, opacity: f32
     mut cmds: Vec<DisplayCommand>
 ) {
+    // Excluding the content box from an opaque border-box mask leaves a
+    // ring. A flat fill can use the existing rounded border rasterizer.
+    if st.mask_opaque_pair && st.mask_border_content && st.mask_exclude && image.is_empty() &&
+        st.bg_size is .Auto && flat_background(styles, st) is .Some(color) {
+        let top = st.padding_top + st.border_top
+        let right = st.padding_right + st.border_right
+        let bottom = st.padding_bottom + st.border_bottom
+        let left = st.padding_left + st.border_left
+        if radius > 0.5 {
+            cmds.push(.RoundedBorderRect { rect: bounds, top, right, bottom, left, color, radius,
+                r_tl: rtl, r_tr: rtr, r_br: rbr, r_bl: rbl })
+        } else {
+            cmds.push(.BorderRect { rect: bounds, top, right, bottom, left, color })
+        }
+        return
+    }
     if !st.bg_color.is_transparent() {
         cmds.push(.FillRect {
             rect: if radius == 0.0 { snap_box_edges(bounds) } else { bounds }
@@ -93,4 +109,14 @@ priv fn emit_background(
             bg_size: st.bg_size, bg_repeat: st.bg_repeat, bg_pos_x: st.bg_pos_x, bg_pos_y: st.bg_pos_y
         })
     }
+}
+
+priv fn flat_background(styles: crimson.css.StyleTable, st: crimson.css.ComputedStyle) -> Option<crimson.core.Color> {
+    if st.grad_start != st.grad_end { return .None }
+    if st.gradient_id > 0u32 && styles.gradient(st.gradient_id) is .Some(g) {
+        for stop in g.stops {
+            if stop.color != st.grad_start { return .None }
+        }
+    }
+    .Some(crimson.core.Color.blend_over(st.grad_start, st.bg_color))
 }

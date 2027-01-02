@@ -154,6 +154,27 @@ pub struct DisplayList {
     pub commands: Vec<DisplayCommand>
 }
 
+/// Image keys for a single frame. Draw commands already include scrolling
+/// and fixed positioning. Keep transformed subtrees conservatively, since
+/// the compositing pass can move an offscreen source into the viewport.
+pub fn DisplayList.frame_images(dl: DisplayList, viewport: crimson.core.Rect) -> Map<str, bool> {
+    let keys = Map.new<str, bool>()
+    let transforms = 0u64
+    for cmd in dl.commands {
+        match cmd {
+            .PushTransform2D { .. } => { transforms += 1u64 }
+            .PopTransform2D => { if transforms > 0u64 { transforms -= 1u64 } }
+            .DrawImage { rect, key, .. } => {
+                if transforms > 0u64 || !viewport.intersect(rect).is_empty() {
+                    keys.insert(key.clone(), true)
+                }
+            }
+            _ => {}
+        }
+    }
+    move keys
+}
+
 pub struct Framebuffer {
     pub width: u32
     pub height: u32

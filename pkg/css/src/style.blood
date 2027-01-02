@@ -583,6 +583,9 @@ pub struct ComputedStyle {
     pub filter_invert: f32 = 0.0
     pub filter_saturate: f32 = 1.0
     pub mix_blend_mode: MixBlendMode = .Normal
+    pub mask_opaque_pair: bool = false
+    pub mask_border_content: bool = false
+    pub mask_exclude: bool = false
     pub will_change_layer: bool = false
 
     // Phase 8 BiDi / CJK word-break / inline-outer / CSS Animations extensions (all Copy with defaults)

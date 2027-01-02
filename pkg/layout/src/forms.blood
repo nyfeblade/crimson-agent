@@ -64,13 +64,18 @@ priv fn escape_xml_str(s: str, for_attr: bool) -> str {
     out.to_str() ?? ""
 }
 
-priv fn serialize_outer_svg(doc: crimson.dom.Document, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64) {
+priv fn serialize_outer_svg(doc: crimson.dom.Document, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64, viewport_w: f32 = 0.0, viewport_h: f32 = 0.0) {
     if !doc.is_valid(id) || depth > 64u64 { return }
     let idx = id.index()
     match doc.nodes[idx].kind {
         .Text => out.push_str(escape_xml_str(doc.nodes[idx].text, false))
         .Element => {
             out.push_str("<${doc.nodes[idx].tag}")
+            // Inline SVGs without a viewBox use the CSS viewport as their
+            // coordinate system. Preserve it when rasterizing at higher DPI.
+            if depth == 0u64 && viewport_w > 0.0 && viewport_h > 0.0 && !doc.has_attribute(id, "viewBox") {
+                out.push_str(" viewBox=\"0 0 $viewport_w $viewport_h\"")
+            }
             let ac = doc.nodes[idx].attrs.len()
             for ai in 0..ac {
                 let aname = doc.nodes[idx].attrs[ai].name

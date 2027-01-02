@@ -18,7 +18,7 @@ priv fn collect_table_rows(doc: crimson.dom.Document, styles: crimson.css.StyleT
     }
 }
 
-priv fn collect_row_cells(doc: crimson.dom.Document, styles: crimson.css.StyleTable, row_id: crimson.core.NodeId) -> Vec<crimson.core.NodeId> {
+priv fn collect_row_cells(doc: crimson.dom.Document, styles: crimson.css.StyleTable, row_id: crimson.core.NodeId, anonymous: bool = false) -> Vec<crimson.core.NodeId> {
     let cells: Vec<crimson.core.NodeId> = []
     if !doc.is_valid(row_id) { return cells }
     let kids = doc.flat_tree_children(row_id)
@@ -28,7 +28,9 @@ priv fn collect_row_cells(doc: crimson.dom.Document, styles: crimson.css.StyleTa
         let kst = styles.get(k)
         if kst.display is .None { continue }
         let ktag = doc.nodes[k.index()].tag
-        if kst.display is .TableCell || ktag == "td" || ktag == "th" {
+        if kst.display is .TableCell || ktag == "td" || ktag == "th" ||
+            (anonymous && ktag != "caption" && ktag != "colgroup" && ktag != "col" &&
+                ktag != "thead" && ktag != "tbody" && ktag != "tfoot" && !is_out_of_flow(kst)) {
             cells.push(k)
         }
     }
@@ -109,11 +111,11 @@ priv fn layout_table_container(
 ) -> (f32, f32) {
     let rows: Vec<crimson.core.NodeId> = []
     collect_table_rows(doc, styles, node_id, mut rows, 0u64)
+    // CSS tables without explicit rows wrap their cells in an anonymous
+    // row. Use the table as the cell parent without duplicating its box.
+    let anonymous = rows.is_empty()
+    if anonymous { rows.push(node_id) }
     let rn = rows.len()
-    if rn == 0u64 {
-        let caption_h = layout_top_captions(doc, styles, fonts, mut boxes, box_id, node_id, cx, cy, cw, avail_h, mut pending, depth)
-        return (caption_h, if caption_h > 0.0 { cw } else { 0.0 })
-    }
 
     let cell_pad = parse_html_dim(doc.get_attr(node_id, "cellpadding") ?? "0")
     let is_collapsed = st.border_collapse
@@ -135,7 +137,7 @@ priv fn layout_table_container(
     let num_cols: u64 = 0
 
     for ri in 0..rn {
-        let cells = collect_row_cells(doc, styles, rows[ri])
+        let cells = collect_row_cells(doc, styles, rows[ri], anonymous)
         let col_cursor: u64 = 0
         for c_node in cells {
             while col_cursor < occ[ri].len() && occ[ri][col_cursor] {
@@ -386,6 +388,10 @@ priv fn layout_table_container(
     let row_boxes: Vec<crimson.core.BoxId> = []
     let row_h: Vec<f32> = Vec.filled<f32>(rn, 0.0)
     for ri in 0..rn {
+        if anonymous {
+            row_boxes.push(box_id)
+            continue
+        }
         let r_node = rows[ri]
         let rst = styles.get(r_node)
         let rb = alloc_box(mut boxes, styles, r_node, doc.nodes[r_node.index()].tag, rst)
@@ -474,6 +480,7 @@ priv fn layout_table_container(
     }
 
     for ri in 0..rn {
+        if anonymous { continue }
         set_box_rects(mut boxes, row_boxes[ri], cx, row_y[ri], total_table_w, row_h[ri])
         boxes[box_id.index()].children.push(row_boxes[ri])
     }

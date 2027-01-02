@@ -399,7 +399,7 @@ priv fn seed_js_dom_snapshot(doc: crimson.dom.Document, title: str, mut sess: cr
     sess.set_dom_value("document", "title", title)
 }
 
-priv fn rasterize_inline_svgs(layout: crimson.layout.LayoutTree, mut images: crimson.paint.ImageBank) {
+priv fn rasterize_inline_svgs(layout: crimson.layout.LayoutTree, mut images: crimson.paint.ImageBank, frame: Option<Map<str, bool>> = .None) {
     let n = layout.boxes.len()
     for i in 0..n {
         if !layout.boxes[i].svg_markup.is_empty() {
@@ -409,6 +409,7 @@ priv fn rasterize_inline_svgs(layout: crimson.layout.LayoutTree, mut images: cri
             let cw = if w > 2048u32 { 2048u32 } else { w }
             let ch = if h > 2048u32 { 2048u32 } else { h }
             let key = "svg:${layout.boxes[i].id.raw}"
+            if frame is .Some(keys) && keys.lookup_str(key).is_none() { continue }
             let svg_bytes = std.bytes.of_str(layout.boxes[i].svg_markup)
             let cur_col = layout.boxes[i].style.color
             let _ = images.add_svg_with_color(key, svg_bytes.view_of(), cw, ch, cur_col)
@@ -416,10 +417,21 @@ priv fn rasterize_inline_svgs(layout: crimson.layout.LayoutTree, mut images: cri
     }
 }
 
+/// Return image keys after layout has settled for a one-shot viewport export.
+pub fn Page.frame_images(page: Page) -> Map<str, bool> {
+    let (dl, _) = page.build_display_list()
+    dl.frame_images(crimson.core.Rect.new(0.0, 0.0, page.viewport_w, page.viewport_h))
+}
+
 /// Promote a layout-only document to normal rendering. Use the current
 /// geometry and color, including changes made since navigation.
-pub fn Page.prepare_inline_svgs(mut page: Page) {
+pub fn Page.prepare_inline_svgs(mut page: Page, single_frame: bool = false) {
     if !page.defer_inline_svgs { return }
+    if single_frame {
+        let keys = page.frame_images()
+        rasterize_inline_svgs(page.layout, mut page.images, .Some(move keys))
+        return
+    }
     page.defer_inline_svgs = false
     rasterize_inline_svgs(page.layout, mut page.images)
 }

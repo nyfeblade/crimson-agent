@@ -3122,3 +3122,42 @@ test "escaped punctuation cannot swallow following rules inside a layer" {
     assert sheet.rules[2u64].selectors[0u64] == ".after"
     assert sheet.rules[3u64].selectors[0u64] == ".final"
 }
+
+test "indexed matches preserve specificity across attributes, alternatives, siblings and root" {
+    let doc = crimson.dom.Document.new()
+    let parent = doc.create_element("main")
+    let first = doc.create_element("p")
+    let last = doc.create_element("span")
+    doc.append_child(doc.root, parent)
+    doc.append_child(parent, first)
+    doc.append_child(parent, last)
+    doc.set_attr(parent, "class", "container")
+    doc.set_attr(first, "class", "before")
+    doc.set_attr(last, "data-key", "alpha beta")
+    doc.set_attr(last, "class", "last")
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("""
+        :root { padding:3px }
+        [DATA-key~=beta] { padding:5px }
+        :is(.container > .last):not([hidden]) { margin-left:7px }
+        :where([data-key^=alpha]) { margin-top:11px }
+        :is(.no, .container) > * { margin-right:13px }
+        .before + * { margin-bottom:17px }
+        :is(.missing, span):not(.missing) { gap:19px }
+        :where(.absent) > * { padding:31px }
+    """)]
+    let index = RuleIndex.build(sheets, 640.0, 480.0)
+    for id in [parent, first, last] {
+        let candidates = index.candidates_for(doc, id)
+        for i in 0..index.entries.len() {
+            let e = index.entries[i]
+            let expected = matches_selector(doc, id, e.selector)
+            assert e.matches(doc, id, crimson.core.NodeId.none()) == expected
+            if expected.is_some() { assert candidates.contains(i) }
+        }
+    }
+    let style = compute_styles(doc, sheets)
+    assert style.get(parent).padding_top == 3.0
+    let st = style.get(last)
+    assert st.padding_top == 5.0 && st.margin_left == 7.0 && st.margin_top == 11.0
+    assert st.margin_right == 13.0 && st.margin_bottom == 17.0 && st.gap == 19.0
+}
