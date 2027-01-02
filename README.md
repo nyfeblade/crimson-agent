@@ -13,7 +13,7 @@
   <a href="https://github.com/nyfeblade/crimson-agent/releases/tag/v0.4.5-preview">Downloads</a>
 </p>
 
-Extract structured fields, tables and links for an agent. Keep the page open to fill a field, click a button and read what changed. Crimson packs its own JavaScript interpreter, DOM, layout and paint engines into **one executable under 8 MB**. Use the CLI, connect an agent over MCP or run a local worker pool. No Chromium installation required.
+Extract structured fields, tables and links for an agent. Keep the page open to fill a field, click a button and read what changed. Crimson packs its own JavaScript interpreter, DOM, layout and paint engines into **one executable under 8 MiB**. Use the CLI, connect an agent over MCP or run a local worker pool. No Chromium installation required.
 
 | Public preview · `0.4.5-preview` | Crimson Agent | Blood Browser 0.1.12 |
 | --- | ---: | ---: |
@@ -130,19 +130,29 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-**[20 new sites](docs/unseen-20/unseen-20.md) exposed a rendering gap.** On the 13 live pages with usable Chromium references, median pixel mismatch was 44.11% for Crimson and 0.88% for blood-browser. On 14 saved pages, Crimson used less peak memory on all 14 and captured faster on 12. Only 1/14 Crimson pages and 10/14 blood-browser pages were under 1% mismatch. The [whole-page text comparison](docs/unseen-20/unseen-20.md#whole-page-text) includes both exact answers and silent differences.
+### [Rendering results · d24c79c](docs/rendering-d24c79c/report.md)
 
-On [14 familiar saved pages replayed three times](docs/capture-default.md), **14/14 pages** and **42/42 captures** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.89% to **0.47%**. The worst capture measured 0.88%. Blood Browser’s median was 0.63%.
+We revisited [20 websites](docs/unseen-20/unseen-20.md) after fixing resource loading, CSS and paint. On the 14 saved pages with Chromium references, median pixel mismatch fell from **12.89% to 2.35%**. Crimson passed the 1% threshold on **3/14** pages. Blood Browser passed on **10/14**.
 
-Median PNG capture took **114.3 ms** in Crimson, 127.5 ms in the previous build and 229.8 ms in Blood Browser. Crimson was faster than Blood Browser on 14/14 page medians. The [seven-round retest](docs/capture-default.md#seven-round-png-retest) measured median elapsed time and peak RSS at 113.40 ms / 36.88 MiB for this build and 129.32 ms / 43.31 MiB previously.
+| Same saved inputs | Crimson d24c79c | Previous Crimson | Blood Browser |
+| --- | ---: | ---: | ---: |
+| Median capture | 134.5 ms | 142.9 ms | 212.7 ms |
+| Median peak RSS | 48.6 MiB | 61.6 MiB | 282.5 MiB |
+| Median pixel mismatch | 2.35% | 12.89% | 0.67% |
 
-The test uses known, script-free DOM snapshots at 1280 × 800, with the same assets and Chromium reference images. A pixel counts if any RGB channel differs by more than 32/255. The score includes 12 Crimson captures with warnings. Product Hunt, the 15th URL, returned HTTP 403 during collection and has no pixel score. Small missing elements can still matter. See [earlier rendering results](docs/capture-layout.md) and the [live comparison](docs/visual-capture.md).
+**Live results differ.** On 13 comparable live visits, Crimson’s median mismatch was 26.81% against Blood Browser’s 0.95%. On a separate set of [familiar saved pages](docs/capture-default.md), Crimson cleared 1% on 14/14. The [full comparison](docs/rendering-d24c79c/report.md) includes unavailable sources, partial renders, whole-page text checks and the [1,000-task replay](docs/rendering-d24c79c/tasks.csv). These results apply to the source build.
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
 ## Benchmarks
 
-### January 2, 2027 · Default visible text and rendering
+### January 2, 2027 · [Rendering and extraction follow-up](docs/rendering-d24c79c/report.md)
+
+In the [20-site retest](docs/rendering-d24c79c/report.md), Crimson matched Chromium’s full visible text on **10 of 14** available snapshots. Blood Browser matched **13 of 14**. All four remaining Crimson misses had warnings. The ten pages without warnings matched exactly. This sample is too small to rule out silent errors elsewhere.
+
+On the separate [1,000-task saved replay](docs/rendering-d24c79c/report.md#saved-1000-task-suite), both Crimson builds matched 1,000/1,000 visible answers and Blood Browser matched 957/1,000. Crimson flagged missing stylesheets on 595 reads. The suite used archived pages and local apps.
+
+### January 2, 2027 · Earlier default visible text and rendering
 
 [Source `9afc3cc`](https://github.com/nyfeblade/crimson-agent/tree/9afc3cc3f11a8a77c9d7cc6a628600ee305a46f8) · [Task and resource report](docs/agent-9afc3cc.md) · [Screenshot comparison](docs/capture-default.md) · [Every task](docs/9afc3cc-results.csv)
 
@@ -264,7 +274,7 @@ Subtracting independent medians would give a misleading estimate of engine time.
 
 ### What the agent actually reads
 
-The table below covers the December 30 candidate. For the latest source build, see [default visible reads](docs/agent-9afc3cc.md#what-a-default-read-returned).
+The table below covers the December 30 candidate. For the earlier default-read comparison, see [default visible reads](docs/agent-9afc3cc.md#what-a-default-read-returned).
 
 Consider `<main><i hidden>$98</i><b>$24</b></main>`. Both prices are in the page’s document tree (DOM). Only **$24** is visible. A preview JSONL read of `main` returns `$98$24` without warning, even with `"visible":true`. The preview can ignore unknown options. For this markup, `main b` returns `$24`. On a live app, also check that the price has finished updating.
 
@@ -654,12 +664,12 @@ For JSONL or MCP, pair [`"requireSettled":true`](docs/AGENT-READS.md#check-a-res
 
 ### Try the measured candidate
 
-The candidate and main share a version label. To try the exact source from the [latest comparison](docs/agent-9afc3cc.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
+The candidate and main share a version label. To try the exact source from the [latest comparison](docs/rendering-d24c79c/report.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
 
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach 9afc3cc3f11a8a77c9d7cc6a628600ee305a46f8
+git switch --detach d24c79c143b3e4484aab98a07ef6b5296bd214f5
 make profiled
 ./bin/crimson-profiled --version
 ```
