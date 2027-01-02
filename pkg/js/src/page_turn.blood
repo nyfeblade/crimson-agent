@@ -13,6 +13,7 @@ pub enum PageTurn {
     Submit { target: view str, submitter: view str }
     Fragment { url: view str }
     ScriptResult { key: view str, success: bool }
+    ImageResult { key: view str, success: bool }
     Message { worker: u64, source: u64, origin: view str, payload: view str, failed: bool }
     Response { id: u64, status: u16, body: view str, ok: bool, url: view str, headers: view Vec<FetchHeader> }
     Rejected { id: u64, reason: view str }
@@ -68,7 +69,8 @@ priv fn execute_turn(mut sess: JsSession, turn: PageTurn) -> EvalResult needs { 
         .Edit { target, event, input_type } => dispatch_event_turn(mut sess, target.to_owned(), event.to_owned(), EventDetails { input_type: input_type.to_owned() })
         .Submit { target, submitter } => dispatch_event_turn(mut sess, target.to_owned(), "submit", EventDetails { submitter: submitter.to_owned() })
         .Fragment { url } => change_fragment_turn(mut sess, url.to_owned())
-        .ScriptResult { key, success } => dispatch_script_result_turn(mut sess, key.to_owned(), success)
+        .ScriptResult { key, success } => dispatch_resource_result_turn(mut sess, key.to_owned(), success, "script")
+        .ImageResult { key, success } => dispatch_resource_result_turn(mut sess, key.to_owned(), success, "img")
         .Message { worker, source, origin, payload, failed } => deliver_realm_event_turn(mut sess, worker, source, origin.to_owned(), payload.to_owned(), failed)
         .Response { id, status, body, ok, url, headers } => resolve_fetch_response_turn(mut sess, id, status, body.to_owned(), ok, url.to_owned(), headers)
         .Rejected { id, reason } => reject_fetch_turn(mut sess, id, reason.to_owned())

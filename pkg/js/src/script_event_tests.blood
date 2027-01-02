@@ -127,3 +127,50 @@ test "dynamic async default and boolean attributes distinguish absence from empt
     assert remove.mutations.len() == 1u64
     assert remove.mutations[0u64] == .RemoveAttrById { element_id: "__el_1", name: "async" }
 }
+
+test "image results report decoded dimensions once per resource and reset on source mutation" {
+    let sess = JsSession.new()
+    sess.set_location("https://example.org/gallery/")
+    sess.seed_dom_tree([DomNodeSnapshot { id: "photo", node_id: 9u64, tag: "img", attrs: [("src", "a.jpg")] }])
+    let first = sess.eval("""
+        const photo = document.getElementById('photo');
+        const hits = [];
+        document.addEventListener('load', () => hits.push('bubble'));
+        document.addEventListener('load', () => hits.push('capture'), true);
+        photo.onload = e => hits.push([e.target === photo, e.bubbles, photo.naturalWidth, photo.naturalHeight].join(','));
+        photo.onerror = () => hits.push([photo.complete, photo.naturalWidth, photo.naturalHeight].join(','));
+        [photo.complete,photo.src,photo.naturalWidth].join('|')
+        """)
+    assert first.error.is_none() && first.value == "false|https://example.org/gallery/a.jpg|0"
+    assert !sess.record_image_result("photo", 8u64, "a.jpg", 1.0, 1.0, true)
+    assert sess.record_image_result("photo", 9u64, "a.jpg", 120.0, 90.0, true)
+    let success = provide { ScriptLayout.Current(.None) } {
+        execute_turn(mut sess, .ImageResult { key: "photo", success: true })
+    }
+    assert success.error.is_none()
+    assert sess.eval("hits.join('|')").value == "capture|true,false,120,90"
+    assert !sess.record_image_result("photo", 9u64, "a.jpg", 120.0, 90.0, true)
+    assert !sess.record_image_result("photo", 9u64, "a.jpg", 60.0, 45.0, true)
+    assert sess.eval("photo.naturalWidth").value == "60"
+    let changed = sess.eval("photo.src='lost.jpg';[photo.src,photo.complete,photo.naturalHeight].join('|')")
+    assert changed.value == "https://example.org/gallery/lost.jpg|false|0"
+    assert changed.mutations.len() == 1u64
+    assert sess.record_image_result("photo", 9u64, "lost.jpg", 50.0, 30.0, false)
+    let failure = provide { ScriptLayout.Current(.None) } {
+        execute_turn(mut sess, .ImageResult { key: "photo", success: false })
+    }
+    assert failure.error.is_none()
+    assert sess.eval("hits.join('|')").value == "capture|true,false,120,90|true,0,0"
+    assert sess.eval("photo.setAttribute('src', 'b.jpg');photo.complete").value == "false"
+    assert sess.eval("photo.removeAttribute('src');photo.complete").value == "true"
+    let _ = sess.eval("photo.remove()")
+    assert !sess.record_image_result("photo", 9u64, "b.jpg", 1.0, 1.0, true)
+}
+
+test "image results without an applicable listener update status without scheduling a turn" {
+    let sess = JsSession.new()
+    sess.seed_dom_tree([DomNodeSnapshot { id: "i", node_id: 7u64, tag: "img", attrs: [("src", "a.png")] }])
+    let _ = sess.eval("document.addEventListener('load',()=>{});const img=document.getElementById('i')")
+    assert !sess.record_image_result("i", 7u64, "a.png", 88.0, 50.0, true)
+    assert sess.eval("img.complete && img.naturalWidth === 88").value == "true"
+}

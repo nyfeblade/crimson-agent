@@ -159,32 +159,37 @@ priv fn assign_generated_faces(mut styles: Vec<Option<crimson.css.ComputedStyle>
     }
 }
 
-priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fonts: crimson.font.FontSet) -> bool needs { Https, http.Client, std.sys.Clock } {
+// Styles added by a load handler share the initial request and decode
+// budgets. Reapplying a face after a recascade cannot redownload it.
+priv struct CaptureFaces {
+    seen: Map<str, u64>
+    remaining: u64 = 4194304u64
+}
+
+priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fonts: crimson.font.FontSet, mut cache: CaptureFaces) -> bool needs { Https, http.Client, std.sys.Clock } {
     if !b.exporting || page.styles.interned_names.is_empty() { return false }
     let faces = export_faces(b, page)
     if faces.is_empty() { return false }
     let uses = visible_faces(page, faces)
-    let seen: Map<str, u64> = Map.new<str, u64>()
-    let budget = 4194304u64
     let changed = false
     for i in 0..uses.len() {
         for href in faces[uses[i].face].urls {
-            if seen.lookup_str(href) is .Some(prev) {
-                if prev < 256u64 { uses[i].slot = .Some(prev.to_u8()); break }
+            if cache.seen.lookup_str(href) is .Some(prev) {
+                if prev < 256u64 { uses[i].slot = .Some(prev.to_u8()); changed = true; break }
                 continue
             }
-            if seen.len() >= 8u64 || budget == 0u64 { break }
-            seen.insert(href.clone(), 256u64)
+            if cache.seen.len() >= 8u64 || cache.remaining == 0u64 { break }
+            cache.seen.insert(href.clone(), 256u64)
             let .Some(bytes) = font_bytes(mut b, href) else { continue }
             if bytes.len() > 1048576u64 { continue }
-            let .Some(sfnt) = crimson.woff2.decode_web_font_capped(bytes.view_of(), budget) else { continue }
-            if sfnt.len() > budget { continue }
+            let .Some(sfnt) = crimson.woff2.decode_web_font_capped(bytes.view_of(), cache.remaining) else { continue }
+            if sfnt.len() > cache.remaining { continue }
             let size = sfnt.len()
             let slot = fonts.local_faces.len().to_u8()
             let spec = crimson.core.FontSpec { family: .Web { slot } }
             if !fonts.load_local(spec, move sfnt) { continue }
-            budget -= size
-            seen.insert(href.clone(), slot.to_u64())
+            cache.remaining -= size
+            cache.seen.insert(href.clone(), slot.to_u64())
             uses[i].slot = .Some(slot)
             changed = true
             break

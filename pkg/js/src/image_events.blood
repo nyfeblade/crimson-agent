@@ -1,0 +1,67 @@
+/// Store decoded image results separately from the node snapshot. Ordinary
+/// elements do not need a URL or intrinsic dimensions in their DOM records.
+namespace crimson.js
+
+priv struct ImageCompletion {
+    node: u64
+    source: str
+    success: bool
+    width: f32
+    height: f32
+}
+
+priv fn current_image(vm: Vm, key: str, node: u64, success: bool) -> bool {
+    vm.image_results.get_view_str(key) is .Some(image) && image.node == node && image.success == success
+}
+
+priv fn image_property(vm: Vm, key: str, name: str) -> JsVal {
+    if vm.image_results.get_view_str(key) is .Some(image) && image.node == dom_lookup_node_id(vm, key) {
+        if name == "complete" { return .Bool { v: true } }
+        return .Num { v: (if name == "naturalWidth" { image.width } else { image.height }).to_f64() }
+    }
+    if name == "complete" {
+        let empty = (vm_dom_get_attr(vm, key, "src") ?? "").is_empty() &&
+            (vm_dom_get_attr(vm, key, "srcset") ?? "").is_empty()
+        return .Bool { v: empty }
+    }
+    .Num { v: 0.0 }
+}
+
+// Resource events do not bubble, but a capturing listener on an ancestor
+// must still be notified. Avoid creating a JS turn when nobody can observe it.
+priv fn observes_image(vm: Vm, idx: u64, event: str) -> bool {
+    for listener in vm.event_listeners {
+        if listener.event_type != event { continue }
+        if listener.target_id == vm.dom_nodes[idx].key { return true }
+        if !listener.capture { continue }
+        if listener.target_id == "document" { return true }
+        let cursor = idx
+        for _ in 0..512u64 {
+            let parent = vm.dom_nodes[cursor].parent_key
+            if parent.is_empty() { break }
+            if parent == listener.target_id { return true }
+            let .Some(next) = dom_find_node_idx(vm, parent) else { break }
+            cursor = next
+        }
+    }
+    false
+}
+
+/// The host supplies the selected resource, which can differ from the src
+/// attribute for responsive images. Changing src or srcset cancels this result.
+pub fn JsSession.record_image_result(mut sess: JsSession, key: str, node: u64, src: str, w: f32, h: f32, success: bool) -> bool {
+    let .Some(idx) = dom_find_node_idx(sess.vm, key) else { return false }
+    if node == 0u64 || sess.vm.dom_nodes[idx].node_id != node || sess.vm.dom_nodes[idx].tag != "img" ||
+        !sess.vm.dom_nodes[idx].attached || sess.vm.dom_nodes[idx].removed { return false }
+    let notify = true
+    if sess.vm.image_results.get_view_str(key) is .Some(image) && image.node == node && image.source == src &&
+        image.success == success {
+        if !success || (image.width == w && image.height == h) { return false }
+        // A density change on the same decoded resource only updates geometry.
+        notify = false
+    }
+    sess.vm.image_results.insert(key.clone(), ImageCompletion {
+        node, source: src.clone(), success, width: if success { w } else { 0.0 }, height: if success { h } else { 0.0 }
+    })
+    notify && observes_image(sess.vm, idx, if success { "load" } else { "error" })
+}

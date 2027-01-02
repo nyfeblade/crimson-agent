@@ -186,3 +186,11 @@ priv fn image_content_size(
     }
     (w, h)
 }
+
+/// Fixed-size images are absent from the intrinsic reflow list. Reuse
+/// selection when script needs their density-corrected natural size.
+pub fn selected_density(doc: crimson.dom.Document, box: LayoutBox, w: f32, h: f32) -> f32 {
+    let selection = ImageSelection { vp_w: w, vp_h: h, target: doc.image_density }
+    let _ = image_source(doc, box.node, mut selection, box.content_rect.w)
+    selection.density
+}

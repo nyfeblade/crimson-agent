@@ -260,3 +260,45 @@ test "matchMedia tracks viewport boundaries through live and legacy listeners" {
     page.resize(420.0, 600.0)
     assert page.title == "smallup!down"
 }
+
+test "only a capture can expand discovery and blocked entries do not spend slots" {
+    let origin = "https://example.org"
+    let html = "<script src='https://blocked.example.org/no.js'></script>"
+    for i in 0..24u64 { html.push("<script src='/part${i}.js'></script>") }
+    html.push("<script src='/part1.js'></script><script nomodule src='/skip.js'></script>")
+    let regular = PreparedDocument.parse(origin, html)
+    assert regular.scripts.len() == 16u64 && regular.script_urls_truncated
+    assert regular.select_script_origin(origin)
+    assert regular.scripts.len() == 16u64 && regular.script_urls_truncated
+    let capture = PreparedDocument.parse(origin, html)
+    capture.capture_external_scripts = true
+    capture.set_content_security_policy("script-src 'self'")
+    assert !capture.select_script_origin(origin)
+    assert capture.scripts.len() == 24u64 && !capture.script_urls_truncated
+    assert capture.scripts[0u64] == "$origin/part0.js" && capture.scripts[23u64] == "$origin/part23.js"
+    let denied = PreparedDocument.parse(origin, html)
+    denied.capture_external_scripts = true
+    denied.set_content_security_policy("script-src 'none'")
+    assert !denied.select_script_origin(origin)
+    assert denied.scripts.is_empty() && !denied.script_urls_truncated
+}
+
+test "repeated classic executions spend the capture work allowance but repeated modules do not" {
+    let origin = "https://example.org"
+    let classic = ""
+    let modules = ""
+    for _ in 0..64u64 {
+        classic.push("<script src='/reuse.js'></script>")
+        modules.push("<script type=module src='/reuse.js'></script>")
+    }
+    let extra = ""
+    for i in 0..16u64 { extra.push("<script src='/chunk${i}.js'></script>") }
+    let repeated = PreparedDocument.parse(origin, "$classic$extra")
+    repeated.capture_external_scripts = true
+    assert !repeated.select_script_origin(origin)
+    assert repeated.scripts.len() == 1u64 && repeated.script_urls_truncated
+    let linked = PreparedDocument.parse(origin, "$modules$extra")
+    linked.capture_external_scripts = true
+    assert !linked.select_script_origin(origin)
+    assert linked.scripts.len() == 17u64 && !linked.script_urls_truncated
+}

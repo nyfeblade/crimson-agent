@@ -309,3 +309,53 @@ test "frame-only selection never consumes a later normal image request" {
     let full = page.take_image_loads()
     assert full.len() == 1u64 && full[0u64].key == "deferred.png"
 }
+
+test "frame capture can discover a visible CSS background after a full page of offscreen keys" {
+    let src = "<style>body{margin:0}img{display:block;width:20px;height:10px}</style>"
+    for i in 0..60u64 {
+        src.push("<img style='position:absolute;left:600px' src='$i.png'>")
+    }
+    src.push("<img src='small.png'><div style='height:100px;background:url(hero.jpg)'></div>")
+    let page = Page.load_html("https://example.org/", src, [], 320.0, 200.0)
+    let first = page.take_frame_images(1u64)
+    assert first.len() == 1u64 && first[0u64].key == "hero.jpg" && page.has_pending_images()
+    let next = page.take_frame_images(2u64)
+    assert next.len() == 1u64 && next[0u64].key == "small.png" && !page.has_pending_images()
+    assert page.take_frame_images(2u64).is_empty()
+    assert page.take_image_loads().len() == IMAGE_LIMIT - 2u64
+    assert !page.has_pending_images() && page.take_image_loads().is_empty()
+}
+
+test "capture prioritizes the largest occurrence of a shared key and rechecks scrolled backgrounds" {
+    let page = Page.load_html("https://example.org/", """
+        <style>body{margin:0}img{display:block;width:20px;height:10px}</style>
+        <img src="shared.svg">
+        <img src="middle.png" style="width:60px">
+        <div style="height:80px;background:url(shared.svg)"></div>
+        <div style="height:500px"></div>
+        <div style="height:100px;background:url(later.png)"></div>
+    """, [], 320.0, 200.0)
+    let first = page.take_frame_images(2u64)
+    assert first.len() == 2u64 && first[0u64].key == "shared.svg" && first[1u64].key == "middle.png"
+    assert first[0u64].area.h == 80.0 && !page.has_pending_images()
+    page.scroll_by(500.0)
+    let next = page.take_frame_images(1u64)
+    assert next.len() == 1u64 && next[0u64].key == "later.png"
+    page.scroll_by(-500.0)
+    assert page.take_frame_images(1u64).is_empty()
+}
+
+test "full capture favors a fixed background over hidden and tiny images after scrolling" {
+    let src = "<style>body{margin:0}img{display:block;width:1px;height:1px}</style>"
+    src.push("<img src='hidden.jpg' style='opacity:0;position:fixed;width:300px;height:190px;top:0'>")
+    src.push("<div style='height:500px'></div>")
+    for i in 0..60u64 { src.push("<img src='$i.png'>") }
+    src.push("<div style='position:fixed;top:0;left:0;width:200px;height:60px;background:url(panel.png)'></div>")
+    src.push("<div style='height:400px'></div>")
+    let page = Page.load_html("https://example.org/", src, [], 320.0, 200.0)
+    page.scroll_by(500.0)
+    let first = page.take_image_loads(1u64, true)
+    assert first.len() == 1u64 && first[0u64].key == "panel.png" && page.has_pending_images()
+    let second = page.take_image_loads(2u64, true)
+    assert second.len() == 2u64 && second[0u64].key == "0.png" && second[1u64].key == "1.png"
+}

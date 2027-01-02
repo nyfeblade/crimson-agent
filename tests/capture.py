@@ -231,15 +231,26 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
         assert capture(origin + '/viewport', '--strict') == reference
         assert [p for p, _ in requests] == ['/viewport', '/assets/art.png', '/below.png'], requests
 
-        # Only a distinct executable URL consumes a discovery slot.
+        # Cheap same-origin chunks can run past the first 16 URLs. Late
+        # classic tags run in order but request each resource just once.
         slots = ''.join(f'<script src="/s{i}.js"></script>' for i in range(16))
         pages['/at-limit'] = red + slots + '<script src="/s0.js"></script><script nomodule src="/inert.js"></script>'
-        pages['/over-limit'] = red + slots + '<script src="/extra.js"></script>'
+        pages['/after'] = red + slots + '<script defer src="/extra.js"></script><script src="/extra.js"></script>'
+        pages['/extra.js'] = 'if(window.once)document.body.style.background="blue";window.once=true;'
         requests.clear()
         assert capture(origin + '/at-limit', '--strict') == reference
+        assert [p for p, _ in requests] == ['/at-limit'] + [f'/s{i}.js' for i in range(16)]
+        for flags in ((), ('--strict',)):
+            requests.clear()
+            assert capture(origin + '/after', *flags) == capture(blue)
+            assert [p for p, _ in requests] == ['/after'] + [f'/s{i}.js' for i in range(16)] + ['/extra.js']
+        pages['/over-limit'] = red + ''.join(f'<script src="/s{i}.js"></script>' for i in range(65))
+        requests.clear()
         assert capture(origin + '/over-limit', warning='script_limit') == reference
+        assert [p for p, _ in requests] == ['/over-limit'] + [f'/s{i}.js' for i in range(64)]
+        requests.clear()
         capture(origin + '/over-limit', '--strict', error='script_limit')
-        assert not any(path in ('/extra.js', '/inert.js') for path, _ in requests)
+        assert requests == [('/over-limit', None)]
 
         # Denied hosts should neither be contacted nor displace a later permitted URL.
         foreign_slots = ''.join(f'<script src="{foreign}/{i}.js"></script>' for i in range(16))

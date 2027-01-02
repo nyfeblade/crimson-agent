@@ -1,4 +1,6 @@
 """Exercise one-shot render checkpoints without an external site or a wall clock wait."""
+import base64
+import json
 import subprocess
 import sys
 import tempfile
@@ -89,8 +91,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(405)
 
     def do_GET(self):
+        if self.path == '/favicon.ico':
+            self.send_response(204)
+            self.end_headers()
+            return
         seen.append(self.path)
-        body = pages[self.path]
+        body = '' if self.path.startswith('/trace/') else pages[self.path]
         if isinstance(body, str):
             body = body.encode()
         self.send_response(200)
@@ -122,6 +128,35 @@ pages = {
     '/write': page(post),
     '/mixed': page("setTimeout(() => {" + post + "}, 4); throw new Error('prior')"),
 }
+
+# Report only fixture state to our loopback server. A blue screenshot by
+# itself cannot prove which callbacks ran or what geometry they observed.
+def lifecycle(body, rule='', path='/old.png'):
+    return ('<!doctype html><body style="margin:0;background:red">'
+            '<img id="p" style="display:block;opacity:0;' + rule + '" src="' + path + '">'
+            '<script>const p=document.getElementById("p");let trace="";'
+            'document.addEventListener("DOMContentLoaded",()=>{trace+="D"});'
+            + body +
+            'window.addEventListener("load",()=>{trace+="W";'
+            'fetch("/trace/"+trace+"/"+document.readyState+"/"+p.complete+"/"+p.naturalWidth+'
+            '"/"+p.naturalHeight+"/"+p.getBoundingClientRect().height+"/"+getComputedStyle(p).display);'
+            'document.body.style.background="blue"});</script>')
+
+
+fixtures = {
+    '/image-load': (lifecycle('p.onload=()=>{trace+="L"};'), 'DLW/complete/true/100/80/80/block', ['/old.png']),
+    '/load-geometry': (lifecycle(''), 'DW/complete/true/100/80/80/block', ['/old.png']),
+    '/change-source': (lifecycle('let n=1;p.onload=()=>{trace+="L";if(n<4){n++;p.src="/pic"+n+".png"}};'),
+                       'DLLLLW/complete/true/100/80/80/block', ['/old.png', '/pic2.png', '/pic3.png', '/pic4.png']),
+    '/fixed': (lifecycle('p.addEventListener("load",()=>{trace+="L"});',
+                         'width:40px;height:32px;position:absolute;top:280px'),
+               'DLW/complete/true/100/80/32/block', ['/old.png']),
+    '/error': (lifecycle('p.onerror=()=>{trace+="E"};', 'width:20px;height:12px', '/bad.png'),
+               'DEW/complete/true/0/0/12/block', ['/bad.png']),
+}
+pages.update({key: value[0] for key, value in fixtures.items()})
+pages.update({'/pic2.png': after, '/pic3.png': after, '/pic4.png': after, '/bad.png': b'broken'})
+
 with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
     origin = f'http://127.0.0.1:{server.server_port}'
     threading.Thread(target=server.serve_forever, args=(.01,), daemon=True).start()
@@ -142,6 +177,39 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
         assert render(origin + '/mixed', warning='script_error,post_denied') == after
         render(origin + '/write', '--strict', error='post_denied')
         assert seen == ['/write', '/mixed', '/write'], seen
+        # A source-changing listener cannot reset the page budget. Even
+        # alternating cached images must end in a diagnostic, never a hang.
+        pages['/churn'] = lifecycle('let a=false;p.onload=()=>{a=!a;p.src=a?"/pic2.png":"/old.png"};')
+        seen.clear()
+        render(origin + '/churn', warning='not_ready')
+        assert seen == ['/churn', '/old.png', '/pic2.png'], seen
+        render(origin + '/churn', '--strict', error='not_ready')
+        # Resources introduced during window.load still affect the frame.
+        pages['/load-sheet'] = """<head></head><body><script>
+            window.addEventListener("load", () => {
+                document.head.innerHTML = '<link rel="stylesheet" href="/blue.css">';
+            });
+        </script>"""
+        seen.clear()
+        assert render(origin + '/load-sheet', '--strict') == after, seen
+        assert seen == ['/load-sheet', '/blue.css'], seen
+        comparisons = []
+        for route, (_, trace, images) in fixtures.items():
+            expected = [route, *images, '/trace/' + trace]
+            for flags in [(), ('--strict',)]:
+                seen.clear()
+                if route == '/error' and flags:
+                    render(origin + route, *flags, error='image_unavailable')
+                    continue
+                capture = render(origin + route, *flags, warning='image_unavailable' if route == '/error' else None)
+                assert seen == expected, (route, seen, expected)
+                assert capture == after, route
+                if not flags:
+                    comparisons.append(dict(path=route, trace=trace, images=images,
+                                            png=base64.b64encode(capture).decode()))
+        if '--chromium' in sys.argv[2:]:
+            subprocess.run(['node', str(Path(__file__).with_name('capture_lifecycle.cjs'))],
+                           input=json.dumps(dict(origin=origin, pages=comparisons)), text=True, check=True, timeout=45)
         assert writes == [], writes
     finally:
         server.shutdown()

@@ -63,6 +63,8 @@ priv fn script_batch(b: Browser, scripts: Vec<str>, start: u64) -> Vec<str> {
         b.live_origin != b.origin || !b.live_origin.starts_with("https://") { return move urls }
     for i in start..scripts.len() {
         if urls.len() == 4u64 { break }
+        // Do not prefetch across the first adaptive admission check.
+        if start < crimson.engine.MAX_EXTERNAL_SCRIPTS && i == crimson.engine.MAX_EXTERNAL_SCRIPTS { break }
         let .Ok(next) = b.policy.prepare_script(scripts[i]) else { break }
         if next != scripts[i] || !permitted(b.live_origin, next) || !public_asset(b, next) { break }
         urls.push(move next)
@@ -97,19 +99,45 @@ priv fn truncated_scripts(mut b: Browser, limit: str) -> bool {
     true
 }
 
-priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocument) -> Result<Vec<str>, str> needs { Https, http.Client, std.sys.Clock } {
-    if b.exporting && !b.strict_export && b.module_origin.is_empty() && source.select_script_origin(b.live_origin) {
-        b.script_warning = "script_unavailable"
+priv const SCRIPT_SOURCE_LIMIT: u64 = 8388608u64
+
+// Admission, not a timeout for an already dispatched request. A split bundle
+// can keep loading cheap chunks. Stop issuing new groups on a slow origin,
+// repeated failures or if an average response would exhaust the source budget.
+priv fn extension_stop(count: u64, failures: u64, remaining: u64, elapsed: u64, extra: u64) -> str {
+    if failures >= 4u64 || failures >= count { return "repeated failures" }
+    if elapsed >= 4000000000u64 || extra >= 1000000000u64 { return "request window" }
+    if remaining == 0u64 || remaining < (SCRIPT_SOURCE_LIMIT - remaining) / (count - failures) {
+        return "source headroom"
     }
-    if b.exporting && source.script_urls_truncated && !truncated_scripts(mut b, "16 external URLs") {
+    ""
+}
+
+priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocument) -> Result<Vec<str>, str> needs { Https, http.Client, std.sys.Clock } {
+    if b.exporting && b.module_origin.is_empty() && source.select_script_origin(b.live_origin) {
+        if !recover_script(mut b, "script_unavailable") { return .Err("script_unavailable") }
+    }
+    if b.exporting && source.script_urls_truncated && !truncated_scripts(mut b, "script schedule capacity") {
         return .Err("script_limit")
     }
     let scripts: Vec<str> = []
     let failed: Vec<str> = []
-    let budget = 8388608u64
+    let budget = SCRIPT_SOURCE_LIMIT
     let batch: Vec<Option<crimson.net.FetchResponse>> = []
     let offset = 0u64
+    let base = crimson.engine.MAX_EXTERNAL_SCRIPTS
+    let started = if source.scripts.len() > base { std.sys.Clock.now() } else { 0u64 }
+    let extended = 0u64
     for i in 0..source.scripts.len() {
+        if i >= base && offset == batch.len() {
+            let now = std.sys.Clock.now()
+            if i == base { extended = now }
+            let stop = extension_stop(i, failed.len(), budget, now - started, now - extended)
+            if !stop.is_empty() {
+                if !truncated_scripts(mut b, stop) { return .Err("script_limit") }
+                return .Ok(move scripts)
+            }
+        }
         let url = source.scripts[i]
         if b.public_assets && offset == batch.len() && i + 1u64 < source.scripts.len() {
             let urls = script_batch(b, source.scripts, i)
@@ -149,6 +177,9 @@ priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocum
         if truncated_scripts(mut b, "64 module URLs or 8192 bytes per URL") { return .Ok(move scripts) }
         return .Err("script_limit")
     }
+    // An additional root uses one of the existing dependency request slots.
+    // A module already supplied as a root is linked without a second transfer.
+    let transfers = scripts.len()
     let index = 0u64
     while index < queue.len() {
         let url = queue[index].clone()
@@ -167,6 +198,11 @@ priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocum
             }
         } else { false }
         if prior { continue }
+        if transfers >= base + 64u64 {
+            if truncated_scripts(mut b, "script and module requests") { break }
+            return .Err("script_limit")
+        }
+        transfers += 1u64
         let code = match read_script(mut b, url, true, mut budget) {
             .Ok(text) => text
             .Err(err) => {
@@ -188,6 +224,14 @@ priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocum
     .Ok(move scripts)
 }
 
+test "capture script admission stops at pressure and time limits" {
+    assert extension_stop(16u64, 0u64, 8000000u64, 1200000000u64, 0u64).is_empty()
+    assert extension_stop(16u64, 4u64, 8000000u64, 0u64, 0u64) == "repeated failures"
+    assert extension_stop(16u64, 0u64, 4096u64, 0u64, 0u64) == "source headroom"
+    assert extension_stop(16u64, 0u64, 8000000u64, 4000000000u64, 0u64) == "request window"
+    assert extension_stop(21u64, 0u64, 8000000u64, 2000000000u64, 1000000000u64) == "request window"
+}
+
 test "script batching requires exact public origin, script CSP, anonymous non-strict export and JS bytes" {
     let origin = "https://shop.example.org"
     let page = "$origin/"
@@ -198,6 +242,10 @@ test "script batching requires exact public origin, script CSP, anonymous non-st
     let urls: Vec<str> = ["$origin/a", "$origin/b", "https://cdn.example.org/c", "$origin/d"]
     assert script_batch(b, urls, 0u64).len() == 2u64
     assert script_batch(b, urls, 2u64).is_empty()
+    let chunks: Vec<str> = []
+    for i in 0..20u64 { chunks.push("$origin/$i") }
+    assert script_batch(b, chunks, 14u64).len() == 2u64
+    assert script_batch(b, chunks, 16u64).len() == 4u64
     b.strict_export = true
     assert script_batch(b, urls, 0u64).is_empty()
     b.strict_export = false

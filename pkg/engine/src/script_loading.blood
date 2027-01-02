@@ -2,7 +2,9 @@
 /// an empty string for a blocked/failed request, before any JS is executed.
 namespace crimson.engine
 
-priv const MAX_EXTERNAL_SCRIPTS: u64 = 16u64
+pub const MAX_EXTERNAL_SCRIPTS: u64 = 16u64
+priv const MAX_SCRIPT_EXECUTIONS: u64 = 64u64
+priv const MAX_SCRIPT_STEPS: u64 = 256u64
 priv const MAX_DYNAMIC_SCRIPTS: u64 = 8u64
 
 pub struct PreparedDocument {
@@ -28,7 +30,8 @@ pub struct PreparedDocument {
     // Display the parsed document when the host cannot supply its scripts.
     pub inert: bool = false
     // One-shot HTTP(S) exports may share extra startup work across their
-    // own external classic scripts. All other turns retain normal limits.
+    // own external classic scripts. The capture host must call
+    // Page.finish_capture_load once eager resources have settled.
     pub capture_external_scripts: bool = false
     priv has_modules: bool = false
     priv host_tasks: bool = false
@@ -117,18 +120,35 @@ priv fn collect_scripts(doc: crimson.dom.Document, mut has_modules: bool, mut tr
 pub fn PreparedDocument.select_script_origin(mut source: PreparedDocument, origin: str) -> bool {
     if !source.script_urls_truncated || source.host_tasks || origin.is_empty() { return false }
     let frame = script_policy_frame(source)
+    // Only a one-shot capture may spend unused execution slots on more
+    // distinct URLs. Hosts still have to admit each transfer individually.
+    let limit = if source.capture_external_scripts { MAX_SCRIPT_EXECUTIONS } else { MAX_EXTERNAL_SCRIPTS }
     let selected: Vec<str> = []
+    let modules: Vec<u64> = []
+    let steps = 0u64
+    let external = 0u64
     let denied = false
     source.script_urls_truncated = false
     for node in source.doc.find_all_tag("script") {
-        let .Some(raw) = source.doc.get_attr(node, "src") else { continue }
         if !executable_script(source.doc, node) { continue }
+        let .Some(raw) = source.doc.get_attr(node, "src") else { steps += 1u64; continue }
         let url = resolve_href_against(source.doc.base_url, raw)
-        if url.is_empty() || resource_slot(selected, url).is_some() { continue }
-        if !external_script_allowed(frame, url, source.doc.get_attr(node, "nonce") ?? "") { continue }
-        if !url.starts_with("$origin/") && url != origin { denied = true; continue }
-        if selected.len() >= MAX_EXTERNAL_SCRIPTS { source.script_urls_truncated = true; break }
-        selected.push(move url)
+        if url.is_empty() || !external_script_allowed(frame, url, source.doc.get_attr(node, "nonce") ?? "") { continue }
+        if url.len() > 8192u64 || (!url.starts_with("$origin/") && url != origin) { denied = true; continue }
+        // A repeated classic tag costs a turn, even though it reuses bytes.
+        // Do not fetch a new URL that cannot enter the execution schedule.
+        let index = resource_slot(selected, url) ?? selected.len()
+        if crimson.core.ascii_lower((source.doc.get_attr(node, "type") ?? "").trim()) == "module" {
+            if modules.contains(index) { continue }
+            modules.push(index)
+        }
+        if index >= limit || external >= MAX_SCRIPT_EXECUTIONS || steps >= MAX_SCRIPT_STEPS {
+            source.script_urls_truncated = true
+            break
+        }
+        steps += 1u64
+        external += 1u64
+        if index == selected.len() { selected.push(move url) }
     }
     source.scripts = move selected
     denied
@@ -150,14 +170,14 @@ priv fn script_schedule(doc: crimson.dom.Document, urls: Vec<str>) -> Vec<Script
     let modules: Vec<u64> = []
     let external_count: u64 = 0u64
     for node in doc.find_all_tag("script") {
-        if ready.len() + deferred.len() >= 256u64 { break }
+        if ready.len() + deferred.len() >= MAX_SCRIPT_STEPS { break }
         if !executable_script(doc, node) { continue }
         let is_module = crimson.core.ascii_lower((doc.get_attr(node, "type") ?? "").trim()) == "module"
         let slot: Option<u64> = .None
         if doc.get_attr(node, "src") is .Some(src) {
             slot = resource_slot(urls, resolve_href_against(doc.base_url, src))
             let .Some(index) = slot else { continue }
-            if external_count >= 64u64 { continue }
+            if external_count >= MAX_SCRIPT_EXECUTIONS { continue }
             if is_module {
                 let seen = for previous in modules {
                     if previous == index { break true }

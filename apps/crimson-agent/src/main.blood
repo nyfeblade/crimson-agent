@@ -41,6 +41,7 @@ priv struct Browser {
     asset_policies: Vec<crimson.sandbox.CspPolicy> = []
     finish_css: bool = true
     // One budget across initial layout and callbacks from font/image reflow.
+    capture_loaded: bool = false
     capture_ticks: u64 = 0u64
     capture_requests: u64 = 0u64
     capture_bytes: u64 = 8388608u64
@@ -201,8 +202,8 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         source.storage = std.mem.replace(mut b.storage, .None)
         source.date_epoch_ms = .Some(cookie_time_ms())
         source.navigation_response_ms = response_ms
-        source.capture_external_scripts = b.exporting
     }
+    source.capture_external_scripts = b.exporting
     source.defer_inline_svgs = true
     source.set_content_security_policy(policy)
     let scripts = match prepare_scripts(mut b, mut source) {
@@ -314,6 +315,10 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             // or following a repeating callback forever.
             if b.exporting {
                 let .Some(due) = next else { return .Ok(()) }
+                // Give eager resources a turn before advancing virtual time.
+                // Otherwise a polling interval can exhaust the whole page
+                // budget waiting for work the host has not started yet.
+                if !b.capture_loaded && due > b.now { return .Ok(()) }
                 if b.capture_ticks >= CAPTURE_TICK_LIMIT || due > CAPTURE_DEADLINE_MS { return .Ok(()) }
                 b.capture_ticks += 1u64
                 b.now = due

@@ -1,23 +1,85 @@
 namespace crimson.engine
 
-priv fn finish_document(mut page: Page, fonts: crimson.font.FontSet) {
+// Look up listeners at delivery time. Timers and resources can install load
+// handlers after DOMContentLoaded. Only a hard interruption stops the sequence.
+priv fn advance_readiness(mut page: Page, fonts: crimson.font.FontSet, complete: bool) -> bool {
+    let before = page.js_errors.len()
     let changed = false
-    for state in ["interactive", "complete"] {
-        page.js_session.set_ready_state(state)
-        if page.js_session.has_listener("readystatechange") {
-            if dispatch_js_event(mut page, "document", "readystatechange", fonts) { changed = true }
-        }
-        let event = if state == "interactive" { "DOMContentLoaded" } else { "load" }
-        if state == "interactive" && page.js_session.has_listener(event) {
-            if dispatch_js_event(mut page, "document", event, fonts) { changed = true }
-        }
-        if page.js_session.listens_on_window(event) {
-            let res = page_turn(mut page, fonts, .WindowEvent { event })
-            if apply_eval_result_to_page(mut page, move res) { changed = true }
-        }
+    page.js_session.set_ready_state(if complete { "complete" } else { "interactive" })
+    if page.js_session.has_listener("readystatechange") {
+        changed = dispatch_js_event(mut page, "document", "readystatechange", fonts)
+        if activation_interrupted(page, before) { return false }
     }
-    page.js_session.finish_navigation()
-    if changed { relayout_after_dom_change(mut page, fonts) }
+    let event = if complete { "load" } else { "DOMContentLoaded" }
+    if !complete && page.js_session.has_listener(event) {
+        if dispatch_js_event(mut page, "document", event, fonts) { changed = true }
+        if activation_interrupted(page, before) { return false }
+    }
+    if page.js_session.listens_on_window(event) {
+        let res = page_turn(mut page, fonts, .WindowEvent { event })
+        if apply_eval_result_to_page(mut page, move res) { changed = true }
+        if activation_interrupted(page, before) { return false }
+    }
+    if complete { page.js_session.finish_navigation() }
+    changed
+}
+
+priv fn finish_document(mut page: Page, fonts: crimson.font.FontSet, defer_load: bool) {
+    let changed = advance_readiness(mut page, fonts, false)
+    if activation_interrupted(page, 0u64) { return }
+    page.capture_load_pending = defer_load
+    if !defer_load && advance_readiness(mut page, fonts, true) { changed = true }
+    if changed && !activation_interrupted(page, 0u64) { relayout_after_dom_change(mut page, fonts) }
+}
+
+/// A capture host signals completion after eager resources and font layout.
+/// Consume the pending state before invoking any user code.
+pub fn Page.finish_capture_load(mut page: Page, fonts: crimson.font.FontSet) {
+    if !page.capture_load_pending { return }
+    page.capture_load_pending = false
+    if activation_interrupted(page, 0u64) { return }
+    if advance_readiness(mut page, fonts, true) { relayout_after_dom_change(mut page, fonts) }
+    if !activation_interrupted(page, 0u64) { let _ = page.pump_contexts(fonts) }
+}
+
+test "capture load waits for the host, sees late listeners and completes once" {
+    let fonts = crimson.font.FontSet.empty()
+    let src = PreparedDocument.parse("https://example.org/", """
+        <title>start</title><script>
+        document.addEventListener('readystatechange',()=>document.title+=':'+document.readyState);
+        document.addEventListener('DOMContentLoaded',()=>{
+            document.title+=':dom';
+            setTimeout(()=>window.addEventListener('load',()=>document.title+=':load'),1)
+        })
+        </script><script defer src="/late.js"></script>
+        """)
+    src.capture_external_scripts = true
+    let page = Page.from_document(move src, [], ["document.title+=':script'"], fonts, 320.0, 240.0)
+    assert page.title == "start:script:interactive:dom"
+    assert page.js_session.eval("performance.getEntries()[0].loadEventEnd").value == "0"
+    let _ = page.tick_js_timers(10u64, fonts)
+    page.finish_capture_load(fonts)
+    page.finish_capture_load(fonts)
+    assert page.js_errors.is_empty()
+    assert page.title == "start:script:interactive:dom:complete:load"
+    assert page.js_session.eval("performance.getEntries()[0].loadEventEnd>0").value == "true"
+}
+
+test "capture load tolerates ordinary exceptions but never resumes a budget abort" {
+    let fonts = crimson.font.FontSet.empty()
+    for hard in [false, true] {
+        let code = if hard { "while(true){}" } else { "throw Error('recoverable')" }
+        let src = PreparedDocument.parse("https://example.org/",
+            "<title>ready</title><script>window.addEventListener('load',()=>document.title='done'); setTimeout(()=>{$code},1)</script>")
+        src.capture_external_scripts = true
+        let page = Page.from_document(move src, [], [], fonts, 320.0, 240.0)
+        let _ = page.tick_js_timers(10u64, fonts)
+        assert !page.js_errors.is_empty()
+        assert activation_interrupted(page, 0u64) == hard
+        page.js_errors.clear()
+        page.finish_capture_load(fonts)
+        assert page.title == (if hard { "ready" } else { "done" })
+    }
 }
 
 test "parser readiness events precede window load and flush queued mutations" {

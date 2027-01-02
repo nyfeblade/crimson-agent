@@ -197,6 +197,7 @@ priv struct Vm {
     dom_nodes: Vec<DomNodeRecord>
     pending_markup: Vec<u64> = []
     dom_node_index: Map<str, u64>
+    image_results: Map<str, ImageCompletion> = Map.new<str, ImageCompletion>()
     removed_dom_ids: Vec<str>
     next_dom_temp_id: u64
     has_seeded_tree: bool

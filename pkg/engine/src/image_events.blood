@@ -1,0 +1,36 @@
+/// Publish image results from the same decoded bank used by paint.
+/// A URL may feed several elements with independent density and listeners.
+namespace crimson.engine
+
+pub fn Page.observes_capture_images(page: Page) -> bool {
+    page.js_session.has_listener("load") || page.js_session.has_listener("error") ||
+        page.js_session.has_listener("readystatechange") || page.js_session.pending_timer_count() > 0u64 ||
+        (page.capture_load_pending && page.js_session.listens_on_window("load"))
+}
+
+pub fn Page.publish_capture_images(mut page: Page, fonts: crimson.font.FontSet, mut events: u64) -> bool {
+    if page.image_schedule.attempted.is_empty() { return true }
+    let revision = page.layout_revision
+    for i in 0..page.layout.boxes.len() {
+        let box = page.layout.boxes[i]
+        if !network_image(box) || !page.image_schedule.attempted.contains(box.img_src) { continue }
+        let node = box.node
+        if !page.doc.is_connected(node) { continue }
+        let key = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
+        let index = page.images.get_index(box.img_src)
+        let size = if index is .Some(slot) {
+            let density = crimson.layout.selected_density(page.doc, box, page.viewport_w, page.viewport_h)
+            image_dimensions(page.images.images[slot], density)
+        } else { crimson.css.ImageDimensions { width: 0.0, height: 0.0, ratio: 0.0 } }
+        let success = index.is_some()
+        if !page.js_session.record_image_result(key, node.index(), box.img_src, size.width, size.height, success) { continue }
+        if events == 0u64 { return false }
+        events -= 1u64
+        let result = page_turn(mut page, fonts, .ImageResult { key, success })
+        apply_script_turn(mut page, move result, fonts)
+        // A callback may replace the subtree. Revisit the new boxes next
+        // pass rather than dispatching to a detached node or stale source.
+        if page.layout_revision != revision || activation_interrupted(page, 0u64) { break }
+    }
+    true
+}

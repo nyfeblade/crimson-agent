@@ -99,11 +99,11 @@ priv fn script_set_handler(mut vm: Vm, key: str, event_type: str, callback: JsVa
 /// Missing, detached, removed and non-script targets never receive completion.
 pub fn JsSession.dispatch_script_result(mut sess: JsSession, target_key: str, success: bool) -> EvalResult {
     provide { ScriptLayout.Current(.None) } {
-        dispatch_script_result_turn(mut sess, target_key, success)
+        dispatch_resource_result_turn(mut sess, target_key, success, "script")
     }
 }
 
-priv fn dispatch_script_result_turn(mut sess: JsSession, target_key: str, success: bool) -> EvalResult needs { ScriptLayout } {
+priv fn dispatch_resource_result_turn(mut sess: JsSession, target_key: str, success: bool, tag: str) -> EvalResult needs { ScriptLayout } {
     sess.vm.logs.clear()
     sess.vm.mutations.clear()
     sess.vm.turn_canvas_batches.clear()
@@ -116,7 +116,8 @@ priv fn dispatch_script_result_turn(mut sess: JsSession, target_key: str, succes
     let previous_reclaimed = sess.vm.heap.gc_reclaimed
     let result: JsVal = .Undefined
     if dom_find_node_idx(sess.vm, target_key) is .Some(idx)
-        && sess.vm.dom_nodes[idx].tag == "script"
+        && sess.vm.dom_nodes[idx].tag == tag
+        && (tag == "script" || current_image(sess.vm, target_key, sess.vm.dom_nodes[idx].node_id, success))
         && sess.vm.dom_nodes[idx].attached && !sess.vm.dom_nodes[idx].removed {
         let target = dom_make_element_handle(mut sess.vm, target_key)
         let name = sess.vm.heap.intern_str(if success { "load" } else { "error" })

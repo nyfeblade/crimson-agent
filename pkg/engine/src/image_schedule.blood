@@ -12,6 +12,7 @@ pub struct ImageRequest {
     priv background: Option<crimson.css.BackgroundSize>
     priv tint: crimson.core.Color
     priv sampling: crimson.paint.SvgSampling
+    priv priority: u64 = 0u64
 }
 
 priv fn image_request(box: crimson.layout.LayoutBox, background: bool, key: str, move url: str,
@@ -48,6 +49,7 @@ priv struct ImageSchedule {
     priv below: f32 = 0.0
     priv pending: bool = false
     priv frame_only: bool = false
+    priv frame_scroll: crimson.core.Point = crimson.core.Point {}
 }
 
 priv fn network_image(b: crimson.layout.LayoutBox) -> bool {
@@ -83,28 +85,76 @@ priv fn near_image(page: Page, rect: crimson.core.Rect, offset: crimson.core.Poi
     true
 }
 
+// Keep at most one batch of requests while scanning. An early carousel
+// must not spend the document budget before a later visible background.
+priv struct ImageBatch {
+    priv limit: u64
+    priv viewport_first: bool
+    priv painted: Map<str, bool> = Map.new<str, bool>()
+    priv checked_paint: bool = false
+    priv first_fallback: u64 = 0u64
+    priv requests: Vec<ImageRequest> = []
+}
+
 priv fn schedule_image(
-    base: str, box: crimson.layout.LayoutBox, background: bool, key: str
-    batch: u64, mut plan: ImageSchedule, mut out: Vec<ImageRequest>
+    page: Page, base: str, box: crimson.layout.LayoutBox, background: bool, key: str
+    offset: crimson.core.Point, mut plan: ImageSchedule, mut batch: ImageBatch
     mask_size: Option<crimson.css.BackgroundSize> = .None
 ) {
-    if plan.attempted.len() >= IMAGE_LIMIT { return }
-    for previous in plan.attempted {
-        if key == previous { return }
+    if plan.attempted.contains(key) { return }
+    let priority = 0u64
+    if batch.viewport_first {
+        // Intrinsic dimensions can reflow in-frame siblings.
+        let intrinsic = !background && (box.style.width.is_auto() || box.style.height.is_auto())
+        if intrinsic { priority = 1u64 }
+        // Full capture needs a paint pass only if two requests compete.
+        if !plan.frame_only && batch.requests.is_empty() {
+            batch.first_fallback = priority
+        } else if !batch.checked_paint {
+            batch.painted = page.frame_images()
+            batch.checked_paint = true
+            if !batch.requests.is_empty() && batch.painted.lookup_str(batch.requests[0u64].key).is_none() {
+                batch.requests[0u64].priority = batch.first_fallback
+            }
+        }
+        if !batch.checked_paint || batch.painted.lookup_str(key).is_some() {
+            let area = if background { box.border_rect } else { box.content_rect }
+            let viewport = crimson.core.Rect.new(offset.x, offset.y, page.viewport_w, page.viewport_h)
+            let shown = area.intersect(viewport)
+            priority = 2u64 + (shown.w * shown.h).to_u64()
+        } else if plan.frame_only && !intrinsic {
+            // The completion of an unpainted eager img is observable by
+            // script. CSS backgrounds do not have element load handlers.
+            if background || !page.observes_capture_images() { return }
+        }
     }
-    let resolved = resolve_href_against(base, key)
-    if resolved.is_empty() { return }
-    if out.len() >= batch {
+    // A repeated key can have a larger (and differently sized SVG)
+    // occurrence later. Keep the best sizing snapshot, fetching only once.
+    let slot = for i in 0..batch.requests.len() {
+        if batch.requests[i].key == key { break i }
+    } else { batch.requests.len() }
+    if slot < batch.requests.len() && batch.requests[slot].priority >= priority { return }
+    if slot == batch.limit && plan.pending && batch.requests[slot - 1u64].priority >= priority { return }
+    let url = resolve_href_against(base, key)
+    if url.is_empty() { return }
+    if slot == batch.limit {
         plan.pending = true
-        return
+        slot -= 1u64
+        if batch.requests[slot].priority >= priority { return }
     }
-    plan.attempted.push(key.clone())
-    out.push(image_request(box, background, key, move resolved, mask_size))
+    let task = image_request(box, background, key, move url, mask_size)
+    task.priority = priority
+    if slot == batch.requests.len() { batch.requests.push(move task) }
+    else { batch.requests[slot] = move task }
+    while slot > 0u64 && batch.requests[slot - 1u64].priority < priority {
+        batch.requests.swap(slot, slot - 1u64)
+        slot -= 1u64
+    }
 }
 
 priv fn collect_images(
-    page: Page, id: crimson.core.BoxId, scroll: crimson.core.Point, base: str, batch: u64
-    mut plan: ImageSchedule, mut out: Vec<ImageRequest>, depth: u64
+    page: Page, id: crimson.core.BoxId, scroll: crimson.core.Point, base: str
+    mut plan: ImageSchedule, mut batch: ImageBatch, depth: u64
 ) {
     if id.is_none() || id.index() >= page.layout.boxes.len() || depth > 256u64 { return }
     let b = page.layout.boxes[id.index()]
@@ -112,28 +162,23 @@ priv fn collect_images(
     if network_image(b) {
         let lazy = page.doc.is_valid(b.node) && crimson.core.ascii_lower(page.doc.get_attr(b.node, "loading") ?? "") == "lazy"
         if !lazy || near_image(page, b.border_rect, offset, mut plan) {
-            schedule_image(base, b, false, b.img_src, batch, mut plan, mut out)
+            schedule_image(page, base, b, false, b.img_src, offset, mut plan, mut batch)
         }
     }
     if !b.bg_img_src.is_empty() {
-        schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+        schedule_image(page, base, b, true, b.bg_img_src, offset, mut plan, mut batch)
     }
     if b.style.mask_url_id != 0u32 && near_image(page, b.border_rect, offset, mut plan) {
         let key = page.styles.mask_key(b.style)
         if !key.is_empty() {
             let size = page.styles.mask_size(b.style, page.viewport_w, page.viewport_h)
-            schedule_image(base, b, true, key, batch, mut plan, mut out, .Some(size))
+            schedule_image(page, base, b, true, key, offset, mut plan, mut batch, .Some(size))
         }
     }
     for kid in b.children {
-        if plan.pending || plan.attempted.len() >= IMAGE_LIMIT { break }
-        collect_images(page, kid, offset, base, batch, mut plan, mut out, depth + 1u64)
+        if !batch.viewport_first && plan.pending { break }
+        collect_images(page, kid, offset, base, mut plan, mut batch, depth + 1u64)
     }
-}
-
-priv fn visible_pixels(request: ImageRequest, viewport: crimson.core.Rect) -> u64 {
-    let shown = request.area.intersect(viewport)
-    (shown.w * shown.h).to_u64()
 }
 
 /// Consume new image requests for the current viewport. Failed or
@@ -151,7 +196,8 @@ pub fn Page.take_frame_images(mut page: Page, batch: u64) -> Vec<ImageRequest> {
 priv fn select_images(mut page: Page, batch: u64, viewport_first: bool, frame_only: bool) -> Vec<ImageRequest> {
     if batch == 0u64 || page.image_schedule.attempted.len() >= IMAGE_LIMIT { return [] }
     if page.image_schedule.revision == page.layout_revision && !page.image_schedule.pending
-        && (frame_only || !page.image_schedule.frame_only)
+        && (!page.image_schedule.frame_only || (frame_only &&
+            page.scroll_x == page.image_schedule.frame_scroll.x && page.scroll_y == page.image_schedule.frame_scroll.y))
         && page.scroll_x > page.image_schedule.left && page.scroll_x < page.image_schedule.right
         && page.scroll_y > page.image_schedule.above && page.scroll_y < page.image_schedule.below {
         return []
@@ -164,51 +210,29 @@ priv fn select_images(mut page: Page, batch: u64, viewport_first: bool, frame_on
     plan.revision = page.layout_revision
     plan.frame_only = frame_only
     plan.pending = false
-    let out: Vec<ImageRequest> = []
+    plan.frame_scroll = crimson.core.Point.new(page.scroll_x, page.scroll_y)
+    let remaining = IMAGE_LIMIT - plan.attempted.len()
+    let selection = ImageBatch { limit: if batch < remaining { batch } else { remaining }, viewport_first }
     let base = effective_base_url(page)
     let key = page.layout.canvas_image
-    if !key.is_empty() && !plan.attempted.contains(key) && plan.attempted.len() < IMAGE_LIMIT {
+    if !key.is_empty() && !plan.attempted.contains(key) {
         let url = resolve_href_against(base, key)
         if !url.is_empty() {
             let st = page.styles.get(page.layout.canvas_node)
-            plan.attempted.push(key.clone())
-            out.push(ImageRequest {
+            selection.first_fallback = 2u64 + (page.viewport_w * page.viewport_h).to_u64()
+            selection.requests.push(ImageRequest {
+                priority: selection.first_fallback
                 key: key.clone(), url: move url, area: page.layout.canvas_rect
                 background: .Some(st.bg_size), tint: st.color, sampling: .Box
             })
         }
     }
-    let scan = if viewport_first { IMAGE_LIMIT } else { batch }
-    collect_images(page, page.layout.root, crimson.core.Point.new(page.scroll_x, page.scroll_y), base, scan, mut plan, mut out, 0u64)
-    // Only one-shot captures prioritize the visible area. A large offscreen
-    // carousel slide must not consume the pixel budget before the active one.
-    if viewport_first && !out.is_empty() {
-        plan.attempted.truncate(plan.attempted.len() - out.len())
-        let viewport = crimson.core.Rect.new(page.scroll_x, page.scroll_y, page.viewport_w, page.viewport_h)
-        if frame_only && (out.len() > 1u64 || out[0u64].area.intersect(viewport).is_empty()) {
-            // Use paint keys so clipping, transforms and shared URLs agree
-            // with the frame. Auto-sized images can move visible siblings
-            // even when their own boxes are outside the viewport.
-            let keys = page.frame_images()
-            for placement in page.layout.image_placements {
-                let box = page.layout.boxes[placement.box_id.index()]
-                keys.insert(box.img_src.clone(), true)
-            }
-            let candidates = std.mem.take(mut out)
-            for task in move candidates {
-                if keys.lookup_str(task.key).is_some() { out.push(move task) }
-            }
-        }
-        out.sort_by { a, b => visible_pixels(b, viewport).cmp(visible_pixels(a, viewport)) }
-        if out.len() > batch {
-            plan.pending = true
-            out.truncate(batch)
-        }
-        // Culled keys remain eligible if intrinsic sizing triggers reflow.
-        for task in out { plan.attempted.push(task.key.clone()) }
-    }
+    let scroll = plan.frame_scroll
+    collect_images(page, page.layout.root, scroll, base, mut plan, mut selection, 0u64)
+    for task in selection.requests { plan.attempted.push(task.key.clone()) }
+    if plan.attempted.len() >= IMAGE_LIMIT { plan.pending = false }
     page.image_schedule = move plan
-    move out
+    move selection.requests
 }
 
 pub fn Page.has_pending_images(page: Page) -> bool {

@@ -23,6 +23,7 @@ pub struct Page {
     priv image_schedule: ImageSchedule = ImageSchedule {}
     pub js_session: crimson.js.JsSession
     priv script_queue: ScriptQueue = ScriptQueue {}
+    priv capture_load_pending: bool = false
     priv realms: RealmRuntime = RealmRuntime {}
     pub scroll_x: f32 = 0.0
     pub scroll_y: f32
@@ -504,7 +505,7 @@ priv fn build_document(
     let scheduled = if source.inert { [] } else { script_schedule(doc, source.scripts) }
     // Classic tags may repeat, including a deferred tag originally earlier
     // in the document. A skipped final tag is released before layout.
-    let last_use: [u32; 16] = [0u32; 16]
+    let last_use: [u32; 64] = [0u32; 64]
     let owned = !owned_js.is_empty()
     let slots = if owned { owned_js.len() } else { external_js.len() }
     if owned {
@@ -635,7 +636,7 @@ priv fn build_document(
     bind_animations(mut page)
     index_animated_boxes(mut page)
     if source.inert { return move page }
-    if !source.host_tasks && !activation_interrupted(page, 0u64) { finish_document(mut page, fonts) }
+    if !source.host_tasks && !activation_interrupted(page, 0u64) { finish_document(mut page, fonts, source.capture_external_scripts) }
     if !activation_interrupted(page, 0u64) { let _ = deliver_layout_changes(mut page, fonts) }
     if !activation_interrupted(page, 0u64) { let _ = page.pump_contexts(fonts) }
     move page
@@ -1270,6 +1271,7 @@ priv fn apply_eval_result_to_page(mut page: Page, move res: crimson.js.EvalResul
         page.console_logs.push(line.clone())
     }
     if res.error is .Some(err) {
+        if err == crimson.js.TURN_BUDGET_EXCEEDED { page.capture_load_pending = false }
         page.js_errors.push(err.clone())
         changed = true
     }
@@ -1331,7 +1333,10 @@ pub fn Page.eval_in_session(mut page: Page, script: str, fonts: crimson.font.Fon
     let has_muts = !res.mutations.is_empty() || page.js_session.sheets_changed()
     let has_canvas = !res.canvas_batches.is_empty()
     for line in res.logs { page.console_logs.push(line.clone()) }
-    if res.error is .Some(err) { page.js_errors.push(err.clone()) }
+    if res.error is .Some(err) {
+        if err == crimson.js.TURN_BUDGET_EXCEEDED { page.capture_load_pending = false }
+        page.js_errors.push(err.clone())
+    }
     let next_title = apply_js_mutations(mut page.doc, mut page.script_queue, mut page.js_session, page.title.clone(), res.mutations)
     page.title = next_title
     let had_shadow = sync_js_shadow_updates(mut page.doc, mut page.js_session)

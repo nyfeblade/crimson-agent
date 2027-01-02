@@ -207,7 +207,11 @@ priv fn vm_get_property(mut vm: Vm, obj_val: JsVal, k: PropKey, receiver: JsVal,
                         let html = vm_dom_get_attr(vm, dom_id, "srcdoc") ?? ""
                         return vm.heap.intern_str(html)
                     }
-                    if k.name == "src" && (crimson.core.ascii_lower(vm.heap.objects[oi].dom_tag) == "script"
+                    if (k.name == "complete" || k.name == "naturalWidth" || k.name == "naturalHeight")
+                        && vm.heap.objects[oi].dom_tag == "img" {
+                        return image_property(vm, dom_id, k.name)
+                    }
+                    if k.name == "src" && (vm.heap.objects[oi].dom_tag == "img" || crimson.core.ascii_lower(vm.heap.objects[oi].dom_tag) == "script"
                         || crimson.core.ascii_lower(vm.heap.objects[oi].dom_tag) == "iframe") {
                         if vm_dom_get_attr(vm, dom_id, "src") is .Some(raw) {
                             let resolved = resolve_url_against_location(vm, raw)
@@ -495,6 +499,7 @@ priv fn vm_set_property(
     }
     if !k.is_sym && vm.heap.objects[idx].dom_kind == 1u8
         && (((k.name == "src" || k.name == "type") && crimson.core.ascii_lower(vm.heap.objects[idx].dom_tag) == "script")
+            || (k.name == "src" && vm.heap.objects[idx].dom_tag == "img")
             || (k.name == "type" && vm.heap.objects[idx].dom_tag == "input")
             || ((k.name == "src" || k.name == "srcdoc") && crimson.core.ascii_lower(vm.heap.objects[idx].dom_tag) == "iframe")) {
         let key = vm.heap.objects[idx].dom_id.clone()

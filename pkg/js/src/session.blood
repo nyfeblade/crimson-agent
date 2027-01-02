@@ -149,6 +149,7 @@ priv fn vm_dom_set_attr(mut vm: Vm, element_id: str, name: str, val: str) {
     if !updated {
         pairs.push((name.clone(), val.clone()))
     }
+    if name == "src" || name == "srcset" { let _ = vm.image_results.remove(element_id) }
     vm.dom_attrs.insert(element_id.clone(), move pairs)
 }
 
@@ -189,6 +190,9 @@ priv fn vm_dom_get_attr(vm: Vm, element_id: str, name: str) -> Option<str> {
 }
 
 priv fn vm_dom_remove_attr(mut vm: Vm, element_id: str, name: str) {
+    if (name == "src" || name == "srcset") && vm_dom_get_attr(vm, element_id, name).is_some() {
+        let _ = vm.image_results.remove(element_id)
+    }
     if element_id.is_empty() { return }
     if name == "id" && dom_find_node_idx(vm, element_id) is .Some(idx) {
         dom_set_html_id(mut vm, idx, "")
