@@ -1,0 +1,55 @@
+{
+  "meta": {
+    "when": "2027-01-02T21:10:48.745Z",
+    "width": 1280,
+    "height": 800,
+    "timeout": 15000,
+    "engines": {
+      "crimson": {
+        "bytes": 8077766,
+        "sha": "76b412b0a2bca26bb83606ee832ec41a377da8bdc1e116ea84aa0f2ce6ca5e70",
+        "version": "Crimson 0.4.6-dev"
+      },
+      "blood": {
+        "bytes": 25660512,
+        "sha": "99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84",
+        "version": "blood-browser 0.1.12"
+      },
+      "chromium": {
+        "bytes": 184091072,
+        "sha": "b2385885acf7cf1ce8623b8e47eb8512b148a5ba48faa821f2da0bbaad70fb3b",
+        "version": "Google Chrome for Testing 161.0.8219.4"
+      },
+      "baseline": {
+        "bytes": 8061222,
+        "sha": "b0265a1e04ee85468cd2b44f774faed9608c9b31c9e1268d613f03a2a38cf733",
+        "version": "Crimson 0.4.6-dev"
+      }
+    },
+    "host": "27.2.1",
+    "cpu": "Apple M1 Pro"
+  },
+  "source": "ed6c4c3ae49b9fe7914712f74b00bf50c7f5718d",
+  "control": "f97dd8a749c76206656f8dae9d24b93ad22e2ee9",
+  "sites_sha256": "1bb6c7839ae72134fb890dbde092959ac44871a4bc4d8e60a66b7f29f1f0b04b",
+  "threshold": 32,
+  "rounds": {
+    "live": 1,
+    "saved": 3,
+    "familiar": 3
+  },
+  "flags": {
+    "public": [
+      "--public-assets"
+    ],
+    "priorPublic": [
+      "--public-assets"
+    ]
+  },
+  "modes": {
+    "baseline": "control",
+    "crimson": "source",
+    "priorPublic": "control",
+    "public": "source"
+  }
+}
