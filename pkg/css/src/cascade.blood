@@ -11,6 +11,7 @@ pub struct ImageDimensions {
 }
 
 pub struct StyleTable {
+    pub root_font_px: f32 = 16.0
     // Placeholder paint is separate from the value and control chrome.
     pub placeholder_colors: Map<u64, crimson.core.Color> = Map.new<u64, crimson.core.Color>()
     pub placeholder_sensitive: bool = false
@@ -1593,6 +1594,7 @@ priv fn cascade_styles(
     }
 
     StyleTable {
+        root_font_px
         placeholder_colors: move styles.placeholder_colors
         placeholder_sensitive
         has_size_containers

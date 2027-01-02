@@ -376,6 +376,12 @@ priv fn deliver_layout_observers_turn(mut sess: JsSession, samples: Vec<LayoutSa
         }
     }
     let delivered = false
+    if sess.vm.style_surface.media_dirty {
+        sess.vm.style_surface.media_dirty = false
+        sess.vm.steps = 0u64
+        delivered = true
+        notify_media_changes(mut sess.vm)
+    }
     let error: Option<str> = .None
     for i in 0..count {
         if sess.vm.style_surface.observers[i].records.is_empty() { continue }
@@ -399,7 +405,44 @@ priv fn deliver_layout_observers_turn(mut sess: JsSession, samples: Vec<LayoutSa
     .Some(finish_turn_result(mut sess.vm, .Undefined, move error, runs, reclaimed))
 }
 
+// Update all lists before any listener runs, so a handler can inspect
+// another query in the same viewport without seeing an old result.
+priv fn notify_media_changes(mut vm: Vm) needs { ScriptLayout } {
+    let changed: Vec<crimson.core.ObjId> = []
+    let saved = vm.temp_roots.len()
+    for oid in vm.style_surface.media {
+        let query = vm.heap.val_to_string(vm.heap.get_prop(oid, "media"))
+        let matches = crimson.css.eval_media_query(query, vm.style_surface.width, vm.style_surface.height)
+        if vm.heap.is_truthy(vm.heap.get_prop(oid, "matches")) == matches { continue }
+        vm.heap.set_prop(oid, "matches", .Bool { v: matches })
+        changed.push(oid)
+        vm.temp_roots.push(.Obj { id: oid })
+    }
+    for oid in changed {
+        let change = vm.heap.intern_str("change")
+        let event = construct_event(mut vm, .PlainEvent, [change], 0u64)
+        if event is .Obj { id } {
+            let media = vm.heap.get_prop(oid, "media")
+            let matches = vm.heap.get_prop(oid, "matches")
+            vm.heap.set_prop(id, "media", media)
+            vm.heap.set_prop(id, "matches", matches)
+            let _ = et_dispatch_event_on(mut vm, oid, [event], 0u64)
+            let handler = vm.heap.get_prop(oid, "onchange")
+            if !vm.has_exception && et_listener_is_valid(vm.heap, handler) {
+                et_invoke_listener(mut vm, handler, .Obj { id: oid }, event, 0u64)
+            }
+        }
+        if vm.has_exception || vm.turn_interrupted { break }
+    }
+    vm_truncate_temp_roots(mut vm, saved)
+}
+
 priv fn retire_layout_observers(mut vm: Vm) {
+    let i = vm.style_surface.media.len()
+    while i > 0u64 {
+        i -= 1u64
+        if !vm.heap.objects[vm.style_surface.media[i].index()].alive { let _ = vm.style_surface.media.remove(i) ?? crimson.core.ObjId.none() }
+    }
     for i in 0..vm.style_surface.observers.len() {
         let oid = vm.style_surface.observers[i].oid
         if oid.is_some() && !vm.heap.objects[oid.index()].alive {

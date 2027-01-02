@@ -76,6 +76,27 @@ typedef struct {
 static _Thread_local Asset *assets;
 static _Thread_local unsigned asset_count;
 
+// Move ownership before launching workers. A request may reuse only an
+// anonymous connection to the same authority, regardless of its old lane.
+// Keep explicit ports distinct. Never consult a sibling's active handle.
+static CURL *take_idle(const char *host, size_t len) {
+    if (!len || len >= sizeof authority) return NULL;
+    if (idle && strlen(authority) == len && !memcmp(authority, host, len)) {
+        CURL *h = idle;
+        idle = NULL;
+        return h;
+    }
+    for (unsigned i = 0; i < asset_count; i++) {
+        Asset *a = assets + i;
+        if (a->handle && strlen(a->host) == len && !memcmp(a->host, host, len)) {
+            CURL *h = a->handle;
+            a->handle = NULL;
+            return h;
+        }
+    }
+    return NULL;
+}
+
 uint32_t crimson_https_finish(void) {
     if (assets) {
         for (unsigned i = 0; i < ASSET_MAX; i++) {
@@ -255,11 +276,11 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     size_t host_len = strcspn(url + 8, "/?#");
     int reuse = resource == 1 && !post && !len && easy_reset &&
                 host_len && host_len < sizeof(authority);
-    if (idle && (!reuse || strlen(authority) != host_len ||
-                 memcmp(authority, url + 8, host_len))) crimson_https_finish();
-    int reused = idle != NULL;
-    CURL *h = idle ? idle : easy_init();
-    idle = NULL;
+    CURL *h = reuse ? take_idle(url + 8, host_len) : NULL;
+    if (!reuse && (idle || assets)) crimson_https_finish();
+    if (idle) { easy_cleanup(idle); idle = NULL; }
+    int reused = h != NULL;
+    if (!h) h = easy_init();
     if (!h) return -1;
     int rc = -1;
     long status = 0;
@@ -397,23 +418,54 @@ int32_t crimson_https_batch(const uint8_t *urls, uint64_t size, uint32_t count) 
     }
     if (start != size) return 0;
     if (!assets && !(assets = calloc(ASSET_MAX, sizeof *assets))) return 0;
+    // A different origin can occupy the same slot on the next batch.
+    // Claim matches from all previous slots before retiring unused handles.
+    CURL *matched[ASSET_MAX] = {0};
+    size_t hosts[ASSET_MAX];
+    for (unsigned i = 0; i < count; ++i) {
+        const char *host = (const char *)urls + offsets[i] + 8;
+        size_t len = 0;
+        while (len < lengths[i] - 8 && !strchr("/?#", host[len])) len++;
+        hosts[i] = len;
+        matched[i] = take_idle(host, len);
+    }
+    if (idle) { easy_cleanup(idle); idle = NULL; }
+    for (unsigned i = 0; i < asset_count; ++i) {
+        Asset *a = assets + i;
+        if (a->handle) easy_cleanup(a->handle);
+        free(a->response.body.data);
+        free(a->response.headers.data);
+        *a = (Asset){0};
+    }
+    // Detach the group while transfers are active. The calling thread uses
+    // the same isolated TLS slot as any other worker. Its cleanup must not
+    // inspect or free the outstanding group, even without curl_easy_reset.
+    Asset *batch = assets;
+    assets = NULL;
+    asset_count = 0;
+    uint32_t phase = timeout_phase;
     pthread_t workers[ASSET_MAX];
     unsigned launched = 0;
     for (unsigned i = 0; i < count; ++i) {
-        Asset *a = assets + i;
-        free(a->response.body.data);
-        free(a->response.headers.data);
-        a->response = (Response){0};
+        Asset *a = batch + i;
         a->status = -1;
         a->length = lengths[i];
         a->url = urls + offsets[i];
-        // If a worker cannot start, report that slot as unavailable.
-        if (pthread_create(&workers[i], NULL, asset_get, a) == 0) launched |= 1u << i;
+        a->handle = matched[i];
+        if (a->handle) {
+            memcpy(a->host, a->url + 8, hosts[i]);
+            a->host[hosts[i]] = 0;
+        }
+        // The caller runs the final transfer. A lone URL needs no worker.
+        if (i + 1 == count) asset_get(a);
+        else if (pthread_create(&workers[i], NULL, asset_get, a) == 0) launched |= 1u << i;
     }
     for (unsigned i = 0; i < count; ++i) {
         if ((launched & (1u << i)) && pthread_join(workers[i], NULL)) abort();
-        assets[i].url = NULL;
+        batch[i].url = NULL;
     }
+    timeout_phase = phase;
+    assets = batch;
     asset_count = count;
     return 1;
 }

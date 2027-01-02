@@ -133,8 +133,8 @@ pub fn display_command_bounds(cmd: DisplayCommand) -> Option<crimson.core.Rect> 
         .ApplyBackdropBlur { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .DrawFormControl { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .PushBlendGroup { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
-        .BeginTextMask { rect } => if rect.is_empty() { .None } else { .Some(rect) }
-        .UseTextMask | .EndTextMask => .None
+        .BeginAlphaMask { rect } => if rect.is_empty() { .None } else { .Some(rect) }
+        .UseAlphaMask | .EndAlphaMask => .None
         .PushOpacity { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .PushTransform2D { .. } | .PopTransform2D | .PopClip | .PopBlendGroup | .PopOpacity => .None
     }
@@ -494,9 +494,9 @@ pub fn display_command_eq(a: DisplayCommand, b: DisplayCommand, scroll_delta: f3
         .PushOpacity { rect, opacity } => {
             if b is .PushOpacity { rect: br, opacity: bo } { translated_rect(rect, br, scroll_delta) && opacity == bo } else { false }
         }
-        .BeginTextMask { rect } => if b is .BeginTextMask { rect: br } { translated_rect(rect, br, scroll_delta) } else { false }
-        .UseTextMask => b is .UseTextMask
-        .EndTextMask => b is .EndTextMask
+        .BeginAlphaMask { rect } => if b is .BeginAlphaMask { rect: br } { translated_rect(rect, br, scroll_delta) } else { false }
+        .UseAlphaMask => b is .UseAlphaMask
+        .EndAlphaMask => b is .EndAlphaMask
         .PopOpacity => b is .PopOpacity
         .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg } => {
             if b is .PushTransform2D { cx: bcx, cy: bcy, scale_x: bsx, scale_y: bsy, rotate_deg: brd } {
@@ -604,9 +604,9 @@ pub fn clone_display_command(cmd: DisplayCommand) -> DisplayCommand {
         .PushBlendGroup { rect, mode } => .PushBlendGroup { rect, mode }
         .PopBlendGroup => .PopBlendGroup
         .PushOpacity { rect, opacity } => .PushOpacity { rect, opacity }
-        .BeginTextMask { rect } => .BeginTextMask { rect }
-        .UseTextMask => .UseTextMask
-        .EndTextMask => .EndTextMask
+        .BeginAlphaMask { rect } => .BeginAlphaMask { rect }
+        .UseAlphaMask => .UseAlphaMask
+        .EndAlphaMask => .EndAlphaMask
         .PopOpacity => .PopOpacity
         .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg } =>
             .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg }

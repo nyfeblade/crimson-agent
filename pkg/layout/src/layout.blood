@@ -124,13 +124,7 @@ priv struct LayoutCtx {
 priv fn alloc_box(mut boxes: Vec<LayoutBox>, styles: crimson.css.StyleTable, node: crimson.core.NodeId, tag: str, st: crimson.css.ComputedStyle) -> crimson.core.BoxId {
     let idx = boxes.len()
     let id = crimson.core.BoxId.from_index(idx)
-    // A solid fill masked by a single image needs only that image, so it
-    // shares the normal request budget, decoder and deduplicated paint key.
-    let bg_img = if st.bg_image_url_id > 0u32 { styles.bg_image_url(st.bg_image_url_id) }
-        else if st.mask_url_id != 0u32 && st.gradient_id == 0u32 && !st.bg_color.is_transparent() {
-            let url = styles.bg_image_url(st.mask_url_id)
-            if url == "data:," { "" } else { url }
-        } else { "" }
+    let bg_img = if st.bg_image_url_id > 0u32 { styles.bg_image_url(st.bg_image_url_id) } else { "" }
     boxes.push(LayoutBox {
         id
         node

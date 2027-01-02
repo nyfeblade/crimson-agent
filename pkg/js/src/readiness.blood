@@ -2,6 +2,8 @@
 namespace crimson.js
 
 pub fn JsSession.set_ready_state(mut s: JsSession, state: str) {
+    if state == "interactive" { s.vm.navigation.interactive = performance_ms(s.vm) }
+    if state == "complete" { s.vm.navigation.complete = performance_ms(s.vm) }
     let v = s.vm.heap.intern_str(state)
     s.vm.heap.set_prop_non_enum(s.vm.doc_oid, "readyState", v)
 }
@@ -43,4 +45,85 @@ priv fn window_event_turn(mut s: JsSession, event: str) -> EvalResult needs { Sc
         if !s.vm.has_exception { vm_drain_microtasks(mut s.vm) }
     }
     finish_turn_result(mut s.vm, .Undefined, .None, before, reclaimed)
+}
+
+// Capture the original document URL, not a later history.pushState URL.
+// Only the initial response is timed by the host. Subsequent milestones
+// share performance.now's deterministic page clock and never delay timers.
+priv struct NavigationTiming {
+    name: str = ""
+    response: f64 = 0.0
+    interactive: f64 = 0.0
+    complete: f64 = 0.0
+    end: f64 = 0.0
+}
+
+priv fn performance_ms(vm: Vm) -> f64 {
+    vm.navigation.response + vm.current_time_ms.to_f64() +
+        (vm.total_steps + vm.steps).to_f64() * 0.01 + vm.perf_calls.to_f64() * 0.001
+}
+
+pub fn JsSession.set_navigation_timing(mut s: JsSession, url: str, response_ms: f64) {
+    s.vm.navigation = NavigationTiming { name: url.clone(), response: response_ms }
+    let origin = s.vm.date_now_base_ms.to_f64() - response_ms
+    s.vm.heap.set_prop_non_enum(s.vm.perf_oid, "timeOrigin", .Num { v: origin })
+}
+
+pub fn JsSession.finish_navigation(mut s: JsSession) {
+    s.vm.navigation.end = performance_ms(s.vm)
+}
+
+// Return snapshots of recorded entries. Unobserved resource, paint and
+// user timing entries stay absent rather than receiving fabricated times.
+priv fn performance_entries(mut vm: Vm, id: u32, args: Vec<JsVal>) -> JsVal {
+    if id != NAT_PERF_ENTRIES && args.is_empty() {
+        vm_throw_error(mut vm, "TypeError", "Performance entry filter required")
+        return .Undefined
+    }
+    let list = vm.heap.alloc_object_with_proto(true, vm.array_proto_oid)
+    let by_type = id == NAT_PERF_TYPE || (id == NAT_PERF_NAME && args.len() > 1u64 && !(args[1u64] is .Undefined))
+    let keep = !vm.navigation.name.is_empty() &&
+        (id != NAT_PERF_NAME || vm.heap.val_to_string(args[0u64]) == vm.navigation.name) &&
+        (!by_type || vm.heap.val_to_string(args[if id == NAT_PERF_NAME { 1u64 } else { 0u64 }]) == "navigation")
+    if keep {
+        let entry = vm.heap.alloc_object_with_proto(false, vm.object_proto_oid)
+        let name = vm.heap.intern_str(vm.navigation.name)
+        let kind = vm.heap.intern_str("navigation")
+        let action = vm.heap.intern_str("navigate")
+        vm.heap.set_prop(entry, "name", name)
+        vm.heap.set_prop(entry, "entryType", kind)
+        vm.heap.set_prop(entry, "type", action)
+        vm.heap.set_prop(entry, "startTime", .Num { v: 0.0 })
+        vm.heap.set_prop(entry, "responseEnd", .Num { v: vm.navigation.response })
+        vm.heap.set_prop(entry, "domInteractive", .Num { v: vm.navigation.interactive })
+        vm.heap.set_prop(entry, "domComplete", .Num { v: vm.navigation.complete })
+        vm.heap.set_prop(entry, "loadEventEnd", .Num { v: vm.navigation.end })
+        vm.heap.set_prop(entry, "duration", .Num { v: vm.navigation.end })
+        vm.heap.objects[list.index()].elements.push(.Obj { id: entry })
+    }
+    .Obj { id: list }
+}
+
+test "navigation timing queries use the original URL and the virtual page clock" {
+    let s = JsSession.new()
+    let url = "https://example.org/a"
+    s.set_date_epoch(5000i64)
+    s.set_navigation_timing(url, 125.0)
+    s.set_ready_state("loading")
+    assert s.eval("performance.getEntriesByType('navigation')[0].duration").value == "0"
+    s.set_ready_state("interactive")
+    s.advance_clock(25u64)
+    s.set_ready_state("complete")
+    s.finish_navigation()
+    s.set_location("https://example.org/changed")
+    let r = s.eval("""
+        const nav = performance.getEntriesByName('https://example.org/a', 'navigation')[0];
+        nav.entryType === 'navigation' && nav.type === 'navigate' && nav.responseEnd === 125 &&
+        performance.timeOrigin === 4875 && nav.domComplete >= nav.domInteractive &&
+        nav.duration >= 150 && nav.duration <= performance.now() &&
+        performance.getEntries().length === 1 && performance.getEntriesByType('mark').length === 0 &&
+        performance.getEntriesByName(nav.name, 'resource').length === 0
+    """)
+    assert r.error.is_none() && r.value == "true"
+    assert s.eval("performance.getEntriesByType()").error.is_some()
 }

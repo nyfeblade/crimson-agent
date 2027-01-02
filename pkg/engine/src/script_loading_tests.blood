@@ -16,6 +16,17 @@ test "interleaved classic scripts preserve order, failed response slots and repe
     assert page.title == "axbx"
 }
 
+test "a consumed response runs again on the last deferred classic tag" {
+    let src = PreparedDocument.parse("https://example.org/", """
+        <script>document.title='a'</script>
+        <script defer src="x.js"></script><script src="x.js"></script>
+        <script>document.title += 'b'</script>
+        """)
+    let scripts: Vec<str> = ["document.title += 'x'"]
+    let page = Page.from_document_owned(move src, [], move scripts, crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.js_errors.is_empty() && page.title == "axbx"
+}
+
 test "deferred scripts run after inline scripts and inert script types create no requests" {
     let html = """
     <html><head><base href="https://cdn.example.org/">
@@ -200,4 +211,52 @@ test "streamed content can replace a placeholder beyond the initial DOM snapshot
     let page = Page.load_html("https://example.org/", html, [], 320.0, 200.0)
     assert page.js_errors.is_empty()
     assert page.title == "start/ready/end"
+}
+
+test "capture startup credit is spent once across same-origin classic files" {
+    let heavy = "var n=430000;while(n>0)n=n-1;document.title+='x'"
+    let src = PreparedDocument.parse("https://example.org/",
+        "<title>run</title><script src='a.js'></script><script src='b.js'></script>")
+    src.capture_external_scripts = true
+    let page = Page.from_document(move src, [], [heavy.clone(), heavy.clone()], crimson.font.FontSet.empty(), 320.0, 200.0)
+    assert page.title == "runx"
+    assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+}
+
+test "capture startup credit excludes inline, cross-origin and interactive scripts" {
+    let heavy = "var n=260000;while(n>0)n=n-1;document.title='done'"
+    for mode in 0..4u64 {
+        let html = if mode == 0u64 { "<script>$heavy</script>" }
+            else if mode == 1u64 { "<script src='https://example.org:8443/a.js'></script>" }
+            else { "<script src='https://example.org:443/a.js'></script>" }
+        let src = PreparedDocument.parse("https://example.org/", html)
+        src.capture_external_scripts = mode != 2u64
+        let page = Page.from_document(move src, [], [heavy.clone()], crimson.font.FontSet.empty(), 320.0, 200.0)
+        if mode == 3u64 {
+            assert page.title == "done" && page.js_errors.is_empty()
+            assert page.js_session.eval(heavy).error == .Some(crimson.js.TURN_BUDGET_EXCEEDED)
+        } else {
+            assert page.js_errors.len() == 1u64 && page.js_errors[0u64] == crimson.js.TURN_BUDGET_EXCEEDED
+        }
+    }
+}
+
+test "matchMedia tracks viewport boundaries through live and legacy listeners" {
+    let page = Page.load_html("https://example.org/", """
+    <script>
+    let m=window.matchMedia('(min-width: 640px)');
+    let other=matchMedia('(orientation: landscape)');
+    document.title=m.matches?'big':'small';
+    m.addEventListener('change',e=>document.title+=e.matches&&other.matches?'up':'down');
+    function old(){document.title+='!'}
+    m.addListener(old)
+    </script>
+    """, [], 400.0, 600.0)
+    assert page.title == "small"
+    page.resize(800.0, 600.0)
+    assert page.title == "smallup!"
+    page.resize(900.0, 600.0)
+    let _ = page.js_session.eval("m.removeListener(old)")
+    page.resize(420.0, 600.0)
+    assert page.title == "smallup!down"
 }

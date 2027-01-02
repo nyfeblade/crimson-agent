@@ -257,7 +257,7 @@ priv fn run_number_loop(mut vm: Vm, cid: u64, start: u64, env: u32) -> u64 {
     let taken = true
     // Charge every original bytecode, including jumps, before the next cycle.
     // A partial final iteration returns to the normal interpreter at its entry.
-    while vm.steps + plan.cost <= 2000000u64 {
+    while vm.steps + plan.cost <= vm.turn_limit {
         for instr in plan.code {
             let a = plan.values[instr.lhs]
             let b = plan.values[instr.rhs]

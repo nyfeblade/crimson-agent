@@ -268,7 +268,7 @@ priv fn vm_collect_iterable_full(mut vm: Vm, val: JsVal, depth: u64) -> Vec<JsVa
     let saved = vm.temp_roots.len()
     vm.temp_roots.push(iter)
     let count: u64 = 0u64
-    while count < 100000u64 && vm.steps < 2000000u64 {
+    while count < 100000u64 && vm.steps < vm.turn_limit {
         let (v, done) = vm_iterator_step(mut vm, iter, .Undefined, false, depth + 1u64)
         if vm.has_exception || done { break }
         vm.temp_roots.push(v)

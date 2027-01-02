@@ -472,9 +472,46 @@ pub fn Page.from_document(
     viewport_h: f32
     linked: Vec<crimson.dom.LinkedStyle> = []
 ) -> Page {
+    build_document(move source, external_css, external_js, [], fonts, viewport_w, viewport_h, linked)
+}
+
+/// Consume loader-owned response bodies after their final scheduled use.
+/// The borrowing entry point remains available to embedders with a cache.
+pub fn Page.from_document_owned(
+    move source: PreparedDocument
+    external_css: Vec<str>
+    move external_js: Vec<str>
+    fonts: crimson.font.FontSet
+    viewport_w: f32
+    viewport_h: f32
+    linked: Vec<crimson.dom.LinkedStyle> = []
+) -> Page {
+    build_document(move source, external_css, [], move external_js, fonts, viewport_w, viewport_h, linked)
+}
+
+priv fn build_document(
+    move source: PreparedDocument
+    external_css: Vec<str>
+    external_js: Vec<str>
+    move owned_js: Vec<str>
+    fonts: crimson.font.FontSet
+    viewport_w: f32
+    viewport_h: f32
+    linked: Vec<crimson.dom.LinkedStyle>
+) -> Page {
     let url = move source.url
     let doc = move source.doc
     let scheduled = if source.inert { [] } else { script_schedule(doc, source.scripts) }
+    // Classic tags may repeat, including a deferred tag originally earlier
+    // in the document. A skipped final tag is released before layout.
+    let last_use: [u32; 16] = [0u32; 16]
+    let owned = !owned_js.is_empty()
+    let slots = if owned { owned_js.len() } else { external_js.len() }
+    if owned {
+        for step in scheduled {
+            if step.slot is .Some(slot) && slot < last_use.len() { last_use[slot] = step.node.raw }
+        }
+    }
     let script_queue = ScriptQueue {}
     let title = doc.title()
     if title.is_empty() { title = url.clone() }
@@ -483,6 +520,7 @@ pub fn Page.from_document(
     let js_session = crimson.js.JsSession.new()
     if source.date_epoch_ms is .Some(epoch) { js_session.set_date_epoch(epoch) }
     js_session.set_location(url)
+    js_session.set_navigation_timing(url, source.navigation_response_ms)
     if move source.storage is .Some(storage) { js_session.restore_session_storage(move storage) }
     js_session.set_ready_state("loading")
     seed_js_dom_snapshot(doc, title, mut js_session)
@@ -496,21 +534,28 @@ pub fn Page.from_document(
     let gc_runs: u64 = 0u64
     let gc_reclaimed: u64 = 0u64
     let external_budget: u64 = 16777216u64
+    let origin = if source.capture_external_scripts && crimson.core.Url.parse(url) is .Some(u) && u.is_http() && !u.host.is_empty() {
+        u.origin()
+    } else { "" }
     for step in scheduled {
         if !doc.is_valid(step.node) || !executable_script(doc, step.node) { continue }
         if source.host_tasks && late_script(doc, step.node) { continue }
         let is_mod = step.is_module
         let sc = if step.slot is .Some(index) {
-            if index >= external_js.len() || index >= source.scripts.len() { continue }
+            if index >= slots || index >= source.scripts.len() { continue }
             let .Some(raw) = doc.get_attr(step.node, "src") else { continue }
             if resolve_href_against(doc.base_url, raw) != source.scripts[index] { continue }
             if !external_script_allowed(realms.tree.frames[0u64], source.scripts[index], doc.get_attr(step.node, "nonce") ?? "") { continue }
-            if external_js[index].len() > external_budget {
+            let size = if owned { owned_js[index].len() } else { external_js[index].len() }
+            if size > external_budget {
                 js_errors.push("External script byte budget exceeded")
                 continue
             }
-            external_budget -= external_js[index].len()
-            external_js[index].clone()
+            external_budget -= size
+            if !owned { external_js[index].clone() }
+            else if index < last_use.len() && last_use[index] == step.node.raw {
+                std.mem.replace(mut owned_js[index], "")
+            } else { owned_js[index].clone() }
         } else {
             let code = doc.text_content(step.node)
             if !inline_node_allowed(realms.tree.frames[0u64], doc, step.node, code) { continue }
@@ -527,6 +572,9 @@ pub fn Page.from_document(
             }
             srcs.push(crimson.js.ModuleSource { specifier: spec.clone(), source: sc })
             js_session.run_page_turn(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, .Module { sources: srcs, entry: spec })
+        } else if !origin.is_empty() && step.slot is .Some(slot) &&
+            crimson.core.Url.parse(source.scripts[slot]) is .Some(script) && script.origin() == origin {
+            js_session.run_capture_script(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, sc)
         } else {
             js_session.run_page_turn(crimson.js.PageLayout { doc: doc, fonts: fonts, replay: apply_dom_edit }, .Evaluate { code: sc })
         }
@@ -549,6 +597,8 @@ pub fn Page.from_document(
         }
     }
 
+    owned_js.clear()
+    source.modules.clear()
     let sheets = js_session.take_style_sheets()
     let keyframes = collect_all_keyframes(sheets)
     let styles = crimson.css.compute_styles_vp(doc, sheets, viewport_w, viewport_h)
@@ -706,6 +756,14 @@ pub fn Page.image_requests(page: Page) -> Vec<(str, str)> {
                 out.push((bx.img_src.clone(), resolved))
             }
         }
+        if bx.style.mask_url_id != 0u32 {
+            let key = page.styles.mask_key(bx.style)
+            if !key.is_empty() && seen.lookup_str(key).is_none() {
+                seen.insert(key.clone(), true)
+                let resolved = resolve_href_against(base, key)
+                if !resolved.is_empty() { out.push((move key, move resolved)) }
+            }
+        }
         if !bx.bg_img_src.is_empty() && seen.lookup(bx.bg_img_src).is_none() {
             seen.insert(bx.bg_img_src.clone(), true)
             let resolved = resolve_href_against(base, bx.bg_img_src)
@@ -724,8 +782,12 @@ pub fn Page.add_image_bytes(mut page: Page, raw_src: str, bytes: [u8]) -> bool {
 
 pub fn Page.add_svg_image(mut page: Page, raw_src: str, svg_bytes: [u8]) -> bool {
     for b in page.layout.boxes {
-        if b.img_src == raw_src || b.bg_img_src == raw_src {
-            let target = image_request(b, b.img_src != raw_src, raw_src, "")
+        let mask = b.style.mask_url_id != 0u32 && page.styles.mask_key(b.style) == raw_src
+        if b.img_src == raw_src || b.bg_img_src == raw_src || mask {
+            let size: Option<crimson.css.BackgroundSize> = if mask {
+                .Some(page.styles.mask_size(b.style, page.viewport_w, page.viewport_h))
+            } else { .None }
+            let target = image_request(b, b.img_src != raw_src, raw_src, "", size)
             let .Some(img) = move target.decode_svg(svg_bytes) else { return false }
             return page.install_image(raw_src, move img)
         }

@@ -131,7 +131,9 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 Use `--public-assets` when capturing a public HTTPS page that relies on third-party images, CSS or fonts. This lets the page contact other public HTTPS servers on port 443. Asset requests omit cookies, refuse redirects and respect the page’s resource policies. Third-party script execution remains restricted. This option is unavailable for local input, text extraction and sessions.
 
-When an external script fails, a default capture can still run independent scripts. Crimson advances through scheduled work for up to 32 ticks or 1,000 ms of virtual time and checks for changes after font and image layout. It reports incomplete work on stderr. A script that exhausts the execution budget still stops the capture.
+When an external script fails, a default capture can still run independent scripts. Crimson advances through scheduled work for up to 32 ticks or 1,000 ms of virtual time and checks for changes after font and image layout. It reports incomplete work on stderr. A script that exhausts the execution budget still stops the capture. Same-origin external scripts in one-shot network captures share a [bounded reserve](SECURITY.md) for expensive initialization.
+
+The experimental build supports viewport queries through `matchMedia` and change listeners. Its `performance.getEntries*` queries expose the initial document navigation. The host measures response completion, then the page uses its virtual clock for readiness milestones. Resource, paint and user timing entries are unavailable.
 
 For a narrower grant, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 

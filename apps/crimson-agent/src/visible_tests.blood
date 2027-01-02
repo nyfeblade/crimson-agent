@@ -33,15 +33,24 @@ test "projected reads compare active stylesheet URLs in order without fetching a
     doc.base_url = "https://example.org/"
     check_linked_styles(mut b, doc, 800.0, 600.0)
     assert !b.css_unavailable && b.style_order[0u64].source == "b{}"
+    b.styles_applied = true
+    check_linked_styles(mut b, doc, 800.0, 600.0)
+    assert b.styles_applied && b.style_order.len() == 2u64
+    let shifted = crimson.html.parse("<style></style><link rel=stylesheet href='b.css'><link rel=stylesheet href='a.css'>")
+    shifted.base_url = doc.base_url.clone()
+    check_linked_styles(mut b, shifted, 800.0, 600.0)
+    assert !b.styles_applied && b.style_order[0u64].before == 1u64 && b.style_order[1u64].before == 1u64
+    b.styles_applied = true
     let original = crimson.html.parse("<link rel=stylesheet href='a.css'><link rel=stylesheet href='b.css'>")
     original.base_url = "https://example.org/"
     check_linked_styles(mut b, original, 800.0, 600.0)
     assert !b.css_unavailable && b.styles_revision == original.revision
-    assert b.style_order[0u64].source == "a{}"
+    assert !b.styles_applied && b.style_order[0u64].source == "a{}"
+    b.styles_applied = true
     let changed = crimson.html.parse("<link rel=stylesheet href='unknown.css'>")
     changed.base_url = "https://example.org/"
     check_linked_styles(mut b, changed, 800.0, 600.0)
-    assert b.css_unavailable && b.style_order.is_empty()
+    assert b.css_unavailable && b.style_order.is_empty() && !b.styles_applied
 }
 
 test "linked imports in a later sheet respect screen conditions without another grant" {

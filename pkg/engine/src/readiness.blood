@@ -16,6 +16,7 @@ priv fn finish_document(mut page: Page, fonts: crimson.font.FontSet) {
             if apply_eval_result_to_page(mut page, move res) { changed = true }
         }
     }
+    page.js_session.finish_navigation()
     if changed { relayout_after_dom_change(mut page, fonts) }
 }
 

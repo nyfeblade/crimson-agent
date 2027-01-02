@@ -21,11 +21,15 @@ pub struct PreparedDocument {
     // A network host supplies the wall time at navigation. Offline callers
     // can retain the deterministic JS epoch or provide their own capture time.
     pub date_epoch_ms: Option<i64> = .None
+    pub navigation_response_ms: f64 = 0.0
     // Layout-only hosts can keep SVG geometry without allocating pixels.
     // Call Page.prepare_inline_svgs before the first paint.
     pub defer_inline_svgs: bool = false
     // Display the parsed document when the host cannot supply its scripts.
     pub inert: bool = false
+    // One-shot HTTP(S) exports may share extra startup work across their
+    // own external classic scripts. All other turns retain normal limits.
+    pub capture_external_scripts: bool = false
     priv has_modules: bool = false
     priv host_tasks: bool = false
     priv response_csp: str = ""

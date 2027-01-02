@@ -9,6 +9,10 @@ priv const NAT_INSERT_RULE: u32 = 4903u32
 priv const NAT_DELETE_RULE: u32 = 4904u32
 priv const NAT_REPLACE_SYNC: u32 = 4905u32
 
+priv const NAT_MATCH_MEDIA: u32 = 4906u32
+priv const NAT_MEDIA_ADD: u32 = 4907u32
+priv const NAT_MEDIA_REMOVE: u32 = 4908u32
+
 priv struct LiveSheet {
     owner: str
     source: str
@@ -39,6 +43,8 @@ priv struct StyleSurface {
     cached_nodes: Map<str, crimson.core.NodeId> = Map.new<str, crimson.core.NodeId>()
     cached_mutations: u64 = 0u64
     observers: Vec<LayoutObserver> = []
+    media: Vec<crimson.core.ObjId> = []
+    media_dirty: bool = false
     resize_proto: crimson.core.ObjId = crimson.core.ObjId.none()
     intersection_proto: crimson.core.ObjId = crimson.core.ObjId.none()
     needs_delivery: bool = false
@@ -55,6 +61,11 @@ priv fn style_gc_roots(vm: Vm, mut roots: Vec<JsVal>) {
         if sheet.oid.is_some() {
             roots.push(.Obj { id: sheet.oid })
             roots.push(.Obj { id: sheet.rules_oid })
+        }
+    }
+    for oid in vm.style_surface.media {
+        if !vm.heap.objects[oid.index()].elements.is_empty() || et_listener_is_valid(vm.heap, vm.heap.get_prop(oid, "onchange")) {
+            roots.push(.Obj { id: oid })
         }
     }
     for observer in vm.style_surface.observers {
@@ -109,6 +120,7 @@ priv fn install_style_globals(mut vm: Vm) {
     if vm.heap.env_get(vm.global_env_id, "MutationObserver") is .Some(mo) {
         style_global(mut vm, "MutationObserver", mo)
     }
+    style_global(mut vm, "matchMedia", .NativeFn { id: NAT_MATCH_MEDIA })
     style_global(mut vm, "getComputedStyle", .NativeFn { id: NAT_COMPUTED_STYLE })
     let proto = style_constructor(mut vm, "CSSStyleSheet", NAT_STYLE_SHEET)
     vm.style_surface.sheet_proto = proto
@@ -122,6 +134,10 @@ priv fn install_style_globals(mut vm: Vm) {
 }
 
 pub fn JsSession.update_style_viewport(mut sess: JsSession, w: f32, h: f32) {
+    if !sess.vm.style_surface.media.is_empty() && (w != sess.vm.style_surface.width || h != sess.vm.style_surface.height) {
+        sess.vm.style_surface.media_dirty = true
+        sess.vm.style_surface.needs_delivery = true
+    }
     sess.vm.style_surface.width = w
     sess.vm.style_surface.height = h
     if sess.vm.style_surface.geometry.visual.is_some() { publish_viewport(mut sess.vm, w, h) }
@@ -391,6 +407,32 @@ priv fn edit_live_sheet(mut vm: Vm, id: u32, receiver: JsVal, args: Vec<JsVal>) 
 }
 
 priv fn call_style_native(mut vm: Vm, id: u32, receiver: JsVal, args: Vec<JsVal>) -> JsVal needs { ScriptLayout } {
+    if id == NAT_MATCH_MEDIA {
+        if args.is_empty() || vm.style_surface.media.len() >= 1024u64 {
+            vm_throw_error(mut vm, "TypeError", "Missing query or too many media query lists")
+            return .Undefined
+        }
+        let query = vm.heap.val_to_string(args[0u64])
+        let matched = crimson.css.eval_media_query(query, vm.style_surface.width, vm.style_surface.height)
+        let oid = vm.heap.alloc_object_with_proto(false, vm.event_target_proto_oid)
+        let media = vm.heap.intern_str(query)
+        vm.heap.set_prop(oid, "media", media)
+        vm.heap.set_prop(oid, "matches", .Bool { v: matched })
+        vm.heap.set_prop(oid, "onchange", .Null)
+        vm.heap.set_prop_non_enum(oid, "addListener", .NativeFn { id: NAT_MEDIA_ADD })
+        vm.heap.set_prop_non_enum(oid, "removeListener", .NativeFn { id: NAT_MEDIA_REMOVE })
+        vm.style_surface.media.push(oid)
+        return .Obj { id: oid }
+    }
+    if id == NAT_MEDIA_ADD || id == NAT_MEDIA_REMOVE {
+        if receiver is .Obj { id: oid } && oid.is_some() && !args.is_empty() {
+            if id == NAT_MEDIA_ADD {
+                let change = vm.heap.intern_str("change")
+                et_add_listener_on(mut vm, oid, [change, args[0u64]], 0u64)
+            } else { et_remove_listener_on(mut vm, oid, "change", args[0u64]) }
+        }
+        return .Undefined
+    }
     if id == NAT_COMPUTED_STYLE { return get_live_computed_style(mut vm, args) }
     if id == NAT_COMPUTED_VALUE {
         if receiver is .Obj { id: oid } && vm.heap.objects[oid.index()].obj_kind == OBJ_COMPUTED_STYLE {

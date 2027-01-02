@@ -157,7 +157,7 @@ priv fn array_callback_loop(
     vm.temp_roots.push(.Obj { id: out })
     let si = oid.index()
     for i in 0..n {
-        if vm.steps >= 2000000u64 {
+        if vm.steps >= vm.turn_limit {
             vm_throw_error(mut vm, "RangeError", "Array iteration exceeded step budget")
             return .Undefined
         }
@@ -439,7 +439,7 @@ priv fn visit_array_like(
     let slot = vm.temp_roots.len()
     vm.temp_roots.push(acc)
     for step in start..len {
-        if vm.steps >= 2000000u64 {
+        if vm.steps >= vm.turn_limit {
             vm_throw_error(mut vm, "RangeError", "Array iteration exceeded step budget")
             return .Undefined
         }
@@ -498,7 +498,7 @@ priv fn shift_array_like(
         if vm.has_exception { return .Undefined }
         vm.temp_roots.push(first)
         for i in 0..end {
-            if vm.steps >= 2000000u64 {
+            if vm.steps >= vm.turn_limit {
                 vm_throw_error(mut vm, "RangeError", "Array iteration exceeded step budget")
                 return .Undefined
             }

@@ -98,8 +98,8 @@ priv fn deliver_layout_changes(mut page: Page, fonts: crimson.font.FontSet) -> b
     for _ in 0..8u64 {
         page.js_session.publish_geometry(page.layout_revision, page.scroll_x, page.scroll_y)
         let watches = page.js_session.layout_watches()
-        if watches.is_empty() { return changed }
-        let samples = measure_watches(page, watches)
+        if watches.is_empty() && !page.js_session.needs_layout_delivery() { return changed }
+        let samples = if watches.is_empty() { [] } else { measure_watches(page, watches) }
         let .Some(res) = page.js_session.notify_page_layout(crimson.js.PageLayout {
             doc: page.doc, fonts: fonts, styles: .Some(page.styles), tree: .Some(page.layout), replay: apply_dom_edit
         }, samples) else { return changed }

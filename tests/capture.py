@@ -122,6 +122,15 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
         assert capture(origin + '/last', '--strict') == capture(blue)
         assert requests == [('/first', None), ('/a.css', None), ('/last', None), ('/a.css', None)], requests
         requests.clear()
+        # A malformed UTF-8 response cannot count as a valid empty sheet.
+        pages['/last-invalid'] = red + '<link rel="stylesheet" href="/bad.css">'
+        pages['/bad.css'] = b'body{background:blue}/*\xff*/'
+        assert capture(origin + '/last-invalid', warning='stylesheet_unavailable') == reference
+        capture(origin + '/last-invalid', '--strict', error='stylesheet_unavailable')
+        pages['/bad.css'] = b''
+        assert capture(origin + '/last-invalid', '--strict') == reference
+        assert requests == [('/last-invalid', None), ('/bad.css', None)] * 3, requests
+        requests.clear()
         capture(origin + '/blocked', warning='image_unavailable')
         capture(origin + '/blocked', '--strict', error='stylesheet_unavailable')
         capture(origin + '/denied', '--strict', error='image_unavailable')
@@ -208,6 +217,19 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
         assert capture(origin + '/ordered', warning='script_unavailable') == capture(blue)
         assert [p for p, _ in requests] == ['/ordered', '/part.js', '/missing.js', '/check.js']
         capture(origin + '/ordered', '--strict', error='script_unavailable')
+
+        # A one-shot capture only needs fixed-size paint in the viewport.
+        # Strict mode retains the full resource validation contract.
+        requests.clear()
+        pages['/viewport'] = ('<body style="margin:0"><img src="/assets/art.png" '
+                              'style="width:100px;height:80px;display:block">'
+                              '<div style="height:100px;background-image:url(/below.png)"></div>')
+        pages['/below.png'] = reference
+        assert capture(origin + '/viewport') == reference
+        assert [p for p, _ in requests] == ['/viewport', '/assets/art.png'], requests
+        requests.clear()
+        assert capture(origin + '/viewport', '--strict') == reference
+        assert [p for p, _ in requests] == ['/viewport', '/assets/art.png', '/below.png'], requests
 
         # Only a distinct executable URL consumes a discovery slot.
         slots = ''.join(f'<script src="/s{i}.js"></script>' for i in range(16))

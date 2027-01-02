@@ -14,14 +14,13 @@ pub struct ImageRequest {
     priv sampling: crimson.paint.SvgSampling
 }
 
-priv fn image_request(box: crimson.layout.LayoutBox, background: bool, key: str, move url: str) -> ImageRequest {
+priv fn image_request(box: crimson.layout.LayoutBox, background: bool, key: str, move url: str,
+    mask_size: Option<crimson.css.BackgroundSize> = .None) -> ImageRequest {
     ImageRequest {
         key: key.clone()
         url: move url
         area: if background { box.border_rect } else { box.content_rect }
-        background: if !background { .None }
-            else if box.style.mask_url_id != 0u32 && box.style.bg_image_url_id == 0u32 && box.style.mask_cover { .Some(.Cover) }
-            else { .Some(box.style.bg_size) }
+        background: if background { .Some(mask_size ?? box.style.bg_size) } else { .None }
         tint: box.style.color
         sampling: if box.style.aspect_ratio > 0.0 && box.style.object_fit is .Fill { .Box }
             else if box.style.height.is_auto() && !box.style.width.is_auto() { .FromWidth }
@@ -48,6 +47,7 @@ priv struct ImageSchedule {
     priv above: f32 = -1.0
     priv below: f32 = 0.0
     priv pending: bool = false
+    priv frame_only: bool = false
 }
 
 priv fn network_image(b: crimson.layout.LayoutBox) -> bool {
@@ -86,6 +86,7 @@ priv fn near_image(page: Page, rect: crimson.core.Rect, offset: crimson.core.Poi
 priv fn schedule_image(
     base: str, box: crimson.layout.LayoutBox, background: bool, key: str
     batch: u64, mut plan: ImageSchedule, mut out: Vec<ImageRequest>
+    mask_size: Option<crimson.css.BackgroundSize> = .None
 ) {
     if plan.attempted.len() >= IMAGE_LIMIT { return }
     for previous in plan.attempted {
@@ -98,7 +99,7 @@ priv fn schedule_image(
         return
     }
     plan.attempted.push(key.clone())
-    out.push(image_request(box, background, key, move resolved))
+    out.push(image_request(box, background, key, move resolved, mask_size))
 }
 
 priv fn collect_images(
@@ -115,9 +116,13 @@ priv fn collect_images(
         }
     }
     if !b.bg_img_src.is_empty() {
-        let mask = b.style.mask_url_id != 0u32 && b.style.bg_image_url_id == 0u32
-        if !mask || near_image(page, b.border_rect, offset, mut plan) {
-            schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+        schedule_image(base, b, true, b.bg_img_src, batch, mut plan, mut out)
+    }
+    if b.style.mask_url_id != 0u32 && near_image(page, b.border_rect, offset, mut plan) {
+        let key = page.styles.mask_key(b.style)
+        if !key.is_empty() {
+            let size = page.styles.mask_size(b.style, page.viewport_w, page.viewport_h)
+            schedule_image(base, b, true, key, batch, mut plan, mut out, .Some(size))
         }
     }
     for kid in b.children {
@@ -134,8 +139,19 @@ priv fn visible_pixels(request: ImageRequest, viewport: crimson.core.Rect) -> u6
 /// Consume new image requests for the current viewport. Failed or
 /// blocked requests still count toward the shared per-document budget.
 pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT, viewport_first: bool = false) -> Vec<ImageRequest> {
+    select_images(mut page, batch, viewport_first, false)
+}
+
+/// One-shot exports can skip fixed-size images outside the frame. Recheck
+/// after intrinsic dimensions or DOM changes cause a new layout.
+pub fn Page.take_frame_images(mut page: Page, batch: u64) -> Vec<ImageRequest> {
+    select_images(mut page, batch, true, true)
+}
+
+priv fn select_images(mut page: Page, batch: u64, viewport_first: bool, frame_only: bool) -> Vec<ImageRequest> {
     if batch == 0u64 || page.image_schedule.attempted.len() >= IMAGE_LIMIT { return [] }
     if page.image_schedule.revision == page.layout_revision && !page.image_schedule.pending
+        && (frame_only || !page.image_schedule.frame_only)
         && page.scroll_x > page.image_schedule.left && page.scroll_x < page.image_schedule.right
         && page.scroll_y > page.image_schedule.above && page.scroll_y < page.image_schedule.below {
         return []
@@ -146,6 +162,7 @@ pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT, viewport_
     plan.above = -1.0
     plan.below = 1.0e30
     plan.revision = page.layout_revision
+    plan.frame_only = frame_only
     plan.pending = false
     let out: Vec<ImageRequest> = []
     let base = effective_base_url(page)
@@ -165,15 +182,30 @@ pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT, viewport_
     collect_images(page, page.layout.root, crimson.core.Point.new(page.scroll_x, page.scroll_y), base, scan, mut plan, mut out, 0u64)
     // Only one-shot captures prioritize the visible area. A large offscreen
     // carousel slide must not consume the pixel budget before the active one.
-    if viewport_first && out.len() > 1u64 {
+    if viewport_first && !out.is_empty() {
+        plan.attempted.truncate(plan.attempted.len() - out.len())
         let viewport = crimson.core.Rect.new(page.scroll_x, page.scroll_y, page.viewport_w, page.viewport_h)
+        if frame_only && (out.len() > 1u64 || out[0u64].area.intersect(viewport).is_empty()) {
+            // Use paint keys so clipping, transforms and shared URLs agree
+            // with the frame. Auto-sized images can move visible siblings
+            // even when their own boxes are outside the viewport.
+            let keys = page.frame_images()
+            for placement in page.layout.image_placements {
+                let box = page.layout.boxes[placement.box_id.index()]
+                keys.insert(box.img_src.clone(), true)
+            }
+            let candidates = std.mem.take(mut out)
+            for task in move candidates {
+                if keys.lookup_str(task.key).is_some() { out.push(move task) }
+            }
+        }
         out.sort_by { a, b => visible_pixels(b, viewport).cmp(visible_pixels(a, viewport)) }
         if out.len() > batch {
             plan.pending = true
-            plan.attempted.truncate(plan.attempted.len() - out.len())
             out.truncate(batch)
-            for task in out { plan.attempted.push(task.key.clone()) }
         }
+        // Culled keys remain eligible if intrinsic sizing triggers reflow.
+        for task in out { plan.attempted.push(task.key.clone()) }
     }
     page.image_schedule = move plan
     move out

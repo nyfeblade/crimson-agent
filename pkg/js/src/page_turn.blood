@@ -82,6 +82,19 @@ pub fn JsSession.run_page_turn(mut sess: JsSession, layout: PageLayout, turn: Pa
     }
 }
 
+/// A single allowance shared by a capture document's same-origin classic
+/// script files. No retry, so a script can never repeat its side effects.
+pub fn JsSession.run_capture_script(mut sess: JsSession, layout: PageLayout, code: str) -> EvalResult {
+    sess.vm.turn_limit = DEFAULT_TURN_LIMIT + sess.capture_credit
+    let result = sess.run_page_turn(layout, .Evaluate { code })
+    sess.vm.turn_limit = DEFAULT_TURN_LIMIT
+    if sess.vm.steps > DEFAULT_TURN_LIMIT {
+        let extra = sess.vm.steps - DEFAULT_TURN_LIMIT
+        sess.capture_credit = if extra >= sess.capture_credit { 0u64 } else { sess.capture_credit - extra }
+    }
+    move result
+}
+
 pub fn JsSession.notify_page_layout(mut sess: JsSession, layout: PageLayout, samples: Vec<LayoutSample>) -> Option<EvalResult> {
     let inputs: Option<PageLayout> = .Some(layout)
     provide { ScriptLayout.Current(move inputs) } { deliver_layout_observers_turn(mut sess, samples) }

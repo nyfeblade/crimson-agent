@@ -34,6 +34,7 @@ pub struct JsSession {
     vm: Vm
     frame_period_ms: u64 = 0u64
     recover_callbacks: bool = false
+    capture_credit: u64 = 3000000u64
 }
 
 // ============================================================================

@@ -278,3 +278,34 @@ test "accepted external sheet uses its own base when the first link failed" {
     let .Some(hero) = page.doc.find_by_id("hero") else { assert false; return }
     assert page.styles.interned_name(page.styles.get(hero).bg_image_url_id) == "https://example.org/assets/card.png"
 }
+
+test "frame capture skips offscreen fixed pixels but preserves intrinsic images and shared keys" {
+    let page = Page.load_html("https://example.org/", """
+        <style>body{margin:0} img{display:block} .fixed{width:40px;height:20px}</style>
+        <img class=fixed src=shared.png style="position:absolute;left:500px">
+        <img class=fixed src=shared.png>
+        <div style="height:600px"></div>
+        <img class=fixed src=below.png>
+        <img src=intrinsic.png>
+        <div style="height:30px;background:url(tile.png)"></div>
+    """, [], 320.0, 200.0)
+    let batch = page.take_frame_images(16u64)
+    assert batch.len() == 2u64
+    assert batch[0u64].key == "shared.png" && batch[1u64].key == "intrinsic.png"
+    assert !page.has_pending_images()
+    page.resize(320.0, 1000.0)
+    let revealed = page.take_frame_images(16u64)
+    assert revealed.len() == 2u64
+    assert (revealed[0u64].key == "below.png" && revealed[1u64].key == "tile.png") ||
+        (revealed[1u64].key == "below.png" && revealed[0u64].key == "tile.png")
+}
+
+test "frame-only selection never consumes a later normal image request" {
+    let page = Page.load_html("https://example.org/", """
+        <div style="height:600px"></div>
+        <img src=deferred.png style="display:block;width:80px;height:50px">
+    """, [], 320.0, 200.0)
+    assert page.take_frame_images(1u64).is_empty()
+    let full = page.take_image_loads()
+    assert full.len() == 1u64 && full[0u64].key == "deferred.png"
+}

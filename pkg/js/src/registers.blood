@@ -81,7 +81,7 @@ priv fn run_register_plan(mut vm: Vm, offset: u32, rhs: u32, kind: RegisterKind,
     if keep || kind is .IfTrue || kind is .IfFalse {
         let positive = kind is .IfTrue || kind is .KeepTrue
         let cost = if keep { 3u64 } else { 1u64 }
-        if vm.steps + cost > 2000000u64 {
+        if vm.steps + cost > vm.turn_limit {
             vm.stack.push(a)
             return pc + 1u64
         }
@@ -92,7 +92,7 @@ priv fn run_register_plan(mut vm: Vm, offset: u32, rhs: u32, kind: RegisterKind,
         }
         return pc + 1u64 + cost
     }
-    if vm.steps > 1999998u64 {
+    if vm.steps > vm.turn_limit - 2u64 {
         if kind is .TypeName { vm.stack.push(vm.heap.intern_str(vm.heap.typeof_of(a))) }
         else { vm.stack.push(a) }
         return pc + 1u64
@@ -148,7 +148,7 @@ priv fn run_register_plan(mut vm: Vm, offset: u32, rhs: u32, kind: RegisterKind,
     if op is .SetProp { name_id } {
         // Only a complete store and pop may leave the operand stack untouched.
         // A rejected descriptor resumes at SetProp with both inputs in place.
-        if depth <= 64u64 && vm.steps <= 1999997u64 && a is .Obj { id } &&
+        if depth <= 64u64 && vm.steps <= vm.turn_limit - 3u64 && a is .Obj { id } &&
             write_cached_slot(mut vm, chunk_id, pc + 2u64, id, name_id, b) {
             vm.steps += 3u64
             return pc + 4u64
@@ -161,7 +161,7 @@ priv fn run_register_plan(mut vm: Vm, offset: u32, rhs: u32, kind: RegisterKind,
         if fold_binary_num_arith(op, x, y) is .Some(result) {
             vm.steps += 2u64
             let value: JsVal = .Num { v: result }
-            if vm.steps < 2000000u64 && pc + 3u64 < n &&
+            if vm.steps < vm.turn_limit && pc + 3u64 < n &&
                 vm.chunks[chunk_id].code[pc + 3u64] is .StoreLocal { offset: destination, keep: false } {
                 vm.stack[bp - destination.to_u64()] = value
                 vm.steps += 1u64

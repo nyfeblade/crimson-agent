@@ -71,7 +71,7 @@ priv fn dom_template_content(mut vm: Vm, template: crimson.core.ObjId) -> crimso
 }
 
 priv fn dom_parse_into(mut vm: Vm, markup: str, tag: str, parent: crimson.core.ObjId) {
-    if markup.len() > 1048576u64 || vm.steps >= 2000000u64 {
+    if markup.len() > 1048576u64 || vm.steps >= vm.turn_limit {
         vm_throw_error(mut vm, "RangeError", "HTML fragment exceeds source budget")
         return
     }

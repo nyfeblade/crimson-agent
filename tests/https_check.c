@@ -212,6 +212,47 @@ static void check_assets(void) {
     puts("PASS bounded anonymous HTTPS batches, ordered slots, failed transfers and cleanup");
 }
 
+// Keep the real handles, replacing only the network. Sharing requires an
+// exact authority match in both directions, including the explicit port.
+static void check_lane_reuse(__typeof__(&curl_easy_setopt) real_setopt_for_credentials) {
+    static const uint8_t ab[] = "https://cdn.example/A\nhttps://img.example/C\n";
+    static const uint8_t ba[] = "https://img.example/C\nhttps://cdn.example/D\n";
+    static const uint8_t single[] = "https://cdn.example:443/A\n";
+    uint64_t n, m;
+    assert(resource_get("https://cdn.example/D","","",1)==200);
+    CURL *doc=idle;
+    assert(doc && crimson_https_batch(ab,sizeof ab-1,2));
+    CURL *img=assets[1].handle;
+    assert(!idle && assets[0].handle==doc && img && img!=doc);
+    assert(crimson_https_batch(ba,sizeof ba-1,2));
+    assert(assets[0].handle==img && assets[1].handle==doc);
+    assert(resource_get("https://cdn.example/A","","",1)==200);
+    assert(idle==doc && !assets[1].handle);
+    assert(take_idle("cdn.example:443",15)==NULL && idle==doc);
+    assert(crimson_https_batch(single,sizeof single-1,1));
+    assert(!idle && asset_count==1 && assets[0].handle &&
+           !strcmp(assets[0].host,"cdn.example:443"));
+    // Curl without easy_reset must leave valid response bytes and no pool.
+    easy_reset=NULL;
+    assert(crimson_https_batch(ab,sizeof ab-1,2));
+    assert(!assets[0].handle && !assets[1].handle);
+    assert(crimson_https_take(1,&n,&m)==200 && n==1 && !m);
+    easy_reset=real_reset;
+    http_status=302;
+    assert(crimson_https_batch(single,sizeof single-1,1));
+    assert(crimson_https_take(0,&n,&m)==-7 && !n && !m && !assets[0].handle);
+    http_status=200;
+    assert(crimson_https_batch(single,sizeof single-1,1));
+    assert(assets[0].handle);
+    easy_setopt=real_setopt_for_credentials;
+    easy_perform=mock_perform;
+    first=second=CURLE_OK;
+    assert(resource_get("https://cdn.example:443/D","sid=local","",1)==200);
+    assert(!idle && !assets && !asset_count);
+    crimson_https_finish();
+    puts("PASS anonymous same-authority handoff, reordered lanes, redirects, missing reset and cookie isolation");
+}
+
 int main(void) {
     const char *url="https://127.0.0.1:9443/";
     uint64_t a=1,b=1;
@@ -310,6 +351,7 @@ int main(void) {
     assert(reserve_request_slot(1) == 0 && simulated_ns == INT64_C(12000000000));
     assert(sleep_calls == 3);
     check_assets();
+    check_lane_reuse(real_setopt);
     puts("PASS rolling ceiling, bounded GET wait, interruption and immediate POST rejection");
     puts("PASS TLS minimum, verifier settings, HTTP/2 capability and client identity");
     puts("PASS mocked HTTPS POST payload, cap and no reconnect");

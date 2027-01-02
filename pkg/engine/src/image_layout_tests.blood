@@ -234,3 +234,44 @@ test "sticky constraints precede the element translation in paint and hit testin
     assert page.render().get_pixel(10u32, 12u32).g == 0u8
     assert page.render().get_pixel(10u32, 32u32).g == 255u8
 }
+
+test "URL masks isolate positioned descendants and request their own alpha image" {
+    let page = Page.load_html("https://example.org/", """
+        <style>html{font-size:8px}body{margin:0;background:white}
+        .group{position:relative;width:32px;height:20px;mask-image:url(mask.png);
+          mask-repeat:no-repeat;mask-position:center;mask-size:2rem 100%}
+        .child{position:absolute;inset:0;z-index:2;background:red}
+        </style>
+        <div class=group><div class=child></div></div>
+        <div style="width:32px;height:10px;background:blue"></div>
+    """, [], 64.0, 48.0)
+    let requests = page.take_image_loads()
+    assert requests.len() == 1u64 && requests[0u64].url == "https://example.org/mask.png"
+    let (dl, _) = page.build_display_list()
+    let keys = dl.frame_images(crimson.core.Rect.new(0.0, 0.0, 64.0, 48.0))
+    assert keys.lookup_str("mask.png").is_some()
+    // Missing masks must not leak unmasked children.
+    assert page.render().get_pixel(16u32, 8u32) == crimson.core.Color.white()
+    assert page.images.add_rgba("mask.png", 1u32, 1u32, [34u8,88u8,232u8,128u8])
+    let frame = page.render()
+    assert frame.get_pixel(7u32, 8u32) == crimson.core.Color.white()
+    assert frame.get_pixel(16u32, 8u32) == crimson.core.Color.rgb(255u8,127u8,127u8)
+    assert frame.get_pixel(24u32, 8u32) == crimson.core.Color.white()
+    assert frame.get_pixel(1u32, 24u32) == crimson.core.Color.rgb(0u8,0u8,255u8)
+}
+
+test "nested image masks use separate background and coverage keys" {
+    let page = Page.load_html("https://example.org/", """
+        <style>body{margin:0;background:white}
+        div{width:32px;height:24px;mask-image:url(mask.png);mask-size:cover}
+        #child{background-image:url(fill.png);background-size:cover}
+        </style>
+        <div><div id=child></div></div>
+    """, [], 64.0, 48.0)
+    assert page.image_requests().len() == 2u64
+    assert page.take_image_loads().len() == 2u64
+    assert page.images.add_rgba("mask.png", 1u32, 1u32, [3u8,0u8,0u8,128u8])
+    assert page.images.add_rgba("fill.png", 1u32, 1u32, [0u8,0u8,255u8,255u8])
+    let frame = page.render()
+    assert frame.get_pixel(8u32, 8u32) == crimson.core.Color.rgb(191u8,191u8,255u8)
+}

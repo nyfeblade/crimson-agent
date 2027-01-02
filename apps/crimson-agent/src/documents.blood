@@ -131,8 +131,11 @@ priv fn document_styles(mut b: Browser, doc: crimson.dom.Document, local: bool =
             let mime = crimson.core.ascii_lower(res.content_type)
             if !accepts_asset(b, job, res) || res.body.len() + bytes > byte_limit ||
                 (mime != "text/css" && !mime.starts_with("text/css;")) { b.css_unavailable = true; continue }
-            bytes += res.body.len()
-            b.loaded_styles.push(LoadedStyle { url: sheets[job.source].clone(), base_url: job.url.clone(), source: res.body_text() })
+            // Transfer the validated bytes. An invalid encoding cannot stand
+            // in for a successfully loaded empty stylesheet.
+            let .Ok(source) = (try { std.Vec.into_str(move res.body)? }) else { b.css_unavailable = true; continue }
+            bytes += source.len()
+            b.loaded_styles.push(LoadedStyle { url: sheets[job.source].clone(), base_url: job.url.clone(), source: move source })
         }
     }
 }
@@ -151,7 +154,11 @@ priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f3
         }
         return
     }
-    let order: Vec<crimson.dom.LinkedStyle> = []
+    // A script can change the DOM many times without changing the cascade.
+    // Keep the source buffers for matching slots, including repeated links.
+    let order = std.mem.replace(mut b.style_order, [])
+    let count = 0u64
+    let changed = false
     let request_limit = if b.exporting { 96u64 } else { 8u64 }
     let byte_limit = if b.exporting { 8388608u64 } else { 2097152u64 }
     let before = 0u64
@@ -160,33 +167,35 @@ priv fn check_linked_styles(mut b: Browser, doc: crimson.dom.Document, width: f3
         if doc.nodes[id.index()].tag == "style" { before += 1u64; continue }
         let url = crimson.engine.projected_stylesheet_url(doc, id, width, height)
         if url.is_empty() { continue }
-        if order.len() >= request_limit { b.css_unavailable = true; break }
+        if count >= request_limit { b.css_unavailable = true; break }
         let found = false
         for sheet in b.loaded_styles {
             if sheet.url != url { continue }
             if bytes + sheet.source.len() > byte_limit { break }
             let base_url = if sheet.base_url.is_empty() { sheet.url.clone() } else { sheet.base_url.clone() }
-            order.push(crimson.dom.LinkedStyle { before, base_url, source: sheet.source.clone() })
+            if count == order.len() {
+                order.push(crimson.dom.LinkedStyle { before, base_url, source: sheet.source.clone() })
+                changed = true
+            } else if order[count].base_url != base_url || order[count].source != sheet.source {
+                order[count] = crimson.dom.LinkedStyle { before, base_url, source: sheet.source.clone() }
+                changed = true
+            } else if order[count].before != before {
+                order[count].before = before
+                changed = true
+            }
+            count += 1u64
             bytes += sheet.source.len()
             found = true
             break
         }
         if !found { b.css_unavailable = true }
     }
-    let same = order.len() == b.style_order.len()
-    if same {
-        for i in 0..order.len() {
-            if order[i].before != b.style_order[i].before || order[i].base_url != b.style_order[i].base_url ||
-                order[i].source != b.style_order[i].source {
-                same = false
-                break
-            }
-        }
+    if count < order.len() {
+        order.truncate(count)
+        changed = true
     }
-    if !same {
-        b.style_order = move order
-        b.styles_applied = false
-    }
+    b.style_order = move order
+    if changed { b.styles_applied = false }
 }
 
 priv fn check_projection(mut b: Browser, doc: crimson.dom.Document, r: Request, scripting_disabled: bool) {

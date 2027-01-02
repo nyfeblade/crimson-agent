@@ -179,7 +179,7 @@ priv fn capture_checkpoint(mut b: Browser, mut page: crimson.engine.Page, r: Req
     .Ok(())
 }
 
-priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut fonts: crimson.font.FontSet) -> Result<crimson.paint.Framebuffer, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
+priv fn prepare_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut fonts: crimson.font.FontSet) -> Result<(crimson.paint.DisplayList, crimson.core.Color), str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
     if r.width < 32u64 || r.height < 32u64 { return .Err("invalid_viewport") }
     if b.exporting {
         if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
@@ -199,22 +199,42 @@ priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, 
         .Err(err) => return .Err(err)
     }
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
-    if prepared is .Some((dl, bg)) {
-        let fb = crimson.paint.Framebuffer.empty()
-        crimson.paint.rasterize_into_with_images(dl, page.viewport_w.to_u32(), page.viewport_h.to_u32(),
-            1.0, bg, false, mut fonts, page.images, mut fb)
-        return .Ok(move fb)
+    if move prepared is .Some(frame) { return .Ok(move frame) }
+    let (dl, bg) = page.build_display_list()
+    if b.exporting {
+        let keys = dl.frame_images(crimson.core.Rect.new(0.0, 0.0, page.viewport_w, page.viewport_h))
+        page.prepare_inline_svgs(true, .Some(move keys))
+    } else {
+        page.prepare_inline_svgs()
     }
-    page.prepare_inline_svgs(b.exporting)
-    .Ok(page.render_scaled(1.0, mut fonts, .Hidden))
+    .Ok((move dl, bg))
 }
 
-// Finish the page's lifetime before allocating the encoder scratch space.
-// Interactive callers retain the tab even if a frame cannot be rendered.
+// The display list owns its drawing commands. Return just the image bank
+// so the VM, DOM and layout die before allocating the export framebuffer.
+priv fn release_capture_page(move page: crimson.engine.Page) -> crimson.paint.ImageBank {
+    move page.images
+}
+
 priv fn capture_frame(mut b: Browser, move page: crimson.engine.Page, r: Request, move fonts: crimson.font.FontSet) -> Result<crimson.paint.Framebuffer, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
-    let frame = render_frame(mut b, mut page, r, mut fonts)
-    if !b.exporting { b.tab = .Live { page: move page } }
-    move frame
+    let (dl, bg) = match prepare_frame(mut b, mut page, r, mut fonts) {
+        .Ok(scene) => move scene
+        .Err(reason) => {
+            if !b.exporting { b.tab = .Live { page: move page } }
+            return .Err(move reason)
+        }
+    }
+    let w = page.viewport_w.to_u32()
+    let h = page.viewport_h.to_u32()
+    let fb = crimson.paint.Framebuffer.empty()
+    if b.exporting {
+        let images = release_capture_page(move page)
+        crimson.paint.rasterize_into_with_images(dl, w, h, 1.0, bg, false, mut fonts, images, mut fb)
+    } else {
+        crimson.paint.rasterize_into_with_images(dl, w, h, 1.0, bg, false, mut fonts, page.images, mut fb)
+        b.tab = .Live { page: move page }
+    }
+    .Ok(move fb)
 }
 
 priv fn encode_frame(mut b: Browser, r: Request, move frame: Result<crimson.paint.Framebuffer, str>) -> Result<str, str> {
@@ -266,19 +286,13 @@ priv fn load_image_batch(mut b: Browser, mut page: crimson.engine.Page, fonts: c
     mut probed: Vec<crimson.paint.ProbedImage>, mut slots: u64, mut budget: u64, mut pixels: u64) needs { Https, http.Client, std.sys.Clock } {
     let changed = false
     let defer_pixels = b.exporting && !b.strict_export
-    let pending = page.take_image_loads(slots, b.exporting)
+    let frame_only = defer_pixels && b.pending_timers == 0u64 && !page.has_active_animations
+    let pending = if frame_only { page.take_frame_images(slots) } else { page.take_image_loads(slots, b.exporting) }
     slots -= pending.len()
     if page.has_pending_images() { b.image_unavailable = true }
-    // Cull only when loading cannot change geometry. The display list
-    // accounts for shared URLs and transforms, unlike the first IMG box.
-    let visible: Option<Map<str, bool>> = if b.public_assets && defer_pixels && pending.len() > 1u64 &&
-        b.pending_timers == 0u64 && !page.has_active_animations && page.layout.image_placements.is_empty() {
-        .Some(page.frame_images())
-    } else { .None }
     let jobs: Vec<AssetRequest> = []
     for i in 0..pending.len() {
         let .Some(job) = prepare_asset(b, pending[i].url, .Image, i) else { b.image_unavailable = true; continue }
-        if job.parallel && visible is .Some(keys) && keys.lookup_str(pending[i].key).is_none() { continue }
         jobs.push(move job)
     }
     let next = 0u64
@@ -329,15 +343,17 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, r: Reques
     // Both passes share request, byte, pixel and script budgets.
     for pass in 0..2u64 {
         let revision = page.doc.revision
+        let layout = page.layout_revision
         load_image_batch(mut b, mut page, fonts, mut probed, mut slots, mut budget, mut pixels)
         if !b.exporting { break }
         if page.has_active_animations {
             let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
         }
         if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
-        if page.doc.revision == revision { break }
+        if page.doc.revision == revision && page.layout_revision == layout { break }
         if slots == 0u64 || pass == 1u64 {
-            if !page.take_image_loads(1u64).is_empty() { b.image_unavailable = true }
+            let rest = if b.strict_export { page.take_image_loads(1u64, true) } else { page.take_frame_images(1u64) }
+            if !rest.is_empty() { b.image_unavailable = true }
             break
         }
     }

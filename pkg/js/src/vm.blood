@@ -3,6 +3,8 @@
 /// `async`/`await` suspension/resumption, DOM bridge mutations, and automatic mark-and-sweep GC.
 namespace crimson.js
 
+priv const DEFAULT_TURN_LIMIT: u64 = 2000000u64
+
 // Reactive component trees nest getter, proxy and callback frames. They
 // consume the same finite stack budget as direct function calls.
 priv const VM_MAX_CALL_DEPTH: u64 = 128u64
@@ -160,6 +162,7 @@ priv struct Vm {
     has_exception: bool
     exception_val: JsVal
     steps: u64
+    turn_limit: u64 = DEFAULT_TURN_LIMIT
     turn_interrupted: bool = false
     fast_loop_iterations: u64 = 0u64
     enable_numeric_loops: bool = true
@@ -167,6 +170,7 @@ priv struct Vm {
     register_count: u64 = 0u64
     total_steps: u64
     perf_calls: u64
+    navigation: NavigationTiming = NavigationTiming {}
     next_brand_id: u32
     tmp_counter: u64
     dom_texts: Map<str, str>
@@ -749,7 +753,7 @@ priv fn receive_call(mut vm: Vm, cid: u64, pc: u64, end: u64, bp: u64, value: Js
         vm_maybe_gc(mut vm)
         return pc
     }
-    if pc < end && vm.steps < 2000000u64 && vm.enable_optimizer {
+    if pc < end && vm.steps < vm.turn_limit && vm.enable_optimizer {
         match vm.chunks[cid].code[pc] {
             .Pop => {
                 vm.steps += 1u64
@@ -778,10 +782,10 @@ priv fn receive_call(mut vm: Vm, cid: u64, pc: u64, end: u64, bp: u64, value: Js
 // expression. Never jump across an incomplete comparison or the budget.
 @inline(always)
 priv fn receive_boolean(mut vm: Vm, cid: u64, pc: u64, end: u64, equal: bool) -> u64 {
-    if vm.enable_optimizer && pc < end && vm.steps < 2000000u64 {
+    if vm.enable_optimizer && pc < end && vm.steps < vm.turn_limit {
         let keep = vm.chunks[cid].code[pc] is .Dup
         let branch = if keep { pc + 1u64 } else { pc }
-        if !keep || (vm.steps <= 1999997u64 && pc + 2u64 < end && vm.chunks[cid].code[pc + 2u64] is .Pop) {
+        if !keep || (vm.steps <= vm.turn_limit - 3u64 && pc + 2u64 < end && vm.chunks[cid].code[pc + 2u64] is .Pop) {
             let next = vm.chunks[cid].code[branch]
             match next {
                 .JumpIfFalse { target } | .JumpIfTrue { target } => {
@@ -836,7 +840,7 @@ priv fn vm_exec_chunk_loop_inner(
     // after either one proved unsuitable within this activation.
     let last_edge = code_len
     let previous_edge = code_len
-    while pc < code_len && vm.steps < 2000000u64 {
+    while pc < code_len && vm.steps < vm.turn_limit {
         vm.steps += 1u64
         let raised = false
         let op_pc = pc
@@ -847,7 +851,7 @@ priv fn vm_exec_chunk_loop_inner(
             .PushUndef => {
                 // Most synchronous functions end with an implicit return.
                 // The caller releases this frame's local slots in one batch.
-                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Return
+                if pc < code_len && vm.steps < vm.turn_limit && vm.chunks[chunk_id].code[pc] is .Return
                     && vm.try_frames.len() == base_try && async_promise.is_none() && gen_oid.is_none() {
                     vm.steps += 1u64
                     vm_truncate_active_envs(mut vm, base_env_len)
@@ -861,7 +865,7 @@ priv fn vm_exec_chunk_loop_inner(
             .Pop => { let _ = vm.stack.pop() ?? .Undefined }
             .Dup => {
                 let top: JsVal = if vm.stack.len() <= bp { JsVal.Undefined } else { vm.stack[vm.stack.len() - 1u64] }
-                if vm.enable_optimizer && pc < code_len && vm.steps < 2000000u64 {
+                if vm.enable_optimizer && pc < code_len && vm.steps < vm.turn_limit {
                     let next = vm.chunks[chunk_id].code[pc]
                     match next {
                         .JumpIfFalse { target } | .JumpIfTrue { target } => {
@@ -882,7 +886,7 @@ priv fn vm_exec_chunk_loop_inner(
             }
             .LocalCase { offset, idx, miss } => {
                 let local = vm.stack[bp - offset.to_u64()]
-                if vm.steps <= 1999997u64 {
+                if vm.steps <= vm.turn_limit - 3u64 {
                     let equal = JsHeap.strict_eq(local, vm.chunks[chunk_id].consts[idx.to_u64()])
                     pc = if equal { pc + 3u64 } else { miss.to_u64() }
                     vm.steps += 3u64
@@ -892,7 +896,7 @@ priv fn vm_exec_chunk_loop_inner(
                 let a = vm.stack[bp - first.to_u64()]
                 let b = vm.stack[bp - second.to_u64()]
                 vm.stack.push(a)
-                if vm.steps < 2000000u64 {
+                if vm.steps < vm.turn_limit {
                     vm.stack.push(b)
                     pc += 1u64
                     vm.steps += 1u64
@@ -901,7 +905,7 @@ priv fn vm_exec_chunk_loop_inner(
             .CopyField { dst, src, key } => {
                 let dest = vm.stack[bp - dst.to_u64()]
                 let source = vm.stack[bp - src.to_u64()]
-                if vm.steps <= 1999997u64 && dest is .Obj { id } &&
+                if vm.steps <= vm.turn_limit - 3u64 && dest is .Obj { id } &&
                     vm_try_ic_get_prop(mut vm, chunk_id, pc, source, key) is .Some(value) &&
                     write_cached_slot(mut vm, chunk_id, pc + 1u64, id, key, value) {
                     pc += 3u64
@@ -912,7 +916,7 @@ priv fn vm_exec_chunk_loop_inner(
                 let local = vm.stack[bp - offset.to_u64()]
                 // Keep a direct null test off the operand stack. The original
                 // bytecodes stay addressable and count toward the step budget.
-                if pc + 1u64 < code_len && vm.steps <= 1999998u64 && vm.chunks[chunk_id].code[pc] is .PushNull {
+                if pc + 1u64 < code_len && vm.steps <= vm.turn_limit - 2u64 && vm.chunks[chunk_id].code[pc] is .PushNull {
                     let cmp = vm.chunks[chunk_id].code[pc + 1u64]
                     if cmp is .StrictEq || cmp is .StrictNeq {
                         let equal = (local is .Null) == (cmp is .StrictEq)
@@ -952,7 +956,7 @@ priv fn vm_exec_chunk_loop_inner(
                 }
                 if !raised {
                     vm.stack.push(value)
-                    if pc < code_len && vm.steps < 2000000u64 {
+                    if pc < code_len && vm.steps < vm.turn_limit {
                         match vm.chunks[chunk_id].code[pc] {
                             .LoadLocal { offset } => {
                                 let arg = vm.stack[bp - offset.to_u64()]
@@ -961,7 +965,7 @@ priv fn vm_exec_chunk_loop_inner(
                                 vm.steps += 1u64
                             }
                             .LocalPair { first, second } => {
-                                if vm.steps <= 1999998u64 {
+                                if vm.steps <= vm.turn_limit - 2u64 {
                                     let a = vm.stack[bp - first.to_u64()]
                                     let b = vm.stack[bp - second.to_u64()]
                                     vm.stack.push(a)
@@ -995,7 +999,7 @@ priv fn vm_exec_chunk_loop_inner(
                 if !raised {
                     let obj = lookup ?? .Undefined
                     if vm_try_ic_get_prop(mut vm, chunk_id, op_pc, obj, prop_id) is .Some(fast_v) {
-                        if pc < code_len && vm.steps < 2000000u64 &&
+                        if pc < code_len && vm.steps < vm.turn_limit &&
                             vm.chunks[chunk_id].code[pc] is .StoreLocal { offset, keep } && !keep {
                             vm.stack[bp - offset.to_u64()] = fast_v
                             pc += 1u64
@@ -1053,7 +1057,7 @@ priv fn vm_exec_chunk_loop_inner(
                 if vm.chunks[chunk_id].code[op_pc] is .GetIndex {
                     read_index(mut vm, depth)
                 } else {
-                    let discard = pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop
+                    let discard = pc < code_len && vm.steps < vm.turn_limit && vm.chunks[chunk_id].code[pc] is .Pop
                     if write_index(mut vm, chunk_id, op_pc, depth, discard) {
                         pc += 1u64
                         vm.steps += 1u64
@@ -1077,7 +1081,7 @@ priv fn vm_exec_chunk_loop_inner(
                         vm.heap.objects[i].props.push(entry)
                     }
                 }
-                if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop {
+                if pc < code_len && vm.steps < vm.turn_limit && vm.chunks[chunk_id].code[pc] is .Pop {
                     pc += 1u64
                     vm.steps += 1u64
                 } else { vm.stack.push(val) }
@@ -1086,7 +1090,7 @@ priv fn vm_exec_chunk_loop_inner(
                 let (obj, val) = pop_pair(mut vm)
                 if obj is .Obj { id } {
                     if depth <= 64u64 && write_cached_slot(mut vm, chunk_id, op_pc, id, name_id, val) {
-                        if pc < code_len && vm.steps < 2000000u64 && vm.chunks[chunk_id].code[pc] is .Pop {
+                        if pc < code_len && vm.steps < vm.turn_limit && vm.chunks[chunk_id].code[pc] is .Pop {
                             pc += 1u64
                             vm.steps += 1u64
                         } else { vm.stack.push(val) }
@@ -1849,7 +1853,7 @@ priv fn vm_step_extended(
             vm.temp_roots.push(it)
             vm.temp_roots.push(.Obj { id: arr })
             let count: u64 = 0u64
-            while count < 100000u64 && vm.steps < 2000000u64 {
+            while count < 100000u64 && vm.steps < vm.turn_limit {
                 let (v, done) = vm_iterator_step(mut vm, it, .Undefined, false, depth)
                 if vm.has_exception || done { break }
                 vm.heap.objects[arr.index()].elements.push(v)

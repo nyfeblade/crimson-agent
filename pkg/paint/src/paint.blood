@@ -140,10 +140,10 @@ pub enum DisplayCommand {
         mode: crimson.css.MixBlendMode
     }
     PopBlendGroup
-    // One text mask encloses only glyph commands and their background layers.
-    BeginTextMask { rect: crimson.core.Rect }
-    UseTextMask
-    EndTextMask
+    // Draw the alpha source first, then apply its coverage to a nested group.
+    BeginAlphaMask { rect: crimson.core.Rect }
+    UseAlphaMask
+    EndAlphaMask
     PushOpacity {
         rect: crimson.core.Rect
         opacity: f32
@@ -2741,6 +2741,15 @@ priv fn emit_box(
         let inner = b.content_rect.offset(-eff_scroll.x, -eff_scroll.y)
         cmds.push(.PushRoundedClip { rect: br, radius: max_r, cutout: .Some(inner) })
     }
+    // A URL mask clips the composited element, including positioned descendants.
+    // Flat, solid cover icons can tint the mask directly without a group.
+    let mask = if st.mask_url_id == 0u32 { "" } else { styles.mask_key(st) }
+    let tint = !mask.is_empty() && st.mask_cover && st.mask_position_id == 0u32 &&
+        st.bg_image_url_id == 0u32 && st.gradient_id == 0u32 && !st.bg_color.is_transparent() &&
+        !st.bg_clip_text && b.children.is_empty() && b.text_runs.is_empty() && b.img_src.is_empty() &&
+        b.svg_markup.is_empty() && st.border_top + st.border_left + st.border_right + st.border_bottom == 0.0 &&
+        st.shadow_color.is_transparent() && st.outline_width == 0.0 && !is_custom_widget
+    let masked = !mask.is_empty() && !tint
     let opacity_pushed = eff_op < 0.999
     let inner_op: f32 = if opacity_pushed { 1.0 } else { eff_op }
     let blend_pushed = !st.visibility_hidden && !(st.mix_blend_mode is .Normal) && !br.is_empty()
@@ -2760,6 +2769,17 @@ priv fn emit_box(
     if blend_pushed {
         cmds.push(.PushBlendGroup { rect: br, mode: st.mix_blend_mode })
     }
+    if masked {
+        let (x, y) = styles.mask_position(st, tree.viewport_w, tree.viewport_h)
+        cmds.push(.BeginAlphaMask { rect: br })
+        cmds.push(.DrawImage {
+            rect: br, key: mask.clone(), is_background: true
+            bg_size: styles.mask_size(st, tree.viewport_w, tree.viewport_h)
+            bg_repeat: if st.mask_no_repeat { .NoRepeat } else { .Repeat }
+            bg_pos_x: x, bg_pos_y: y
+        })
+        cmds.push(.UseAlphaMask)
+    }
     if opacity_pushed {
         cmds.push(.PushOpacity { rect: br, opacity: eff_op })
     }
@@ -2777,11 +2797,16 @@ priv fn emit_box(
 
         if !is_custom_widget && !canvas_background {
             let area = if st.bg_fixed { crimson.core.Rect.new(0.0, 0.0, tree.viewport_w, tree.viewport_h) } else { br }
-            if st.bg_clip_text {
+            if tint {
+                cmds.push(.DrawImage {
+                    rect: br, key: mask.clone(), opacity: inner_op
+                    mask_color: .Some(st.bg_color), object_fit: .Cover
+                })
+            } else if st.bg_clip_text {
                 // Glyph coverage is independent of the foreground fill, including
                 // transparent text. Clip the background before drawing borders.
                 if !b.text_runs.is_empty() {
-                    cmds.push(.BeginTextMask { rect: br })
+                    cmds.push(.BeginAlphaMask { rect: br })
                     for run in b.text_runs {
                         cmds.push(.DrawText {
                             text: run.text.clone(), font: run.font
@@ -2790,9 +2815,9 @@ priv fn emit_box(
                             underline: false, strike: false
                         })
                     }
-                    cmds.push(.UseTextMask)
+                    cmds.push(.UseAlphaMask)
                     emit_background(styles, st, b.bg_img_src, br, area, max_r, rtl, rtr, rbr, rbl, inner_op, mut cmds)
-                    cmds.push(.EndTextMask)
+                    cmds.push(.EndAlphaMask)
                 }
             } else {
                 emit_background(styles, st, b.bg_img_src, br, area, max_r, rtl, rtr, rbr, rbl, inner_op, mut cmds)
@@ -2895,6 +2920,7 @@ priv fn emit_box(
     if opacity_pushed {
         cmds.push(.PopOpacity)
     }
+    if masked { cmds.push(.EndAlphaMask) }
     if blend_pushed {
         cmds.push(.PopBlendGroup)
     }
@@ -2963,9 +2989,8 @@ priv fn rasterize_commands_range(
     let blend_stack: Vec<BlendGroupSnap> = []
     let opacity_stack: Vec<OpacityGroupSnap> = []
     let opacity_noop_depth: u64 = 0u64
-    let text_backdrop = OpacityGroupSnap {}
-    let coverage: Vec<u8> = []
-    let mask_clip = root_clip
+    let masks: Vec<AlphaMaskLayer> = []
+    let mask_pixels = 0u64
     let use_ttf = fonts.has_fonts()
     let inv_s = 1.0 / s
     let log_off_x = off_x * inv_s
@@ -3211,20 +3236,40 @@ priv fn rasterize_commands_range(
                     }
                 }
             }
-            .BeginTextMask { rect } => {
+            .BeginAlphaMask { rect } => {
                 let sr = scale_shift_rect(rect, s, off_x, off_y)
-                text_backdrop = push_opacity_group_snap(mut fb, sr, cur_clip, 1.0)
-                mask_clip = cur_clip
-                clip_stack[clip_depth - 1u64] = cur_clip.intersect(sr)
+                let visible = cur_clip.intersect(sr)
+                // Bound live mask storage across nested groups. An unavailable
+                // mask has no coverage, so none of its subtree should leak out.
+                let (x0, y0, x1, y1) = clipped_pixel_bounds(fb, visible, cur_clip)
+                if visible.is_empty() || x1 <= x0 || y1 <= y0 ||
+                    (x1 - x0).to_u64() * (y1 - y0).to_u64() > 16777216u64 - mask_pixels {
+                    let depth = 1u64
+                    while depth != 0u64 && ci + 1u64 < n_cmds {
+                        ci += 1u64
+                        if dl.commands[ci] is .BeginAlphaMask { .. } { depth += 1u64 }
+                        else if dl.commands[ci] is .EndAlphaMask { depth -= 1u64 }
+                    }
+                } else {
+                    let backdrop = push_opacity_group_snap(mut fb, sr, cur_clip, 1.0)
+                    mask_pixels += backdrop.backdrop.len() / 4u64
+                    masks.push(AlphaMaskLayer { clip: cur_clip, backdrop: move backdrop })
+                    clip_stack[clip_depth - 1u64] = visible
+                }
             }
-            .UseTextMask => {
-                coverage = take_glyph_coverage(mut fb, text_backdrop)
+            .UseAlphaMask => {
+                if !masks.is_empty() {
+                    let last = masks.len() - 1u64
+                    let coverage = take_alpha_coverage(mut fb, masks[last].backdrop)
+                    masks[last].coverage = move coverage
+                }
             }
-            .EndTextMask => {
-                clip_stack[clip_depth - 1u64] = mask_clip
-                pop_opacity_group_snap(mut fb, text_backdrop, coverage)
-                text_backdrop = OpacityGroupSnap {}
-                coverage = []
+            .EndAlphaMask => {
+                if !masks.is_empty() && (try { masks.pop()? }) is .Ok(layer) {
+                    clip_stack[clip_depth - 1u64] = layer.clip
+                    mask_pixels -= layer.backdrop.backdrop.len() / 4u64
+                    pop_opacity_group_snap(mut fb, layer.backdrop, layer.coverage)
+                }
             }
             .PushOpacity { rect, opacity } => {
                 let pop_i = find_matching_opacity_pop(dl, ci, n_cmds)

@@ -48,6 +48,9 @@ priv const NAT_PROMISE_ALL: u32 = 40u32
 priv const NAT_PROMISE_RACE: u32 = 41u32
 priv const NAT_QUEUE_MICROTASK: u32 = 42u32
 priv const NAT_PERF_NOW: u32 = 43u32
+priv const NAT_PERF_ENTRIES: u32 = 5530u32
+priv const NAT_PERF_TYPE: u32 = 5531u32
+priv const NAT_PERF_NAME: u32 = 5532u32
 priv const NAT_PROMISE_RESOLVE_BOUND: u32 = 44u32
 priv const NAT_PROMISE_REJECT_BOUND: u32 = 45u32
 priv const NAT_OBJ_HAS_OWN: u32 = 46u32
@@ -1248,8 +1251,10 @@ priv fn call_native_fn(
     if id == NAT_PERF_NOW {
         // Deterministic monotonic high-resolution timestamp combining session clock & VM steps (caps: [])
         vm.perf_calls += 1u64
-        let ms = vm.current_time_ms.to_f64() + ((vm.total_steps + vm.steps).to_f64() * 0.01) + (vm.perf_calls.to_f64() * 0.001)
-        return .Num { v: ms }
+        return .Num { v: performance_ms(vm) }
+    }
+    if id >= NAT_PERF_ENTRIES && id <= NAT_PERF_NAME {
+        return performance_entries(mut vm, id, args)
     }
     if id == NAT_JSON_STRINGIFY {
         if args.is_empty() { return .Undefined }

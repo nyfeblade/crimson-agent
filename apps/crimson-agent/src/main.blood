@@ -126,6 +126,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     b.document_id = b.revision
     let html = ""
     let url = "about:blank"
+    let response_ms = 0.0f64
     let policy = ""
     if r.html is .Some(raw) {
         html = raw.clone()
@@ -145,7 +146,9 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
             name: "Accept"
             value: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
         }]
+        let start = std.sys.Clock.now()
         let resp = match get_with_headers(b.origin, r.url, mut b.cookies, move headers) { .Ok(value) => value, .Err(message) => return .Err(message) }
+        response_ms = (std.sys.Clock.now() - start).to_f64() / 1000000.0
         if resp.status == 429u16 || resp.status == 503u16 {
             let delay = retry_delay(resp.retry_after, cookie_time_ms())
             if delay > 0u64 {
@@ -197,6 +200,8 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     if !b.live_origin.is_empty() {
         source.storage = std.mem.replace(mut b.storage, .None)
         source.date_epoch_ms = .Some(cookie_time_ms())
+        source.navigation_response_ms = response_ms
+        source.capture_external_scripts = b.exporting
     }
     source.defer_inline_svgs = true
     source.set_content_security_policy(policy)
@@ -207,7 +212,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     let sheets = if (!b.exporting && is_render(r.op)) || b.channel == "--cdp" || b.channel == "--webdriver" {
         appearance(mut b, mut source)
     } else { [] }
-    let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
+    let page = crimson.engine.Page.from_document_owned(move source, sheets, move scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
     page.enable_agent_style_storage()
     page.js_session.set_virtual_frame_period(16u64)
     if b.exporting && !b.strict_export { page.js_session.enable_callback_recovery() }

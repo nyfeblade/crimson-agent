@@ -312,6 +312,9 @@ priv fn vm_new() -> Vm {
     heap.set_prop(math_oid, "SQRT2", .Num { v: JS_SQRT2 })
     heap.set_prop(math_oid, "SQRT1_2", .Num { v: JS_SQRT1_2 })
     heap.set_prop_non_enum(perf_oid, "now", .NativeFn { id: NAT_PERF_NOW })
+    heap.set_prop_non_enum(perf_oid, "getEntries", .NativeFn { id: NAT_PERF_ENTRIES })
+    heap.set_prop_non_enum(perf_oid, "getEntriesByType", .NativeFn { id: NAT_PERF_TYPE })
+    heap.set_prop_non_enum(perf_oid, "getEntriesByName", .NativeFn { id: NAT_PERF_NAME })
 
     heap.set_prop_non_enum(string_oid, "fromCodePoint", .NativeFn { id: NAT_STRING_FROM_CODE_POINT })
     heap.set_prop_non_enum(string_oid, "fromCharCode", .NativeFn { id: NAT_STRING_FROM_CHAR_CODE })

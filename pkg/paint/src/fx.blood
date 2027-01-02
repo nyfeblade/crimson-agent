@@ -331,8 +331,13 @@ priv fn pop_blend_group_snap(mut fb: Framebuffer, snap: BlendGroupSnap) {
     }
 }
 
-/// Saved backdrop snapshot for an isolated W3C group-opacity layer (`PushOpacity` / `PopOpacity`).
-/// Allocated ONLY when an element uses `0.001 < opacity < 0.999`.
+priv struct AlphaMaskLayer {
+    clip: crimson.core.Rect
+    backdrop: OpacityGroupSnap
+    coverage: Vec<u8> = []
+}
+
+/// Saved backdrop for an isolated opacity or alpha mask group.
 priv struct OpacityGroupSnap {
     x0: i64 = 0
     y0: i64 = 0
@@ -381,10 +386,10 @@ priv fn push_opacity_group_snap(
     OpacityGroupSnap { x0, y0, x1, y1, opacity: op, backdrop: move snap }
 }
 
-// Keep only one byte of glyph coverage per visible pixel. Reuse the
+// Keep only one byte of mask coverage per visible pixel. Reuse the
 // isolated area for the fill so color, gradient and image layers compose
-// before glyph coverage is applied, even on a translucent backdrop.
-priv fn take_glyph_coverage(mut fb: Framebuffer, snap: OpacityGroupSnap) -> Vec<u8> {
+// before mask coverage is applied, even on a translucent backdrop.
+priv fn take_alpha_coverage(mut fb: Framebuffer, snap: OpacityGroupSnap) -> Vec<u8> {
     let alpha = Vec.with_capacity<u8>(snap.backdrop.len() / 4u64)
     for y in snap.y0..snap.y1 {
         let off = (y.to_u64() * fb.width.to_u64() + snap.x0.to_u64()) * 4u64

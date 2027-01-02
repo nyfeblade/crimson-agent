@@ -1353,14 +1353,25 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     } else if prop == "mask" || prop == "-webkit-mask" {
         st.mask_url_id = src.mask_url_id
         st.mask_cover = src.mask_cover
+        st.mask_gradient_id = src.mask_gradient_id
+        st.mask_position_id = src.mask_position_id
+        st.mask_size_id = src.mask_size_id
+        st.mask_intersect = src.mask_intersect
+        st.mask_no_repeat = src.mask_no_repeat
         st.mask_opaque_pair = src.mask_opaque_pair
         st.mask_border_content = src.mask_border_content
         st.mask_exclude = src.mask_exclude
     } else if prop == "mask-image" || prop == "-webkit-mask-image" {
         st.mask_url_id = src.mask_url_id
+        st.mask_gradient_id = src.mask_gradient_id
         st.mask_opaque_pair = src.mask_opaque_pair
     } else if prop == "mask-size" || prop == "-webkit-mask-size" {
         st.mask_cover = src.mask_cover
+        st.mask_size_id = src.mask_size_id
+    } else if prop == "mask-position" || prop == "-webkit-mask-position" {
+        st.mask_position_id = src.mask_position_id
+    } else if prop == "mask-repeat" || prop == "-webkit-mask-repeat" {
+        st.mask_no_repeat = src.mask_no_repeat
     } else if prop == "clip" || prop == "clip-path" {
         st.sr_clipped = src.sr_clipped
         if prop == "clip-path" { st.inset_clip = src.inset_clip }

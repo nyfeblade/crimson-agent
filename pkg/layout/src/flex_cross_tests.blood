@@ -277,3 +277,21 @@ test "formatting whitespace cannot create flex gaps and button labels can wrap" 
     assert lo == fonts.measure_text("Go", spec).width * 2.0 + 10.0
     assert hi == fonts.measure_text("Go Go", spec).width * 2.0 + 10.0
 }
+
+test "ratio-only SVG flex bases use the available width and respect both axis limits" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    let graphic = doc.create_element("svg")
+    doc.append_child(doc.root, row)
+    doc.append_child(row, graphic)
+    doc.set_attr(row, "style", "display:flex;width:600px;flex-wrap:wrap;justify-content:center")
+    doc.set_attr(graphic, "viewbox", "0 0 160 28")
+    doc.set_attr(graphic, "width", "auto")
+    for (css, expected) in [("", 600.0f32), ("max-width:157px", 157.0f32), ("max-width:45%", 270.0f32), ("max-height:21px", 120.0f32)] {
+        doc.set_attr(graphic, "style", css)
+        let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 800.0, 400.0)
+        let .Some(r) = tree.get_bounding_client_rect(graphic) else { assert false; return }
+        assert r.w == expected && r.x == (600.0 - expected) * 0.5
+        assert r.h > expected * 0.175 - 0.02 && r.h < expected * 0.175 + 0.02
+    }
+}

@@ -29,7 +29,7 @@ priv fn mark_moved_command(
 priv fn group_boundary(cmd: crimson.paint.DisplayCommand) -> bool {
     match cmd {
         .PushClip { .. } | .PushRoundedClip { .. } | .PopClip |
-        .BeginTextMask { .. } | .UseTextMask | .EndTextMask |
+        .BeginAlphaMask { .. } | .UseAlphaMask | .EndAlphaMask |
         .PushOpacity { .. } | .PopOpacity | .PushBlendGroup { .. } | .PopBlendGroup => true
         _ => false
     }

@@ -381,6 +381,13 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             let pending_space: f32 = 0.0
             let elem_nowrap = (st.white_space is .NoWrap) || (st.white_space is .Pre)
             let is_row_flex = (st.display is .Flex) && ((st.flex_direction is .Row) || (st.flex_direction is .RowReverse))
+            // Flex and grid items are blockified. Stacked or overlapping items
+            // contribute the widest item, even if their outer display was inline.
+            let stacked = (st.display is .Flex && !is_row_flex && !st.flex_wrap) ||
+                (st.display is .Grid && !st.grid_auto_flow_column && st.grid_cols <= 1u8 &&
+                 st.grid_min_col_px <= 0.0 && st.grid_template_areas_id == 0u32 &&
+                 (st.grid_col_tracks_id == 0u32 || (st.grid_col_tracks_id.to_u64() <= styles.grid_col_tracks.len() &&
+                  styles.grid_col_tracks[(st.grid_col_tracks_id - 1u32).to_u64()].len() <= 1u64)))
             let flex_cgap = if st.has_col_gap { st.column_gap } else { st.gap }
             let flex_row_min: f32 = 0.0
             let flex_row_max: f32 = 0.0
@@ -398,7 +405,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         if st.flex_wrap { flex_row_min = crimson.core.max_f32(flex_row_min, pmin) }
                         else { flex_row_min += pmin }
                         flex_vis_cnt += 1u64
-                    } else if block_display(bst) {
+                    } else if stacked || block_display(bst) {
                         if pmin > best_min { best_min = pmin }
                         if pmax > best_max { best_max = pmax }
                     } else if pmax > 0.0 {
@@ -465,7 +472,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                     }
                     inline_max_acc += kmax
                     if kmin > best_min { best_min = kmin }
-                } else if breaks_inline_flow(doc, styles, k, kst, 0u64) {
+                } else if stacked || breaks_inline_flow(doc, styles, k, kst, 0u64) {
                     if inline_max_acc > best_max { best_max = inline_max_acc }
                     if inline_min_acc > best_min { best_min = inline_min_acc }
                     inline_max_acc = 0.0
@@ -504,7 +511,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         if st.flex_wrap { flex_row_min = crimson.core.max_f32(flex_row_min, pmin) }
                         else { flex_row_min += pmin }
                         flex_vis_cnt += 1u64
-                    } else if block_display(ast) {
+                    } else if stacked || block_display(ast) {
                         if inline_max_acc > best_max { best_max = inline_max_acc }
                         if inline_min_acc > best_min { best_min = inline_min_acc }
                         inline_max_acc = 0.0

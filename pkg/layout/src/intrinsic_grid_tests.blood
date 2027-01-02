@@ -133,3 +133,25 @@ test "svg transferred height is truncated to a 64th before stacking" {
     let .Some(next) = fractional.get_bounding_client_rect(icon) else { assert false; return }
     assert next.w == 100.4375 && next.h == 33.46875
 }
+
+test "one-column intrinsic sizing blockifies inline items even when they share a cell" {
+    for mode in ["display:grid", "display:grid;grid-template-columns:auto", "display:flex;flex-direction:column"] {
+        let doc = crimson.dom.Document.new()
+        let host = doc.create_element("div")
+        let outer = doc.create_element("span")
+        let inner = doc.create_element("span")
+        doc.append_child(doc.root, host)
+        doc.append_child(host, outer)
+        doc.append_child(outer, inner)
+        doc.set_attr(outer, "style", "display:inline-block;white-space:nowrap")
+        doc.set_attr(inner, "style", "$mode;padding:0 5px")
+        for w in ["60px", "80px", "50px"] {
+            let item = doc.create_element("span")
+            doc.append_child(inner, item)
+            doc.set_attr(item, "style", "display:inline-flex;height:10px;width:$w;grid-area:1/1")
+        }
+        let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 600.0, 400.0)
+        let .Some(box) = tree.get_bounding_client_rect(outer) else { assert false; return }
+        assert box.w == 90.0
+    }
+}

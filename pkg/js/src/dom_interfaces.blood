@@ -108,7 +108,7 @@ priv fn dom_clone_node(mut vm: Vm, src: str, deep: bool, depth: u64) -> JsVal {
         vm_throw_error(mut vm, "TypeError", "Expected a DOM node")
         return .Undefined
     }
-    if depth > 64u64 || vm.steps >= 2000000u64 || vm.dom_nodes.len() >= 100000u64 {
+    if depth > 64u64 || vm.steps >= vm.turn_limit || vm.dom_nodes.len() >= 100000u64 {
         vm_throw_error(mut vm, "RangeError", "Subtree exceeds clone budget")
         return .Undefined
     }

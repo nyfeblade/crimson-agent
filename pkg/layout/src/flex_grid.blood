@@ -355,6 +355,19 @@ priv fn flex_item_base_border_w(
         let content_w = resolve_width(kst, cw)
         return (content_w + horiz_extra, true)
     }
+    // A viewBox supplies an aspect ratio, not a zero-width flex basis.
+    // Use the available main size only here, where the row width is known.
+    // A definite height, including a maximum, can narrow the transferred size.
+    if doc.nodes[vk.index()].tag == "svg" && kst.height.is_auto() &&
+        parse_html_dim(doc.get_attr(vk, "width") ?? "0") <= 0.0 &&
+        parse_html_dim(doc.get_attr(vk, "height") ?? "0") <= 0.0 {
+        let (w, h) = parse_svg_viewbox(doc.get_attr(vk, "viewbox") ?? "")
+        if w > 0.0 && h > 0.0 {
+            let available = crimson.core.max_f32(0.0, cw - horiz_extra - kst.margin_left - kst.margin_right)
+            let height = resolve_height(kst, available * h / w, 0.0)
+            return (clamp_border_width(kst, height * w / h + horiz_extra, cw), true)
+        }
+    }
     let intr = estimate_intrinsic_width(doc, styles, fonts, vk, 0u64)
     // Collect the full content basis before distributing negative space.
     // A container narrower than its unbreakable children can overflow.
