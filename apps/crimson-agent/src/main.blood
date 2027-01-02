@@ -11,6 +11,7 @@ priv struct Browser {
     protocol: ProtocolState = ProtocolState {}
     channel: str = ""
     mcp: bool = false
+    visible_default: bool = false
     offline_branch: bool = false
     started: bool = false
     ready: bool = false
@@ -536,11 +537,13 @@ priv fn reply(mut b: Browser, mut line: std.bytes.Bytes, tail: [u8]) -> str need
     if b.channel == "--webdriver" { return webdriver_reply(mut b, bytes) }
     if b.mcp { return protocol(mut b, bytes) }
     let decoded = try { std.json.decode_bytes<Request>(bytes)? }
-    if decoded is .Ok(r) && missing_value(r, std.json.Cursor.new(bytes)) { return "{\"error\":\"invalid_request\"}\n" }
+    let .Ok(req) = decoded else { return "{\"error\":\"invalid_json\"}\n" }
+    let input = std.json.Cursor.new(bytes)
+    if missing_value(req, input) { return "{\"error\":\"invalid_request\"}\n" }
+    if b.visible_default { apply_read_default(mut req, input) }
     // Decoded request fields are owned, so a large transport buffer can
     // be released before allocating the DOM. Reuse smaller buffers.
     if line.len() >= 131072u64 { line = std.bytes.Bytes.new() }
-    let .Ok(req) = decoded else { return "{\"error\":\"invalid_json\"}\n" }
     if req.op == "branch" && !req.requireSettled && b.channel.is_empty() {
         if b.offline_branch || b.tab is .Empty {
             return "{\"error\":\"branch_unavailable\"}\n"
@@ -631,6 +634,8 @@ pub fn main() -> u8 {
         let style_origin = ""
         let module_origin = ""
         let interactive = channel.is_empty() || channel == "mcp"
+        let visible_default = !cli && (interactive || channel == "--with-source") && args.len() > skip && args[skip] == "--visible"
+        if visible_default { skip += 1u64 }
         let sandbox = !cli && interactive && args.len() == skip + 1u64 && args[skip] == "--offline-sandbox"
         if !cli && !sandbox && args.len() > skip {
             if args.len() < skip + 2u64 || args[skip] != "--origin" || !valid_origin(args[skip + 1u64]) { return cli_error(USAGE) }
@@ -665,6 +670,7 @@ pub fn main() -> u8 {
                 form_once: move form_once
                 post_once: move post_once
                 mcp: channel == "mcp"
+                visible_default
                 channel: move channel
                 origin: move origin
             }

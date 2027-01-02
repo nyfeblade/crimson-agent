@@ -9,11 +9,11 @@ priv const USAGE: str = r##"Crimson 0.4.6-dev
   crimson text URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS]
   crimson extract URL [--visible [--style-origin HTTPS_ORIGIN]] [--selector CSS] [--table-caption TEXT [--table-headers JSON]] [--fields JSON]
   crimson screenshot|pdf URL -o FILE [--width N --height N] [--style-origin HTTPS_ORIGIN] [--font-origin HTTPS_ORIGIN] [--animations finish|start] [--strict]
-  crimson mcp [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
+  crimson mcp [--visible] [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
-  crimson [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
+  crimson [--visible] [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
 
-  crimson --with-source --origin ORIGIN < requests.jsonl
+  crimson --with-source [--visible] --origin ORIGIN < requests.jsonl
 
 --with-source includes the decoded HTML on static URL reads. Treat it as sensitive.
 Use - for UTF-8 HTML on stdin. Add --live for scripts on trusted pages.

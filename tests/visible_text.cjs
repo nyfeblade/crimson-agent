@@ -21,6 +21,9 @@ for (const property of ['visibility', 'display', 'content-visibility']) {
     add(id + '/alone', body, root + ' b{' + rule + '}')
   }
 }
+add('keyword/inline-inherited', '<div style="--State:none"><b style="display:var(--State)">gone</b>new</div>')
+add('keyword/invalid-computed', '<b style="--d:wat;display:none;display:var(--d)">old</b>new')
+add('keyword/nested', '<b style="--a:var(--b);--b:none;display:var(--a)">old</b>new')
 for (const tag of ['s', 'input', 'button', 'fieldset', 'svg', 'dialog', 'label', 'textarea',
   'select', 'video', 'audio', 'object', 'meter', 'progress', 'datalist', 'rt', 'rp', 'option',
   'optgroup', 'legend', 'ruby', 'details', 'summary']) {

@@ -958,3 +958,14 @@ test "content visibility requires a box that can contain layout" {
     let rules = VisibleText.new(doc, 800.0, 600.0)
     assert rules.text(doc, doc.query_selector("main") ?? crimson.core.NodeId.none()) == "kept"
 }
+
+test "projected keywords follow custom property cascade, case, inheritance and fallback" {
+    let doc = crimson.html.parse("""
+        <style>:root{--D:none;--d:inline}main .item{--D:inline}b.item{--D:none!important}</style>
+        <main><b class="item" style="--D:inline;display:var(--D)">old</b><i style="display:var(--d)">new</i><s style="visibility:var(--unavailable, hidden)">stale</s><p style="--D:inherit;display:var(--D)">gone</p></main>
+    """)
+    let rules = VisibleText.new(doc, 800.0, 600.0)
+    let viewport = TextViewport.new()
+    let id = doc.query_selector("main") ?? crimson.core.NodeId.none()
+    assert rules.text_in(doc, id, mut viewport) == "new" && !viewport.unresolved
+}

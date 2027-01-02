@@ -14,8 +14,8 @@ def invoke(args, data):
                           capture_output=True, timeout=10)
 
 
-def send(*requests, mcp=False):
-    args = (['mcp'] if mcp else []) + sandbox
+def send(*requests, mcp=False, visible=False):
+    args = (['mcp'] if mcp else []) + (['--visible'] if visible else []) + sandbox
     call = invoke(args, ''.join(json.dumps(q) + '\n' for q in requests))
     call.check_returncode()
     return [json.loads(line) for line in call.stdout.splitlines()]
@@ -170,6 +170,19 @@ init, bad_read, bad_field, good = send(*rpc, mcp=True)
 for result in (bad_read, bad_field):
     assert result['error']['code'] == -32602, result
 assert json.loads(good['result']['content'][0]['text'])['result'] == '$24', good
+
+# A session-level policy must respect explicit overrides and leave actions alone.
+price = dict(op='text', mode='static', html=html, selector='h1')
+rows = dict(op='extract', selector='h1', fields=[dict(name='label')])
+policies = [price, dict(price, visible=False), dict(price, readable=True), rows, links]
+expected = send(dict(price, visible=True), price, policies[2], dict(rows, visible=True), dict(links, visible=True))
+assert send(*policies, visible=True) == expected
+assert expected[0]['result'] == 'Now $24' and 'wrong' in expected[1]['result']
+_, *calls = send(*rpc[:2], *[dict(jsonrpc='2.0', id=i, method='tools/call',
+    params=dict(name='browse', arguments=q)) for i, q in enumerate(policies, 2)], mcp=True, visible=True)
+assert [json.loads(c['result']['content'][0]['text']) for c in calls] == expected
+large = dict(price, html=html + ' ' * 140000)
+assert send(large, visible=True) == send(dict(large, visible=True))
 
 # A global can match now and still be scheduled to change.
 later = """<p>Staged</p><script>window.app={ready:true};setTimeout(()=>{

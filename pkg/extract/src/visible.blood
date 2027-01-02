@@ -29,7 +29,7 @@ priv fn text_sheet(source: str) -> crimson.css.Stylesheet {
     for rule in sheet.rules {
         let declarations: Vec<crimson.css.Declaration> = []
         for d in rule.declarations {
-            if d.property == "display" || d.property == "visibility" || d.property == "text-transform" || d.property == "content" || d.property == "content-visibility" {
+            if d.property.starts_with("--") || d.property == "display" || d.property == "visibility" || d.property == "text-transform" || d.property == "content" || d.property == "content-visibility" {
                 declarations.push(crimson.css.Declaration { property: d.property.clone(), value: d.value.clone(), important: d.important })
             }
         }
@@ -154,16 +154,65 @@ priv fn text_display(v: str) -> bool {
     v == "block flow" || v == "block flow-root" || v == "block grid" || v == "block flex"
 }
 
-priv fn apply_text(mut c: TextCascade, parent: TextStyle, ua: TextStyle, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
+// Look up one custom property only when it can affect the answer. Avoid a
+// computed-style table (or a variable map per node) on ordinary text reads.
+priv fn text_keyword(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, raw: str) -> str {
+    if !raw.starts_with("var(") || !raw.ends_with(")") { return raw.clone() }
+    let inner = raw[4u64..raw.len() - 1u64].trim()
+    let comma = try { inner.find(",")? }
+    let name = if comma is .Ok(i) { inner[0u64..i].trim() } else { inner.clone() }
+    if !name.starts_with("--") || name.len() <= 2u64 || name.contains(" ") || inner.contains("(") || inner.contains(")") { return raw.clone() }
+    let node = id
+    let depth = 0u64
+    while doc.is_valid(node) {
+        if depth >= 128u64 { return raw.clone() }
+        let best = Rank {}
+        let value: Option<str> = .None
+        for idx in rules.index.candidates_for(doc, node) {
+            let e = rules.index.entries[idx]
+            if !e.pseudo_elem.is_empty() { continue }
+            for d in rules.sheets[e.sheet_idx].rules[e.rule_idx].declarations {
+                if d.property != name { continue }
+                if e.matches(doc, node, crimson.core.NodeId.none()) is .Some(spec) &&
+                    wins(mut best, Rank { spec, order: e.rule_order, important: d.important }) {
+                    value = .Some(d.value.clone())
+                }
+            }
+        }
+        if doc.get_attr(node, "style") is .Some(attr) {
+            for d in crimson.css.parse_declarations(attr) {
+                if d.property == name && wins(mut best, Rank { spec: crimson.css.Specificity { id: 4294967295u32 }, important: d.important }) {
+                    value = .Some(d.value.clone())
+                }
+            }
+        }
+        if value is .Some(v) {
+            let keyword = crimson.core.ascii_lower(v.trim())
+            if keyword == "initial" { break }
+            if keyword != "unset" && keyword != "inherit" { return keyword }
+        }
+        node = doc.nodes[node.index()].parent
+        depth += 1u64
+    }
+    if comma is .Ok(i) { return crimson.core.ascii_lower(inner[i + 1u64..inner.len()].trim()) }
+    raw.clone()
+}
+
+priv fn apply_text(mut c: TextCascade, rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, ua: TextStyle, declarations: Vec<crimson.css.Declaration>, spec: crimson.css.Specificity, order: u64) {
     for d in declarations {
         if d.property != "display" && d.property != "visibility" && d.property != "content-visibility" && d.property != "text-transform" { continue }
-        let v = crimson.core.ascii_lower(d.value)
+        let v = if d.value.starts_with("var(") { text_keyword(rules, doc, id, d.value) } else { crimson.core.ascii_lower(d.value) }
         let revert = v == "revert" || v == "revert-layer"
         let wide = revert || v == "inherit" || v == "initial" || v == "unset"
-        let pending = v.contains("var(")
-        let rank = Rank { spec, order, important: d.important, unresolved: pending }
+        // A literal syntax error loses the cascade. A variable that turns
+        // out to be unsupported at computed-value time still won it.
+        let supported = wide || (if d.property == "display" { text_display(v) }
+            else if d.property == "content-visibility" { v == "visible" || v == "hidden" || v == "auto" }
+            else if d.property == "visibility" { v == "visible" || v == "hidden" || v == "collapse" }
+            else { v == "none" || v == "uppercase" || v == "lowercase" || v == "capitalize" })
+        if !supported && !d.value.contains("var(") && !v.contains("var(") { continue }
+        let rank = Rank { spec, order, important: d.important, unresolved: !supported }
         if d.property == "display" {
-            if !wide && !pending && !text_display(v) { continue }
             if !wins(mut c.display, rank) { continue }
             if wide {
                 let base = if revert { ua } else if v == "inherit" { parent } else { TextStyle {} }
@@ -178,17 +227,14 @@ priv fn apply_text(mut c: TextCascade, parent: TextStyle, ua: TextStyle, declara
                 c.style.block = v != "contents" && !v.starts_with("inline") && v != "ruby" && v != "-webkit-inline-box"
             }
         } else if d.property == "content-visibility" {
-            if !wide && !pending && v != "visible" && v != "hidden" && v != "auto" { continue }
             if !wins(mut c.content, rank) { continue }
             c.style.automatic = v == "auto" || v == "inherit" && parent.automatic
             c.style.locked = v == "hidden" || v == "inherit" && parent.locked
         } else if d.property == "visibility" {
-            if !wide && !pending && v != "hidden" && v != "collapse" && v != "visible" { continue }
             if wins(mut c.visibility, rank) {
                 c.style.invisible = v == "hidden" || v == "collapse" || wide && v != "initial" && parent.invisible
             }
         } else {
-            if !wide && !pending && v != "none" && v != "uppercase" && v != "lowercase" && v != "capitalize" { continue }
             if !wins(mut c.transform, rank) { continue }
             if v == "lowercase" { c.style.transform = .Lowercase }
             else if v == "uppercase" { c.style.transform = .Uppercase }
@@ -236,15 +282,14 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
             }
             if !entry.pseudo_elem.is_empty() { continue }
             if entry.matches(doc, id, crimson.core.NodeId.none()) is .Some(spec) {
-                apply_text(mut c, parent, ua, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
+                apply_text(mut c, rules, doc, id, parent, ua, rules.sheets[entry.sheet_idx].rules[entry.rule_idx].declarations, spec, entry.rule_order)
             }
         }
     }
     if doc.get_attr(id, "style") is .Some(attr) {
-        apply_text(mut c, parent, ua, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
+        apply_text(mut c, rules, doc, id, parent, ua, crimson.css.parse_declarations(attr), crimson.css.Specificity { id: 4294967295u32 }, 0u64)
     }
-    // The lightweight projection has no custom property environment. Report
-    // only winning unresolved values, never an overridden fallback.
+    // A winning unresolved reference must withhold the answer.
     c.style.unresolved = c.display.unresolved || c.visibility.unresolved || c.content.unresolved || c.transform.unresolved
     if parent.items { c.style.block = true }
     // A non-atomic inline box cannot establish containment.

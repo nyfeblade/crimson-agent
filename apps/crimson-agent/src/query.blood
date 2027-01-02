@@ -62,6 +62,13 @@ priv fn missing_value(r: Request, input: std.json.Cursor) -> bool {
     r.op == "fill" && r.value.is_empty() && (try { input.field("value")?.as_str()? }).is_err()
 }
 
+// A session preference applies only to reads with no explicit text policy.
+// Use the original object here since decoding folds an omitted bool into false.
+priv fn apply_read_default(mut r: Request, input: std.json.Cursor) {
+    if r.visible || r.readable || (r.op != "text" && r.op != "extract" && r.op != "links") { return }
+    if (try { input.field("visible")? }).is_err() { r.visible = true }
+}
+
 priv fn validate(r: Request) -> bool {
     // Reject before navigation or action dispatch. A failed read cannot undo a write.
     if r.op != "commit" && (!r.intent.is_empty() || r.expect.is_some()) { return false }

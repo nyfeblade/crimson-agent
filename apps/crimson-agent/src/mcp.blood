@@ -42,6 +42,7 @@ priv fn protocol(mut b: Browser, bytes: [u8]) -> str needs { Https, std.sys.Fs, 
     let .Ok(args) = (try { params.field("arguments")? }) else { return rpc_error(id, -32602i64, "Missing arguments") }
     let .Ok(req) = (try { args.decode<Request>()? }) else { return rpc_error(id, -32602i64, "Invalid arguments") }
     if missing_value(req, args) { return rpc_error(id, -32602i64, "Missing value") }
+    if b.visible_default { apply_read_default(mut req, args) }
     let result = run(mut b, req)
     tool_result(id, envelope(b, result), result is .Err(_))
 }
