@@ -1,5 +1,7 @@
 # Crimson Agent benchmark results
 
+[Live capture, page readiness and 1,000-task replay · 6512bbd](rendering-6512bbd/report.md) · [All captures](rendering-6512bbd/captures.csv) · [All tasks](rendering-6512bbd/tasks.csv)
+
 [Rendering and visible text · d24c79c](rendering-d24c79c/report.md) · [Original 20 sites with Chromium references](unseen-20/unseen-20.md) · [1,000 tasks and 14 familiar pages](agent-9afc3cc.md) · [Per-page screenshot results](capture-default.md)
 
 ## January 1, 2027 · Crimson Agent 18a2892
