@@ -1,5 +1,7 @@
 # Crimson Agent rendering on 15 public URLs
 
+> [Newer matched replay and CPU measurements](capture-replay.md) use this build as the baseline. The independent live results below still describe the earlier build.
+
 January 1, 2027 · [Experimental build f624f0b](https://github.com/nyfeblade/crimson-agent/tree/f624f0b2806bc049f6ad39dd062c3713078ceeed) · [Screenshot measurements](visual-capture.csv) · [CPU measurements](visual-capture-cost.csv)
 
 **Crimson now renders much more of the supplied page. Live web compatibility remains the limiting factor.** On the same saved documents with Chromium given time to decode visible images, median pixel mismatch fell from 16.15% to 9.44%. Blood Browser reached 0.63%. On independent live loads, Crimson wrote 39 PNGs in 45 attempts. Of those, 36 carried warnings. Only Hacker News produced three warning-free live PNGs. The original [first-frame run](https://github.com/nyfeblade/crimson-agent/blob/dd2949b/docs/d4c2a18-rendering.md) had three Crimson PNGs in 45 attempts. The export error policy and animation timing have changed.
