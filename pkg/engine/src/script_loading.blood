@@ -13,6 +13,8 @@ pub struct PreparedDocument {
     // Failed requests have no entry, even if a later link was accepted.
     pub stylesheet_bases: Vec<str> = []
     pub scripts: Vec<str>
+    // Discovery stopped before an additional executable URL could be scheduled.
+    pub script_urls_truncated: bool = false
     pub modules: Vec<crimson.js.ModuleSource> = []
     // Only move storage from the same browsing session and network origin.
     pub storage: Option<crimson.js.SessionStorageState> = .None
@@ -47,8 +49,9 @@ pub fn PreparedDocument.from_dom(url: str, move doc: crimson.dom.Document) -> Pr
     set_document_base(mut doc, url)
     let stylesheets = document_stylesheets(doc, doc.base_url)
     let has_modules = false
-    let scripts = collect_scripts(doc, mut has_modules)
-    PreparedDocument { doc: move doc, url: url.clone(), stylesheets, scripts, has_modules }
+    let script_urls_truncated = false
+    let scripts = collect_scripts(doc, mut has_modules, mut script_urls_truncated)
+    PreparedDocument { doc: move doc, url: url.clone(), stylesheets, scripts, has_modules, script_urls_truncated }
 }
 
 priv fn executable_script(doc: crimson.dom.Document, node: crimson.core.NodeId) -> bool {
@@ -83,22 +86,48 @@ priv fn resource_slot(urls: Vec<str>, url: str) -> Option<u64> {
 
 priv fn document_script_urls(doc: crimson.dom.Document) -> Vec<str> {
     let has_modules = false
-    collect_scripts(doc, mut has_modules)
+    let truncated = false
+    collect_scripts(doc, mut has_modules, mut truncated)
 }
 
-priv fn collect_scripts(doc: crimson.dom.Document, mut has_modules: bool) -> Vec<str> {
+priv fn collect_scripts(doc: crimson.dom.Document, mut has_modules: bool, mut truncated: bool) -> Vec<str> {
     let urls: Vec<str> = []
     for node in doc.find_all_tag("script") {
         if !has_modules && crimson.core.ascii_lower((doc.get_attr(node, "type") ?? "").trim()) == "module" {
             has_modules = true
         }
-        if urls.len() >= MAX_EXTERNAL_SCRIPTS { continue }
+        if truncated { continue }
         let .Some(src) = doc.get_attr(node, "src") else { continue }
         if !executable_script(doc, node) { continue }
         let url = resolve_href_against(doc.base_url, src)
-        if !url.is_empty() && resource_slot(urls, url).is_none() { urls.push(url) }
+        if url.is_empty() || resource_slot(urls, url).is_some() { continue }
+        if urls.len() >= MAX_EXTERNAL_SCRIPTS { truncated = true; continue }
+        urls.push(url)
     }
     urls
+}
+
+/// If the candidate list overflowed, rebuild it after the host and document
+/// policies are known. Denied third-party tags cannot consume every URL slot.
+/// The host still validates each transfer and the engine rechecks each tag.
+pub fn PreparedDocument.select_script_origin(mut source: PreparedDocument, origin: str) -> bool {
+    if !source.script_urls_truncated || source.host_tasks || origin.is_empty() { return false }
+    let frame = script_policy_frame(source)
+    let selected: Vec<str> = []
+    let denied = false
+    source.script_urls_truncated = false
+    for node in source.doc.find_all_tag("script") {
+        let .Some(raw) = source.doc.get_attr(node, "src") else { continue }
+        if !executable_script(source.doc, node) { continue }
+        let url = resolve_href_against(source.doc.base_url, raw)
+        if url.is_empty() || resource_slot(selected, url).is_some() { continue }
+        if !external_script_allowed(frame, url, source.doc.get_attr(node, "nonce") ?? "") { continue }
+        if !url.starts_with("$origin/") && url != origin { denied = true; continue }
+        if selected.len() >= MAX_EXTERNAL_SCRIPTS { source.script_urls_truncated = true; break }
+        selected.push(move url)
+    }
+    source.scripts = move selected
+    denied
 }
 
 @derive(Copy)
@@ -343,7 +372,15 @@ pub fn PreparedDocument.module_script(source: PreparedDocument, index: u64) -> b
 /// Collect module edge URLs for the embedder. Discovery cannot issue I/O.
 pub fn PreparedDocument.module_dependencies(source: PreparedDocument, scripts: Vec<str>) -> Result<Vec<str>, str> {
     let requests: Vec<str> = []
-    if !source.has_modules { return .Ok(move requests) }
+    if source.collect_module_dependencies(scripts, mut requests, false) is .Err(reason) { return .Err(reason) }
+    .Ok(move requests)
+}
+
+/// A host rendering a partial frame can retain the independent roots' edges
+/// even when one entry fails to parse. Invalid roots still fail at link time.
+pub fn PreparedDocument.collect_module_dependencies(source: PreparedDocument, scripts: Vec<str>, mut requests: Vec<str>, independent: bool) -> Result<(), str> {
+    if !source.has_modules { return .Ok(()) }
+    let problem: Option<str> = .None
     let slot = script_policy_frame(source)
     for step in script_schedule(source.doc, source.scripts) {
         if !step.is_module { continue }
@@ -359,7 +396,10 @@ pub fn PreparedDocument.module_dependencies(source: PreparedDocument, scripts: V
             code
         }
         match crimson.js.module_dependencies(spec, text) {
-            .Err(reason) => return .Err(reason)
+            .Err(reason) => {
+                if !independent { return .Err(reason) }
+                if problem.is_none() { problem = .Some(reason) }
+            }
             .Ok(deps) => {
                 for dep in deps {
                     if resource_slot(requests, dep).is_none() { requests.push(dep.clone()) }
@@ -367,5 +407,6 @@ pub fn PreparedDocument.module_dependencies(source: PreparedDocument, scripts: V
             }
         }
     }
-    .Ok(move requests)
+    if problem is .Some(reason) { return .Err(reason) }
+    .Ok(())
 }

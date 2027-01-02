@@ -36,10 +36,11 @@ broken = red + '<script>throw new Error("test")</script>'
 assert capture(broken, warning='script_error') == reference
 capture(broken, '--strict', error='script_error')
 assert capture(broken, warning='script_error', pdf=True) == capture(red, pdf=True)
-# A failed dependency graph must not execute even the valid prefix.
+# An unrelated failed tag cannot suppress another script's mutations.
 blocked = red + """<script>document.body.style.background='blue'</script>
     <script src="https://unapproved.invalid/missing.js"></script>"""
-assert capture(blocked, warning='script_unavailable') == reference
+assert capture(blocked, warning='script_unavailable') == capture(blue)
+assert capture(blocked, warning='script_unavailable', pdf=True) == capture(blue, pdf=True)
 capture(blocked, '--strict', error='script_unavailable')
 capture(red, '--style-origin', 'http://127.0.0.1:4567', error='expected a public HTTPS')
 font_grant = ('--font-origin', 'https://fonts.example.org')
@@ -86,8 +87,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location', '/secret.ttf')
             self.end_headers()
             return
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/css' if self.path.endswith('.css') else
+        self.send_response(404 if self.path == '/missing.js' else 200)
+        self.send_header('Content-Type', 'text/javascript' if self.path.endswith('.js') else
+                         'text/css' if self.path.endswith('.css') else
                          'image/png' if self.path.endswith('.png') else
                          'font/ttf' if self.path.endswith('.ttf') else 'text/html')
         if self.path == '/deny-art':
@@ -146,6 +148,17 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
                             ('/shop/page', None), ('/assets/css/theme.css', None),
                             ('/shop/page', None), ('/assets/css/theme.css', None)], requests
         requests.clear()
+        # A public asset grant cannot turn stdin or a local fixture into a
+        # network-enabled page. The one-shot surface uses a 1x raster.
+        capture(red, '--public-assets', error='requires a public HTTPS URL')
+        capture(origin + '/first', '--public-assets', pdf=True, error='requires a public HTTPS URL')
+        assert not requests
+        pages['/density'] = ('<body style="margin:0"><picture>'
+                             '<source sizes="100vw" srcset="/assets/art.png 100w, /large.png 200w">'
+                             '<img src="/fallback.png" style="display:block"></picture>')
+        assert capture(origin + '/density', '--strict') == reference
+        assert requests == [('/density', None), ('/assets/art.png', None)], requests
+        requests.clear()
         face = '@font-face{font-family:Test;src:url(type.ttf)}'
         label = '<style>body{font-family:Test}</style><b>iiiii</b>'
         pages.update({
@@ -181,6 +194,68 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
                 assert capture(origin + '/font', '--strict', *font_grant) == own
                 assert requests == [('/font', None), ('/assets/file.css', None), ('/assets/type.ttf', None)] * 2, requests
                 break
+        # A 404 between successful scripts leaves the original slots intact.
+        # Duplicate classic tags run twice, while the code is fetched once.
+        requests.clear()
+        pages.update({
+            '/ordered': red + """<script>window.order="a"</script>
+                <script src="/part.js"></script><script src="/missing.js"></script>
+                <script defer src="/check.js"></script><script>window.order+="b"</script>
+                <script src="/part.js"></script>""",
+            '/part.js': 'window.order+="x"',
+            '/check.js': 'if(window.order==="axbx")document.body.style.background="blue";',
+        })
+        assert capture(origin + '/ordered', warning='script_unavailable') == capture(blue)
+        assert [p for p, _ in requests] == ['/ordered', '/part.js', '/missing.js', '/check.js']
+        capture(origin + '/ordered', '--strict', error='script_unavailable')
+
+        # Only a distinct executable URL consumes a discovery slot.
+        slots = ''.join(f'<script src="/s{i}.js"></script>' for i in range(16))
+        pages['/at-limit'] = red + slots + '<script src="/s0.js"></script><script nomodule src="/inert.js"></script>'
+        pages['/over-limit'] = red + slots + '<script src="/extra.js"></script>'
+        requests.clear()
+        assert capture(origin + '/at-limit', '--strict') == reference
+        assert capture(origin + '/over-limit', warning='script_limit') == reference
+        capture(origin + '/over-limit', '--strict', error='script_limit')
+        assert not any(path in ('/extra.js', '/inert.js') for path, _ in requests)
+
+        # Denied hosts should neither be contacted nor displace a later permitted URL.
+        foreign_slots = ''.join(f'<script src="{foreign}/{i}.js"></script>' for i in range(16))
+        pages['/recovered'] = red + foreign_slots + '<script src="/paint.js"></script>'
+        pages['/paint.js'] = 'document.body.style.background="blue";'
+        requests.clear()
+        assert capture(origin + '/recovered', warning='script_unavailable') == capture(blue)
+        assert [p for p, _ in requests] == ['/recovered', '/paint.js']
+        # Refuse a graph over the import bound before transfer. An independent
+        # classic script still runs. An interrupted VM turn remains fatal.
+        imports = ''.join(f'import "/dep{i}.js";' for i in range(65))
+        pages['/graph-limit'] = red + f'<script type="module">{imports}</script><script src="/paint.js"></script>'
+        requests.clear()
+        assert capture(origin + '/graph-limit', warning='script_limit') == capture(blue)
+        assert [p for p, _ in requests] == ['/graph-limit', '/paint.js']
+        capture(origin + '/graph-limit', '--strict', error='script_limit')
+        capture(red + '<script>while(true){}</script>', error='script_limit')
+
+        # Linking is atomic per root. No side effects from the prefix of an
+        # incomplete graph. A second root with its own imports must still run.
+        valid = '<script type="module" src="/good.js"></script>'
+        pages.update({
+            '/poison.js': 'window.poison=true;',
+            '/good.js': 'import {color} from "./color.js"; if(!window.poison)document.body.style.background=color;',
+            '/color.js': 'export const color="blue";',
+            '/missing-root': red + """<script type="module" src="/missing.js"></script>
+                <script type="module">import "./poison.js"; import "./missing.js";</script>""" + valid,
+            '/missing-child': red + '<script type="module">import "./poison.js"; import "./missing.js";</script>' + valid,
+            '/bad-root': red + '<script type="module">import *;</script>' + valid,
+            '/blocked-root': red + f'<script type="module">import "{foreign}/private.js";</script>' + valid,
+        })
+        for case, warning in [('/missing-root', 'script_unavailable'), ('/missing-child', 'module_unavailable'),
+                              ('/bad-root', 'module_parse'), ('/blocked-root', 'module_denied')]:
+            requests.clear()
+            assert capture(origin + case, warning=warning) == capture(blue), case
+            paths = [p for p, _ in requests]
+            assert '/private.js' not in paths and paths.count('/missing.js') <= 1, paths
+            capture(origin + case, '--strict', error=warning)
     finally:
         app.shutdown()
         other.shutdown()

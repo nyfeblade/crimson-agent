@@ -1,5 +1,5 @@
 // Synchronous libcurl host bridge. Blood checks the exact origin before entry.
-// Each command can reuse one anonymous HTTPS connection for its document and assets.
+// Asset transfers share the same socket policy and request ceiling as navigation.
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -63,7 +63,30 @@ static _Thread_local char authority[320];
 enum { NO_PHASE, BEFORE_SOCKET, CONNECTING, HANDSHAKE, REQUEST, RECEIVING };
 static _Thread_local uint32_t timeout_phase;
 
+enum { ASSET_MAX = 4 };
+typedef struct {
+    CURL *handle;
+    char host[sizeof authority];
+    const uint8_t *url;
+    size_t length;
+    int status;
+    Response response;
+} Asset;
+
+static _Thread_local Asset *assets;
+static _Thread_local unsigned asset_count;
+
 uint32_t crimson_https_finish(void) {
+    if (assets) {
+        for (unsigned i = 0; i < ASSET_MAX; i++) {
+            if (assets[i].handle) easy_cleanup(assets[i].handle);
+            free(assets[i].response.body.data);
+            free(assets[i].response.headers.data);
+        }
+        free(assets);
+        assets = NULL;
+        asset_count = 0;
+    }
     if (idle) easy_cleanup(idle);
     idle = NULL;
     authority[0] = 0;
@@ -214,7 +237,12 @@ int32_t crimson_https_start(const uint8_t *src, uint64_t n, const uint8_t *cooki
     if (len > 32768 || size > 16384 || payload_len > 262144) return -2;
     if (post > 1 || (payload_len && (!post || !payload))) return -1;
     for (uint64_t i = 0; i < len; i++) if (cookie[i] < 32 || cookie[i] == 127) return -1;
+    // All asset lanes spend from the same rolling window. Only admission
+    // is serialized, so DNS, TLS and the transfers can overlap.
+    static pthread_mutex_t admission = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&admission);
     int slot = reserve_request_slot(post == 0);
+    pthread_mutex_unlock(&admission);
     if (slot) return slot;
     char url[8193];
     memcpy(url,src,n);
@@ -333,6 +361,74 @@ int32_t crimson_https_copy(uint8_t *body, uint64_t n, uint8_t *head, uint64_t m)
     if (ok && m) memcpy(head, reply.headers.data, m);
     clear_reply();
     return ok;
+}
+
+// A public asset group is synchronous from Blood's perspective. Each worker
+// exclusively owns its handle until joined. Keep no pointer into Blood memory.
+static void *asset_get(void *ctx) {
+    Asset *a = ctx;
+    idle = a->handle;
+    memcpy(authority, a->host, sizeof authority);
+    uint64_t body, head;
+    a->status = crimson_https_start(a->url, a->length, NULL, 0, NULL, 0,
+                                   0, 1, NULL, 0, &body, &head);
+    a->response = reply;
+    reply = (Response){0};
+    a->handle = idle;
+    memcpy(a->host, authority, sizeof authority);
+    idle = NULL;
+    authority[0] = 0;
+    return NULL;
+}
+
+int32_t crimson_https_batch(const uint8_t *urls, uint64_t size, uint32_t count) {
+    if (!urls || !count || count > ASSET_MAX || size > count * 8193u) return 0;
+    size_t offsets[ASSET_MAX], lengths[ASSET_MAX], start = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t *end = memchr(urls + start, '\n', size - start);
+        if (!end) return 0;
+        size_t n = end - (urls + start);
+        if (n < 9 || n > 8192 || memcmp(urls + start, "https://", 8)) return 0;
+        for (size_t j = start; j < start + n; j++)
+            if (urls[j] <= 32 || urls[j] == 127 || urls[j] == '\\') return 0;
+        offsets[i] = start;
+        lengths[i] = n;
+        start += n + 1;
+    }
+    if (start != size) return 0;
+    if (!assets && !(assets = calloc(ASSET_MAX, sizeof *assets))) return 0;
+    pthread_t workers[ASSET_MAX];
+    unsigned launched = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        Asset *a = assets + i;
+        free(a->response.body.data);
+        free(a->response.headers.data);
+        a->response = (Response){0};
+        a->status = -1;
+        a->length = lengths[i];
+        a->url = urls + offsets[i];
+        // If a worker cannot start, report that slot as unavailable.
+        if (pthread_create(&workers[i], NULL, asset_get, a) == 0) launched |= 1u << i;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        if ((launched & (1u << i)) && pthread_join(workers[i], NULL)) abort();
+        assets[i].url = NULL;
+    }
+    asset_count = count;
+    return 1;
+}
+
+int32_t crimson_https_take(uint32_t index, uint64_t *body, uint64_t *head) {
+    clear_reply();
+    if (index >= asset_count) return -1;
+    Asset *a = assets + index;
+    reply = a->response;
+    a->response = (Response){0};
+    *body = reply.body.len;
+    *head = reply.headers.len;
+    int status = a->status;
+    a->status = -1;
+    return status;
 }
 
 // Enter only after the runtime has initialized and before accepting any input.

@@ -154,16 +154,35 @@ priv fn capture_local_faces(mut styles: crimson.css.StyleTable, mut fonts: crims
     changed
 }
 
+priv const CAPTURE_DEADLINE_MS: u64 = 1000u64
+priv const CAPTURE_TICK_LIMIT: u64 = 32u64
+
+// Font and image sizing can notify layout observers. Complete work created
+// by those callbacks before deciding which pixels to decode and paint.
+priv fn capture_checkpoint(mut b: Browser, mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
+    if !b.exporting { return .Ok(()) }
+    if !page.js_errors.is_empty() || page.has_pending_fetches() || page.js_session.needs_recovery_checkpoint() ||
+        (b.capture_ticks < CAPTURE_TICK_LIMIT && page.js_session.has_near_timer(CAPTURE_DEADLINE_MS)) {
+        if settle(mut b, mut page, "", fonts) is .Err(err) { return .Err(err) }
+    }
+    b.pending_timers = page.js_session.pending_timer_count()
+    if b.style_scan_revision != page.doc.revision {
+        document_styles(mut b, page.doc)
+        check_projection(mut b, page.doc, r, false)
+        if !b.styles_applied {
+            page.set_projected_css("", fonts, b.style_order)
+            b.styles_applied = true
+        }
+    }
+    if b.strict_export && b.css_unavailable { return .Err("stylesheet_unavailable") }
+    if b.strict_export && b.pending_timers > 0u64 { return .Err("not_ready") }
+    .Ok(())
+}
+
 priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, mut fonts: crimson.font.FontSet) -> Result<crimson.paint.Framebuffer, str> needs { Https, http.Client, std.sys.Clock, std.sys.Fs } {
     if r.width < 32u64 || r.height < 32u64 { return .Err("invalid_viewport") }
     if b.exporting {
-        if b.style_scan_revision != page.doc.revision {
-            document_styles(mut b, page.doc)
-            check_projection(mut b, page.doc, r, false)
-            if !b.styles_applied { page.set_projected_css("", fonts, b.style_order) }
-        }
-        if b.strict_export && b.css_unavailable { return .Err("stylesheet_unavailable") }
-        if b.strict_export && b.pending_timers > 0u64 { return .Err("not_ready") }
+        if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
     } else {
         // A persistent page may have been laid out without capture fonts.
         page.resize_with_fonts(r.width.to_f32(), r.height.to_f32(), fonts)
@@ -171,8 +190,14 @@ priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, 
     let web = capture_web_faces(mut b, mut page, mut fonts)
     if b.strict_export && b.font_unavailable { return .Err("font_unavailable") }
     let scripts = capture_script_faces(page, mut fonts)
-    if capture_local_faces(mut page.styles, mut fonts) || web || scripts { page.reflow_with_fonts(fonts) }
-    let prepared = viewport_images(mut b, mut page, fonts)
+    if capture_local_faces(mut page.styles, mut fonts) || web || scripts {
+        page.reflow_with_fonts(fonts)
+        if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
+    }
+    let prepared = match viewport_images(mut b, mut page, r, fonts) {
+        .Ok(frame) => move frame
+        .Err(err) => return .Err(err)
+    }
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
     if prepared is .Some((dl, bg)) {
         let fb = crimson.paint.Framebuffer.empty()
@@ -237,57 +262,86 @@ priv fn appearance(mut b: Browser, mut source: crimson.engine.PreparedDocument) 
     move css
 }
 
-// Inline images still need the document's img-src check. The only private
-// network exception is the exact loopback test origin supplied to the CLI.
-priv fn image_body(mut b: Browser, href: str) -> Option<(str, Vec<u8>)> needs { Https, http.Client, std.sys.Clock } {
-    let local = b.exporting && b.live_origin.starts_with("http://127.0.0.1:") && permitted(b.live_origin, href)
-    let prepared = if local { b.policy.prepare_request_url(href, .Image) } else { b.policy.prepare_resource(href, .Image) }
-    let .Ok(url) = prepared else { return .None }
-    if url.starts_with("data:") { return crimson.net.decode_data_uri(url) }
-    if !permitted(b.live_origin, url) { return .None }
-    let jar = crimson.net.CookieJar.with_max(1u64)
-    let response = if local { get(b.live_origin, url, mut jar) } else { get(b.live_origin, url, mut b.cookies) }
-    let .Ok(res) = move response else { return .None }
-    if res.status != 200u16 { return .None }
-    .Some((move res.content_type, move res.body))
-}
-
-priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) -> Option<(crimson.paint.DisplayList, crimson.core.Color)> needs { Https, http.Client, std.sys.Clock } {
-    let budget = 8388608u64
-    let pixels = 8388608u64
+priv fn load_image_batch(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet,
+    mut probed: Vec<crimson.paint.ProbedImage>, mut slots: u64, mut budget: u64, mut pixels: u64) needs { Https, http.Client, std.sys.Clock } {
     let changed = false
-    let probed: Vec<crimson.paint.ProbedImage> = []
     let defer_pixels = b.exporting && !b.strict_export
-    let pending = page.take_image_loads(16u64, b.exporting)
-    b.image_unavailable = page.has_pending_images()
-    for task in pending {
+    let pending = page.take_image_loads(slots, b.exporting)
+    slots -= pending.len()
+    if page.has_pending_images() { b.image_unavailable = true }
+    // Cull only when loading cannot change geometry. The display list
+    // accounts for shared URLs and transforms, unlike the first IMG box.
+    let visible: Option<Map<str, bool>> = if b.public_assets && defer_pixels && pending.len() > 1u64 &&
+        b.pending_timers == 0u64 && !page.has_active_animations && page.layout.image_placements.is_empty() {
+        .Some(page.frame_images())
+    } else { .None }
+    let jobs: Vec<AssetRequest> = []
+    for i in 0..pending.len() {
+        let .Some(job) = prepare_asset(b, pending[i].url, .Image, i) else { b.image_unavailable = true; continue }
+        if job.parallel && visible is .Some(keys) && keys.lookup_str(pending[i].key).is_none() { continue }
+        jobs.push(move job)
+    }
+    let next = 0u64
+    while next < jobs.len() {
         if budget == 0u64 || pixels == 0u64 { b.image_unavailable = true; break }
-        let .Some((mime, body)) = move image_body(mut b, task.url) else { b.image_unavailable = true; continue }
-        if body.len() > budget { b.image_unavailable = true; continue }
-        budget -= body.len()
-        if defer_pixels && crimson.paint.raster_dimensions(body.view_of()) is .Some((w, h)) {
-            let area = w.to_u64() * h.to_u64()
+        let replies = asset_responses(mut b, jobs, next, true)
+        for reply in move replies {
+            let job = jobs[next]
+            next += 1u64
+            let .Some(res) = move reply else { b.image_unavailable = true; continue }
+            if !accepts_asset(b, job, res) { b.image_unavailable = true; continue }
+            let task = pending[job.source]
+            let mime = crimson.core.ascii_lower(res.content_type)
+            if !job.origin.is_empty() && job.origin != b.live_origin && !mime.starts_with("image/") {
+                b.image_unavailable = true
+                continue
+            }
+            let body = move res.body
+            if body.len() > budget { b.image_unavailable = true; continue }
+            budget -= body.len()
+            if defer_pixels && crimson.paint.raster_dimensions(body.view_of()) is .Some((w, h)) {
+                let area = w.to_u64() * h.to_u64()
+                if area > pixels { b.image_unavailable = true; continue }
+                pixels -= area
+                probed.push(crimson.paint.ProbedImage { key: task.key.clone(), w, h, body: move body })
+                continue
+            }
+            let decoded = if mime.starts_with("image/svg+xml") {
+                task.decode_svg(body.view_of())
+            } else { crimson.paint.decode_capped(body.view_of(), pixels) }
+            let .Some(img) = move decoded else { b.image_unavailable = true; continue }
+            let area = img.w.to_u64() * img.h.to_u64()
             if area > pixels { b.image_unavailable = true; continue }
             pixels -= area
-            probed.push(crimson.paint.ProbedImage { key: task.key.clone(), w, h, body: move body })
-            continue
+            if page.queue_image(task.key, move img) { changed = true }
         }
-        let decoded = if crimson.core.ascii_lower(mime).starts_with("image/svg+xml") {
-            task.decode_svg(body.view_of())
-        } else { crimson.paint.decode_capped(body.view_of(), pixels) }
-        let .Some(img) = move decoded else { b.image_unavailable = true; continue }
-        let area = img.w.to_u64() * img.h.to_u64()
-        if area > pixels { b.image_unavailable = true; continue }
-        pixels -= area
-        if page.queue_image(task.key, move img) { changed = true }
     }
     if changed || !probed.is_empty() { page.finish_images(fonts, probed) }
-    // Animation can move an image into view or reveal a transparent subtree.
-    // Decide which pixels to materialize only after sampling the capture frame.
-    if b.exporting && page.has_active_animations {
-        let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
+}
+
+priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, r: Request, fonts: crimson.font.FontSet) -> Result<Option<(crimson.paint.DisplayList, crimson.core.Color)>, str> needs { Https, http.Client, std.sys.Clock } {
+    let slots = 16u64
+    let budget = 8388608u64
+    let pixels = 8388608u64
+    let probed: Vec<crimson.paint.ProbedImage> = []
+    b.image_unavailable = false
+    // One extra discovery pass when an observer rewrites the document.
+    // Both passes share request, byte, pixel and script budgets.
+    for pass in 0..2u64 {
+        let revision = page.doc.revision
+        load_image_batch(mut b, mut page, fonts, mut probed, mut slots, mut budget, mut pixels)
+        if !b.exporting { break }
+        if page.has_active_animations {
+            let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
+        }
+        if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
+        if page.doc.revision == revision { break }
+        if slots == 0u64 || pass == 1u64 {
+            if !page.take_image_loads(1u64).is_empty() { b.image_unavailable = true }
+            break
+        }
     }
-    if probed.is_empty() { return .None }
+    if probed.is_empty() { return .Ok(.None) }
     // Display commands store image keys, not decoded bytes. Unless a failed
     // decode changes geometry, culling and rasterization can use the same list.
     let (dl, bg) = page.build_display_list()
@@ -304,10 +358,11 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
             if keys.lookup_str(asset.key).is_none() { let _ = install_probed(mut page, asset) }
         }
         page.finish_images(fonts)
-        return .None
+        if capture_checkpoint(mut b, mut page, r, fonts) is .Err(err) { return .Err(err) }
+        return .Ok(.None)
     }
     page.prepare_inline_svgs(true, .Some(move keys))
-    .Some((move dl, bg))
+    .Ok(.Some((move dl, bg)))
 }
 
 priv fn install_probed(mut page: crimson.engine.Page, asset: crimson.paint.ProbedImage) -> bool {

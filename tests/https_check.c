@@ -163,6 +163,55 @@ static void check_resource_lifetime(void) {
     puts("PASS request-only HTTPS reuse, credential isolation, errors, origin changes and fresh fallback");
 }
 
+// Give each worker a different synthetic body. The only intentionally
+// failed lane must stay in its original slot, with no data from its peers.
+static _Thread_local char resource_id;
+static CURLcode asset_option(CURL *h, CURLoption key, ...) {
+    (void)h;
+    assert(key != CURLOPT_COOKIE && key != CURLOPT_HTTPHEADER && key != CURLOPT_POSTFIELDS);
+    if (key == CURLOPT_URL) {
+        va_list ap;
+        va_start(ap, key);
+        const char *url = va_arg(ap, char *);
+        resource_id = url[strlen(url)-1];
+        va_end(ap);
+    }
+    return CURLE_OK;
+}
+static CURLcode asset_perform(CURL *h) {
+    (void)h;
+    assert(resource_id >= 'A' && resource_id <= 'D');
+    if (resource_id == 'B') return CURLE_COULDNT_RESOLVE_HOST;
+    assert(write_body(&resource_id, 1, 1, NULL) == 1);
+    return CURLE_OK;
+}
+static void check_assets(void) {
+    static const uint8_t lines[] = "https://cdn.example/A\nhttps://cdn.example/B\n"
+        "https://other.example/C\nhttps://cdn.example/D\n";
+    easy_setopt = asset_option;
+    easy_perform = asset_perform;
+    http_status = 200;
+    uint64_t n = 0, m = 0;
+    assert(!crimson_https_batch(lines,sizeof lines-1,3));
+    assert(!crimson_https_batch(lines,sizeof lines-2,4));
+    assert(!crimson_https_batch(lines,sizeof lines-1,5));
+    assert(!crimson_https_batch((const uint8_t *)"http://x/\n",10,1));
+    for (unsigned round = 0; round < 2; round++) {
+        assert(crimson_https_batch(lines,sizeof lines-1,4) == 1);
+        for (int i=3; i>=0; i--) {
+            int rc = crimson_https_take(i,&n,&m);
+            if (i==1) { assert(rc == -5 && !n && !m); continue; }
+            uint8_t id;
+            assert(rc == 200 && n==1 && !m);
+            assert(crimson_https_copy(&id,1,NULL,0) && id == 'A'+i);
+            assert(crimson_https_take(i,&n,&m) == -1);
+        }
+    }
+    crimson_https_finish();
+    assert(!assets && !asset_count && crimson_https_take(0,&n,&m) == -1);
+    puts("PASS bounded anonymous HTTPS batches, ordered slots, failed transfers and cleanup");
+}
+
 int main(void) {
     const char *url="https://127.0.0.1:9443/";
     uint64_t a=1,b=1;
@@ -260,6 +309,7 @@ int main(void) {
     interrupted = 0;
     assert(reserve_request_slot(1) == 0 && simulated_ns == INT64_C(12000000000));
     assert(sleep_calls == 3);
+    check_assets();
     puts("PASS rolling ceiling, bounded GET wait, interruption and immediate POST rejection");
     puts("PASS TLS minimum, verifier settings, HTTP/2 capability and client identity");
     puts("PASS mocked HTTPS POST payload, cap and no reconnect");

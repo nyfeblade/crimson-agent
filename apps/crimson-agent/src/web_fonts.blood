@@ -27,7 +27,7 @@ priv fn export_faces(b: Browser, page: crimson.engine.Page) -> Vec<crimson.css.C
             let base = crimson.engine.projected_stylesheet_url(page.doc, id, page.viewport_w, page.viewport_h)
             for sheet in b.loaded_styles {
                 if sheet.url == base {
-                    collect_faces(sheet.source, base, page, mut remaining, mut faces)
+                    collect_faces(sheet.source, if sheet.base_url.is_empty() { base } else { sheet.base_url }, page, mut remaining, mut faces)
                     break
                 }
             }
@@ -42,21 +42,15 @@ priv struct FontRequest {
     headers: Vec<crimson.net.HeaderPair> = []
 }
 
-// Check font-src before decoding data or selecting a network grant. Only
-// the document origin and an explicit font grant can supply network fonts.
+// Foreign fonts require CORS even when their URL came from a granted sheet.
 priv fn prepare_font(b: Browser, href: str) -> Option<FontRequest> {
     if !b.exporting { return .None }
-    let local = b.live_origin.starts_with("http://127.0.0.1:") && permitted(b.live_origin, href)
-    let prepared = if local { b.policy.prepare_request_url(href, .Font) } else { b.policy.prepare_resource(href, .Font) }
-    let .Ok(url) = prepared else { return .None }
-    if url.starts_with("data:") { return .Some(FontRequest { url: move url }) }
-    if permitted(b.live_origin, url) { return .Some(FontRequest { url: move url, origin: b.live_origin.clone() }) }
-    if b.live_origin.is_empty() || !url.starts_with("https://") || !permitted(b.font_origin, url) { return .None }
-    .Some(FontRequest {
-        url: move url
-        origin: b.font_origin.clone()
-        headers: [crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() }]
-    })
+    let .Some(req) = prepare_asset(b, href, .Font, 0u64) else { return .None }
+    let headers: Vec<crimson.net.HeaderPair> = []
+    if !req.origin.is_empty() && req.origin != b.live_origin {
+        headers.push(crimson.net.HeaderPair { name: "Origin", value: b.live_origin.clone() })
+    }
+    .Some(FontRequest { url: move req.url, origin: move req.origin, headers: move headers })
 }
 
 priv fn accepts_font(document_origin: str, request_origin: str, res: crimson.net.FetchResponse) -> bool {

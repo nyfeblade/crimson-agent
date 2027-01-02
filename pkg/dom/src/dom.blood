@@ -47,6 +47,9 @@ pub struct Document {
     pub nodes: Vec<Node>
     pub root: crimson.core.NodeId
     pub base_url: str
+    // Default to the existing 2x host surface. One-shot captures supply
+    // their actual raster density before the first responsive selection.
+    pub image_density: f32 = 2.0
     pub revision: u64
     pub focused_node: crimson.core.NodeId = crimson.core.NodeId.none()
     pub hovered_node: crimson.core.NodeId = crimson.core.NodeId.none()

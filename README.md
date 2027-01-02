@@ -125,10 +125,15 @@ The one-shot `text`, `html`, `links`, `markdown` and `extract` commands use stat
 
 ```sh
 crimson screenshot https://example.org/ -o page.png --strict
+crimson screenshot https://example.org/ -o page.png --public-assets
 crimson screenshot https://shop.example/ -o shop.png --style-origin https://static.example --font-origin https://fonts.example
 ```
 
-For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
+Use `--public-assets` when capturing a public HTTPS page that relies on third-party images, CSS or fonts. This lets the page contact other public HTTPS servers on port 443. Asset requests omit cookies, refuse redirects and respect the page’s resource policies. Third-party script execution remains restricted. This option is unavailable for local input, text extraction and sessions.
+
+When an external script fails, a default capture can still run independent scripts. Crimson advances through scheduled work for up to 32 ticks or 1,000 ms of virtual time and checks for changes after font and image layout. It reports incomplete work on stderr. A script that exhausts the execution budget still stops the capture.
+
+For a narrower grant, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
 ### [Rendering results · d24c79c](docs/rendering-d24c79c/report.md)
 

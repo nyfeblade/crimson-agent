@@ -453,6 +453,7 @@ pub enum CspDirective {
     DefaultSrc
     ScriptSrc
     StyleSrc
+    StyleSrcElem
     ImgSrc
     ConnectSrc
     FrameAncestors
@@ -519,6 +520,8 @@ priv fn parse_csp_directive_name(name: str) -> Option<CspDirective> {
         .Some(.ScriptSrc)
     } else if lower == "style-src" {
         .Some(.StyleSrc)
+    } else if lower == "style-src-elem" {
+        .Some(.StyleSrcElem)
     } else if lower == "img-src" {
         .Some(.ImgSrc)
     } else if lower == "connect-src" {
@@ -745,6 +748,9 @@ priv fn effective_directive_index(policy: CspPolicy, dir: CspDirective) -> Optio
     if find_directive_idx(policy, dir) is .Some(idx) {
         return .Some(idx)
     }
+    if dir == .StyleSrcElem {
+        if find_directive_idx(policy, .StyleSrc) is .Some(style) { return .Some(style) }
+    }
     if dir == .WorkerSrc || dir == .FrameSrc {
         if find_directive_idx(policy, .ChildSrc) is .Some(child) { return .Some(child) }
     }
@@ -846,7 +852,9 @@ priv fn csp_source_matches_url(
 /// Evaluate a single `CspPolicy` against `req` (supporting inline scripts/styles, nonces,
 /// `'none'`, `'self'`, `'unsafe-inline'`, schemes, wildcard hosts, and `default-src` fallback).
 pub fn CspPolicy.evaluate(policy: CspPolicy, req: CspCheckRequest) -> CspDecision {
-    let .Some(didx) = effective_directive_index(policy, req.directive) else {
+    // Linked stylesheets prefer style-src-elem, then style-src and default-src.
+    let directive = if req.directive == .StyleSrc && !req.inline_content { CspDirective.StyleSrcElem } else { req.directive }
+    let .Some(didx) = effective_directive_index(policy, directive) else {
         // Directive (and default-src fallback) not constrained by this policy.
         return .Allow
     }

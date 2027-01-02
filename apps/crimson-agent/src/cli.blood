@@ -8,7 +8,7 @@ priv const USAGE: str = r##"Crimson 0.4.6-dev
   crimson markdown URL [--style-origin HTTPS_ORIGIN]
   crimson text URL [--visible | --dom] [--style-origin HTTPS_ORIGIN] [--selector CSS]
   crimson extract URL [--visible | --dom] [--style-origin HTTPS_ORIGIN] [--selector CSS] [--table-caption TEXT [--table-headers JSON]] [--fields JSON]
-  crimson screenshot|pdf URL -o FILE [--width N --height N] [--style-origin HTTPS_ORIGIN] [--font-origin HTTPS_ORIGIN] [--animations finish|start] [--strict]
+  crimson screenshot|pdf URL -o FILE [--width N --height N] [--style-origin HTTPS_ORIGIN] [--font-origin HTTPS_ORIGIN] [--public-assets] [--animations finish|start] [--strict]
   crimson mcp [--visible | --dom] [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox]
   crimson serve [--workers 4] [--port 9222] [--timeout-ms 10000] [--origin ORIGIN]
   crimson [--visible | --dom] [--origin ORIGIN [--allow-post EXACT_URL | --allow-form EXACT_URL] [--style-origin HTTPS_ORIGIN] [--module-origin HTTPS_ORIGIN] | --offline-sandbox] < requests.jsonl
@@ -28,6 +28,7 @@ Session requests can override this with visible:true or visible:false.
 --module-origin grants anonymous, CORS-checked ES module loading on one HTTPS origin.
 One-shot captures finish finite CSS animations by default. Use --animations start for the initial frame.
 Screenshots and PDFs report partial frames on stderr. --strict withholds them.
+--public-assets permits anonymous CSS, images and CORS fonts from public HTTPS servers for HTTPS URL captures.
 --style-origin allows anonymous stylesheets on an explicitly approved HTTPS origin.
 --font-origin allows anonymous, CORS-checked fonts from one HTTPS origin on screenshot and PDF URL captures.
 In JSONL and MCP, --origin http://127.0.0.1:PORT also allows live pages to
@@ -102,6 +103,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
             r.visible = key == "--visible"
             continue
         }
+        if key == "--public-assets" && b.exporting && !b.public_assets { b.public_assets = true; continue }
         if key == "--strict" && b.exporting { b.strict_export = true; continue }
         if key == "--live" { r.mode = "live"; continue }
         if key == "--require-settled" { r.requireSettled = true; continue }
@@ -164,6 +166,9 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
         b.origin = u.origin()
         if !valid_origin(b.origin) { return cli_error("origin denied") }
     }
+    if b.public_assets && !b.origin.starts_with("https://") {
+        return cli_error("--public-assets requires a public HTTPS URL")
+    }
     let data = match run(mut b, r) {
         .Ok(value) => value
         .Err("network_timeout") => return cli_error("network_timeout (${timeout_label(b.timeout_phase)})")
@@ -171,6 +176,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     }
     if b.exporting {
         if !b.script_warning.is_empty() { std.sys.Stdio.eprintln("crimson: partial frame, ${b.script_warning}") }
+        if b.capture_post_denied { std.sys.Stdio.eprintln("crimson: partial frame, post_denied") }
         if b.css_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, stylesheet_unavailable") }
         if b.font_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, font_unavailable") }
         if b.image_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, image_unavailable") }
@@ -181,7 +187,8 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     }
     if op == "markdown" && b.css_unavailable { std.sys.Stdio.eprintln("crimson: stylesheet_unavailable, Markdown may include hidden text") }
     if b.pending_timers > 0u64 {
-        std.sys.Stdio.eprintln("crimson: pending timers, result may change")
+        if b.exporting { std.sys.Stdio.eprintln("crimson: partial frame, pending timers, result may change") }
+        else { std.sys.Stdio.eprintln("crimson: pending timers, result may change") }
     }
     if b.exporting {
         if b.export_bytes.is_empty() { return cli_error("invalid render") }

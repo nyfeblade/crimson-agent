@@ -1,0 +1,136 @@
+/// Passive capture resources. Only the one-shot CLI can grant public HTTPS
+/// access. No result from this path authorizes a script, navigation or fetch.
+namespace crimson.agent
+
+// A single CSP response is already enforced by SecurityContext. Intersect
+// all policies when several headers were combined, and retain head policies
+// across mutations so removing a META cannot reopen an asset permission.
+priv fn append_asset_policies(mut policies: Vec<crimson.sandbox.CspPolicy>, raw: str) {
+    if policies.len() > 32u64 { return }
+    if raw.len() > 65536u64 {
+        policies.push(crimson.sandbox.CspPolicy.parse("default-src 'none'"))
+        return
+    }
+    for value in raw.split(",") {
+        if value.trim().is_empty() { continue }
+        let policy = crimson.sandbox.CspPolicy.parse(value)
+        if policies.contains(policy) { continue }
+        if policies.len() >= 32u64 {
+            policies.push(crimson.sandbox.CspPolicy.parse("default-src 'none'"))
+            return
+        }
+        policies.push(move policy)
+    }
+}
+
+priv fn capture_meta_policies(mut policies: Vec<crimson.sandbox.CspPolicy>, doc: crimson.dom.Document) {
+    let .Some(head) = doc.find_first_tag("head") else { return }
+    let child = doc.nodes[head.index()].first_child
+    while doc.is_valid(child) {
+        let id = child
+        child = doc.nodes[id.index()].next_sibling
+        if doc.nodes[id.index()].tag != "meta" { continue }
+        let equivalent = doc.get_attr(id, "http-equiv") ?? ""
+        if crimson.core.ascii_lower(equivalent.trim()) != "content-security-policy" { continue }
+        if doc.attr_index(id, "content") is .Some(index) {
+            append_asset_policies(mut policies, doc.nodes[id.index()].attrs[index].value)
+        }
+    }
+}
+
+priv struct AssetRequest {
+    // Index in the original stylesheet list or viewport image queue.
+    source: u64
+    url: str
+    origin: str = ""
+    parallel: bool = false
+}
+
+priv fn public_asset(b: Browser, url: str) -> bool {
+    if !b.public_assets || !b.exporting || b.live_origin != b.origin ||
+        !b.live_origin.starts_with("https://") || !valid_origin(b.live_origin) { return false }
+    let .Some(target) = crimson.core.Url.parse(url) else { return false }
+    let origin = target.origin()
+    target.scheme == "https" && target.effective_port() == 443u16 && valid_origin(origin) && permitted(origin, url)
+}
+
+priv fn prepare_asset(b: Browser, href: str, kind: crimson.net.ResourcePurpose, source: u64, local_styles: bool = false) -> Option<AssetRequest> {
+    if !(kind is .Image || kind is .Font || kind is .Stylesheet) { return .None }
+    let style = kind is .Stylesheet
+    let same = !style || b.exporting || local_styles
+    let local = (b.exporting || (style && local_styles)) &&
+        b.live_origin.starts_with("http://127.0.0.1:") && permitted(b.live_origin, href)
+    // Local replays allow exactly the operator's loopback origin. The CSP
+    // check still applies to every target, including embedded image data.
+    let context = if style { crimson.sandbox.ResourceContext.Stylesheet }
+        else if kind is .Image { crimson.sandbox.ResourceContext.Image }
+        else { crimson.sandbox.ResourceContext.Font }
+    let prepared = if local { b.policy.prepare_request_url(href, context) } else { b.policy.prepare_resource(href, kind) }
+    let .Ok(url) = move prepared else { return .None }
+    if !b.asset_policies.is_empty() && crimson.sandbox.evaluate_csp_policies(b.asset_policies.view_of(), crimson.sandbox.CspCheckRequest {
+        document_url: b.policy.page_url.clone()
+        directive: crimson.net.resource_context_to_csp_directive(context)
+        target_url: url.clone()
+    }) is .Block { directive: _, reason: _ } { return .None }
+    if !style && url.starts_with("data:") { return .Some(AssetRequest { source, url: move url }) }
+    if b.live_origin.is_empty() { return .None }
+    if same && permitted(b.live_origin, url) {
+        // Same-origin CSS is already anonymous. Parallelism does not grant
+        // other hosts or change credentials on ordinary image requests.
+        let parallel = b.exporting && (b.public_assets || (style && !b.strict_export)) &&
+            b.live_origin.starts_with("https://") && crimson.core.Url.parse(url) is .Some(u) &&
+            u.effective_port() == 443u16 && valid_origin(b.live_origin)
+        return .Some(AssetRequest { source, url: move url, origin: b.live_origin.clone(), parallel })
+    }
+    if !url.starts_with("https://") { return .None }
+    let parallel = public_asset(b, url)
+    // An explicit per-type origin keeps that type restricted to the grant.
+    let grant = if style { b.style_origin.clone() } else if kind is .Font { b.font_origin.clone() } else { "" }
+    if !grant.is_empty() {
+        if !permitted(grant, url) { return .None }
+        return .Some(AssetRequest { source, url: move url, origin: move grant, parallel })
+    }
+    if !parallel { return .None }
+    let .Some(target) = crimson.core.Url.parse(url) else { return .None }
+    .Some(AssetRequest { source, url: move url, origin: target.origin(), parallel })
+}
+
+// Accept no-cors image and stylesheet responses only when both embedding
+// policies permit them. Network fonts use the explicit CORS check instead.
+priv fn accepts_asset(b: Browser, req: AssetRequest, res: crimson.net.FetchResponse) -> bool {
+    if res.status != 200u16 || res.error.is_some() { return false }
+    if req.origin.is_empty() || req.origin == b.live_origin { return true }
+    if res.url != req.url { return false }
+    crimson.sandbox.evaluate_corp(crimson.sandbox.CorpCheckRequest {
+        document_url: b.live_origin.clone()
+        resource_url: req.origin.clone()
+        document_coep: if b.require_corp { .RequireCorp } else { .UnsafeNone }
+        resource_corp: crimson.sandbox.parse_corp_header(res.corp_header)
+    }) is .Allow
+}
+
+// All slots, including failures, retain request order. Consume each group
+// before fetching the next to bound live response buffers and decoded data.
+priv fn asset_responses(mut b: Browser, jobs: Vec<AssetRequest>, start: u64, image: bool) -> Vec<Option<crimson.net.FetchResponse>> needs { Https, http.Client, std.sys.Clock } {
+    let first = jobs[start]
+    if first.parallel && (b.public_assets || (start + 1u64 < jobs.len() && jobs[start + 1u64].parallel)) {
+        let urls: Vec<str> = []
+        for i in start..jobs.len() {
+            if urls.len() == 4u64 || !jobs[i].parallel { break }
+            urls.push(jobs[i].url.clone())
+        }
+        return get_public_batch(urls)
+    }
+    if first.origin.is_empty() {
+        let .Some((mime, body)) = crimson.net.decode_data_uri(first.url) else { return [.None] }
+        return [.Some(crimson.net.FetchResponse { url: "", status: 200u16, content_type: move mime, body: move body, error: .None })]
+    }
+    // Preserve existing same-origin session images. Styles, local fixtures
+    // and all public-asset transfers always use a fresh anonymous request.
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    let response = if image && !b.public_assets && first.origin == b.live_origin && first.origin.starts_with("https://") {
+        get(first.origin, first.url, mut b.cookies)
+    } else { get(first.origin, first.url, mut jar) }
+    let .Ok(res) = move response else { return [.None] }
+    [.Some(move res)]
+}

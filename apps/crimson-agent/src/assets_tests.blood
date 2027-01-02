@@ -1,0 +1,165 @@
+namespace crimson.agent
+
+test "public asset access requires a one-shot HTTPS export and is passive only" {
+    let page = "https://shop.example.org"
+    let cdn = "https://cdn.example.org/hero.jpg"
+    let b = Browser {
+        origin: page.clone()
+        live_origin: page.clone()
+        exporting: true
+        policy: crimson.net.SecurityContext.for_child(page, "")
+    }
+    assert prepare_asset(b, cdn, .Image, 0u64).is_none()
+    assert prepare_asset(b, cdn, .Stylesheet, 0u64).is_none()
+    b.public_assets = true
+    let .Some(job) = prepare_asset(b, cdn, .Image, 3u64) else { assert false; return }
+    assert job.parallel && job.source == 3u64 && job.origin == "https://cdn.example.org" && job.url == cdn
+    assert prepare_asset(b, cdn, .Stylesheet, 0u64).is_some()
+    assert prepare_asset(b, cdn, .Script, 0u64).is_none()
+    assert prepare_asset(b, cdn, .Module, 0u64).is_none()
+    assert prepare_asset(b, cdn, .Connect, 0u64).is_none()
+    assert prepare_asset(b, cdn, .Navigation, 0u64).is_none()
+    for denied in ["https://127.0.0.1/secret", "https://cdn.example.org:444/file", "https://localhost/file",
+        "https://printer.local/secret", "https://corp.internal/logo", "https://user@cdn.example.org/p",
+        "https://cdn.example.org/logo\nother", "file:///private/file", "https://169.254.169.254/"] {
+        assert prepare_asset(b, denied, .Image, 0u64).is_none()
+    }
+    b.exporting = false
+    assert prepare_asset(b, cdn, .Image, 0u64).is_none()
+    b.exporting = true
+    b.live_origin = "http://127.0.0.1:4567"
+    b.origin = b.live_origin.clone()
+    assert prepare_asset(b, cdn, .Image, 0u64).is_none()
+    b.live_origin = ""
+    assert prepare_asset(b, cdn, .Stylesheet, 0u64).is_none()
+}
+
+test "public assets obey source policy and narrower per-type origin grants" {
+    let page = "https://shop.example.org"
+    let cdn = "https://cdn.example.org"
+    let b = Browser {
+        origin: page.clone()
+        live_origin: page.clone()
+        public_assets: true
+        exporting: true
+        policy: crimson.net.SecurityContext.for_child(page, "default-src 'none'; img-src 'self' data:; style-src 'self'; font-src https://cdn.example.org")
+    }
+    assert prepare_asset(b, "$cdn/hero.webp", .Image, 0u64).is_none()
+    assert prepare_asset(b, "$cdn/theme.css", .Stylesheet, 0u64).is_none()
+    assert prepare_asset(b, "$page/hero.webp", .Image, 0u64).is_some()
+    let .Some(data) = prepare_asset(b, "data:image/png;base64,YQ==", .Image, 0u64) else { assert false; return }
+    assert data.origin.is_empty() && !data.parallel
+    let .Some(font) = prepare_font(b, "$cdn/font.woff2") else { assert false; return }
+    assert font.origin == cdn && font.headers.len() == 1u64
+    assert font.headers[0u64].name == "Origin" && font.headers[0u64].value == page
+    b.policy = crimson.net.SecurityContext.for_child(page, "")
+    b.style_origin = "https://styles.example.org"
+    b.font_origin = "https://fonts.example.org"
+    assert prepare_asset(b, "$cdn/theme.css", .Stylesheet, 0u64).is_none()
+    assert prepare_font(b, "$cdn/font.woff2").is_none()
+    assert prepare_asset(b, "https://styles.example.org/a.css", .Stylesheet, 0u64).is_some()
+    assert prepare_font(b, "https://fonts.example.org/font.woff2").is_some()
+    assert prepare_asset(b, "$cdn/hero.webp", .Image, 0u64).is_some()
+}
+
+test "cross-origin asset responses retain the original request and document embedding policy" {
+    let page = "https://shop.example.org"
+    let url = "https://static.example.net/image.webp"
+    let b = Browser {
+        origin: page.clone()
+        live_origin: page.clone()
+        public_assets: true
+        exporting: true
+        policy: crimson.net.SecurityContext.for_child(page, "")
+    }
+    let .Some(req) = prepare_asset(b, url, .Image, 0u64) else { assert false; return }
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    let .Ok(res) = response_from_headers(url, 200u16, "Content-Type: image/webp\r\n", [], mut jar) else { assert false; return }
+    assert accepts_asset(b, req, res)
+    b.require_corp = true
+    assert !accepts_asset(b, req, res)
+    res.corp_header = "cross-origin"
+    assert accepts_asset(b, req, res)
+    res.status = 302u16
+    assert !accepts_asset(b, req, res)
+    res.status = 200u16
+    res.url = "https://other.example.net/image.webp"
+    assert !accepts_asset(b, req, res)
+    res.url = url.clone()
+    b.require_corp = false
+    res.corp_header = "same-site"
+    assert !accepts_asset(b, req, res)
+    let .Ok(denied) = response_from_headers(url, 200u16, "Cross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Resource-Policy: cross-origin\r\n", [], mut jar) else { assert false; return }
+    assert !accepts_asset(b, req, denied)
+}
+
+test "one-pixel-per-CSS-pixel exports request matching widths and honor density fallbacks" {
+    let doc = crimson.html.parse("""
+        <picture>
+          <source media="(min-width:800px)" srcset="small.webp 1024w, medium.webp 2048w, large.webp 4096w" sizes="98vw">
+          <img src="fallback.webp">
+        </picture>
+        <img src="default.png" srcset="twice.png 2x">
+        <img src="" srcset="only.png 2x">
+        <img src="skip.png" srcset="twice.png 2x, explicit.png 1x">
+        <picture><source type="image/avif" srcset="photo.avif"><img src="photo.png"></picture>
+    """)
+    doc.image_density = 1.0
+    let source = crimson.engine.PreparedDocument.from_dom("https://shop.example.org/", move doc)
+    let page = crimson.engine.Page.from_document(move source, [], [], crimson.font.FontSet.empty(), 1280.0, 800.0)
+    let keys: Vec<str> = []
+    for img in page.take_image_loads() { keys.push(img.key.clone()) }
+    assert keys.len() == 5u64 && keys[0u64] == "medium.webp"
+    assert keys[1u64] == "default.png" && keys[2u64] == "only.png"
+    assert keys[3u64] == "explicit.png" && keys[4u64] == "photo.avif"
+    page.resize(1024.0, 800.0)
+    assert page.image_requests()[0u64] == ("small.webp", "https://shop.example.org/small.webp")
+}
+
+test "passive asset requests intersect response and head policy after link mutation" {
+    let page = "https://shop.example.org"
+    let cdn = "https://cdn.example.org"
+    let b = Browser {
+        origin: page.clone()
+        live_origin: page.clone()
+        public_assets: true
+        exporting: true
+        policy: crimson.net.SecurityContext.for_child(page, "style-src https:; style-src-elem 'self'")
+    }
+    assert prepare_asset(b, "$page/theme.css", .Stylesheet, 0u64).is_some()
+    assert prepare_asset(b, "$cdn/theme.css", .Stylesheet, 0u64).is_none()
+    append_asset_policies(mut b.asset_policies, "img-src https:, img-src 'self'")
+    assert prepare_asset(b, "$cdn/hero.png", .Image, 0u64).is_none()
+    assert prepare_asset(b, "$page/hero.png", .Image, 0u64).is_some()
+    let doc = crimson.html.parse("""
+        <head><meta http-equiv="Content-Security-Policy" content="font-src 'none'; style-src-elem 'none'"></head>
+        <body><meta http-equiv="Content-Security-Policy" content="img-src 'none'"></body>
+    """)
+    capture_meta_policies(mut b.asset_policies, doc)
+    capture_meta_policies(mut b.asset_policies, doc)
+    assert b.asset_policies.len() == 3u64
+    assert prepare_font(b, "$page/font.woff2").is_none()
+    assert prepare_asset(b, "$page/theme.css", .Stylesheet, 0u64).is_none()
+    assert prepare_asset(b, "$page/hero.png", .Image, 0u64).is_some()
+}
+
+test "only anonymous same-origin CLI styles may batch without a public grant" {
+    let page = "https://shop.example.org"
+    let b = Browser {
+        origin: page.clone()
+        live_origin: page.clone()
+        exporting: true
+        policy: crimson.net.SecurityContext.for_child(page, "")
+    }
+    let .Some(css) = prepare_asset(b, "$page/app.css", .Stylesheet, 0u64) else { assert false; return }
+    let .Some(img) = prepare_asset(b, "$page/hero.webp", .Image, 0u64) else { assert false; return }
+    assert css.parallel && !img.parallel
+    b.strict_export = true
+    let .Some(strict) = prepare_asset(b, "$page/app.css", .Stylesheet, 0u64) else { assert false; return }
+    assert !strict.parallel
+    b.exporting = false
+    b.strict_export = false
+    b.style_origin = page.clone()
+    let .Some(agent) = prepare_asset(b, "$page/app.css", .Stylesheet, 0u64) else { assert false; return }
+    assert !agent.parallel
+}

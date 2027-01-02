@@ -36,17 +36,38 @@ priv fn read_script(mut b: Browser, url: str, module: bool, mut budget: u64) -> 
         .Ok(resp) => resp
         .Err(err) => return .Err(if err == "rate_limited" { err } else if module { "module_unavailable" } else { "script_unavailable" })
     }
+    if !same && !module_cors(b.live_origin, js) { return .Err("module_cors") }
+    let cacheable = js.status == 200u16 && js.allow_origin == "*"
+    let decoded = decode_script(move js, module, mut budget)
+    if cacheable && decoded is .Ok(code) && headers is .Some(raw) && public_module(raw, cookie_time_ms()) {
+        remember_module(mut b.public_modules, next, code, start)
+    }
+    move decoded
+}
+
+priv fn decode_script(move js: crimson.net.FetchResponse, module: bool, mut budget: u64) -> Result<str, str> {
     if js.status < 200u16 || js.status >= 300u16 || !js.is_javascript() {
         return .Err(if module { "module_unavailable" } else { "script_unavailable" })
     }
-    if !same && !module_cors(b.live_origin, js) { return .Err("module_cors") }
     if js.body.len() > budget { return .Err("script_limit") }
     budget -= js.body.len()
-    let .Ok(code) = (try { std.text.from_utf8_slice(js.body.view_of())? }) else { return .Err("script_encoding") }
-    if js.status == 200u16 && js.allow_origin == "*" && headers is .Some(raw) && public_module(raw, cookie_time_ms()) {
-        remember_module(mut b.public_modules, next, code, start)
-    }
+    let .Ok(code) = (try { std.Vec.into_str(move js.body)? }) else { return .Err("script_encoding") }
     .Ok(move code)
+}
+
+// Only batch adjacent anonymous entries on the document origin. A grant
+// for public images or CSS never expands the set of executable URLs.
+priv fn script_batch(b: Browser, scripts: Vec<str>, start: u64) -> Vec<str> {
+    let urls: Vec<str> = []
+    if !b.exporting || b.strict_export || !b.public_assets || b.cookies.len() != 0u64 ||
+        b.live_origin != b.origin || !b.live_origin.starts_with("https://") { return move urls }
+    for i in start..scripts.len() {
+        if urls.len() == 4u64 { break }
+        let .Ok(next) = b.policy.prepare_script(scripts[i]) else { break }
+        if next != scripts[i] || !permitted(b.live_origin, next) || !public_asset(b, next) { break }
+        urls.push(move next)
+    }
+    move urls
 }
 
 priv fn enqueue_modules(mut queue: Vec<str>, urls: Vec<str>) -> bool {
@@ -61,28 +82,84 @@ priv fn enqueue_modules(mut queue: Vec<str>, urls: Vec<str>) -> bool {
     true
 }
 
+// Only one-shot non-strict captures may continue with failed scripts.
+// Retain the original diagnostic if a dependent module later fails to link.
+priv fn recover_script(mut b: Browser, reason: str) -> bool {
+    if !partial_frame(b, reason) { return false }
+    if b.script_warning.is_empty() { b.script_warning = reason.clone() }
+    true
+}
+
+// Preparation limits only. An interrupted VM turn is always fatal.
+priv fn truncated_scripts(mut b: Browser, limit: str) -> bool {
+    if !b.exporting || b.strict_export { return false }
+    b.script_warning = "script_limit ($limit)"
+    true
+}
+
 priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocument) -> Result<Vec<str>, str> needs { Https, http.Client, std.sys.Clock } {
+    if b.exporting && !b.strict_export && b.module_origin.is_empty() && source.select_script_origin(b.live_origin) {
+        b.script_warning = "script_unavailable"
+    }
+    if b.exporting && source.script_urls_truncated && !truncated_scripts(mut b, "16 external URLs") {
+        return .Err("script_limit")
+    }
     let scripts: Vec<str> = []
+    let failed: Vec<str> = []
     let budget = 8388608u64
+    let batch: Vec<Option<crimson.net.FetchResponse>> = []
+    let offset = 0u64
     for i in 0..source.scripts.len() {
         let url = source.scripts[i]
-        let module = !permitted(b.live_origin, url) && source.module_script(i)
-        match read_script(mut b, url, module, mut budget) {
+        if b.public_assets && offset == batch.len() && i + 1u64 < source.scripts.len() {
+            let urls = script_batch(b, source.scripts, i)
+            if urls.len() > 1u64 { batch = get_public_batch(urls); offset = 0u64 }
+        }
+        let entry: Result<str, str> = if offset < batch.len() {
+            let response = std.mem.replace(mut batch[offset], .None)
+            offset += 1u64
+            match move response {
+                .Some(js) => if js.url == url { decode_script(move js, false, mut budget) } else { .Err("script_unavailable") }
+                .None => .Err("script_unavailable")
+            }
+        } else {
+            let module = !permitted(b.live_origin, url) && source.module_script(i)
+            read_script(mut b, url, module, mut budget)
+        }
+        match move entry {
             .Ok(text) => scripts.push(move text)
-            .Err(err) => return .Err(err)
+            .Err(err) => {
+                if err == "script_limit" && truncated_scripts(mut b, "8 MiB source") { return .Ok(move scripts) }
+                if !recover_script(mut b, err) { return .Err(err) }
+                // Preserve the URL slot used by the engine's ordered schedule.
+                scripts.push("")
+                failed.push(url.clone())
+            }
         }
     }
     if b.live_origin.is_empty() { return .Ok(move scripts) }
-    let .Ok(requests) = source.module_dependencies(scripts) else { return .Err("module_parse") }
+    let requests: Vec<str> = []
+    if source.collect_module_dependencies(scripts, mut requests, b.exporting && !b.strict_export).is_err() {
+        if !recover_script(mut b, "module_parse") { return .Err("module_parse") }
+    }
     if requests.is_empty() { return .Ok(move scripts) }
     let policy = source.import_policy()
     let queue: Vec<str> = []
-    if !enqueue_modules(mut queue, requests) { return .Err("script_limit") }
+    if !enqueue_modules(mut queue, requests) {
+        if truncated_scripts(mut b, "64 module URLs or 8192 bytes per URL") { return .Ok(move scripts) }
+        return .Err("script_limit")
+    }
     let index = 0u64
     while index < queue.len() {
         let url = queue[index].clone()
         index += 1u64
-        if !policy.allows(url) { return .Err("script_denied") }
+        // Never register a failed slot as a successful empty module. The
+        // linker validates each root's complete graph before evaluating it.
+        if failed.contains(url) { continue }
+        if !policy.allows(url) {
+            if !recover_script(mut b, "script_denied") { return .Err("script_denied") }
+            continue
+        }
         let prior = for i in 0..source.scripts.len() {
             if source.scripts[i] == url && source.module_script(i) {
                 source.modules.push(crimson.js.ModuleSource { specifier: url.clone(), source: scripts[i].clone() })
@@ -92,13 +169,51 @@ priv fn prepare_scripts(mut b: Browser, mut source: crimson.engine.PreparedDocum
         if prior { continue }
         let code = match read_script(mut b, url, true, mut budget) {
             .Ok(text) => text
-            .Err(err) => return .Err(err)
+            .Err(err) => {
+                if err == "script_limit" && truncated_scripts(mut b, "8 MiB source") { break }
+                if !recover_script(mut b, err) { return .Err(err) }
+                continue
+            }
         }
-        let .Ok(children) = crimson.js.module_dependencies(url, code) else { return .Err("module_parse") }
-        if !enqueue_modules(mut queue, children) { return .Err("script_limit") }
+        let .Ok(children) = crimson.js.module_dependencies(url, code) else {
+            if !recover_script(mut b, "module_parse") { return .Err("module_parse") }
+            continue
+        }
+        if !enqueue_modules(mut queue, children) {
+            if truncated_scripts(mut b, "64 module URLs or 8192 bytes per URL") { break }
+            return .Err("script_limit")
+        }
         source.modules.push(crimson.js.ModuleSource { specifier: move url, source: move code })
     }
     .Ok(move scripts)
+}
+
+test "script batching requires exact public origin, script CSP, anonymous non-strict export and JS bytes" {
+    let origin = "https://shop.example.org"
+    let page = "$origin/"
+    let b = Browser {
+        exporting: true, public_assets: true, origin: origin.clone(), live_origin: origin.clone()
+        policy: crimson.net.SecurityContext.for_child(page, "")
+    }
+    let urls: Vec<str> = ["$origin/a", "$origin/b", "https://cdn.example.org/c", "$origin/d"]
+    assert script_batch(b, urls, 0u64).len() == 2u64
+    assert script_batch(b, urls, 2u64).is_empty()
+    b.strict_export = true
+    assert script_batch(b, urls, 0u64).is_empty()
+    b.strict_export = false
+    b.policy = crimson.net.SecurityContext.for_child(page, "script-src 'none'")
+    assert script_batch(b, urls, 0u64).is_empty()
+    b.policy = crimson.net.SecurityContext.for_child(page, "")
+    b.cookies.store_set_cookie(page, "test=1; Path=/")
+    assert script_batch(b, urls, 0u64).is_empty()
+    let budget = 2u64
+    let css = crimson.net.FetchResponse { url: page.clone(), status: 200u16, content_type: "text/css", body: [65u8], error: .None }
+    assert decode_script(move css, false, mut budget) is .Err("script_unavailable")
+    let bad = crimson.net.FetchResponse { url: page.clone(), status: 200u16, content_type: "text/javascript", body: [255u8], error: .None }
+    assert decode_script(move bad, false, mut budget) is .Err("script_encoding")
+    assert budget == 1u64
+    let large = crimson.net.FetchResponse { url: page.clone(), status: 200u16, content_type: "text/javascript", body: [65u8, 66u8], error: .None }
+    assert decode_script(move large, false, mut budget) is .Err("script_limit")
 }
 
 test "anonymous module CORS accepts one explicit grant and no credentials" {

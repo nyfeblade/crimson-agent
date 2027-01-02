@@ -1290,7 +1290,7 @@ pub fn Page.eval_in_session(mut page: Page, script: str, fonts: crimson.font.Fon
 /// Advance pending `setTimeout`/`requestAnimationFrame` callbacks in `page.js_session`.
 /// Returns `true` if any DOM mutations or logs occurred and the viewport needs repainting.
 pub fn Page.tick_js_timers(mut page: Page, now_ms: u64, fonts: crimson.font.FontSet) -> bool {
-    if page.js_session.pending_timer_count() == 0u64 { return false }
+    if page.js_session.pending_timer_count() == 0u64 && !page.js_session.needs_recovery_checkpoint() { return false }
     let res = page_turn(mut page, fonts, .Timers { now: now_ms })
     let has_muts = !res.mutations.is_empty() || page.js_session.sheets_changed()
     let changed = apply_eval_result_to_page(mut page, move res)

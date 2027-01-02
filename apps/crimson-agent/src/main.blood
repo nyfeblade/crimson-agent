@@ -36,7 +36,15 @@ priv struct Browser {
     // persistent session, read or action into this policy.
     exporting: bool = false
     strict_export: bool = false
+    public_assets: bool = false
+    require_corp: bool = false
+    asset_policies: Vec<crimson.sandbox.CspPolicy> = []
     finish_css: bool = true
+    // One budget across initial layout and callbacks from font/image reflow.
+    capture_ticks: u64 = 0u64
+    capture_requests: u64 = 0u64
+    capture_bytes: u64 = 8388608u64
+    capture_post_denied: bool = false
     export_bytes: Vec<u8> = []
     script_warning: str = ""
     font_unavailable: bool = false
@@ -111,6 +119,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     b.font_unavailable = false
     b.document_mode = r.mode == "document"
     b.live_origin = ""
+    b.require_corp = false
     b.now = 0u64
     b.protocol.status = 200u16
     b.revision += 1u64
@@ -149,6 +158,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         url = resp.url.clone()
         b.protocol.status = resp.status
         policy = resp.csp_header.clone()
+        b.require_corp = crimson.sandbox.parse_coep_header(resp.coep_header) is .RequireCorp
         html = std.Vec.into_str(move resp.body) ?? ""
         b.live_origin = b.origin.clone()
     }
@@ -157,6 +167,11 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         b.response_source = .Some(html.clone())
     }
     let doc = if r.mode == "head" { crimson.html.parse_head(html) } else { crimson.html.parse_owned(move html) }
+    if b.exporting {
+        doc.image_density = 1.0
+        b.asset_policies.clear()
+        if policy.contains(",") { append_asset_policies(mut b.asset_policies, policy) }
+    }
     if !b.style_origin.is_empty() || b.document_mode { b.policy = crimson.net.SecurityContext.for_child(url, policy) }
     if b.document_mode || r.mode == "head" || r.mode == "static" || (r.mode == "auto" && r.op != "snapshot" && !is_render(r.op) && !requires_live(doc, r.op)) {
         exclude_template_contents(mut doc)
@@ -173,7 +188,9 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
         crimson.engine.set_document_base(mut doc, url)
         document_styles(mut b, doc, b.loopback_styles)
         check_projection(mut b, doc, r, false)
-        b.styles_applied = !b.style_order.is_empty()
+        // A capture always builds Page with this exact linked cascade, even
+        // when empty. A later change to its order invalidates this flag.
+        b.styles_applied = b.exporting || !b.style_order.is_empty()
     }
     let source = crimson.engine.PreparedDocument.from_dom(url, move doc)
     b.started_with_links = !source.stylesheets.is_empty()
@@ -185,13 +202,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     source.set_content_security_policy(policy)
     let scripts = match prepare_scripts(mut b, mut source) {
         .Ok(texts) => texts
-        .Err(reason) => {
-            if !partial_frame(b, reason) { return .Err(reason) }
-            // Never run a prefix of an incomplete dependency graph.
-            source.inert = true
-            b.script_warning = reason
-            []
-        }
+        .Err(reason) => return .Err(reason)
     }
     let sheets = if (!b.exporting && is_render(r.op)) || b.channel == "--cdp" || b.channel == "--webdriver" {
         appearance(mut b, mut source)
@@ -199,6 +210,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     let page = crimson.engine.Page.from_document(move source, sheets, scripts, fonts, r.width.to_f32(), r.height.to_f32(), b.style_order)
     page.enable_agent_style_storage()
     page.js_session.set_virtual_frame_period(16u64)
+    if b.exporting && !b.strict_export { page.js_session.enable_callback_recovery() }
     b.tab = .Live { page: move page }
     .Ok(())
 }
@@ -212,16 +224,31 @@ priv fn interrupted_turn(page: crimson.engine.Page) -> bool {
     false
 }
 
+// A failed GET or locally denied POST may have a page-supplied fallback.
+// Report a generic rejection to page code. Never resume an attempted write.
+priv fn reject_capture_fetch(mut b: Browser, mut page: crimson.engine.Page, task: crimson.js.PendingFetch,
+    reason: str, fonts: crimson.font.FontSet) -> Result<(), str> {
+    if !b.exporting || b.strict_export { return .Err(reason.clone()) }
+    if task.method == "POST" && reason == "post_denied" && b.post_once.is_empty() {
+        b.capture_post_denied = true
+    } else if task.method != "GET" { return .Err(reason.clone()) }
+    else if b.script_warning.is_empty() { b.script_warning = reason.clone() }
+    let _ = page.reject_fetch(task.id, "Failed to fetch", fonts)
+    if interrupted_turn(page) { return .Err("script_limit") }
+    .Ok(())
+}
+
 priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: crimson.font.FontSet, drain: bool = false) -> Result<(), str> needs { Https, http.Client, std.sys.Clock } {
-    let count = 0u64
-    let budget = 8388608u64
+    let count = if b.exporting { b.capture_requests } else { 0u64 }
+    let budget = if b.exporting { b.capture_bytes } else { 8388608u64 }
     let immediate = 0u64
     let deadline = b.now + 320u64
     for turn in 0..81u64 {
         if !page.js_errors.is_empty() {
             if interrupted_turn(page) { return .Err("script_limit") }
-            if page.js_errors[0u64].starts_with("Module not found:") { return .Err("module_unavailable") }
-            return .Err("script_error")
+            let reason = if page.js_errors[0u64].starts_with("Module not found:") { "module_unavailable" } else { "script_error" }
+            if !recover_script(mut b, reason) { return .Err(reason) }
+            page.js_errors.clear()
         }
         // Observe the last allowed callback without running an 81st turn.
         if turn == 80u64 {
@@ -230,21 +257,37 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
             }
             break
         }
-        if page.has_pending_fetches() {
+        if b.exporting && page.js_session.needs_recovery_checkpoint() {
+            if b.capture_ticks >= CAPTURE_TICK_LIMIT { return .Err("not_ready") }
+            b.capture_ticks += 1u64
+            let _ = page.tick_js_timers(b.now, fonts)
+        } else if page.has_pending_fetches() {
             b.fetched_during_turn = true
             let tasks = page.take_pending_fetches()
             for task in tasks {
                 count += 1u64
                 if count > 16u64 { return .Err("request_limit") }
-                let .Ok(url) = b.policy.prepare_request_url(task.url, .Fetch) else { return .Err("fetch_denied") }
+                if b.exporting { b.capture_requests = count }
+                if b.exporting && !b.strict_export && task.method == "POST" && b.post_once.is_empty() {
+                    if reject_capture_fetch(mut b, mut page, task, "post_denied", fonts) is .Err(err) { return .Err(err) }
+                    continue
+                }
+                let .Ok(url) = b.policy.prepare_request_url(task.url, .Fetch) else {
+                    if reject_capture_fetch(mut b, mut page, task, "fetch_denied", fonts) is .Err(err) { return .Err(err) }
+                    continue
+                }
                 if task.method == "POST" {
                     if b.post_once.is_empty() || url != b.post_once || !permitted(b.live_origin, url) { return .Err("post_denied") }
                     if task.body.len() > 262144u64 { return .Err("request_limit") }
                     b.post_once = ""
                 } else if task.method != "GET" || !task.body.is_empty() { return .Err("unsupported_fetch") }
-                let .Ok(resp) = script_fetch(b.live_origin, url, task, mut b.cookies) else { return .Err("fetch_unavailable") }
+                let .Ok(resp) = script_fetch(b.live_origin, url, task, mut b.cookies) else {
+                    if reject_capture_fetch(mut b, mut page, task, "fetch_unavailable", fonts) is .Err(err) { return .Err(err) }
+                    continue
+                }
                 if resp.body.len() > budget { return .Err("fetch_limit") }
                 budget -= resp.body.len()
+                if b.exporting { b.capture_bytes = budget }
                 let ok = resp.status >= 200u16 && resp.status < 300u16
                 // Only relay the same-origin media type. Cookies and transport
                 // headers stay in the host, including on HTTP error responses.
@@ -261,6 +304,17 @@ priv fn settle(mut b: Browser, mut page: crimson.engine.Page, wait: str, fonts: 
         } else {
             let frame = b.now + 16u64
             let next = page.js_session.next_timer_ms(b.now)
+            // Jump directly to each virtual deadline. The double bound lets
+            // animation frames and short hydration timers run without sleeping
+            // or following a repeating callback forever.
+            if b.exporting {
+                let .Some(due) = next else { return .Ok(()) }
+                if b.capture_ticks >= CAPTURE_TICK_LIMIT || due > CAPTURE_DEADLINE_MS { return .Ok(()) }
+                b.capture_ticks += 1u64
+                b.now = due
+                let _ = page.tick_js_timers(due, fonts)
+                continue
+            }
             // Preserve ordering when an earlier timer queues another one
             // before the next frame. Bound automatic work even on heartbeats.
             if immediate < 4u64 && next is .Some(due) && (due == b.now || drain && due <= deadline) {
@@ -422,12 +476,8 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 b.receipt = "{\"action\":\"${r.op}\",\"domRevisionChanged\":${before != page.doc.revision},\"settled\":${settled},\"pendingTimers\":${timers}${delta}}"
             }
             if status is .Err(err) {
-                if partial_frame(b, err) {
-                    b.script_warning = err.clone()
-                } else {
-                    if err == "not_ready" { b.tab = .Live { page: move page } }
-                    return .Err(err.clone())
-                }
+                if err == "not_ready" { b.tab = .Live { page: move page } }
+                return .Err(err.clone())
             }
             if b.projected {
                 // A timer or action can add or replace a stylesheet. Discover

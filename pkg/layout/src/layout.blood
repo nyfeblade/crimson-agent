@@ -1021,7 +1021,7 @@ pub fn layout_document_reusing_boxes(
     let left_gutter = if edges == 2u8 { gutter } else { 0.0 }
     let available_w = crimson.core.max_f32(0.0, viewport_w - left_gutter - gutter)
     let root = layout_node_with_floats(doc, styles, fonts, mut boxes, start_node, left_gutter, 0.0, available_w, viewport_h, false, mut pending, LayoutOverrides {}, mut root_floats, 0u64)
-    let images = ImageSelection { vp_w: viewport_w, vp_h: viewport_h }
+    let images = ImageSelection { vp_w: viewport_w, vp_h: viewport_h, target: doc.image_density }
     if root.is_some() { finish_layout(doc, styles, fonts, mut boxes, root, mut images, mut pending, crimson.core.BoxId.none()) }
     let content_w = viewport_w
     let content_h = viewport_h

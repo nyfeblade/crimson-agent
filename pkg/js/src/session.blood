@@ -33,6 +33,7 @@ priv struct TimerEntry {
 pub struct JsSession {
     vm: Vm
     frame_period_ms: u64 = 0u64
+    recover_callbacks: bool = false
 }
 
 // ============================================================================
@@ -930,6 +931,40 @@ pub fn JsSession.tick_timers(mut sess: JsSession, now_ms: u64) -> EvalResult {
     }
 }
 
+/// A host that reports a partial frame can still run independent callbacks.
+/// Ordinary sessions keep their fail-fast behavior.
+pub fn JsSession.enable_callback_recovery(mut sess: JsSession) {
+    sess.recover_callbacks = true
+}
+
+pub fn JsSession.needs_recovery_checkpoint(sess: JsSession) -> bool {
+    sess.recover_callbacks && sess.vm.microtask_head < sess.vm.microtasks.len()
+}
+
+// Report the first exception to the host after running siblings. The VM's
+// instruction and job limits always take precedence over a script exception.
+priv fn resume_callbacks(mut sess: JsSession, mut error: Option<str>) -> bool {
+    if sess.vm.turn_interrupted { return false }
+    if !sess.vm.has_exception { return true }
+    if !sess.recover_callbacks { return false }
+    if error.is_none() { error = .Some("Uncaught ${vm_format_exception(sess.vm, sess.vm.exception_val)}") }
+    sess.vm.has_exception = false
+    sess.vm.exception_val = .Undefined
+    true
+}
+
+// A throwing microtask consumes its own place in the queue. Its successors
+// still precede the next timer. Bound repeated failures within one turn.
+priv fn timer_checkpoint_jobs(mut sess: JsSession, mut error: Option<str>) -> bool needs { ScriptLayout } {
+    for _ in 0..32u64 {
+        vm_drain_microtasks(mut sess.vm)
+        if !resume_callbacks(mut sess, mut error) { return false }
+        if !sess.needs_recovery_checkpoint() { return true }
+    }
+    sess.vm.turn_interrupted = true
+    false
+}
+
 priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs { ScriptLayout } {
     sess.vm.logs.clear()
     sess.vm.mutations.clear()
@@ -941,6 +976,14 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
     sess.vm.current_time_ms = now_ms
     let gc_runs_before = sess.vm.heap.gc_runs
     let gc_reclaimed_before = sess.vm.heap.gc_reclaimed
+
+    // An earlier exception can leave a queued promise reaction. Finish its
+    // checkpoint before taking a snapshot of the due timers.
+    let callback_error: Option<str> = .None
+    if sess.needs_recovery_checkpoint() {
+        let _ = timer_checkpoint_jobs(mut sess, mut callback_error)
+        return finish_turn_result(mut sess.vm, .Undefined, move callback_error, gc_runs_before, gc_reclaimed_before)
+    }
 
     let due: Vec<TimerEntry> = []
     let keep: Vec<TimerEntry> = []
@@ -1032,7 +1075,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
         }
         sess.vm.timer_nesting = t.nesting
         last_val = vm_invoke_val(mut sess.vm, t.callback, .Undefined, call_args, 0u64)
-        if sess.vm.has_exception { break }
+        if !resume_callbacks(mut sess, mut callback_error) { break }
 
         if t.interval_ms > 0u64 {
             let cancelled_during = for cid in sess.vm.cancelled_in_tick {
@@ -1055,8 +1098,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
                 })
             }
         }
-        vm_drain_microtasks(mut sess.vm)
-        if sess.vm.has_exception || sess.vm.turn_interrupted { break }
+        if !timer_checkpoint_jobs(mut sess, mut callback_error) { break }
     }
 
     sess.vm.timer_nesting = 0u8
@@ -1065,7 +1107,7 @@ priv fn tick_timers_turn(mut sess: JsSession, now_ms: u64) -> EvalResult needs {
     if !sess.vm.has_exception {
         vm_drain_microtasks(mut sess.vm)
     }
-    finish_turn_result(mut sess.vm, last_val, .None, gc_runs_before, gc_reclaimed_before)
+    finish_turn_result(mut sess.vm, last_val, move callback_error, gc_runs_before, gc_reclaimed_before)
 }
 
 /// Return the number of active (non-cancelled) timers and animation frame callbacks

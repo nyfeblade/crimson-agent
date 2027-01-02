@@ -2,13 +2,11 @@
 /// with discovery so unused picture sources never enter the request queue.
 namespace crimson.layout
 
-// The host currently requests Retina resources independently of raster scale.
-priv const IMAGE_DENSITY: f32 = 2.0
-
 // A gallery usually repeats the same conditions. Reuse the last result for
 // this layout only. A resize or a different automatic width gets a new result.
 priv struct ImageSelection {
     placements: Vec<ImagePlacement> = []
+    target: f32
     density: f32 = 1.0
     vp_w: f32
     vp_h: f32
@@ -81,8 +79,8 @@ priv fn pick_srcset_candidate(srcset: str, sizes: str, mut images: ImageSelectio
         }
         // Keep the smallest sufficient density or, failing that, the largest available.
         // A denser embedded resource is already available without another fetch.
-        let ready = density > IMAGE_DENSITY && srcset.byte(start) == 100u8 && srcset[start..end].starts_with("data:")
-        let better = (best < IMAGE_DENSITY && density > best) || (density >= IMAGE_DENSITY && density < best)
+        let ready = density > images.target && srcset.byte(start) == 100u8 && srcset[start..end].starts_with("data:")
+        let better = (best < images.target && density > best) || (density >= images.target && density < best)
         if (ready && (!embedded || density > best)) || (!embedded && better) {
             embedded = ready
             url_start = start
@@ -91,7 +89,10 @@ priv fn pick_srcset_candidate(srcset: str, sizes: str, mut images: ImageSelectio
         }
     }
     // An img src is an implicit 1x candidate only for density descriptors.
-    if url_start == url_end || (implicit_src && slot < 0.0 && best < 1.0) { return .None }
+    if url_start == url_end { return .None }
+    if implicit_src && slot < 0.0 && (best < 1.0 || (images.target == 1.0 && best > 1.0 && !embedded)) {
+        return .None
+    }
     images.density = best
     .Some(srcset[url_start..url_end].clone())
 }
@@ -101,7 +102,7 @@ priv fn supported_picture_type(raw: str) -> bool {
     while end < raw.len() && raw.byte(end) != 59u8 { end += 1u64 }
     let mime = crimson.core.ascii_lower(raw[0..end].trim())
     mime.is_empty() || mime == "image/png" || mime == "image/jpeg" ||
-        mime == "image/gif" || mime == "image/webp" || mime == "image/svg+xml"
+        mime == "image/gif" || mime == "image/webp" || mime == "image/avif" || mime == "image/svg+xml"
 }
 
 priv fn selected_source(
@@ -109,7 +110,7 @@ priv fn selected_source(
 ) -> Option<str> {
     let .Some(index) = doc.attr_index(id, "srcset") else { return .None }
     let set = doc.nodes[id.index()].attrs[index].value
-    let implicit = id == img && doc.has_attribute(id, "src")
+    let implicit = id == img && doc.attr_index(id, "src") is .Some(src) && !doc.nodes[id.index()].attrs[src].value.trim().is_empty()
     if doc.attr_index(id, "sizes") is .Some(at) {
         let sizes = doc.nodes[id.index()].attrs[at].value
         let lazy = doc.get_attr(img, "loading") is .Some(mode) && crimson.core.ascii_lower(mode) == "lazy"

@@ -116,6 +116,8 @@ priv extern service Https {
     fn supervise(port: u32, workers: u32, timeout_ms: u32, origin: [u8]) -> i32 = "crimson_serve"
     fn restrict_offline() -> i32 = "crimson_restrict_offline"
     fn start(url: [u8], cookie: [u8], headers: [u8], post: u32, resource: u32, payload: [u8], mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_start"
+    fn batch(urls: [u8], count: u32) -> i32 = "crimson_https_batch"
+    fn take(index: u32, mut body_size: u64, mut head_size: u64) -> i32 = "crimson_https_take"
     fn finish() -> u32 = "crimson_https_finish"
     fn copy(mut body: [u8], mut head: [u8]) -> i32 = "crimson_https_copy"
 }
@@ -127,6 +129,43 @@ priv fn platform_request(url: str, mut jar: crimson.net.CookieJar, custom: str, 
     let m = 0u64
     let cookie = if jar.len() == 0u64 { "" } else { jar.cookie_header_for(url) }
     let status = Https.start(url, cookie, custom, if post { 1u32 } else { 0u32 }, if resource { 1u32 } else { 0u32 }, payload, mut n, mut m)
+    receive_response(url, status, n, m, mut jar, mut capture, script_response)
+}
+
+// The caller checks the document's grant and CSP per URL. Recheck the
+// transport boundary before passing newline-delimited URLs into the host.
+priv fn get_public_batch(urls: Vec<str>) -> Vec<Option<crimson.net.FetchResponse>> needs { Https, std.sys.Clock } {
+    let results: Vec<Option<crimson.net.FetchResponse>> = []
+    if urls.is_empty() { return move results }
+    let lines = ""
+    let valid = urls.len() <= 4u64
+    for url in urls {
+        results.push(.None)
+        if !valid { continue }
+        let .Some(parsed) = crimson.core.Url.parse(url) else { valid = false; continue }
+        let origin = parsed.origin()
+        if parsed.scheme != "https" || parsed.effective_port() != 443u16 || !valid_origin(origin) || !permitted(origin, url) {
+            valid = false
+            continue
+        }
+        lines.push(url)
+        lines.push("\n")
+    }
+    if !valid || Https.batch(lines, urls.len().to_u32()) != 1i32 { return move results }
+    for i in 0..urls.len() {
+        let n = 0u64
+        let m = 0u64
+        let status = Https.take(i.to_u32(), mut n, mut m)
+        let isolated = crimson.net.CookieJar.with_max(1u64)
+        let raw: Option<str> = .None
+        if receive_response(urls[i], status, n, m, mut isolated, mut raw, false) is .Ok(resp) {
+            results[i] = .Some(move resp)
+        }
+    }
+    move results
+}
+
+priv fn receive_response(url: str, status: i32, n: u64, m: u64, mut jar: crimson.net.CookieJar, mut capture: Option<str>, script_response: bool) -> Result<crimson.net.FetchResponse, str> needs { Https, std.sys.Clock } {
     if status == -2i32 { return .Err("response_limit") }
     if status == -3i32 { return .Err("network_timeout") }
     if status == -4i32 { return .Err("tls_error") }
@@ -161,6 +200,10 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
     let seen_hint = false
     let cors = ""
     let seen_cors = false
+    let corp = ""
+    let coep = ""
+    let seen_corp = false
+    let seen_coep = false
     for line in raw.split("\n") {
         if line == "\r" || line.is_empty() { break }
         if line.starts_with(" ") || line.starts_with("\t") { return .Err("invalid_headers") }
@@ -178,6 +221,12 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
                 // Never choose between conflicting or duplicated ACAO fields.
                 cors = if seen_cors { "" } else { line[index + 1u64..line.len()].trim().clone() }
                 seen_cors = true
+            } else if name == "cross-origin-resource-policy" {
+                corp = if seen_corp { "same-origin" } else { line[index + 1u64..line.len()].trim().clone() }
+                seen_corp = true
+            } else if name == "cross-origin-embedder-policy" {
+                coep = if seen_coep { "require-corp" } else { line[index + 1u64..line.len()].trim().clone() }
+                seen_coep = true
             } else if name == "set-cookie" {
                 cookies.push(line[index + 1u64..line.len()].trim().clone())
             } else if name == "content-security-policy" {
@@ -189,7 +238,8 @@ priv fn response_from_headers(url: str, status: u16, raw: str, move body: Vec<u8
     // Commit only after every response header passes validation.
     for cookie in cookies { jar.store_set_cookie(url, cookie) }
     .Ok(crimson.net.FetchResponse {
-        url: url.clone(), status, content_type: move mime, body: move body, csp_header: move policy, allow_origin: move cors, retry_after: move hint, error: .None
+        url: url.clone(), status, content_type: move mime, body: move body, csp_header: move policy,
+        corp_header: move corp, coep_header: move coep, allow_origin: move cors, retry_after: move hint, error: .None
     })
 }
 
@@ -210,4 +260,14 @@ priv fn retry_delay(value: str, now_ms: i64) -> u64 {
         if delay > 9_223_372_036u64 { return 0u64 }
     }
     delay
+}
+
+test "HTTPS keeps embedding policy isolated and ambiguous fields restrictive" {
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    let url = "https://example.org/file"
+    let fields = "Cross-Origin-Resource-Policy: cross-origin\r\nCross-Origin-Embedder-Policy: credentialless\r\n"
+    let .Ok(allowed) = response_from_headers(url, 200u16, fields, [], mut jar) else { assert false; return }
+    assert allowed.corp_header == "cross-origin" && allowed.coep_header == "credentialless"
+    let .Ok(ambiguous) = response_from_headers(url, 200u16, "$fields$fields", [], mut jar) else { assert false; return }
+    assert ambiguous.corp_header == "same-origin" && ambiguous.coep_header == "require-corp"
 }

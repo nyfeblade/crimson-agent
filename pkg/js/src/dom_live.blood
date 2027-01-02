@@ -792,6 +792,15 @@ pub fn JsSession.seed_dom_tree(
         }
         if !n.parent_id.is_empty() && n.parent_id != key {
             let parent = dom_ensure_node(mut sess.vm, n.parent_id, n.parent_id, "", .AttachedExisting)
+            // An indexed child can outlive the initial snapshot's size limit.
+            // Keep its parent's arena identity so lazy sibling traversal can
+            // still discover text, comments and unindexed elements in order.
+            if sess.vm.dom_nodes[parent].node_id == 0u64 && source is .Some(doc) && n.node_id < doc.nodes.len() {
+                let pid = doc.nodes[n.node_id].parent
+                if doc.is_valid(pid) && doc.nodes[pid.index()].kind is .Element {
+                    sess.vm.dom_nodes[parent].node_id = pid.index()
+                }
+            }
             dom_link_edge(mut sess.vm, parent, n.parent_id, idx, key, fresh)
         }
     }

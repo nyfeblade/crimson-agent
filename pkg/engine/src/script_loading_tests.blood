@@ -180,3 +180,24 @@ test "mixed classic and module elements cannot share a module-only grant" {
         """)
     assert src.scripts.len() == 1u64 && !src.module_script(0u64)
 }
+
+test "streamed content can replace a placeholder beyond the initial DOM snapshot" {
+    let html = "<body><aside hidden>"
+    for _ in 0..520u64 { html.push("<i></i>") }
+    html.push("""
+    </aside><main><!--start--><template id="slot"></template><b>wait</b><!--end--></main>
+    <div hidden id="source"><em>ready</em></div><script>
+    const slot = document.getElementById("slot");
+    const start = slot.previousSibling, end = slot.nextSibling.nextSibling;
+    const host = slot.parentNode, source = document.getElementById("source");
+    source.parentNode.removeChild(source);
+    host.removeChild(slot.nextSibling);
+    host.removeChild(slot);
+    host.insertBefore(source.firstChild, end);
+    document.title = start.data + "/" + end.previousSibling.textContent + "/" + end.data;
+    </script>
+    """)
+    let page = Page.load_html("https://example.org/", html, [], 320.0, 200.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "start/ready/end"
+}
