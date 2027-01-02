@@ -85,3 +85,19 @@ test "agent style storage preserves high-ID display contents, animation and resi
     assert page.tick_css_animations(250.0, fonts)
     assert page.styles.get(id).opacity == 0.25
 }
+
+test "opacity samples preserve a web face resolved after keyframe binding" {
+    let page = Page.load_html("about:motion", """
+        <style>#target{animation:fade 1s linear}
+        @keyframes fade{from{opacity:0}to{opacity:1}}</style><div id=target>Sample</div>
+    """, [], 160.0, 100.0)
+    let .Some(id) = page.doc.find_by_id("target") else { assert false; return }
+    let slot = page.styles.style_slot(id)
+    page.styles.styles[slot].font_family = .Web { slot: 0u8 }
+    page.styles.styles[slot].font_instance = 2u8
+    assert page.tick_css_animations(500.0, crimson.font.FontSet.empty())
+    let st = page.styles.get(id)
+    assert st.opacity > 0.49 && st.opacity < 0.51
+    assert st.font_family is .Web { .. }
+    assert st.font_instance == 2u8
+}

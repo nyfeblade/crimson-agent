@@ -66,12 +66,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append((self.path, self.headers.get('Cookie')))
         self.send_response(200)
-        self.send_header('Content-Type', 'text/css' if self.path == '/a.css' else 'text/html')
+        self.send_header('Content-Type', 'text/css' if self.path.endswith('.css') else
+                         'font/ttf' if self.path.endswith('.ttf') else 'text/html')
+        if self.path == '/no-font':
+            self.send_header('Content-Security-Policy', "font-src 'none'")
         self.send_header('Set-Cookie', 'hidden=secret; Path=/')
         if self.path == '/blocked':
             self.send_header('Content-Security-Policy', "img-src 'none'; style-src 'none'")
         self.end_headers()
-        self.wfile.write(pages.get(self.path, '').encode())
+        data = pages.get(self.path, '')
+        self.wfile.write(data if isinstance(data, bytes) else data.encode())
 
     def log_message(self, *args):
         pass
@@ -97,6 +101,34 @@ with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as app, ThreadingHTTPServer(
         capture(origin + '/denied', '--strict', error='image_unavailable')
         capture(origin + '/wrong', '--strict', error='stylesheet_unavailable')
         assert requests == [('/blocked', None), ('/blocked', None), ('/denied', None), ('/wrong', None)], requests
+        requests.clear()
+        face = '@font-face{font-family:Test;src:url(type.ttf)}'
+        label = '<style>body{font-family:Test}</style><b>iiiii</b>'
+        pages.update({
+            '/font': '<link rel="stylesheet" href="/assets/file.css">' + label,
+            '/assets/file.css': face,
+            '/no-font': '<style>' + face + '</style>' + label,
+            '/offsite': '<style>' + face.replace('type.ttf', foreign + '/secret.ttf') + '</style>' + label,
+            '/hidden': '<style>' + face + '</style><div style="display:none;font-family:Test">X</div>',
+            '/corrupt': '<style>' + face + '</style>' + label,
+            '/type.ttf': b'bad font',
+        })
+        capture(origin + '/no-font', '--strict', error='font_unavailable')
+        capture(origin + '/offsite', '--strict', error='font_unavailable')
+        capture(origin + '/hidden', '--strict')
+        assert requests == [('/no-font', None), ('/offsite', None), ('/hidden', None)], requests
+        fallback = capture(label)
+        assert capture(origin + '/corrupt', warning='font_unavailable') == fallback
+        assert requests[-1] == ('/type.ttf', None)
+        # Serve a local test font over loopback without checking in font bytes.
+        for path in ('/System/Library/Fonts/Supplemental/Courier New.ttf',
+                     '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'):
+            if Path(path).is_file():
+                requests.clear()
+                pages['/assets/type.ttf'] = Path(path).read_bytes()
+                assert capture(origin + '/font', '--strict') != fallback
+                assert requests == [('/font', None), ('/assets/file.css', None), ('/assets/type.ttf', None)], requests
+                break
     finally:
         app.shutdown()
         other.shutdown()

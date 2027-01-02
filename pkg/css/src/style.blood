@@ -398,6 +398,7 @@ pub struct ComputedStyle {
     pub height: Length = .Auto
     pub min_width: Length = .Auto
     pub max_width: Length = .Auto
+    pub max_width_ch: f32 = 0.0
     pub min_height: Length = .Auto
     pub max_height: Length = .Auto
 
@@ -426,6 +427,10 @@ pub struct ComputedStyle {
 
     pub font_size: f32 = 16.0
     pub has_explicit_font_size: bool = false
+    pub font_optical_sizing: bool = true
+    pub font_instance: u8 = 0u8
+    pub font_list_id: u32 = 0u32
+    pub font_weight: u16 = 400u16
     pub font_bold: bool = false
     pub font_italic: bool = false
     pub font_mono: bool = false
@@ -438,6 +443,7 @@ pub struct ComputedStyle {
     pub text_underline: bool = false
     pub text_strike: bool = false
     pub white_space: WhiteSpace = .Normal
+    pub balance_lines: bool = false
 
     pub flex_direction: FlexDirection = .Row
     pub justify_content: JustifyContent = .Normal
@@ -607,11 +613,12 @@ pub fn ComputedStyle.font_spec(st: ComputedStyle) -> crimson.core.FontSpec {
     crimson.core.FontSpec {
         size_px: st.font_size
         bold: st.font_bold
+        instance: st.font_instance
         italic: st.font_italic
         letter_spacing: st.letter_spacing
         monospace: st.font_mono
         serif: st.font_serif && !st.font_mono
-        family: if st.font_mono { .Default } else { st.font_family }
+        family: if st.font_mono && !(st.font_family is .Web { .. }) { .Default } else { st.font_family }
     }
 }
 
@@ -625,6 +632,9 @@ pub fn ComputedStyle.inherit_from(parent: ComputedStyle) -> ComputedStyle {
         font_mono: parent.font_mono
         font_serif: parent.font_serif
         font_family: parent.font_family
+        font_list_id: parent.font_list_id
+        font_weight: parent.font_weight
+        font_optical_sizing: parent.font_optical_sizing
         line_height: parent.line_height
         line_height_factor: parent.line_height_factor
         text_align: parent.text_align
@@ -633,6 +643,7 @@ pub fn ComputedStyle.inherit_from(parent: ComputedStyle) -> ComputedStyle {
         text_underline: parent.text_underline
         text_strike: parent.text_strike
         white_space: parent.white_space
+        balance_lines: parent.balance_lines
         text_transform: parent.text_transform
         visibility_hidden: parent.visibility_hidden
         list_style_none: parent.list_style_none
@@ -683,6 +694,7 @@ pub fn apply_ua_defaults(mut st: ComputedStyle, tag: str) -> ComputedStyle {
     } else if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" {
         st.display = .Block
         st.font_bold = true
+        st.font_weight = 700u16
         let factor: f32 = match tag {
             "h1" => 2.0
             "h2" => 1.5
@@ -715,6 +727,7 @@ pub fn apply_ua_defaults(mut st: ComputedStyle, tag: str) -> ComputedStyle {
     } else if tag == "th" {
         st.display = .TableCell
         st.font_bold = true
+        st.font_weight = 700u16
         st.padding_top = 4.0
         st.padding_right = 8.0
         st.padding_bottom = 4.0
@@ -736,6 +749,7 @@ pub fn apply_ua_defaults(mut st: ComputedStyle, tag: str) -> ComputedStyle {
         st.display = .Block
         if !st.font_mono && !st.has_explicit_font_size { st.font_size *= 13.0 / 16.0 }
         st.font_mono = true
+        st.font_list_id = 0u32
         st.white_space = .Pre
         st.margin_top = st.font_size
         st.margin_bottom = st.font_size
@@ -743,8 +757,10 @@ pub fn apply_ua_defaults(mut st: ComputedStyle, tag: str) -> ComputedStyle {
         // The fixed-pitch medium default differs from the proportional one.
         if !st.font_mono && !st.has_explicit_font_size { st.font_size *= 13.0 / 16.0 }
         st.font_mono = true
+        st.font_list_id = 0u32
     } else if tag == "strong" || tag == "b" {
         st.font_bold = true
+        st.font_weight = 700u16
     } else if tag == "em" || tag == "i" {
         st.font_italic = true
     } else if tag == "hr" {
@@ -761,6 +777,8 @@ pub fn apply_ua_defaults(mut st: ComputedStyle, tag: str) -> ComputedStyle {
         st.has_explicit_font_size = true
         st.font_serif = false
         st.font_family = .Default
+        st.font_list_id = 0u32
+        st.font_weight = 400u16
         st.font_mono = tag == "textarea"
         st.font_bold = false
         st.font_italic = false

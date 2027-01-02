@@ -38,6 +38,7 @@ priv struct Browser {
     finish_css: bool = true
     export_bytes: Vec<u8> = []
     script_warning: str = ""
+    font_unavailable: bool = false
     image_unavailable: bool = false
     style_origin: str = ""
     loopback_styles: bool = false
@@ -105,6 +106,7 @@ priv fn load(mut b: Browser, r: Request, fonts: crimson.font.FontSet) -> Result<
     b.style_requests.clear()
     b.styles_applied = false
     b.css_unavailable = false
+    b.font_unavailable = false
     b.document_mode = r.mode == "document"
     b.live_origin = ""
     b.now = 0u64
@@ -434,12 +436,14 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 check_projection(mut b, page.doc, r, false)
                 if b.started_with_links && page.js_session.read_before_links() { b.css_unavailable = true }
             }
+            if is_render(r.op) {
+                let frame = capture_frame(mut b, move page, r, move fonts)
+                return encode_frame(mut b, r, move frame)
+            }
             let result = if r.op == "inspect" {
                 controls(b, page.doc, r, false)
             } else if r.op == "snapshot" {
                 .Ok(snapshot(page))
-            } else if is_render(r.op) {
-                capture(mut b, mut page, r, mut fonts)
             } else { read_doc(page.doc, r, "", crimson.core.Point.new(page.scroll_x, page.scroll_y), true, b.style_order) }
             b.tab = .Live { page: move page }
             result

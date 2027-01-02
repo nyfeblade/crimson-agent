@@ -156,6 +156,7 @@ priv fn once(args: Vec<str>, op: str) -> u8 needs { Https, std.sys.Stdio, std.sy
     if b.exporting {
         if !b.script_warning.is_empty() { std.sys.Stdio.eprintln("crimson: partial frame, ${b.script_warning}") }
         if b.css_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, stylesheet_unavailable") }
+        if b.font_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, font_unavailable") }
         if b.image_unavailable { std.sys.Stdio.eprintln("crimson: partial frame, image_unavailable") }
     }
     if r.visible && b.css_unavailable { return cli_error("stylesheet_unavailable") }

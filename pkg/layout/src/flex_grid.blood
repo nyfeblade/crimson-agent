@@ -597,6 +597,16 @@ priv fn layout_flex_container(
             has_explicit[vi] = exp
         }
 
+        // Shrink-to-fit rows must resolve free space against their own
+        // preferred size. Using the whole containing block here displaces
+        // centered children and lets growing items consume unrelated space.
+        let row_w = cw
+        if shrink_ref is .Some(avail) {
+            let preferred = cgap * (vn - 1u64).to_f32()
+            for outer in base_outers { preferred += outer }
+            row_w = clamp_content_width(st, crimson.core.min_f32(cw, preferred), avail)
+        }
+
         // Partition items into flex lines
         let lines: Vec<Vec<u64>> = []
         if !st.flex_wrap {
@@ -609,7 +619,7 @@ priv fn layout_flex_container(
             for vi in 0..vn {
                 let ow = base_outers[vi]
                 let add_gap = if cur_line.is_empty() { 0.0 } else { cgap }
-                if !cur_line.is_empty() && line_w + add_gap + ow > cw + 0.5 {
+                if !cur_line.is_empty() && line_w + add_gap + ow > row_w + 0.5 {
                     lines.push(move cur_line)
                     cur_line = []
                     cur_line.push(vi)
@@ -661,8 +671,8 @@ priv fn layout_flex_container(
             for idx in line_indices {
                 let vk = visible_kids[idx]
                 let kst = styles.get(vk)
-                let min_bw = item_min_border_width(doc, styles, fonts, vk, kst, cw, base_bws[idx])
-                let (has_mx, max_bw) = item_max_border_width(kst, cw)
+                let min_bw = item_min_border_width(doc, styles, fonts, vk, kst, row_w, base_bws[idx])
+                let (has_mx, max_bw) = item_max_border_width(kst, row_w)
                 solve_items.push(FlexSolveItem {
                     base_size: base_bws[idx]
                     margin_sum: kst.margin_left + kst.margin_right
@@ -675,7 +685,7 @@ priv fn layout_flex_container(
                     has_explicit: has_explicit[idx]
                 })
             }
-            let (resolved_bws, is_forced_bw) = solve_flex_line_sizes(solve_items, cw, cgap)
+            let (resolved_bws, is_forced_bw) = solve_flex_line_sizes(solve_items, row_w, cgap)
 
             let line_boxes: Vec<crimson.core.BoxId> = []
             let cursor_x = cx
@@ -706,7 +716,7 @@ priv fn layout_flex_container(
                 let item_avail = if forced_w {
                     target_bw + kst.margin_left + kst.margin_right
                 } else {
-                    cw
+                    row_w
                 }
                 let empty_floats: Vec<FloatRect> = []
                 let kb = layout_node_with_floats(doc, styles, fonts, mut boxes, vk, cursor_x, cursor_y, item_avail, line_child_avail_h, want_shrink, mut pending, ov, mut empty_floats, depth + 1u64)
@@ -727,7 +737,7 @@ priv fn layout_flex_container(
                 actual_used += cgap * (line_boxes.len() - 1u64).to_f32()
             }
             if actual_used > max_used_w { max_used_w = actual_used }
-            let rem_free = crimson.core.max_f32(0.0, cw - actual_used)
+            let rem_free = crimson.core.max_f32(0.0, row_w - actual_used)
             let auto_count: u64 = 0u64
             for fb in line_boxes {
                 let kst = boxes[fb.index()].style
@@ -754,7 +764,14 @@ priv fn layout_flex_container(
 
             // Apply align-items / align-self vertically on every line
             line_h = align_flex_first_baselines(mut boxes, line_boxes, fonts, st.align_items, line_h)
-            if !st.flex_wrap && def_h is .Some(dh) { line_h = dh }
+            if !st.flex_wrap {
+                // A single flex line uses the container's clamped content
+                // height for cross-axis alignment, including auto heights.
+                if def_h is .Some(dh) { line_h = dh }
+                else if !st.min_height.is_auto() || !st.max_height.is_auto() {
+                    line_h = resolve_height(st, line_h, parent_avail_h)
+                }
+            }
             for fb in line_boxes {
                 let bh = boxes[fb.index()].margin_rect.h
                 if bh != line_h {
@@ -796,7 +813,7 @@ priv fn layout_flex_container(
                 }
             }
         }
-        let final_used_w = crimson.core.min_f32(cw, max_used_w)
+        let final_used_w = crimson.core.min_f32(row_w, max_used_w)
         return (content_h, final_used_w)
     }
 

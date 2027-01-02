@@ -1,0 +1,137 @@
+/// Discovery fixtures contain no font binaries. Producers retain control of loading.
+namespace crimson.css
+
+test "font-face resolves URLs at the sheet, preserving fallback order and case" {
+    let source = """
+        @FoNt-FaCe {
+          Font-FAMILY: "Example Deck";
+          src: local("Example"), URL('../Fonts/Deck,A.woff2?v=ABC')format("woff2"),
+               url(//cdn.example/Deck.ttf) format('truetype');
+          font-style: Italic;
+          font-weight: 100 900;
+          unicode-range: U+0-FF, u+4??, U+1F603
+        }
+        @font-face { font-family: Example    Deck; font-weight: bold; src: url(/B.woff2) }
+    """
+    let faces = extract_font_faces(source, "https://assets.example/dist/css/app.css", 640.0, 480.0)
+    assert faces.len() == 2u64
+    let first = faces[0u64]
+    assert first.family == "example deck" && first.italic
+    assert first.weight_min == 100u32 && first.weight_max == 900u32
+    assert first.urls.len() == 2u64
+    assert first.urls[0u64] == "https://assets.example/dist/Fonts/Deck,A.woff2?v=ABC"
+    assert first.urls[1u64] == "https://cdn.example/Deck.ttf"
+    assert first.covers(0xffu32) && !first.covers(0x100u32)
+    assert first.covers(0x400u32) && first.covers(0x4ffu32) && !first.covers(0x500u32)
+    assert first.covers(0x1f603u32) && !first.covers(0x1f602u32)
+    assert faces[1u64].family == first.family && !faces[1u64].italic
+    assert faces[1u64].weight_min == 700u32 && faces[1u64].weight_max == 700u32
+    assert faces[1u64].urls[0u64] == "https://assets.example/B.woff2"
+}
+
+test "font-face discovery only visits active grouping rules and ignores lookalikes" {
+    let source = """
+        /* @font-face {font-family: a; src:url(fake)} */
+        @import 'layout.css';
+        p::before {content: "@font-face {font-family: b; src:url(fake)}"}
+        @media (min-width: 900px) { @font-face {font-family: c; src:url(wide)} }
+        @layer base {
+            @media (max-width: 800px) {
+                @supports (display: flex) {
+                    @font-face { font-family: Example; src: url(assets/font.woff2) }
+                }
+            }
+        }
+        @supports (fake-property: 1) { @font-face {font-family:d;src:url(fake)} }
+    """
+    let faces = extract_font_faces(source, "https://example.org/page/", 640.0, 480.0)
+    assert faces.len() == 1u64 && faces[0u64].family == "example"
+    assert faces[0u64].urls[0u64] == "https://example.org/page/assets/font.woff2"
+    assert faces[0u64].media_query == "(max-width: 800px)"
+    assert faces[0u64].weight_min == 400u32 && faces[0u64].weight_max == 400u32
+    assert faces[0u64].covers(0x10ffffu32) && !faces[0u64].covers(0x110000u32)
+}
+
+test "font-face retains embedded data and rejects missing sources or invalid ranges" {
+    let source = """
+        @font-face { font-family: a; src:local('Example') }
+        @font-face { src:url(bad) }
+        @font-face { font-family: b; src:url(bad); unicode-range: U+5-0 }
+        @font-face { font-family: c; src:url(bad); unicode-range: U+?F }
+        @font-face { font-family: d; src:url(bad); unicode-range: U+110000 }
+        @font-face { font-family: e; src:url(data:,),url(data:font/woff2;base64,Ad3F==); font-style:oblique 10deg }
+    """
+    let faces = extract_font_faces(source, "", 640.0, 480.0)
+    assert faces.len() == 1u64 && faces[0u64].italic
+    assert faces[0u64].urls.len() == 1u64
+    assert faces[0u64].urls[0u64] == "data:font/woff2;base64,Ad3F=="
+}
+
+test "font-face discovery limits rule and source counts" {
+    let source = ""
+    for i in 0..135u64 {
+        source.push("@font-face{font-family:example;src:url(a),url(b),url(c),url(d),url(e),url(f),url(g),url(h),url(i)}")
+    }
+    let faces = extract_font_faces(source, "https://example.org/", 640.0, 480.0)
+    assert faces.len() == 128u64 && faces[127u64].urls.len() == 8u64
+    assert faces[0u64].urls[7u64] == "https://example.org/h"
+}
+
+test "font fallback respects family order, weight, style and unicode ranges" {
+    let faces = extract_font_faces("""
+        @font-face {font-family: testing; src: url(a); font-weight: 300}
+        @font-face {font-family: testing; src: url(b); font-weight: 500}
+        @font-face {font-family: testing; src: url(c); font-weight: 500; unicode-range: U+400-4ff}
+        @font-face {font-family: testing; src: url(d); font-weight: 300 700; font-style: italic}
+    """, "https://example.com/", 800.0, 640.0)
+    assert select_font_face(faces, "unknown, 'testing', sans-serif", 400u32, false, 65u32) == .Some(1u64)
+    assert select_font_face(faces, "testing", 400u32, false, 0x401u32) == .Some(2u64)
+    assert select_font_face(faces, "testing", 600u32, true, 65u32) == .Some(3u64)
+    assert select_font_face(faces, "serif, testing", 500u32, false, 65u32).is_none()
+}
+
+test "registered length scopes reset for descendants and restore before siblings" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("html")
+    let box = doc.create_element("div")
+    let nested = doc.create_element("span")
+    let peer = doc.create_element("aside")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, box)
+    doc.append_child(box, nested)
+    doc.append_child(root, peer)
+    let sheet = parse_stylesheet("""
+        @property --local { syntax: "<length>"; inherits: false; initial-value: 3px; }
+        html { --size: 7px; }
+        div { --local: 20px; --size: 12px; font: 500 12px Testing, Arial; }
+        div::after { content: "a"; padding-left: var(--size); }
+        div, span, aside { padding-top: var(--local); padding-left: var(--size); }
+    """)
+    let table = compute_styles(doc, [move sheet])
+    assert table.get(box).padding_top == 20.0
+    assert table.get(nested).padding_top == 3.0
+    assert table.get(nested).padding_left == 12.0
+    assert table.get(peer).padding_top == 3.0
+    assert table.get(peer).padding_left == 7.0
+    let .Some(after) = table.after_style(box) else { assert false; return }
+    assert after.padding_left == 12.0
+    assert table.get(nested).font_weight == 500u16
+    let list = table.get(nested).font_list_id
+    assert list != 0u32 && table.interned_names[list.to_u64() - 1u64] == "testing, arial"
+}
+
+test "font optical sizing inherits, accepts none and resets to auto" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let text = doc.create_element("span")
+    let child = doc.create_element("b")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, text)
+    doc.append_child(text, child)
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("body { font-optical-sizing:none } b { font-optical-sizing:initial }")]
+    let table = compute_styles(doc, sheets)
+    assert !table.get(text).font_optical_sizing
+    assert table.get(child).font_optical_sizing
+    assert eval_supports_query("(font-optical-sizing: auto)")
+    assert !eval_supports_query("(font-optical-sizing: 12px)")
+}

@@ -1,0 +1,104 @@
+namespace crimson.layout
+
+test "table cells honor default middle, valign and CSS precedence when stretched" {
+    let doc = crimson.dom.Document.new()
+    let table = doc.create_element("table")
+    doc.set_attr(table, "cellpadding", "0")
+    doc.append_child(doc.root, table)
+    let row = doc.create_element("tr")
+    doc.set_attr(row, "style", "height:60px;line-height:20px")
+    doc.append_child(table, row)
+    for n in 0..3u64 {
+        let cell = doc.create_element("td")
+        if n > 0u64 { doc.set_attr(cell, "valign", "top") }
+        if n == 2u64 { doc.set_attr(cell, "style", "height:40px;vertical-align:bottom") }
+        doc.append_child(row, cell)
+        let leaf = doc.create_text("a")
+        doc.append_child(cell, leaf)
+    }
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 500.0, 300.0)
+    let offsets = [20.0f32, 0.0f32, 40.0f32]
+    let n = 0u64
+    for b in tree.boxes {
+        if b.tag != "td" { continue }
+        assert b.border_rect.h == 60.0
+        assert b.text_runs[0u64].y == b.border_rect.y + offsets[n]
+        n += 1u64
+    }
+    assert n == 3u64
+}
+
+test "ch measure follows the zero glyph and later max width declarations reset it" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    for extra in ["", ";max-width:98px"] {
+        let p = doc.create_element("p")
+        doc.set_attr(p, "style", "font-size:20px;font-family:monospace;max-width:10ch${extra}")
+        doc.append_child(body, p)
+    }
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 500.0, 300.0)
+    let n = 0u64
+    for b in tree.boxes {
+        if b.tag != "p" { continue }
+        if n == 0u64 { assert b.content_rect.w == 120.0 }
+        else { assert b.content_rect.w == 98.0 }
+        n += 1u64
+    }
+    assert n == 2u64
+}
+
+test "balanced text preserves line count and centers against the original measure" {
+    let doc = crimson.dom.Document.new()
+    let p = doc.create_element("p")
+    doc.set_attr(p, "style", "width:150px;font-size:20px;font-family:monospace;text-wrap:balance;text-align:center")
+    doc.append_child(doc.root, p)
+    let leaf = doc.create_text("one two six ten")
+    doc.append_child(p, leaf)
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 200.0)
+    for b in tree.boxes {
+        if b.tag != "p" { continue }
+        assert b.text_runs.len() == 2u64
+        assert b.text_runs[0u64].text == "one two"
+        assert b.text_runs[1u64].text == "six ten"
+        assert b.text_runs[0u64].x == b.content_rect.x + 33.0
+        return
+    }
+    assert false
+}
+
+test "padded icon and clipped label buttons retain internal baselines" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    for label in [true, false] {
+        let row = doc.create_element("div")
+        doc.append_child(body, row)
+        let button = doc.create_element("button")
+        doc.append_child(row, button)
+        if label {
+            doc.set_attr(button, "style", "height:50px;box-sizing:border-box;overflow:hidden")
+            let text = doc.create_text("Go")
+            doc.append_child(button, text)
+        } else {
+            doc.set_attr(button, "style", "height:50px;box-sizing:border-box;padding:12px")
+            let img = doc.create_element("img")
+            doc.set_attr(img, "style", "display:block;height:20px;width:20px")
+            doc.append_child(button, img)
+        }
+    }
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 200.0)
+    let count = 0u64
+    for b in tree.boxes {
+        if b.tag != "div" { continue }
+        assert b.content_rect.h == 50.0
+        count += 1u64
+    }
+    assert count == 2u64
+}
+
+test "odd leading allocates the extra pixel below the baseline" {
+    assert crimson.core.half_leading(21.0, 18.0) == 1.0
+    assert crimson.core.half_leading(18.0, 21.0) == -2.0
+    assert crimson.core.half_leading(21.0, 21.0) == 0.0
+}

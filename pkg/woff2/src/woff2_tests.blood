@@ -124,7 +124,7 @@ priv fn make_raw_rect_glyph(x0: i16, y0: i16, x1: i16, y1: i16) -> Vec<u8> {
 ///   - gid 3: composite glyph referencing gid 2 shifted by (+40, 0) with explicit bbox (140, 0, 640, 700)
 /// - Transformed `glyf` + `loca` (xform_version = 0)
 /// - Transformed `hmtx` (xform_version = 1, flags = 0x01 omitting proportional LSBs -> reconstructed from glyph xMins!)
-priv fn build_synthetic_woff2() -> Vec<u8> {
+priv fn build_synthetic_woff2(glyf_size: u32 = 256u32) -> Vec<u8> {
     let head = make_test_head()
     let hhea = make_test_hhea(4u16)
     let maxp = make_test_maxp(4u16)
@@ -218,7 +218,7 @@ priv fn build_synthetic_woff2() -> Vec<u8> {
     // cmap (idx=0, xform=0 untransformed)
     dir.push(0u8); push_uint_base128(mut dir, cmap.len().to_u32())
     // glyf (idx=10, xform=0 TRANSFORMED!)
-    dir.push(10u8); push_uint_base128(mut dir, 256u32); push_uint_base128(mut dir, xform_glyf.len().to_u32())
+    dir.push(10u8); push_uint_base128(mut dir, glyf_size); push_uint_base128(mut dir, xform_glyf.len().to_u32())
     // loca (idx=11, xform=0 TRANSFORMED, transformLength=0!)
     dir.push(11u8); push_uint_base128(mut dir, 10u32); push_uint_base128(mut dir, 0u32)
     // hmtx (idx=3, xform=1 TRANSFORMED => flags = (1 << 6) | 3 = 0x43)
@@ -689,4 +689,51 @@ test "brotli_decompress_bytes_capped enforces output size cap against brotli bom
         return
     }
     assert ok.len() == 2048u64
+}
+
+test "web font caps account for all aligned tables, including raw fonts" {
+    let woff = build_synthetic_woff1()
+    let .Some(sfnt) = decode_web_font_capped(woff.view_of(), 1024u64) else { assert false; return }
+    let size = sfnt.len()
+    // A lying totalSfntSize cannot hide the sum of the table lengths.
+    for i in 16..20 { woff[i] = 0u8 }
+    assert decode_web_font_capped(woff.view_of(), size - 1u64).is_none()
+    assert decode_web_font_capped(woff.view_of(), size).is_some()
+    assert decode_web_font_capped(sfnt.view_of(), size - 1u64).is_none()
+    assert decode_web_font_capped(sfnt.view_of(), size).is_some()
+    // The third table uses zlib. Its true output exceeds this forged length.
+    woff[99u64] = 1u8
+    assert decode_web_font_capped(woff.view_of(), 1024u64).is_none()
+}
+
+test "web font caps check both advertised and reconstructed WOFF2 sizes" {
+    let woff = build_synthetic_woff2()
+    assert decode_web_font_capped(woff.view_of(), 128u64).is_none()
+    let .Some(sfnt) = decode_web_font_capped(woff.view_of(), 1024u64) else { assert false; return }
+    // Understate glyf so the directory fits but reconstructed glyphs do not.
+    let short = build_synthetic_woff2(1u32)
+    assert decode_web_font_capped(short.view_of(), sfnt.len() - 1u64).is_none()
+    assert decode_web_font_capped(short.view_of(), sfnt.len()).is_some()
+    // Shorten the advertised Brotli stream by a byte.
+    short[49u64] -= 1u8
+    assert decode_web_font_capped(short.view_of(), 1024u64).is_none()
+}
+
+test "WOFF1 payload order can differ from the directory order" {
+    let woff = build_synthetic_woff1()
+    // Relocate the first table to the end, retaining the original directory order.
+    let start = be_u32(woff.view_of(), 48u64).to_u64()
+    let size = be_u32(woff.view_of(), 52u64).to_u64()
+    let offset = woff.len()
+    for i in 0..size {
+        let byte = woff[start + i]
+        woff.push(byte)
+    }
+    let length = woff.len()
+    woff[10u64] = (length / 256u64).to_u8()
+    woff[11u64] = (length % 256u64).to_u8()
+    woff[50u64] = (offset / 256u64).to_u8()
+    woff[51u64] = (offset % 256u64).to_u8()
+    let .Some(sfnt) = decode_web_font_capped(woff.view_of(), 1024u64) else { assert false; return }
+    assert sfnt_checksum(sfnt.view_of()) == 0xB1B0AFBAu32
 }

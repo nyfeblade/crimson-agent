@@ -47,6 +47,14 @@ pub fn Page.tick_css_animations(mut page: Page, elapsed_ms: f64, fonts: crimson.
         if base.animation_infinite || at < end { running = true }
         let next = crimson.css.sample_keyframes(base, page.keyframes[target.rule], at)
         let prev = page.styles.styles[target.slot]
+        // A capture can resolve a web face after the animation target was
+        // bound. Sampling an unrelated property must keep its metrics.
+        if prev.font_family is .Web { .. } && prev.font_list_id == next.font_list_id
+            && prev.font_weight == next.font_weight && prev.font_italic == next.font_italic
+            && prev.font_size == next.font_size {
+            next.font_family = prev.font_family
+            next.font_instance = prev.font_instance
+        }
         if prev == next { continue }
         changed = true
         if (prev.opacity < 1.0) != (next.opacity < 1.0) { changed_context = true }

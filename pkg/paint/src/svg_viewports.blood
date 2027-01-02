@@ -1,0 +1,80 @@
+namespace crimson.paint
+
+priv fn nested_svg_length(value: str) -> Option<f64> {
+    if value.trim().ends_with("%") { return .None }
+    svg_parse_len(value, 0.0)
+}
+
+// The path renderer handles one root viewport. Express nested viewports
+// with explicit lengths as groups, preserving transforms and inherited
+// presentation attributes while positioning each child in user space.
+priv fn nested_svg_group(hdr: str) -> Option<str> {
+    let sx = 1.0f64
+    let sy = 1.0f64
+    let .Some(tx) = nested_svg_length(svg_get_attr(hdr, "x") ?? "0") else { return .None }
+    let .Some(ty) = nested_svg_length(svg_get_attr(hdr, "y") ?? "0") else { return .None }
+    if svg_get_attr(hdr, "viewbox") is .Some(vb) {
+        let (vx, vy, vw, vh, valid) = parse_viewbox_nums(vb)
+        let .Some(w) = nested_svg_length(svg_get_attr(hdr, "width") ?? "") else { return .None }
+        let .Some(h) = nested_svg_length(svg_get_attr(hdr, "height") ?? "") else { return .None }
+        if !valid || vw <= 0.0 || vh <= 0.0 || w <= 0.0 || h <= 0.0 { return .None }
+        sx = w / vw
+        sy = h / vh
+        let ratio = crimson.core.ascii_lower(svg_get_attr(hdr, "preserveaspectratio") ?? "xMidYMid meet")
+        if !ratio.contains("none") {
+            let slice = ratio.contains("slice")
+            if (sx < sy) == slice { sx = sy } else { sy = sx }
+            tx += (w - sx * vw) * (if ratio.contains("xmin") { 0.0 } else if ratio.contains("xmax") { 1.0 } else { 0.5 })
+            ty += (h - sy * vh) * (if ratio.contains("ymin") { 0.0 } else if ratio.contains("ymax") { 1.0 } else { 0.5 })
+        }
+        tx -= vx * sx
+        ty -= vy * sy
+    }
+    if !std.f64.is_finite(tx) || !std.f64.is_finite(ty) || !std.f64.is_finite(sx) || !std.f64.is_finite(sy) { return .None }
+    let a = fmt_svg_f64(sx)
+    let d = fmt_svg_f64(sy)
+    let x = fmt_svg_f64(tx)
+    let y = fmt_svg_f64(ty)
+    .Some("<g${hdr[4u64..hdr.len()]}<g transform=\"matrix($a 0 0 $d $x $y)\">")
+}
+
+priv fn flatten_svg_viewports(move src: str) -> str {
+    let .Ok(root) = try { src.find("<svg")? } else { return move src }
+    let head = svg_find_tag_end(src, root)
+    if head >= src.len() || !src[head..src.len()].contains("<svg") { return move src }
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let groups: Vec<bool> = []
+    let start = 0u64
+    let count = 0u64
+    let i = head + 1u64
+    while i < src.len() {
+        if src.byte(i) != 60u8 { i += 1u64; continue }
+        if svg_matches_ci(src, i, "<!--") {
+            let .Ok(end) = try { src[i..src.len()].find("-->")? } else { return move src }
+            i += end + 3u64
+            continue
+        }
+        let gt = svg_find_tag_end(src, i)
+        if gt >= src.len() { break }
+        if svg_tag_name(src, i, gt) == "svg" && !svg_tag_is_self_closing(src, i, gt) {
+            if src.byte(i + 1u64) == 47u8 {
+                if groups.pop() ?? false {
+                    out.push_str(src[start..i])
+                    out.push_str("</g></g>")
+                    start = gt + 1u64
+                }
+            } else if groups.len() >= 64u64 || count >= 1024u64 { return move src }
+            else if nested_svg_group(src[i..gt + 1u64]) is .Some(group) {
+                out.push_str(src[start..i])
+                out.push_str(group)
+                start = gt + 1u64
+                count += 1u64
+                groups.push(true)
+            } else { groups.push(false) }
+        }
+        i = gt + 1u64
+    }
+    if start == 0u64 || !groups.is_empty() { return move src }
+    out.push_str(src[start..src.len()])
+    out.to_str() ?? ""
+}

@@ -95,3 +95,45 @@ test "SVG ramps preserve mask coverage and translucent colors along both axes" {
     assert px[v + 3u64] == 128u8 && px[h + 3u64] == 128u8
     assert px[(2u64 * 40u64 + 20u64) * 4u64 + 3u64] == 0u8
 }
+
+test "inline SVG paint uses the document cascade, local variables and presentation attribute fallbacks" {
+    let doc = crimson.dom.Document.new()
+    let svg = doc.create_element("svg")
+    doc.set_attr(svg, "viewBox", "0 0 30 10")
+    doc.set_attr(svg, "width", "30")
+    doc.set_attr(svg, "height", "10")
+    doc.set_attr(svg, "style", "--ink:#ee0033;--other:#00dd11")
+    doc.append_child(doc.root, svg)
+    for x in ["0", "10", "20"] {
+        let rect = doc.create_element("rect")
+        doc.set_attr(rect, "width", "10")
+        doc.set_attr(rect, "height", "10")
+        doc.set_attr(rect, "x", x)
+        doc.set_attr(rect, "fill", "var(--missing, var(--ink))")
+        if x == "10" {
+            doc.set_attr(rect, "class", "accent")
+            doc.set_attr(rect, "style", "--other:#0022ff;fill:#ffffff;opacity:1")
+        }
+        if x == "20" { doc.set_attr(rect, "style", "--ink:#00cc00") }
+        doc.append_child(svg, rect)
+    }
+    let sheets: Vec<crimson.css.Stylesheet> = [crimson.css.parse_stylesheet(".accent { fill:var(--other) !important; stroke:none; stroke-width:0.5 }")]
+    let styles = crimson.css.compute_styles(doc, sheets)
+    let tree = crimson.layout.layout_document(doc, styles, 300.0, 200.0)
+    let bank = ImageBank.new()
+    for box in tree.boxes {
+        if box.tag != "svg" { continue }
+        assert !box.svg_markup.contains("fill=\"var(")
+        assert box.svg_markup.contains("stroke-width=\"0.5\"")
+        assert box.svg_markup.contains("opacity:1")
+        assert box.svg_markup.contains("fill=\"#ee0033\"")
+        let bytes = std.bytes.of_str(box.svg_markup)
+        assert bank.add_svg("doc", bytes.view_of(), 30u32, 10u32)
+    }
+    assert bank.images.len() == 1u64
+    let px = bank.images[0u64].rgba
+    let center = (5u64 * 30u64 + 5u64) * 4u64
+    assert px[center] == 238u8 && px[center + 1u64] == 0u8
+    assert px[center + 40u64] == 0u8 && px[center + 42u64] == 255u8
+    assert px[center + 80u64] == 0u8 && px[center + 81u64] == 204u8
+}

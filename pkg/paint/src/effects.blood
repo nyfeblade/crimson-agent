@@ -20,6 +20,7 @@ pub enum FormControlKind {
 /// Stack-resident rounded clip descriptor (`overflow: hidden` with `border-radius`).
 @derive(Copy, Eq, Show)
 priv struct RoundedClip {
+    exclude: bool = false
     rect: crimson.core.Rect = crimson.core.Rect {}
     radius: f32 = 0.0
 }
@@ -48,6 +49,7 @@ priv fn rclip_touches_corners(rc: RoundedClipState, vis: crimson.core.Rect) -> b
         let e = rc.entries[i]
         let r = e.rect
         let rad = e.radius
+        if e.exclude { return true }
         let inside_h = vis.x >= r.x + rad && vis.right() <= r.right() - rad
         let inside_v = vis.y >= r.y + rad && vis.bottom() <= r.bottom() - rad
         if !inside_h && !inside_v {
@@ -68,6 +70,15 @@ priv fn rclip_coverage(rc: RoundedClipState, fx: f32, fy: f32) -> f32 {
         let e = rc.entries[i]
         let r = e.rect
         let rad = e.radius
+        if e.exclude {
+            let hx = r.w * 0.5
+            let hy = r.h * 0.5
+            let d = sdf_rounded_rect(fx, fy, r.x + hx, r.y + hy, hx, hy, rad)
+            if d <= -0.5 { return 0.0 }
+            if d + 0.5 < cov { cov = d + 0.5 }
+            i += 1u64
+            continue
+        }
         let lx = r.x + rad
         let rx = r.right() - rad
         let ty = r.y + rad

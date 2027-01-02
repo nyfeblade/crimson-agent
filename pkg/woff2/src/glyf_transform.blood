@@ -139,11 +139,16 @@ priv fn bbox_bit_set(bitmap: [u8], gid: u64) -> bool {
 }
 
 /// Reconstruct standard SFNT `glyf` and `loca` tables from a WOFF 2.0 transformed `glyf` table.
-priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
+priv fn reconstruct_glyf_loca(raw: [u8], budget: u64) -> Option<ReconstructedGlyfLoca> {
     if raw.len() < 36u64 { return .None }
     let num_glyphs = gt_be_u16(raw, 4u64).to_u64()
     let index_format = gt_be_u16(raw, 6u64)
     if index_format > 1u16 { return .None }
+    // Reserve loca before emitting any glyphs. A short table may still
+    // require promotion after reconstruction, checked again at the end.
+    let loca_size = aligned_size((num_glyphs + 1u64) * (if index_format == 0u16 { 2u64 } else { 4u64 }))
+    if loca_size > budget { return .None }
+    let limit = budget - loca_size
 
     let n_contour_size = gt_be_u32(raw, 8u64).to_u64()
     let n_points_size = gt_be_u32(raw, 12u64).to_u64()
@@ -234,6 +239,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
                 more = (cflags & 0x0020u16) != 0u16
             }
 
+            if aligned_size(glyf_out.len() + 10u64 + (cp_pos - comp_start)) > limit { return .None }
             gt_push_be16_i(mut glyf_out, -1i16)
             gt_push_be16_i(mut glyf_out, xmin)
             gt_push_be16_i(mut glyf_out, ymin)
@@ -245,7 +251,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
                 let .Some((ilen, next_gl)) = read_255_uint16(glyph_stream, gl_pos) else { return .None }
                 gl_pos = next_gl
                 let ilen_u64 = ilen.to_u64()
-                if in_pos + ilen_u64 > inst_stream.len() { return .None }
+                if in_pos + ilen_u64 > inst_stream.len() || aligned_size(glyf_out.len() + 2u64 + ilen_u64) > limit { return .None }
                 gt_push_be16(mut glyf_out, ilen)
                 glyf_out.push_bytes(inst_stream[in_pos..in_pos + ilen_u64])
                 in_pos += ilen_u64
@@ -253,6 +259,8 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
             while (glyf_out.len() % 4u64) != 0u64 { glyf_out.push(0u8) }
         } else if n_contours > 0i16 {
             let nc = n_contours.to_u64()
+            let header_end = glyf_out.len() + 12u64 + nc * 2u64
+            if header_end > limit || nc > n_points_stream.len() - np_pos { return .None }
             let end_pts: Vec<u16> = Vec.with_capacity<u16>(nc)
             let total_pts: u64 = 0u64
             for _ in 0..nc {
@@ -264,7 +272,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
                 end_pts.push((total_pts - 1u64).to_u16())
             }
 
-            if fl_pos + total_pts > flag_stream.len() { return .None }
+            if fl_pos + total_pts > flag_stream.len() || header_end + total_pts > limit { return .None }
 
             let on_curves: Vec<u8> = Vec.with_capacity<u8>(total_pts)
             let dxs: Vec<i32> = Vec.with_capacity<i32>(total_pts)
@@ -306,7 +314,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
             let .Some((inst_len, next_gl)) = read_255_uint16(glyph_stream, gl_pos) else { return .None }
             gl_pos = next_gl
             let inst_len_u64 = inst_len.to_u64()
-            if in_pos + inst_len_u64 > inst_stream.len() { return .None }
+            if in_pos + inst_len_u64 > inst_stream.len() || header_end + total_pts + inst_len_u64 > limit { return .None }
 
             let xmin: i16 = if has_bbox {
                 if bb_pos + 8u64 > bbox_stream.len() { return .None }
@@ -374,6 +382,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
                 }
                 glyf_out.push(fl)
             }
+            if aligned_size(glyf_out.len() + x_bytes.len() + y_bytes.len()) > limit { return .None }
             glyf_out.push_bytes(x_bytes.view_of())
             glyf_out.push_bytes(y_bytes.view_of())
             while (glyf_out.len() % 4u64) != 0u64 { glyf_out.push(0u8) }
@@ -385,6 +394,7 @@ priv fn reconstruct_glyf_loca(raw: [u8]) -> Option<ReconstructedGlyfLoca> {
 
     // Build `loca` table matching `index_format` (promote to long if short overflows)
     let final_fmt: u16 = if index_format == 0u16 && glyf_out.len() > 0x1FFFEu64 { 1u16 } else { index_format }
+    if final_fmt == 1u16 && glyf_out.len() + (num_glyphs + 1u64) * 4u64 > budget { return .None }
     let loca_out: Vec<u8> = []
     if final_fmt == 0u16 {
         for off in loca_offsets {

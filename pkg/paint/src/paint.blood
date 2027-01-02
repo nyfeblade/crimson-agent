@@ -129,6 +129,7 @@ pub enum DisplayCommand {
     PushRoundedClip {
         rect: crimson.core.Rect
         radius: f32
+        cutout: Option<crimson.core.Rect> = .None
     }
     PushBlendGroup {
         rect: crimson.core.Rect
@@ -2159,11 +2160,11 @@ priv fn draw_ttf_text_run(
     let has_colr = fontset_has_any_colr(fonts)
 
     let phys_size = (if font.size_px < 4.0 { 4.0 } else { font.size_px }) * scale
-    let (ascent, natural) = fonts.line_metrics(font)
+    let (ascent, natural) = fonts.line_metrics(font, false)
     let asc = ascent * scale
     let lh_phys = h * scale
     let font_lh_phys = natural * scale
-    let lead = (lh_phys - font_lh_phys) * 0.5
+    let lead = crimson.core.half_leading(lh_phys, font_lh_phys)
     // Round once per run. Truncating a negative baseline moves descenders
     // by one row as the top of a glyph scrolls past the viewport edge.
     let baseline = (y * scale).to_f64() + lead.to_f64() + asc.to_f64()
@@ -2668,6 +2669,15 @@ priv fn emit_box(
     }
 
     let inset_pushed = push_inset_clip(st, br, scroll.y, mut cmds)
+    // A mask applies to the entire element, including positioned children
+    // and generated content. Keep the border-only fast path for flat fills.
+    let ring = st.mask_opaque_pair && st.mask_border_content && st.mask_exclude &&
+        (!b.children.is_empty() || !b.text_runs.is_empty() || !b.bg_img_src.is_empty() ||
+         !b.svg_markup.is_empty() || !b.img_src.is_empty() || st.gradient_id > 0u32)
+    if ring {
+        let inner = b.content_rect.offset(-eff_scroll.x, -eff_scroll.y)
+        cmds.push(.PushRoundedClip { rect: br, radius: max_r, cutout: .Some(inner) })
+    }
     let opacity_pushed = eff_op < 0.999
     let inner_op: f32 = if opacity_pushed { 1.0 } else { eff_op }
     let blend_pushed = !st.visibility_hidden && !(st.mix_blend_mode is .Normal) && !br.is_empty()
@@ -2804,6 +2814,7 @@ priv fn emit_box(
     if blend_pushed {
         cmds.push(.PopBlendGroup)
     }
+    if ring { cmds.push(.PopClip) }
     if inset_pushed { cmds.push(.PopClip) }
     if transform_pushed {
         cmds.push(.PopTransform2D)
@@ -2861,7 +2872,7 @@ priv fn rasterize_commands_range(
 ) {
     // Fixed-size stack clip buffers avoid any per-frame heap allocation
     let clip_stack: [crimson.core.Rect; 64] = [root_clip; 64]
-    let clip_is_round: [bool; 64] = [false; 64]
+    let saved_round_depth: [u8; 64] = [0u8; 64]
     let clip_depth: u64 = 1u64
     let clip_overflow: u64 = 0u64
     let rclip = rclip_empty()
@@ -3017,24 +3028,29 @@ priv fn rasterize_commands_range(
                 let next_clip = crimson.core.Rect.intersect(cur_clip, scale_shift_rect(rect, s, off_x, off_y))
                 if clip_depth < 64u64 {
                     clip_stack[clip_depth] = next_clip
-                    clip_is_round[clip_depth] = false
+                    saved_round_depth[clip_depth] = rclip.depth.to_u8()
                     clip_depth += 1u64
                 } else {
                     clip_overflow += 1u64
                 }
             }
-            .PushRoundedClip { rect, radius } => {
+            .PushRoundedClip { rect, radius, cutout } => {
                 let srect = scale_shift_rect(rect, s, off_x, off_y)
                 let next_clip = crimson.core.Rect.intersect(cur_clip, srect)
                 if clip_depth < 64u64 {
                     clip_stack[clip_depth] = next_clip
+                    saved_round_depth[clip_depth] = rclip.depth.to_u8()
                     let srad = crimson.core.min_f32(radius * s, crimson.core.min_f32(srect.w * 0.5, srect.h * 0.5))
                     if srad > 0.5 && rclip.depth < 16u64 {
                         rclip.entries[rclip.depth] = RoundedClip { rect: srect, radius: srad }
                         rclip.depth += 1u64
-                        clip_is_round[clip_depth] = true
-                    } else {
-                        clip_is_round[clip_depth] = false
+                    }
+                    if cutout is .Some(inner) && !inner.is_empty() && rclip.depth < 16u64 {
+                        let hole = scale_shift_rect(inner, s, off_x, off_y)
+                        let inset = crimson.core.max_f32(hole.x - srect.x, hole.y - srect.y)
+                        let rad = crimson.core.max_f32(0.0, srad - inset)
+                        rclip.entries[rclip.depth] = RoundedClip { rect: hole, radius: rad, exclude: true }
+                        rclip.depth += 1u64
                     }
                     clip_depth += 1u64
                 } else {
@@ -3046,10 +3062,7 @@ priv fn rasterize_commands_range(
                     clip_overflow -= 1u64
                 } else if clip_depth > 1u64 {
                     clip_depth -= 1u64
-                    if clip_is_round[clip_depth] && rclip.depth > 0u64 {
-                        rclip.depth -= 1u64
-                    }
-                    clip_is_round[clip_depth] = false
+                    rclip.depth = saved_round_depth[clip_depth].to_u64()
                 }
             }
             .FillMultiGradient { rect, kind, angle_deg, cx_frac, cy_frac, rx_px, ry_px, stops, radius, pattern } => {

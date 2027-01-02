@@ -2542,7 +2542,7 @@ pub fn render_svg_decoded(
 
     // 1. Resolve `currentColor`, expand `<use>`, expand `<path>` `A`/`a` elliptical arcs
     let s1 = resolve_svg_current_color(raw_str, current_color)
-    let s2 = expand_svg_uses(s1)
+    let s2 = expand_svg_uses(flatten_svg_viewports(move s1))
     let s3 = expand_svg_path_arcs(s2)
 
     let geom = parse_svg_root_geom(s3, w, h)

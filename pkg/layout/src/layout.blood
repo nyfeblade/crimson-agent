@@ -367,6 +367,9 @@ priv fn layout_node_with_floats(
     if st.display is .None {
         return crimson.core.BoxId.none()
     }
+    if st.max_width_ch > 0.0 {
+        st.max_width = .Px { v: st.max_width_ch * fonts.glyph_advance_px(48u32, st.font_spec()) }
+    }
     if ov.min_cell_pad > 0.0 {
         if st.padding_top < ov.min_cell_pad { st.padding_top = ov.min_cell_pad }
         if st.padding_right < ov.min_cell_pad { st.padding_right = ov.min_cell_pad }
@@ -408,10 +411,15 @@ priv fn layout_node_with_floats(
     // text-align or a nested float depends on the right content edge.
     let auto_float = shrink_requested && st.width.is_auto() && st.display is .Block
         && !(st.float_mode is .None) && !is_inline_atomic_tag(tag)
+    // A single implicit grid column stretches to the resolved width.
+    // Measure it before track layout when the grid itself must shrink.
+    let implicit_grid = st.display is .Grid && st.grid_cols == 0u8 && st.grid_min_col_px == 0.0
+        && st.grid_col_tracks_id == 0u32 && st.grid_auto_col_tracks_id == 0u32
+        && st.grid_template_areas_id == 0u32 && !st.grid_auto_flow_column
     // Descendants that consume available width (including ratio-only SVGs)
     // need the shrink-to-fit width before they can be laid out.
     if shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width &&
-        (auto_float || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
+        (auto_float || implicit_grid || tag == "button" || (st.display is .InlineBlock && !is_inline_atomic_tag(tag))) {
         let (minimum, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node_id, 0u64, false)
         let border_w = crimson.core.min_f32(preferred, crimson.core.max_f32(minimum, cw + horiz_extra))
         cw = clamp_content_width(st, crimson.core.max_f32(0.0, border_w - horiz_extra), avail_w)
@@ -489,8 +497,13 @@ priv fn layout_node_with_floats(
         }
         let final_h = if ov.has_forced_bh { crimson.core.max_f32(0.0, ov.forced_bh - vert_extra) } else { resolve_height(st, ih, avail_h) }
         let svg_buf = std.bytes.Bytes.new()
-        serialize_outer_svg(doc, node_id, mut svg_buf, 0u64, final_w, final_h)
+        serialize_outer_svg(doc, styles, node_id, mut svg_buf, 0u64, final_w, final_h)
         boxes[box_id.index()].svg_markup = svg_buf.to_str() ?? ""
+        // Size attributes and the viewBox can narrow a block SVG after
+        // automatic horizontal margins were resolved using the full width.
+        if st.margin_left_auto && !ov.suppress_auto_margins && final_w < cw && st.display is .Block {
+            cx += (cw - final_w) * (if st.margin_right_auto { 0.5 } else { 1.0 })
+        }
         set_box_rects(mut boxes, box_id, cx, cy, final_w, final_h)
         return box_id
     }
@@ -641,7 +654,7 @@ priv fn layout_node_with_floats(
     let max_used_w: f32 = 0.0
 
     if st.display is .Grid {
-        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, def_h_opt, mut pending, mut abs_kids, depth)
+        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, avail_h, def_h_opt, mut pending, mut abs_kids, depth)
         content_h = gh
         max_used_w = gw
     } else if st.display is .Table {
@@ -677,7 +690,7 @@ priv fn layout_node_with_floats(
         max_used_w = fw
     } else {
         // Normal Block / InlineBlock / ListItem / TableCell flow with BFC floats, clear, inline-block, and margin collapsing
-        let pass_shrink = !auto_float && shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
+        let pass_shrink = !auto_float && !(st.display is .InlineBlock) && shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
         // Each flex item establishes an independent formatting context.
         // Its auto height includes its floats, even with visible overflow.
         let parent = doc.nodes[node_id.index()].parent
@@ -693,6 +706,12 @@ priv fn layout_node_with_floats(
             content_h = bh
             max_used_w = bw
         }
+    }
+
+    let outside_top = boxes[box_id.index()].style.margin_top - st.margin_top
+    if outside_top > 0.0 {
+        cy += outside_top
+        content_h = crimson.core.max_f32(0.0, content_h - outside_top)
     }
 
     let final_w = if ov.has_forced_bw || has_ar_width || auto_float {
@@ -747,6 +766,12 @@ priv fn layout_node_with_floats(
         crimson.core.max_f32(0.0, ov.forced_bh - vert_extra)
     } else {
         resolve_height(st, eff_content_h, avail_h)
+    }
+    // A table cell's specified height is a row minimum. Its content
+    // still provides the natural height used to align the cell.
+    if st.display is .TableCell {
+        final_h = crimson.core.max_f32(final_h, eff_content_h)
+        if final_h > eff_content_h { align_cell_content(mut boxes, box_id.index(), final_h - eff_content_h) }
     }
     set_box_rects(mut boxes, box_id, cx, cy, final_w, final_h)
     if tag == "button" && is_ifc_container && final_h > content_h {

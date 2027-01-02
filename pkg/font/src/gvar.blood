@@ -1,0 +1,160 @@
+/// Sparse outline adjustments for simple TrueType glyphs, evaluated only
+/// on a raster cache miss. See OpenType gvar and TupleVariationStore.
+namespace crimson.font
+
+// A zero point count denotes all points, including four phantom points.
+priv fn packed_points(b: [u8], mut p: u64, total: u64) -> Option<Vec<u64>> {
+    if p >= b.len() { return .None }
+    let n = b[p].to_u64()
+    p += 1u64
+    if n >= 128u64 {
+        if p >= b.len() { return .None }
+        n = (n - 128u64) * 256u64 + b[p].to_u64()
+        p += 1u64
+    }
+    if n > total { return .None }
+    let ids = Vec.with_capacity<u64>(n)
+    let id = 0u64
+    while ids.len() < n {
+        if p >= b.len() { return .None }
+        let control = b[p].to_u64()
+        p += 1u64
+        let count = 1u64 + (control & 127u64)
+        let step = if control >= 128u64 { 2u64 } else { 1u64 }
+        if p + count * step > b.len() || ids.len() + count > n { return .None }
+        for _ in 0..count {
+            id += if step == 2u64 { be_u16(b, p).to_u64() } else { b[p].to_u64() }
+            if id >= total { return .None }
+            ids.push(id)
+            p += step
+        }
+    }
+    .Some(move ids)
+}
+
+priv fn infer_delta(x: f32, a: f32, b: f32, da: f32, db: f32) -> f32 {
+    if da == db { return da }
+    if a == b { return 0.0 }
+    if x <= crimson.core.min_f32(a, b) { return if a < b { da } else { db } }
+    if x >= crimson.core.max_f32(a, b) { return if a > b { da } else { db } }
+    da + (x - a) * (db - da) / (b - a)
+}
+
+// Interpolate sparse deltas independently in X and Y. Only anchors on
+// the same closed contour participate. Untouched contours keep zero delta.
+priv fn tuple_axis(b: [u8], mut p: u64, ids: Vec<u64>, ends: Vec<u64>, base: Vec<f32>,
+    scalar: f32, mut sums: Vec<f32>) -> bool {
+    let total = if ids.is_empty() { base.len() + 4u64 } else { ids.len() }
+    let done = 0u64
+    let delta = Vec.filled<f32>(base.len(), 65536.0)
+    while done < total {
+        if p >= b.len() { return false }
+        let control = b[p].to_u64()
+        p += 1u64
+        let count = 1u64 + (control & 63u64)
+        let step = if control >= 128u64 { 0u64 } else if control >= 64u64 { 2u64 } else { 1u64 }
+        if done + count > total || p + count * step > b.len() { return false }
+        for j in done..(done + count) {
+            let k = if ids.is_empty() { j } else { ids[j] }
+            if k < base.len() {
+                delta[k] = if step == 0u64 { 0.0 } else if step == 2u64 { be_i16(b, p).to_f32() }
+                    else if b[p] >= 128u8 { b[p].to_f32() - 256.0 } else { b[p].to_f32() }
+            }
+            p += step
+        }
+        done += count
+    }
+    let start = 0u64
+    for end in ends {
+        if end < start || end >= base.len() { return false }
+        let first = start
+        while first <= end && delta[first] == 65536.0 { first += 1u64 }
+        if first <= end {
+            let a = first
+            loop {
+                let next = if a == end { start } else { a + 1u64 }
+                let z = next
+                while delta[z] == 65536.0 { z = if z == end { start } else { z + 1u64 } }
+                sums[a] += delta[a] * scalar
+                let k = next
+                while k != z {
+                    sums[k] += infer_delta(base[k], base[a], base[z], delta[a], delta[z]) * scalar
+                    k = if k == end { start } else { k + 1u64 }
+                }
+                if z == first { break }
+                a = z
+            }
+        }
+        start = end + 1u64
+    }
+    true
+}
+
+priv fn gvar_scale(b: [u8], peak: u64, limits: [u8], coords: Vec<f32>) -> f32 {
+    let value: f32 = 1.0
+    for i in 0..coords.len() {
+        let center = be_i16(b, peak + i * 2u64).to_f32()
+        if center == 0.0 || coords[i] == center { continue }
+        let lo = if limits.is_empty() { crimson.core.min_f32(center, 0.0) } else { be_i16(limits, i * 2u64).to_f32() }
+        let hi = if limits.is_empty() { crimson.core.max_f32(center, 0.0) } else { be_i16(limits, (coords.len() + i) * 2u64).to_f32() }
+        if coords[i] <= lo || coords[i] >= hi { return 0.0 }
+        value *= if coords[i] < center { (coords[i] - lo) / (center - lo) } else { (hi - coords[i]) / (hi - center) }
+    }
+    value
+}
+
+priv fn vary_simple_glyph(table: [u8], gid: u16, coords: Vec<f32>, ends: Vec<u64>, mut xs: Vec<f32>, mut ys: Vec<f32>) {
+    let axes = coords.len()
+    if axes == 0u64 || axes > 16u64 || table.len() < 20u64 || be_u16(table, 0u64) != 1u16
+        || be_u16(table, 4u64).to_u64() != axes || gid >= be_u16(table, 12u64) { return }
+    let long = (be_u16(table, 14u64) & 1u16) != 0u16
+    let at = 20u64 + gid.to_u64() * (if long { 4u64 } else { 2u64 })
+    let data = be_u32(table, 16u64).to_u64()
+    let start = data + (if long { be_u32(table, at).to_u64() } else { 2u64 * be_u16(table, at).to_u64() })
+    let stop = data + (if long { be_u32(table, at + 4u64).to_u64() } else { 2u64 * be_u16(table, at + 2u64).to_u64() })
+    if stop < start + 4u64 || stop > table.len() { return }
+    let flags = be_u16(table, start)
+    let count = (flags & 4095u16).to_u64()
+    let limit = start + be_u16(table, start + 2u64).to_u64()
+    if count == 0u64 || count > 128u64 || count * xs.len() > 65536u64 || limit > stop { return }
+    let p = limit
+    let shared: Vec<u64> = []
+    if (flags & 32768u16) != 0u16 {
+        let .Some(pts) = packed_points(table[0..stop], mut p, xs.len() + 4u64) else { return }
+        shared = move pts
+    }
+    let dx = Vec.filled<f32>(xs.len(), 0.0)
+    let dy = Vec.filled<f32>(ys.len(), 0.0)
+    let header = start + 4u64
+    for _ in 0..count {
+        if header + 4u64 > limit { return }
+        let size = be_u16(table, header).to_u64()
+        let index = be_u16(table, header + 2u64)
+        header += 4u64
+        let peak = header
+        if (index & 32768u16) != 0u16 { header += axes * 2u64 }
+        else {
+            let idx = index & 4095u16
+            if idx >= be_u16(table, 6u64) { return }
+            peak = be_u32(table, 8u64).to_u64() + idx.to_u64() * axes * 2u64
+        }
+        let limits = header
+        if (index & 16384u16) != 0u16 { header += axes * 4u64 }
+        if peak + axes * 2u64 > table.len() || header > limit || p + size > stop { return }
+        let scale = gvar_scale(table, peak, table[limits..header], coords)
+        let chunk = table[p..p + size]
+        p += size
+        if scale == 0.0 { continue }
+        let pos = 0u64
+        let ids = if (index & 8192u16) != 0u16 {
+            let .Some(pts) = packed_points(chunk, mut pos, xs.len() + 4u64) else { return }
+            move pts
+        } else { shared.clone() }
+        if !tuple_axis(chunk, mut pos, ids, ends, xs, scale, mut dx) || !tuple_axis(chunk, mut pos, ids, ends, ys, scale, mut dy) { return }
+    }
+    // Commit only after checking the entire record, including Y deltas.
+    for k in 0..xs.len() {
+        xs[k] = crimson.core.clamp_f32(xs[k] + dx[k], -32768.0, 32767.0)
+        ys[k] = crimson.core.clamp_f32(ys[k] + dy[k], -32768.0, 32767.0)
+    }
+}

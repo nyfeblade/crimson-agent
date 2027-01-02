@@ -11,6 +11,10 @@ pub struct ImageDimensions {
 }
 
 pub struct StyleTable {
+    // Inline SVG paint declarations are rare. Keep them out of per-node
+    // ComputedStyle and store only overrides of the serialized attributes.
+    pub svg_ranges: Map<u64, (u64, u64)> = Map.new<u64, (u64, u64)>()
+    pub svg_paints: Vec<(str, str)> = []
     pub image_sizes: Map<u64, ImageDimensions> = Map.new<u64, ImageDimensions>()
     pub styles: Vec<ComputedStyle>
     // Empty for the normal, node-indexed table. An agent can opt in to
@@ -888,6 +892,15 @@ priv fn apply_presentational_attrs(
             }
         }
     }
+    if tag == "tr" || tag == "td" || tag == "th" || tag == "tbody" || tag == "thead" || tag == "tfoot" {
+        if doc.get_attr(id, "valign") is .Some(raw) {
+            let valign = crimson.core.ascii_lower(raw.trim())
+            if valign == "top" { st.vertical_align = .Top }
+            else if valign == "middle" { st.vertical_align = .Middle }
+            else if valign == "bottom" { st.vertical_align = .Bottom }
+            else if valign == "baseline" { st.vertical_align = .Baseline }
+        }
+    }
     // Honor explicit `<table cellpadding="N">` (including `cellpadding="0"`) on `<td>`/`<th>` before CSS cascade
     if tag == "td" || tag == "th" {
         let cur = doc.nodes[id.index()].parent
@@ -915,6 +928,7 @@ priv fn apply_presentational_attrs(
 priv struct SavedVariable {
     name: str
     previous: Option<str>
+    for_after: Option<str> = .None
 }
 
 @derive(Copy)
@@ -1013,14 +1027,15 @@ priv fn cascade_styles(
     let shadow_scopes: Vec<CascadeTreeScope> = []
 
     // A depth-first walk can undo variable bindings on exit. Slots may
-    // outlive their subtree, and non-inheriting properties require separate
-    // element and child environments, so keep persistent scopes for those.
+    // outlive their subtree, so keep persistent scopes in shadow trees.
+    // In an ordinary tree only reset the registered properties actually
+    // changed on the current element before descending to its children.
     let var_scopes: Vec<Map<str, str>> = []
     let local_defaults = Map.new<str, str>()
     for sh in sheets {
         for d in sh.local_lengths { local_defaults.insert(d.property.clone(), d.value.clone()) }
     }
-    let scoped_vars = !has_shadows && local_defaults.is_empty()
+    let scoped_vars = !has_shadows
     let saved_vars: Vec<SavedVariable> = []
     var_scopes.push(clone_var_map(local_defaults))
     let child_scope: Vec<u64> = Vec.filled<u64>(n, 0u64)
@@ -1041,6 +1056,13 @@ priv fn cascade_styles(
                 if !list_items.is_empty() { number_children(doc, id, mut list_items, mut styles) }
                 pop_child_counters(mut counters, depth)
                 if has_after && !after_stack.is_empty() {
+                    if !local_defaults.is_empty() {
+                        for i in mark..saved_vars.len() {
+                            if saved_vars[i].for_after is .Some(value) {
+                                var_scopes[0u64].insert(saved_vars[i].name.clone(), value.clone())
+                            }
+                        }
+                    }
                     let after_matched = after_stack.pop() ?? []
                     if doc.is_valid(id) {
                         let idx = id.index()
@@ -1117,6 +1139,13 @@ priv fn cascade_styles(
                 } else if doc.nodes[idx].kind is .Element {
                     let tag = doc.nodes[idx].tag
                     st = apply_ua_defaults(mut st, tag)
+                    // HTML row groups center their cells by default. Rows and
+                    // cells inherit the alignment until a hint or CSS overrides it.
+                    if tag == "tbody" || tag == "thead" || tag == "tfoot" {
+                        st.vertical_align = .Middle
+                    } else if tag == "tr" || tag == "td" || tag == "th" {
+                        st.vertical_align = if parent_st.display is .Table { .Middle } else { parent_st.vertical_align }
+                    }
                     if tag == "a" && doc.has_attribute(id, "href") {
                         st.color = crimson.core.Color.rgb(29u8, 78u8, 216u8)
                         st.text_underline = true
@@ -1314,7 +1343,7 @@ priv fn cascade_styles(
                         }
                         node_var_scope[idx] = new_scope
                         child_scope[idx] = new_scope
-                        let reset = for wi in var_winners {
+                        let reset = !scoped_vars && for wi in var_winners {
                             let vw = lists.var_decls[wi]
                             if local_defaults.lookup(vw.prop).is_some() { break true }
                         } else { false }
@@ -1329,6 +1358,12 @@ priv fn cascade_styles(
                     }
                     let active_scope = node_var_scope[idx]
                     let winners = resolve_winners(lists.matched)
+
+                    if tag == "path" || tag == "rect" || tag == "svg" || tag == "g" || tag == "stop"
+                        || tag == "circle" || tag == "ellipse" || tag == "polyline" || tag == "polygon"
+                        || tag == "line" || tag == "text" || tag == "tspan" || tag == "use" {
+                        collect_svg_paints(doc, idx, lists.matched, winners, var_scopes[active_scope], mut styles)
+                    }
 
                     // Resolve font-relative lengths and logical sides before applying box properties.
                     for wi in winners {
@@ -1418,6 +1453,15 @@ priv fn cascade_styles(
                         has_after = true
                     }
                 }
+                if scoped_vars && !local_defaults.is_empty() {
+                    for i in mark..saved_vars.len() {
+                        let key = saved_vars[i].name
+                        if local_defaults.lookup_str(key) is .Some(initial) {
+                            if has_after { saved_vars[i].for_after = var_scopes[0u64].lookup_str(key) }
+                            var_scopes[0u64].insert(key.clone(), initial.clone())
+                        }
+                    }
+                }
                 styles.visited += 1u64
                 if slot == styles.styles.len() {
                     styles.slots[idx] = slot.to_u32()
@@ -1444,6 +1488,8 @@ priv fn cascade_styles(
     }
 
     StyleTable {
+        svg_ranges: move styles.svg_ranges
+        svg_paints: move styles.svg_paints
         image_sizes: move styles.image_sizes
         visited: styles.visited
         styles: move styles.styles
@@ -1467,4 +1513,36 @@ priv fn cascade_styles(
 /// Compute cascaded & inherited styles for every node in `doc` with default 1024x680 viewport.
 pub fn compute_styles(doc: crimson.dom.Document, sheets: Vec<Stylesheet>) -> StyleTable {
     compute_styles_vp(doc, sheets, 1024.0, 680.0)
+}
+
+priv fn svg_paint_property(name: str) -> bool {
+    name == "fill" || name == "stroke" || name == "stop-color" || name == "stroke-width"
+}
+
+// Inline SVG goes through a standalone renderer after layout. Resolve paint
+// variables while their local custom property scope is still on the stack.
+priv fn collect_svg_paints(doc: crimson.dom.Document, idx: u64, matched: Vec<MatchedDecl>,
+    winners: Vec<u64>, vars: Map<str, str>, mut styles: StyleTable) {
+    let start = styles.svg_paints.len()
+    for wi in winners {
+        let w = matched[wi]
+        if svg_paint_property(w.prop) {
+            let value = resolve_var(w.val, vars)
+            if !value.is_empty() { styles.svg_paints.push((w.prop.clone(), value)) }
+        }
+    }
+    for attr in doc.nodes[idx].attrs {
+        if !svg_paint_property(attr.name) || !attr.value.contains("var(") { continue }
+        // Presentation attributes have lower priority than author rules.
+        let overridden = for i in start..styles.svg_paints.len() {
+            let (key, _) = styles.svg_paints[i]
+            if key == attr.name { break true }
+        } else { false }
+        if !overridden {
+            let value = resolve_var(attr.value, vars)
+            if !value.is_empty() { styles.svg_paints.push((attr.name.clone(), value)) }
+        }
+    }
+    let end = styles.svg_paints.len()
+    if end > start { styles.svg_ranges.insert(idx, (start, end)) }
 }

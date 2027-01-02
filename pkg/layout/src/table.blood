@@ -1,6 +1,12 @@
 /// HTML Table layout engine (2D rowspan/colspan occupancy, auto/explicit column width distribution, border-collapse) (`crimson.layout`).
 namespace crimson.layout
 
+priv fn align_cell_content(mut boxes: Vec<LayoutBox>, idx: u64, delta: f32) {
+    let align = boxes[idx].style.vertical_align
+    let offset = if align is .Middle { delta * 0.5 } else if align is .Bottom { delta } else { 0.0 }
+    if offset > 0.0 { shift_contents(mut boxes, idx, 0.0, offset) }
+}
+
 priv fn collect_table_rows(doc: crimson.dom.Document, styles: crimson.css.StyleTable, container_id: crimson.core.NodeId, mut rows: Vec<crimson.core.NodeId>, depth: u64) {
     if !doc.is_valid(container_id) || depth > 4u64 { return }
     let kids = doc.flat_tree_children(container_id)
@@ -472,6 +478,9 @@ priv fn layout_table_container(
         let bh = boxes[cb.index()].border_rect.h
         if bh < span_h {
             let delta = span_h - bh
+            // Keep the cell background and border at the row origin.
+            // Only its in-flow contents move within the additional space.
+            align_cell_content(mut boxes, cb.index(), delta)
             boxes[cb.index()].content_rect.h += delta
             boxes[cb.index()].padding_rect.h += delta
             boxes[cb.index()].border_rect.h += delta

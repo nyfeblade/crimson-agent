@@ -230,3 +230,39 @@ test "Phase 9C: TransformOrigin2D pivots PushTransform2D around top-left corner 
     assert fb_sc.get_pixel(52u32, 52u32) == crimson.core.Color.rgb(37u8, 99u8, 235u8)
     assert fb_sc.get_pixel(125u32, 65u32) == crimson.core.Color.rgb(37u8, 99u8, 235u8)
 }
+
+test "an exclusion mask clips the positioned child to the border and preserves the backdrop" {
+    let doc = crimson.dom.Document.new()
+    let mask = doc.create_element("div")
+    doc.set_attr(mask, "style", """
+        width:60px;height:30px;position:relative;padding:4px;border-radius:10px;
+        mask-image:linear-gradient(#fff 0 0),linear-gradient(#fff 0 0);
+        mask-clip:content-box,border-box;mask-composite:exclude
+    """)
+    let child = doc.create_element("div")
+    doc.set_attr(child, "style", "position:absolute;inset:0;background:#ff0000")
+    doc.append_child(doc.root, mask)
+    doc.append_child(mask, child)
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = crimson.layout.layout_document(doc, styles, 100.0, 80.0)
+    let dl = build_display_list_with_doc(tree, doc, styles, 0.0)
+    let copy = clone_display_list(dl)
+    let fb = rasterize(copy, 100u32, 80u32, crimson.core.Color.white())
+    assert fb.get_pixel(0u32, 0u32) == crimson.core.Color.white()
+    assert fb.get_pixel(2u32, 20u32) == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert fb.get_pixel(20u32, 20u32) == crimson.core.Color.white()
+    assert fb.get_pixel(67u32, 20u32) == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+}
+
+test "a two-position color stop fills its entire interval" {
+    let doc = crimson.dom.Document.new()
+    let band = doc.create_element("div")
+    doc.set_attr(band, "style", "width:100px;height:20px;background:linear-gradient(90deg,red 0 50%,blue 50% 100%)")
+    doc.append_child(doc.root, band)
+    let styles = crimson.css.compute_styles(doc, [])
+    let tree = crimson.layout.layout_document(doc, styles, 100.0, 20.0)
+    let dl = build_display_list_with_doc(tree, doc, styles, 0.0)
+    let fb = rasterize(dl, 100u32, 20u32, crimson.core.Color.white())
+    assert fb.get_pixel(42u32, 5u32) == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert fb.get_pixel(58u32, 5u32) == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+}

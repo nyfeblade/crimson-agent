@@ -283,6 +283,7 @@ pub fn FontFace.rasterize_glyph(face: FontFace, cp: u32, size_px: f32, style: Ra
 }
 
 pub struct LocalFace {
+    instances: Vec<WebInstance> = []
     pub family: crimson.core.LocalFamily
     pub bold: bool
     pub face: FontFace
@@ -387,6 +388,11 @@ pub fn FontSet.load_owned(mut fs: FontSet, slot: FontSlot, move bytes: Vec<u8>) 
 
 pub fn FontSet.local_index(fs: FontSet, spec: crimson.core.FontSpec) -> Option<u64> {
     if spec.family is .Default { return .None }
+    if spec.family is .Web { slot } {
+        let i = slot.to_u64()
+        if i < fs.local_faces.len() && fs.local_faces[i].family == spec.family { return .Some(i) }
+        return .None
+    }
     for i in 0..fs.local_faces.len() {
         if fs.local_faces[i].family == spec.family && fs.local_faces[i].bold == spec.bold { return .Some(i) }
     }
@@ -516,7 +522,19 @@ priv fn rasterize_missing_glyph(primary: FontFace, cp: u32, phys_size_px: f32, s
 }
 
 pub fn FontSet.glyph_advance_px(fs: FontSet, cp: u32, spec: crimson.core.FontSpec) -> f32 {
-    if fs.local_index(spec) is .Some(i) { if fs.local_faces[i].face.glyph_id(cp) != 0u16 { return fs.local_faces[i].face.advance_px(cp, spec.size_px) } }
+    if fs.local_index(spec) is .Some(i) {
+        let local = fs.local_faces[i]
+        let gid = local.face.glyph_id(cp)
+        if gid != 0u16 {
+            if spec.instance != 0u8 && spec.instance.to_u64() <= local.instances.len() {
+                let inst = local.instances[spec.instance.to_u64() - 1u64]
+                if gid.to_u64() < inst.units.len() {
+                    return inst.units[gid.to_u64()].to_f32() * local.face.scale_for_px(spec.size_px)
+                }
+            }
+            return local.face.advance_px(cp, spec.size_px)
+        }
+    }
     if spec.serif && fs.serif is .Some(f) && f.glyph_id(cp) != 0u16 { return f.advance_px(cp, spec.size_px) }
     if spec.monospace {
         if fs.mono is .Some(f) {
@@ -572,7 +590,7 @@ priv fn css_line_metrics(face: FontFace, size: f32, include_gap: bool) -> (f32, 
     let scale = face.scale_for_px(size)
     let asc = ascent.to_f32() * scale
     let height = (ascent.to_f32() - descent.to_f32() + gap.to_f32()) * scale
-    if !include_gap && ascent > descent {
+    if (!include_gap || gap == 0i16) && ascent > descent {
         let above = (asc + 0.5).to_i64().to_f32()
         let below = (0.5 - descent.to_f32() * scale).to_i64().to_f32()
         return (above, above + below)
@@ -677,6 +695,16 @@ priv fn measure_with_fallback(primary: FontFace, fb: FontFace, text: str, size_p
 
 pub fn FontSet.text_width(fs: FontSet, text: str, spec: crimson.core.FontSpec) -> f32 {
     if fs.local_index(spec) is .Some(i) {
+        if spec.instance != 0u8 && spec.instance.to_u64() <= fs.local_faces[i].instances.len() {
+            let width: f32 = 0.0
+            let prev = 0u32
+            for cp in text.chars() {
+                if prev != 0u32 { width += fs.kern_advance_px(prev, cp, spec) }
+                width += fs.glyph_advance_px(cp, spec)
+                prev = cp + 0u32
+            }
+            return width
+        }
         if fs.regular is .Some(r) { return measure_with_fallback(fs.local_faces[i].face, r, text, spec.size_px, 0.0) }
         return measure_single_face_with_symbols(fs.local_faces[i].face, text, spec.size_px, 0.0)
     }
@@ -735,7 +763,16 @@ priv fn rasterize_with_fallback_chain(fs: FontSet, cp: u32, spec: crimson.core.F
     let bold = RasterStyle { x_phase: phase, fake_bold: false, fake_italic: spec.italic }
     let italic = RasterStyle { x_phase: phase, fake_bold: spec.bold, fake_italic: false }
     if fs.local_index(spec) is .Some(i) && fs.local_faces[i].face.glyph_id(cp) != 0u16 {
-        return .Some(fs.local_faces[i].face.rasterize_glyph(cp, phys_size_px, bold))
+        let local = fs.local_faces[i]
+        if spec.instance != 0u8 && spec.instance.to_u64() <= local.instances.len() {
+            let gid = local.face.glyph_id(cp)
+            let coords = local.instances[spec.instance.to_u64() - 1u64].coords
+            if local.face.glyph_outline(gid, coords) is .Some(outline) {
+                let advance = fs.glyph_advance_px(cp, spec) * phys_size_px / crimson.core.max_f32(1.0, spec.size_px)
+                return .Some(rasterize_outline(outline, advance, local.face.scale_for_px(phys_size_px), bold))
+            }
+        }
+        return .Some(local.face.rasterize_glyph(cp, phys_size_px, bold))
     }
     if spec.serif && fs.serif is .Some(f) && f.glyph_id(cp) != 0u16 {
         return .Some(f.rasterize_glyph(cp, phys_size_px, style))
@@ -780,6 +817,8 @@ pub fn FontSet.get_or_rasterize(mut fs: FontSet, cp: u32, spec: crimson.core.Fon
         .Verdana => 16u64
         .Georgia => 32u64
         .HelveticaNeue => 48u64
+        .HoeflerText => 8192u64
+        .Web { slot } => (4u64 + slot.to_u64()) << 4u64
     }
     let style_bits: u64 = family_bits | (if spec.serif { 8u64 } else { 0u64 })
         | (if spec.monospace { 4u64 } else { 0u64 })
@@ -787,7 +826,9 @@ pub fn FontSet.get_or_rasterize(mut fs: FontSet, cp: u32, spec: crimson.core.Fon
         | (if spec.italic { 1u64 } else { 0u64 })
     let sz_q = (phys_size_px * 2.0 + 0.5).to_u64()
     let phase = x_phase & 3u8
-    let key = (style_bits << 50u64) | ((sz_q & 0xFFFFu64) << 34u64) | (cp.to_u64() << 2u64) | phase.to_u64()
+    // Bits 23–30 separate variation instances. Unicode occupies bits 2–22.
+    let key = (style_bits << 50u64) | ((sz_q & 0xFFFFu64) << 34u64)
+        | (spec.instance.to_u64() << 23u64) | (cp.to_u64() << 2u64) | phase.to_u64()
 
     if fs.cache_index.lookup(key) is .Some(slot) {
         fs.cache_clock += 1u64

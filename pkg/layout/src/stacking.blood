@@ -69,6 +69,7 @@ priv fn creates_context(st: crimson.css.ComputedStyle, indexed: bool) -> bool {
     indexed || st.position is .Fixed || st.position is .Sticky
         || st.opacity < 1.0 || st.has_transform || st.has_filter || st.has_backdrop_filter
         || st.isolation || st.inset_clip.active || st.sr_clipped || st.perspective_px > 0.0
+        || (st.mask_opaque_pair && st.mask_border_content && st.mask_exclude)
         || st.will_change_layer || !(st.mix_blend_mode is .Normal)
 }
 

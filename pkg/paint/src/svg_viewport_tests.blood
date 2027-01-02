@@ -1,0 +1,15 @@
+namespace crimson.paint
+
+test "nested SVG viewports position shapes inside the parent coordinate space" {
+    let src = std.bytes.of_str("""
+    <svg width="60" height="60" viewBox="0 0 60 60">
+      <svg y="20" width="20" height="30" viewBox="-5 -5 10 10">
+        <rect x="-5" y="-5" width="10" height="10" fill="#ff0000"/>
+      </svg>
+    </svg>
+    """)
+    let .Some(im) = move render_svg_decoded(src.view_of(), 60u32, 60u32, crimson.core.Color.black()) else { assert false; return }
+    assert im.rgba[3u64] == 0u8
+    assert im.rgba[(60u64 * 22u64 + 8u64) * 4u64 + 3u64] == 0u8
+    assert im.rgba[(60u64 * 28u64 + 8u64) * 4u64] == 255u8
+}

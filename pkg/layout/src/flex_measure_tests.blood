@@ -1,0 +1,14 @@
+namespace crimson.layout
+
+test "single flex row centers items after minimum height clamping" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    doc.append_child(doc.root, row)
+    doc.set_attr(row, "style", "display:flex;align-items:center;min-height:80px")
+    let child = doc.create_element("div")
+    doc.append_child(row, child)
+    doc.set_attr(child, "style", "height:20px;width:10px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 300.0, 220.0)
+    let .Some(rc) = tree.get_bounding_client_rect(child) else { assert false; return }
+    assert rc.y == 30.0
+}

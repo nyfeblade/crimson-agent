@@ -414,6 +414,46 @@ priv fn attr_parts(inner: str) -> (str, u8, Option<u64>) {
     (aname.clone(), op, eq_idx)
 }
 
+// Selectors 4 :lang() uses extended language filtering. A singleton
+// starts an extension and cannot be skipped when matching later subtags.
+priv fn language_matches(tag: str, range: str) -> bool {
+    if range.is_empty() || tag.is_empty() { return range == tag }
+    if range == "*" || tag == range { return true }
+    if !range.contains("-") { return tag.starts_with("$range-") }
+    let want = range.split("-")
+    let parts = tag.split("-")
+    if want[0u64] != "*" && want[0u64] != parts[0u64] { return false }
+    let i = 1u64
+    for w in 1..want.len() {
+        if want[w] == "*" { continue }
+        while i < parts.len() && parts[i] != want[w] {
+            if parts[i].len() == 1u64 { return false }
+            i += 1u64
+        }
+        if i == parts.len() { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn matches_lang(doc: crimson.dom.Document, id: crimson.core.NodeId, args: str) -> bool {
+    let ancestor = id
+    let language = ""
+    for _ in 0..doc.nodes.len() {
+        if !doc.is_valid(ancestor) { break }
+        if doc.get_attr(ancestor, "lang") is .Some(value) {
+            language = crimson.core.ascii_lower(value)
+            break
+        }
+        let node = doc.nodes[ancestor.index()]
+        ancestor = if node.kind is .ShadowRoot { node.shadow_host } else { node.parent }
+    }
+    for arg in split_top_level(args, 44u8) {
+        if !arg.trim().is_empty() && language_matches(language, crimson.core.ascii_lower(unquote_css_str(arg))) { return true }
+    }
+    false
+}
+
 priv fn matches_attr_expr(doc: crimson.dom.Document, id: crimson.core.NodeId, raw_inner: str) -> bool {
     let inner = raw_inner.trim()
     if inner.is_empty() { return false }
@@ -948,6 +988,9 @@ priv fn matches_simple_depth_scoped(
             if pseudo == "root" {
                 spec.class_attr += 1u32
                 if !is_root_element(doc, id) { return (false, spec) }
+            } else if pseudo == "lang" {
+                spec.class_attr += 1u32
+                if !matches_lang(doc, id, arg) { return (false, spec) }
             } else if pseudo == "link" || pseudo == "any-link" {
                 spec.class_attr += 1u32
                 if (elem_tag != "a" && elem_tag != "area") || doc.get_attr(id, "href").is_none() { return (false, spec) }

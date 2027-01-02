@@ -1,0 +1,151 @@
+/// Resolve @font-face only for viewport exports. All references are local to
+/// one capture, so a page cannot select a font installed by another session.
+namespace crimson.agent
+
+priv fn collect_faces(source: str, base: str, page: crimson.engine.Page, mut budget: u64, mut faces: Vec<crimson.css.CssFontFace>) {
+    if source.is_empty() || source.len() > budget { return }
+    budget -= source.len()
+    let found = crimson.css.extract_font_faces(source, base, page.viewport_w, page.viewport_h)
+    for face in move found {
+        if faces.len() >= 256u64 { break }
+        faces.push(move face)
+    }
+}
+
+priv fn export_faces(b: Browser, page: crimson.engine.Page) -> Vec<crimson.css.CssFontFace> {
+    let faces: Vec<crimson.css.CssFontFace> = []
+    let remaining = 8388608u64
+    for id in page.doc.query_selector_all("style,link") {
+        if remaining == 0u64 || faces.len() >= 256u64 { break }
+        if page.doc.nodes[id.index()].tag == "style" {
+            let media = page.doc.get_attr(id, "media") ?? ""
+            if !media.is_empty() && !crimson.css.eval_media_query(media, page.viewport_w, page.viewport_h) { continue }
+            let mime = page.doc.get_attr(id, "type") ?? ""
+            if !mime.is_empty() && crimson.core.ascii_lower(mime.trim()) != "text/css" { continue }
+            collect_faces(page.doc.text_content(id), page.doc.base_url, page, mut remaining, mut faces)
+        } else {
+            let base = crimson.engine.projected_stylesheet_url(page.doc, id, page.viewport_w, page.viewport_h)
+            for sheet in b.loaded_styles {
+                if sheet.url == base {
+                    collect_faces(sheet.source, base, page, mut remaining, mut faces)
+                    break
+                }
+            }
+        }
+    }
+    move faces
+}
+
+// A stylesheet grant does not grant font access. Fetch anonymously and
+// enforce font-src even for data URLs and the CLI's loopback fixture.
+priv fn font_bytes(mut b: Browser, href: str) -> Option<Vec<u8>> needs { Https, http.Client, std.sys.Clock } {
+    let local = b.live_origin.starts_with("http://127.0.0.1:") && permitted(b.live_origin, href)
+    let prepared = if local { b.policy.prepare_request_url(href, .Font) } else { b.policy.prepare_resource(href, .Font) }
+    let .Ok(url) = prepared else { return .None }
+    if url.starts_with("data:") {
+        if url.len() > 1500000u64 { return .None }
+        let .Some((_, bytes)) = crimson.net.decode_data_uri(url) else { return .None }
+        return .Some(move bytes)
+    }
+    if !permitted(b.live_origin, url) { return .None }
+    let jar = crimson.net.CookieJar.with_max(1u64)
+    let .Ok(res) = get(b.live_origin, url, mut jar) else { return .None }
+    let mime = crimson.core.ascii_lower(res.content_type)
+    if res.status != 200u16 || !(mime.starts_with("font/") || mime.starts_with("application/font")
+        || mime.starts_with("application/x-font") || mime == "application/octet-stream") { return .None }
+    .Some(move res.body)
+}
+
+@derive(Copy)
+priv struct FaceUse {
+    list_id: u32
+    weight: u16
+    optical_size: f32
+    instance: u8 = 0u8
+    italic: bool
+    face: u64
+    slot: Option<u8> = .None
+}
+
+priv fn visible_faces(page: crimson.engine.Page, faces: Vec<crimson.css.CssFontFace>) -> Vec<FaceUse> {
+    let uses: Vec<FaceUse> = []
+    for box in page.layout.boxes {
+        if box.style.visibility_hidden || box.style.opacity == 0.0 { continue }
+        for run in box.text_runs {
+            if run.y + run.h <= page.scroll_y || run.y >= page.scroll_y + page.viewport_h ||
+                run.x + run.w <= page.scroll_x || run.x >= page.scroll_x + page.viewport_w { continue }
+            let st = page.styles.get(run.node)
+            if st.font_list_id == 0u32 || st.font_list_id.to_u64() > page.styles.interned_names.len() { continue }
+            let optical_size = if st.font_optical_sizing { st.font_size } else { 0.0 }
+            let known = for item in uses {
+                if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.optical_size == optical_size {
+                    break true
+                }
+            } else { false }
+            if known { continue }
+            let sample = 0u32
+            for cp in run.text.chars() { if cp > 32u32 { sample = cp + 0u32; break } }
+            if sample == 0u32 { continue }
+            let names = page.styles.interned_names[st.font_list_id.to_u64() - 1u64]
+            let .Some(index) = crimson.css.select_font_face(faces, names, st.font_weight.to_u32(), st.font_italic, sample) else { continue }
+            uses.push(FaceUse { list_id: st.font_list_id, weight: st.font_weight, optical_size, italic: st.font_italic, face: index })
+            if uses.len() >= 32u64 { return move uses }
+        }
+    }
+    move uses
+}
+
+priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fonts: crimson.font.FontSet) -> bool needs { Https, http.Client, std.sys.Clock } {
+    if !b.exporting || page.styles.interned_names.is_empty() { return false }
+    let faces = export_faces(b, page)
+    if faces.is_empty() { return false }
+    let uses = visible_faces(page, faces)
+    let seen: Map<str, u64> = Map.new<str, u64>()
+    let budget = 4194304u64
+    let changed = false
+    for i in 0..uses.len() {
+        for href in faces[uses[i].face].urls {
+            if seen.lookup_str(href) is .Some(prev) {
+                if prev < 256u64 { uses[i].slot = .Some(prev.to_u8()); break }
+                continue
+            }
+            if seen.len() >= 8u64 || budget == 0u64 { break }
+            seen.insert(href.clone(), 256u64)
+            let .Some(bytes) = font_bytes(mut b, href) else { continue }
+            if bytes.len() > 1048576u64 { continue }
+            let .Some(sfnt) = crimson.woff2.decode_web_font_capped(bytes.view_of(), budget) else { continue }
+            if sfnt.len() > budget { continue }
+            let size = sfnt.len()
+            let slot = fonts.local_faces.len().to_u8()
+            let spec = crimson.core.FontSpec { family: .Web { slot } }
+            if !fonts.load_local(spec, move sfnt) { continue }
+            budget -= size
+            seen.insert(href.clone(), slot.to_u64())
+            uses[i].slot = .Some(slot)
+            changed = true
+            break
+        }
+        if uses[i].slot.is_none() { b.font_unavailable = true }
+    }
+    if !changed { return false }
+    for i in 0..uses.len() {
+        let item = uses[i]
+        if item.slot is .Some(slot) {
+            uses[i].instance = fonts.prepare_web_instance(slot, item.weight, item.optical_size)
+        }
+    }
+    for i in 0..page.styles.styles.len() {
+        let st = page.styles.styles[i]
+        if st.font_list_id == 0u32 { continue }
+        for item in uses {
+            if item.list_id != st.font_list_id || item.weight != st.font_weight || item.italic != st.font_italic { continue }
+            if item.optical_size != (if st.font_optical_sizing { st.font_size } else { 0.0 }) { continue }
+            if item.slot is .Some(slot) {
+                page.styles.styles[i].font_family = .Web { slot }
+                page.styles.styles[i].font_instance = item.instance
+            }
+            break
+        }
+    }
+    true
+}

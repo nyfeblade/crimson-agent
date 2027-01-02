@@ -1,0 +1,34 @@
+namespace crimson.layout
+
+test "a first block margin collapses through a parent with no vertical padding" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.set_attr(body, "style", "margin:8px 0")
+    doc.append_child(doc.root, body)
+    let section = doc.create_element("section")
+    doc.set_attr(section, "style", "padding:0 10px")
+    doc.append_child(body, section)
+    let first = doc.create_element("div")
+    doc.set_attr(first, "style", "height:25px;margin-top:30px")
+    doc.append_child(section, first)
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 300.0, 120.0)
+    for node in [body, section, first] {
+        let .Some(rect) = tree.get_bounding_client_rect(node) else { assert false; return }
+        assert rect.y == 30.0
+        assert rect.h == 25.0
+    }
+}
+
+test "block SVG intrinsic width is resolved before horizontal auto margins" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.append_child(doc.root, body)
+    let mark = doc.create_element("svg")
+    doc.set_attr(mark, "style", "display:block;margin:0 auto")
+    doc.set_attr(mark, "width", "60")
+    doc.set_attr(mark, "height", "20")
+    doc.append_child(body, mark)
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 300.0, 120.0)
+    let .Some(rect) = tree.get_bounding_client_rect(mark) else { assert false; return }
+    assert rect.x == 120.0 && rect.w == 60.0
+}

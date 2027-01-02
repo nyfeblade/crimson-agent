@@ -46,6 +46,7 @@ pub struct FontFace {
     pub has_os2_typo: bool = false
     pub use_typo_metrics: bool = false
     pub weight_class: u16 = 400u16
+    pub x_height: i16 = 0i16
     pub underline_position: i16 = -100i16
     pub underline_thickness: i16 = 50i16
     pub has_post_metrics: bool = false
@@ -456,6 +457,8 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
         has_os2_typo
         use_typo_metrics
         weight_class
+        x_height: if os2_off > 0u64 && os2_len >= 88u64 && os2_off + 88u64 <= bytes.len()
+            && be_u16(bytes, os2_off) >= 2u16 { be_i16(bytes, os2_off + 86u64) } else { 0i16 }
         underline_position
         underline_thickness
         has_post_metrics
@@ -694,7 +697,7 @@ priv fn glyph_byte_range(face: FontFace, gid: u16) -> (u64, u64) {
     }
 }
 
-priv fn load_glyph_contours(face: FontFace, gid: u16, mut out: Vec<Contour>, depth: u64) {
+priv fn load_glyph_contours(face: FontFace, gid: u16, mut out: Vec<Contour>, depth: u64, coords: Vec<f32> = []) {
     if depth > 8u64 { return }
     let (o0, o1) = glyph_byte_range(face, gid)
     if o1 <= o0 || o0 + 10u64 > face.glyf_len { return }
@@ -783,6 +786,10 @@ priv fn load_glyph_contours(face: FontFace, gid: u16, mut out: Vec<Contour>, dep
             ys.push(cur_y.to_f32())
         }
 
+        if !coords.is_empty() {
+            let (start, stop) = variation_table(b, 0x67766172u32)
+            if start < stop { vary_simple_glyph(b[start..stop], gid, coords, ends, mut xs, mut ys) }
+        }
         let start_pt: u64 = 0u64
         for ci in 0..nc {
             let end_pt = ends[ci]
@@ -871,7 +878,7 @@ priv fn load_glyph_contours(face: FontFace, gid: u16, mut out: Vec<Contour>, dep
 }
 
 /// Extract the full TrueType (`glyf`) or OpenType CFF (`CFF `) vector outline for glyph `gid`.
-pub fn FontFace.glyph_outline(face: FontFace, gid: u16) -> Option<GlyphOutline> {
+pub fn FontFace.glyph_outline(face: FontFace, gid: u16, coords: Vec<f32> = []) -> Option<GlyphOutline> {
     if face.is_cff {
         return cff_glyph_outline(face, gid)
     }
@@ -885,7 +892,18 @@ pub fn FontFace.glyph_outline(face: FontFace, gid: u16) -> Option<GlyphOutline> 
     let x_max = be_i16(b, base + 6u64)
     let y_max = be_i16(b, base + 8u64)
     let contours: Vec<Contour> = []
-    load_glyph_contours(face, gid, mut contours, 0u64)
+    load_glyph_contours(face, gid, mut contours, 0u64, coords)
+    if !coords.is_empty() && be_i16(b, base) > 0i16 {
+        // Default bounds can clip the stem of a heavier instance.
+        for c in contours {
+            for pt in c.points {
+                if pt.x < x_min.to_f32() { x_min = glyph_floor(pt.x).to_i16() }
+                if pt.x > x_max.to_f32() { x_max = (-glyph_floor(-pt.x)).to_i16() }
+                if pt.y < y_min.to_f32() { y_min = glyph_floor(pt.y).to_i16() }
+                if pt.y > y_max.to_f32() { y_max = (-glyph_floor(-pt.y)).to_i16() }
+            }
+        }
+    }
     if contours.is_empty() { return .None }
     .Some(GlyphOutline { x_min, y_min, x_max, y_max, contours: move contours })
 }

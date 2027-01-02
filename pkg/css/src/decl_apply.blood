@@ -11,6 +11,7 @@ pub fn is_monospace_family(family: str) -> bool {
 priv fn local_family(name: str) -> crimson.core.LocalFamily {
     for token in name.split(",") {
         let family = token.trim()
+        if family == "hoefler text" || family == "\"hoefler text\"" || family == "'hoefler text'" { return .HoeflerText }
         if family == "verdana" || family == "'verdana'" || family == "\"verdana\"" { return .Verdana }
         if family == "georgia" || family == "'georgia'" || family == "\"georgia\"" { return .Georgia }
         if family == "helvetica neue" || family == "'helvetica neue'" || family == "\"helvetica neue\"" { return .HelveticaNeue }
@@ -179,8 +180,15 @@ priv fn apply_decl(
     } else if prop == "min-width" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.min_width = l }
     } else if prop == "max-width" {
-        if lv == "none" { st.max_width = .Auto }
-        else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.max_width = l }
+        if lv == "none" { st.max_width = .Auto; st.max_width_ch = 0.0 }
+        else if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
+            st.max_width = l
+            // Keep the source unit until the font is available for layout.
+            st.max_width_ch = 0.0
+            if lv.ends_with("ch") && parse_css_f64(lv[0..lv.len() - 2u64].trim()) is .Some(n) {
+                st.max_width_ch = n.to_f32()
+            }
+        }
     } else if prop == "min-height" {
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.min_height = l }
     } else if prop == "max-height" {
@@ -308,11 +316,21 @@ priv fn apply_decl(
         st.font_mono = false
         st.font_serif = is_serif_family(lv)
         st.font_family = .Default
+        st.font_list_id = 0u32
+        st.font_weight = 400u16
+        st.font_optical_sizing = true
+        st.font_bold = false
+        st.font_italic = false
         // Parse shorthand e.g. `bold 16px/1.6 system-ui, sans-serif`
         for part in split_top_level_ws(val) {
             let tp = crimson.core.ascii_lower(part.trim())
             if tp.is_empty() { continue }
-            if tp == "bold" || tp == "700" || tp == "600" { st.font_bold = true }
+            let weight = std.num.parse_u64(tp) ?? 0u64
+            if tp == "bold" || tp == "bolder" { st.font_bold = true; st.font_weight = 700u16 }
+            else if weight > 0u64 && weight <= 1000u64 {
+                st.font_weight = weight.to_u16()
+                st.font_bold = st.font_weight >= 600u16
+            }
             else if tp == "italic" || tp == "oblique" { st.font_italic = true }
             else if tp.contains("mono") || tp.contains("courier") { st.font_mono = true }
             else if tp.contains("/") && !tp.starts_with("calc(") && !tp.starts_with("clamp(") && !tp.starts_with("min(") && !tp.starts_with("max(") {
@@ -325,14 +343,22 @@ priv fn apply_decl(
                         if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
                     }
                     apply_line_height(mut st, lh_part, root_font_px, vp_w, vp_h)
-                    if (try { lv.find(tp)? }) is .Ok(pos) { st.font_family = local_family(lv[pos + tp.len()..lv.len()]) }
+                    if (try { lv.find(tp)? }) is .Ok(pos) {
+                        let list = lv[pos + tp.len()..lv.len()]
+                        st.font_family = local_family(list)
+                        st.font_list_id = intern_style_name(mut arena, list)
+                    }
                 }
             } else if tp.ends_with("px") || tp.ends_with("rem") || tp.ends_with("em") || tp.ends_with("pt")
                 || tp.ends_with("ch") || tp.ends_with("vw") || tp.ends_with("vh")
                 || tp.starts_with("calc(") || tp.starts_with("clamp(") || tp.starts_with("min(") || tp.starts_with("max(")
             {
                 if parse_length_full(tp, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                    if (try { lv.find(tp)? }) is .Ok(pos) { st.font_family = local_family(lv[pos + tp.len()..lv.len()]) }
+                    if (try { lv.find(tp)? }) is .Ok(pos) {
+                        let list = lv[pos + tp.len()..lv.len()]
+                        st.font_family = local_family(list)
+                        st.font_list_id = intern_style_name(mut arena, list)
+                    }
                     let px = Length.resolve_px(l, elem_font_px, 16.0)
                     if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
                 }
@@ -649,9 +675,19 @@ priv fn apply_decl(
             st.grad_start = gdef.stops[0u64].color
             st.grad_end = gdef.stops[sn - 1u64].color
             st.grad_horiz = (gdef.angle_deg >= 45.0 && gdef.angle_deg < 135.0) || (gdef.angle_deg >= 225.0 && gdef.angle_deg < 315.0)
-            arena.gradients.push(move gdef)
-            st.gradient_id = arena.gradients.len().to_u32()
-            st.bg_image_url_id = 0u32
+            // An entirely transparent gradient contributes no pixels.
+            // Preserve the URL layer that supplies the actual image.
+            let clear = for stop in gdef.stops {
+                if !stop.color.is_transparent() { break false }
+            } else { true }
+            if clear && extract_css_url(val) is .Some(bg_url) {
+                st.gradient_id = 0u32
+                st.bg_image_url_id = intern_style_name(mut arena, bg_url)
+            } else {
+                arena.gradients.push(move gdef)
+                st.gradient_id = arena.gradients.len().to_u32()
+                st.bg_image_url_id = 0u32
+            }
         } else if extract_css_url(val) is .Some(bg_url) {
             st.grad_start = crimson.core.Color.transparent()
             st.grad_end = crimson.core.Color.transparent()
@@ -827,16 +863,21 @@ priv fn apply_decl(
             let px = Length.resolve_px(l, elem_font_px, 16.0)
             if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
         }
+    } else if prop == "font-optical-sizing" {
+        if lv == "auto" || lv == "none" { st.font_optical_sizing = lv == "auto" }
     } else if prop == "font-weight" {
-        if lv == "bold" || lv == "bolder" || lv == "600" || lv == "700" || lv == "800" || lv == "900" {
-            st.font_bold = true
-        } else if lv == "normal" || lv == "lighter" || lv == "400" || lv == "300" || lv == "200" || lv == "100" {
-            st.font_bold = false
+        let weight = if lv == "bold" || lv == "bolder" { 700u64 }
+            else if lv == "normal" || lv == "lighter" { 400u64 }
+            else { std.num.parse_u64(lv) ?? 0u64 }
+        if weight >= 1u64 && weight <= 1000u64 {
+            st.font_weight = weight.to_u16()
+            st.font_bold = weight >= 600u64
         }
     } else if prop == "font-style" {
         st.font_italic = lv == "italic" || lv == "oblique"
     } else if prop == "font-family" {
         st.font_family = local_family(lv)
+        st.font_list_id = intern_style_name(mut arena, lv)
         st.font_mono = is_monospace_family(val)
         st.font_serif = is_serif_family(lv)
     } else if prop == "line-height" {
@@ -898,6 +939,9 @@ priv fn apply_decl(
         }
     } else if prop == "text-decoration-color" {
         if parse_color_with_current(val, st.color) is .Some(c) { st.text_decoration_color = c }
+    } else if prop == "text-wrap" || prop == "text-wrap-style" {
+        if lv == "balance" { st.balance_lines = true }
+        else if lv == "auto" || (prop == "text-wrap" && lv == "wrap") { st.balance_lines = false }
     } else if prop == "white-space" {
         if lv == "pre" { st.white_space = .Pre }
         else if lv == "pre-wrap" || lv == "break-spaces" { st.white_space = .PreWrap }

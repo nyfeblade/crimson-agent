@@ -136,11 +136,11 @@ priv fn is_known_css_property(p: str) -> bool {
         || p == "background-size" || p == "background-attachment" || p == "background-repeat" || p == "background-position"
         || p == "background-position-x" || p == "background-position-y" || p == "box-shadow" || p == "color"
         || p == "accent-color" || p == "object-fit" || p == "counter-reset" || p == "counter-increment" || p == "counter-set"
-        || p == "opacity" || p == "font" || p == "font-size" || p == "font-weight" || p == "font-style"
+        || p == "opacity" || p == "font" || p == "font-size" || p == "font-weight" || p == "font-style" || p == "font-optical-sizing"
         || p == "font-family" || p == "line-height" || p == "text-align" || p == "text-transform"
         || p == "text-decoration" || p == "text-decoration-line" || p == "text-decoration-color"
         || p == "text-decoration-thickness" || p == "text-decoration-style" || p == "text-underline-offset"
-        || p == "white-space" || p == "text-overflow"
+        || p == "white-space" || p == "text-overflow" || p == "text-wrap" || p == "text-wrap-style"
         || p == "word-break" || p == "overflow-wrap" || p == "word-wrap" || p == "letter-spacing"
         || p == "vertical-align" || p == "aspect-ratio" || p == "float" || p == "clear" || p == "transform" || p == "perspective"
         || p == "list-style" || p == "list-style-type" || p == "list-style-position" || p == "grid-template-columns" || p == "grid-template-rows"
@@ -174,6 +174,7 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
     if !is_known_css_property(p) { return false }
     if lv == "inherit" || lv == "initial" || lv == "unset" || lv.contains("var(") { return true }
 
+    if p == "font-optical-sizing" { return lv == "auto" || lv == "none" }
     if p == "display" {
         return lv == "none" || lv == "block" || lv == "inline" || lv == "inline-block"
             || lv == "flex" || lv == "inline-flex" || lv == "grid" || lv == "inline-grid"
@@ -234,6 +235,9 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
             || lv.contains("brightness(") || lv.contains("contrast(")
             || lv.contains("invert(") || lv.contains("saturate(")
             || lv.contains("opacity(")
+    }
+    if p == "text-wrap-style" || p == "text-wrap" {
+        return lv == "balance" || lv == "auto" || (p == "text-wrap" && lv == "wrap")
     }
     if p == "white-space" {
         return lv == "normal" || lv == "nowrap" || lv == "pre" || lv == "pre-wrap"

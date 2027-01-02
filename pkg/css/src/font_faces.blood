@@ -1,0 +1,231 @@
+/// Capture-time web font discovery. No fetch, local font lookup, or change to the cascade.
+namespace crimson.css
+
+@derive(Copy)
+priv struct FontCoverage {
+    first: u32
+    last: u32
+}
+
+pub struct CssFontFace {
+    pub family: str = ""
+    pub weight_min: u32 = 400u32
+    pub weight_max: u32 = 400u32
+    pub italic: bool = false
+    pub urls: Vec<str> = []
+    pub media_query: str = ""
+    ranges: Vec<FontCoverage> = []
+}
+
+pub fn CssFontFace.covers(face: CssFontFace, codepoint: u32) -> bool {
+    if codepoint > 0x10ffffu32 { return false }
+    if face.ranges.is_empty() { return true }
+    for span in face.ranges {
+        if codepoint >= span.first && codepoint <= span.last { return true }
+    }
+    false
+}
+
+priv fn face_prefix(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        if crimson.core.ascii_lower_byte(s.byte(i)) != prefix.byte(i) { return false }
+    }
+    true
+}
+
+// U+416, U+400-4FF and U+4??. Wildcards are allowed only at the end.
+priv fn unicode_span(s: str) -> Option<FontCoverage> {
+    if s.len() < 3u64 || s.len() > 15u64 || !face_prefix(s, "u+") { return .None }
+    let first = 0u32
+    let last = 0u32
+    let wildcard = false
+    let dash = 0u64
+    for i in 2..s.len() {
+        let b = s.byte(i)
+        if b == 45u8 && !wildcard && dash == 0u64 && i > 2u64 && i + 1u64 < s.len() {
+            dash = i
+            last = 0u32
+            continue
+        }
+        if (dash == 0u64 && i >= 8u64) || (dash != 0u64 && i > dash + 6u64) { return .None }
+        last *= 16u32
+        if b == 63u8 && dash == 0u64 {
+            wildcard = true
+            last += 15u32
+            first *= 16u32
+        } else if !wildcard && crimson.core.is_ascii_hex(b) {
+            last += crimson.core.hex_val(b).to_u32()
+            if dash == 0u64 { first = last }
+        } else { return .None }
+    }
+    if first > last || last > 0x10ffffu32 { return .None }
+    .Some(FontCoverage { first, last })
+}
+
+priv fn face_weight(value: str) -> u32 {
+    if value == "normal" { return 400u32 }
+    if value == "bold" { return 700u32 }
+    let w = std.num.parse_u64(value) ?? 0u64
+    if w > 1000u64 { return 0u32 }
+    w.to_u32()
+}
+
+priv fn face_sources(value: str, base: Option<crimson.core.Url>) -> Vec<str> {
+    let urls: Vec<str> = []
+    for part in split_top_level(value, 44u8) {
+        if urls.len() >= 8u64 { break }
+        // local() is deliberately outside this API. Preserve path case and
+        // alternative order, including format() hints without whitespace.
+        if part.len() < 6u64 || !face_prefix(part, "url(") { continue }
+        let .Some(raw) = extract_css_url(part) else { continue }
+        if face_prefix(raw, "data:") {
+            if raw.len() > 6u64 { urls.push(move raw) }
+            continue
+        }
+        if raw.len() > 8192u64 { continue }
+        if base is .Some(root) {
+            if crimson.core.Url.resolve(root, raw) is .Some(url) { urls.push(url.to_string()) }
+        } else if raw.contains("://") {
+            if crimson.core.Url.parse(raw) is .Some(url) { urls.push(url.to_string()) }
+        }
+    }
+    move urls
+}
+
+priv fn parse_font_face(body: str, base: Option<crimson.core.Url>, media: str) -> Option<CssFontFace> {
+    let face = CssFontFace { media_query: media.clone() }
+    // Don't lowercase a src value. It may include an entire base64 font.
+    for descriptor in split_top_level(body, 59u8) {
+        let .Ok(colon) = try { descriptor.find(":")? } else { continue }
+        let key = crimson.core.ascii_lower(descriptor[0..colon].trim())
+        let value = descriptor[colon + 1u64..descriptor.len()].trim()
+        if value.is_empty() { continue }
+        if key == "font-family" && value.len() <= 256u64 {
+            let quoted = value.starts_with("'") || value.starts_with("\"")
+            if !quoted && value.contains(",") { continue }
+            let name = if quoted { strip_keyframe_name_quotes(value) } else { crimson.core.collapse_whitespace(value) }
+            face.family = crimson.core.ascii_lower(decode_css_escapes(move name, quoted))
+        } else if key == "src" {
+            face.urls = face_sources(value, base)
+        } else if key == "font-weight" && value.len() <= 64u64 {
+            let parts = split_top_level_ws(crimson.core.ascii_lower(value))
+            if parts.is_empty() || parts.len() > 2u64 { continue }
+            let a = face_weight(parts[0u64])
+            let b = if parts.len() > 1u64 { face_weight(parts[1u64]) } else { a }
+            if a > 0u32 && b > 0u32 {
+                face.weight_min = if a < b { a } else { b }
+                face.weight_max = if a > b { a } else { b }
+            }
+        } else if key == "font-style" && value.len() <= 64u64 {
+            let style = crimson.core.ascii_lower(value)
+            face.italic = style == "italic" || style == "oblique" || style.starts_with("oblique ")
+        } else if key == "unicode-range" {
+            if value.len() > 4096u64 { return .None }
+            let ranges: Vec<FontCoverage> = []
+            for text in split_top_level(value, 44u8) {
+                if ranges.len() >= 128u64 { return .None }
+                let .Some(span) = unicode_span(text) else { return .None }
+                ranges.push(span)
+            }
+            if ranges.is_empty() { return .None }
+            face.ranges = move ranges
+        }
+    }
+    if face.family.is_empty() || face.urls.is_empty() { return .None }
+    .Some(move face)
+}
+
+// Skip ordinary rule bodies wholesale. Recurse only into active grouping
+// rules, never into selectors, keyframes or descriptor values.
+priv fn scan_font_faces(src: str, base: Option<crimson.core.Url>, width: f32, height: f32,
+    media: str, depth: u64, mut faces: Vec<CssFontFace>) {
+    if depth > 16u64 || media.len() > 2048u64 { return }
+    let i = 0u64
+    while i < src.len() && faces.len() < 128u64 {
+        while i < src.len() && crimson.core.is_ascii_whitespace(src.byte(i)) { i += 1u64 }
+        let start = i
+        let q = 0u8
+        let parens = 0u64
+        while i < src.len() {
+            let b = src.byte(i)
+            if b == 92u8 { i = escape_end(src, i); continue }
+            if q != 0u8 {
+                if b == q { q = 0u8 }
+            } else if b == 34u8 || b == 39u8 { q = b }
+            else if b == 40u8 { parens += 1u64 }
+            else if b == 41u8 && parens > 0u64 { parens -= 1u64 }
+            else if parens == 0u64 && (b == 59u8 || b == 123u8 || b == 125u8) { break }
+            i += 1u64
+        }
+        if i == src.len() { break }
+        if src.byte(i) != 123u8 { i += 1u64; continue }
+        let open = i
+        i = scan_balanced_block(src, open + 1u64)
+        if src.byte(start) != 64u8 || open - start > 2048u64 { continue }
+        let end = if src.byte(i - 1u64) == 125u8 { i - 1u64 } else { i }
+        let header = crimson.core.ascii_lower(src[start..open].trim())
+        if header == "@font-face" && end - open <= 1048576u64 {
+            if parse_font_face(src[open + 1u64..end], base, media) is .Some(face) { faces.push(move face) }
+        } else if header.starts_with("@media") {
+            let query = header[6..header.len()].trim()
+            if eval_media_query(query, width, height) {
+                scan_font_faces(src[open + 1u64..end], base, width, height, combine_media_queries(media, query), depth + 1u64, mut faces)
+            }
+        } else if header == "@layer" || header.starts_with("@layer ") ||
+            (header.starts_with("@supports") && eval_supports_query(header[9..header.len()].trim())) {
+            scan_font_faces(src[open + 1u64..end], base, width, height, media, depth + 1u64, mut faces)
+        }
+    }
+}
+
+/// Pass the document base for inline CSS, or the stylesheet response URL for
+/// external CSS. The caller enforces resource permissions and transfer limits.
+pub fn extract_font_faces(source: str, base: str, width: f32, height: f32) -> Vec<CssFontFace> {
+    let faces: Vec<CssFontFace> = []
+    if source.len() > 8388608u64 || (!source.contains("@f") && !source.contains("@F")) { return move faces }
+    let root = crimson.core.Url.parse(base)
+    if source.contains("/*") {
+        scan_font_faces(strip_comments(source), root, width, height, "", 0u64, mut faces)
+    } else {
+        scan_font_faces(source, root, width, height, "", 0u64, mut faces)
+    }
+    move faces
+}
+
+// CSS Fonts weight matching favors 500 before 300 for a 400 request.
+// A later face wins a tie (including overlapping unicode-range subsets).
+priv fn weight_rank(weight: u32, lo: u32, hi: u32) -> u32 {
+    if lo <= weight && weight <= hi { return 0u32 }
+    if weight < 400u32 {
+        if hi < weight { return weight - hi }
+        return 1000u32 + lo
+    }
+    if weight > 500u32 {
+        if lo > weight { return lo - weight }
+        return 2000u32 - hi
+    }
+    if lo > weight && lo <= 500u32 { return lo - weight }
+    if hi < weight { return 1000u32 - hi }
+    1000u32 + lo
+}
+
+pub fn select_font_face(faces: Vec<CssFontFace>, families: str, weight: u32, italic: bool, cp: u32) -> Option<u64> {
+    for token in split_top_level(families, 44u8) {
+        let family = unquote_css_str(token)
+        let best: Option<u64> = .None
+        let rank = 10000u32
+        for i in 0..faces.len() {
+            if faces[i].family != family || !faces[i].covers(cp) { continue }
+            let cost = weight_rank(weight, faces[i].weight_min, faces[i].weight_max)
+                + (if faces[i].italic == italic { 0u32 } else { 4000u32 })
+            if cost <= rank { rank = cost; best = .Some(i) }
+        }
+        if best.is_some() { return best }
+        if family == "arial" || family == "helvetica" || family == "helvetica neue"
+            || family == "hoefler text" || family == "verdana" || family == "georgia" || family == "times new roman"
+            || family == "sans-serif" || family == "serif" || family == "monospace"
+            || family == "system-ui" || family == "ui-sans-serif" || family == "-apple-system" { break }
+    }
+    .None
+}

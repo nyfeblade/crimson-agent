@@ -78,6 +78,23 @@ def exercise(binary, env, timeout=60):
             if worker.poll() is None:
                 worker.kill()
 
+    # Exercise the capture-only raster and PNG paths too. Training pages
+    # stay synthetic, offline and independent of the comparison corpus.
+    cards = "".join(
+        f'<section class="record"><h2>Platform {i}</h2><a href="/{i}">Travel times</a>'
+        '<p>Change at Central Station for the coastal route.</p></section>'
+        for i in range(36)
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        frame = Path(folder) / "train.png"
+        doc = STYLES + """<style>article{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+            .record{border:1px solid #777;border-radius:8px;padding:10px}
+            .record h2{font:600 19px Arial;color:#345}</style><article>""" + cards + "</article>"
+        subprocess.run([binary, "screenshot", "-", "--strict", "-o", frame],
+                       input=doc, text=True, check=True, env=env, timeout=timeout)
+        if not frame.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
+            raise RuntimeError("Invalid capture during profile training")
+
 
 def run_pages(worker):
     """Use a single worker for repeated edits and independent static reads."""

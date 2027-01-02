@@ -64,7 +64,7 @@ priv fn escape_xml_str(s: str, for_attr: bool) -> str {
     out.to_str() ?? ""
 }
 
-priv fn serialize_outer_svg(doc: crimson.dom.Document, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64, viewport_w: f32 = 0.0, viewport_h: f32 = 0.0) {
+priv fn serialize_outer_svg(doc: crimson.dom.Document, styles: crimson.css.StyleTable, id: crimson.core.NodeId, mut out: std.bytes.Bytes, depth: u64, viewport_w: f32 = 0.0, viewport_h: f32 = 0.0) {
     if !doc.is_valid(id) || depth > 64u64 { return }
     let idx = id.index()
     match doc.nodes[idx].kind {
@@ -76,16 +76,34 @@ priv fn serialize_outer_svg(doc: crimson.dom.Document, id: crimson.core.NodeId, 
             if depth == 0u64 && viewport_w > 0.0 && viewport_h > 0.0 && !doc.has_attribute(id, "viewBox") {
                 out.push_str(" viewBox=\"0 0 $viewport_w $viewport_h\"")
             }
-            let ac = doc.nodes[idx].attrs.len()
-            for ai in 0..ac {
-                let aname = doc.nodes[idx].attrs[ai].name
-                let aval = escape_xml_str(doc.nodes[idx].attrs[ai].value, true)
-                out.push_str(" ${aname}=\"${aval}\"")
+            let (start, end) = styles.svg_ranges.lookup(idx) ?? (0u64, 0u64)
+            for attr in doc.nodes[idx].attrs {
+                if start < end {
+                    let overridden = for i in start..end {
+                        let (key, _) = styles.svg_paints[i]
+                        if key == attr.name { break true }
+                    } else { false }
+                    if overridden { continue }
+                    if attr.name == "style" {
+                        let rest = attr.value.clone()
+                        for i in start..end {
+                            let (key, _) = styles.svg_paints[i]
+                            rest = crimson.css.without_inline_property(rest, key)
+                        }
+                        if !rest.is_empty() { out.push_str(" style=\"${escape_xml_str(rest, true)}\"") }
+                        continue
+                    }
+                }
+                out.push_str(" ${attr.name}=\"${escape_xml_str(attr.value, true)}\"")
+            }
+            for i in start..end {
+                let (key, value) = styles.svg_paints[i]
+                out.push_str(" $key=\"${escape_xml_str(value, true)}\"")
             }
             out.push_str(">")
             let cur = doc.nodes[idx].first_child
             while cur.is_some() && doc.is_valid(cur) {
-                serialize_outer_svg(doc, cur, mut out, depth + 1u64)
+                serialize_outer_svg(doc, styles, cur, mut out, depth + 1u64)
                 cur = doc.nodes[cur.index()].next_sibling
             }
             out.push_str("</${doc.nodes[idx].tag}>")
@@ -252,6 +270,29 @@ priv fn estimate_pseudo_min_max(fonts: crimson.font.FontSet, pst: crimson.css.Co
     }
 }
 
+// A collapsible space at the edge of an inline span belongs to the
+// surrounding line, even when the span's own preferred width trims it.
+priv fn inline_edge_space(doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet, id: crimson.core.NodeId, leading: bool) -> f32 {
+    let edge = id
+    for _ in 0..16u64 {
+        if !doc.is_valid(edge) { break }
+        let idx = edge.index()
+        if doc.nodes[idx].kind is .Text {
+            let raw = doc.nodes[idx].text
+            if raw.is_empty() || !crimson.core.is_ascii_whitespace(raw.byte(if leading { 0u64 } else { raw.len() - 1u64 })) { break }
+            let st = styles.get(edge)
+            if st.white_space is .Normal || st.white_space is .NoWrap {
+                return fonts.glyph_advance_px(32u32, st.font_spec()) + st.letter_spacing
+            }
+            break
+        }
+        let st = styles.get(edge)
+        if !(st.display is .Inline) || st.inline_level || is_inline_atomic_tag(doc.nodes[idx].tag) { break }
+        edge = if leading { doc.nodes[idx].first_child } else { doc.nodes[idx].last_child }
+    }
+    0.0
+}
+
 /// Estimate `(min_content_width, max_content_width)` from `id`'s own content (children, pseudo-elements,
 /// and replaced intrinsics + padding/border), ignoring an explicit CSS `width` on `id` itself.
 priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimson.css.StyleTable, fonts: crimson.font.FontSet, id: crimson.core.NodeId, depth: u64, minimum_only: bool) -> (f32, f32) {
@@ -318,6 +359,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
             let best_max: f32 = 0.0
             let inline_min_acc: f32 = 0.0
             let inline_max_acc: f32 = 0.0
+            let pending_space: f32 = 0.0
             let elem_nowrap = (st.white_space is .NoWrap) || (st.white_space is .Pre)
             let is_row_flex = (st.display is .Flex) && ((st.flex_direction is .Row) || (st.flex_direction is .RowReverse))
             let flex_cgap = if st.has_col_gap { st.column_gap } else { st.gap }
@@ -360,6 +402,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         if inline_min_acc > best_min { best_min = inline_min_acc }
                         inline_max_acc = 0.0
                         inline_min_acc = 0.0
+                        pending_space = 0.0
                         continue
                     }
                 }
@@ -390,6 +433,7 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                     if !(kst.clear_mode is .None) {
                         if inline_max_acc > best_max { best_max = inline_max_acc }
                         inline_max_acc = 0.0
+                        pending_space = 0.0
                     }
                     inline_max_acc += kmax
                     if kmin > best_min { best_min = kmin }
@@ -398,17 +442,25 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                     if inline_min_acc > best_min { best_min = inline_min_acc }
                     inline_max_acc = 0.0
                     inline_min_acc = 0.0
+                    pending_space = 0.0
                     if kmin > best_min { best_min = kmin }
                     if kmax > best_max { best_max = kmax }
-                } else if kmax > 0.0 {
-                    if inline_max_acc > 0.0 { inline_max_acc += 4.0 }
-                    inline_max_acc += kmax
+                } else {
+                    // Match the line builder: only actual collapsed whitespace
+                    // separates adjacent boxes. Whitespace-only nodes defer the
+                    // advance until another in-flow item consumes it.
+                    let may_collapse = doc.nodes[k.index()].kind is .Text || (kst.display is .Inline && !kst.inline_level)
+                    if may_collapse && inline_max_acc > 0.0 && pending_space == 0.0 {
+                        pending_space = inline_edge_space(doc, styles, fonts, k, true)
+                    }
+                    if kmax <= 0.0 { continue }
+                    inline_max_acc += pending_space + kmax
                     if elem_nowrap {
-                        if inline_min_acc > 0.0 { inline_min_acc += 4.0 }
-                        inline_min_acc += kmin
+                        inline_min_acc += pending_space + kmin
                     } else if kmin > best_min {
                         best_min = kmin
                     }
+                    pending_space = if may_collapse { inline_edge_space(doc, styles, fonts, k, false) } else { 0.0 }
                 }
             }
 
@@ -423,9 +475,8 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                         if pmin > best_min { best_min = pmin }
                         if pmax > best_max { best_max = pmax }
                     } else if pmax > 0.0 {
-                        if inline_max_acc > 0.0 { inline_max_acc += 4.0 }
-                        inline_max_acc += pmax
-                        if elem_nowrap { inline_min_acc += pmin } else if pmin > best_min { best_min = pmin }
+                        inline_max_acc += pending_space + pmax
+                        if elem_nowrap { inline_min_acc += pending_space + pmin } else if pmin > best_min { best_min = pmin }
                     }
                 }
             }

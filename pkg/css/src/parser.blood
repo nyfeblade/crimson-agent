@@ -195,24 +195,7 @@ pub fn parse_declarations(block: str) -> Vec<Declaration> {
     let out: Vec<Declaration> = []
     let parts = split_top_level(block, 59u8)
     for raw_decl in parts {
-        let d = raw_decl.trim()
-        if d.is_empty() { continue }
-        let colon = try { d.find(":")? }
-        if colon is .Ok(ci) {
-            let prop = declaration_name(d[0..ci].trim())
-            let val = d[ci + 1..d.len()].trim()
-            let important = false
-            let lower_val = crimson.core.ascii_lower(val)
-            if lower_val.ends_with("!important") {
-                important = true
-                val = val[0..val.len() - 10u64].trim()
-            }
-            if !prop.is_empty() && !val.is_empty() {
-                // Invalid declarations must not displace a previous cascade winner.
-                if (prop == "z-index" || prop == "isolation" || prop == "white-space") && !supports_declaration(prop, val) { continue }
-                out.push(Declaration { property: prop, value: val, important })
-            }
-        }
+        if parse_single_decl(raw_decl) is .Some(d) { out.push(d) }
     }
     out
 }
@@ -528,6 +511,9 @@ priv fn parse_single_decl(raw_decl: str) -> Option<Declaration> {
             val = val[0..val.len() - 10u64].trim()
         }
         if !prop.is_empty() && !val.is_empty() {
+            // Apply the same validation to inline and stylesheet declarations.
+            // Invalid values must not displace an earlier supported fallback.
+            if (prop == "z-index" || prop == "isolation" || prop == "white-space") && !supports_declaration(prop, val) { return .None }
             return .Some(Declaration { property: prop, value: val, important })
         }
     }

@@ -87,11 +87,15 @@ pub enum LocalFamily {
     Verdana
     Georgia
     HelveticaNeue
+    HoeflerText
+    Web { slot: u8 }
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub struct FontSpec {
     pub family: LocalFamily = .Default
+    /// One-based variation index in a web face. Zero uses its default instance.
+    pub instance: u8 = 0u8
     pub letter_spacing: f32 = 0.0
     pub size_px: f32 = 16.0
     pub bold: bool = false
@@ -153,4 +157,10 @@ pub fn measure_text(text: str, spec: FontSpec) -> TextMetrics {
         ascent: size * 0.82
         descent: size * 0.22
     }
+}
+
+/// Assign the odd pixel of excess leading to the descent. Rounding at
+/// the baseline instead shifts ink down when the half-leading is negative.
+pub fn half_leading(line_height: f32, natural: f32) -> f32 {
+    std.f64.floor((line_height - natural).to_f64() * 0.5).to_f32()
 }

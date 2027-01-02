@@ -3267,3 +3267,25 @@ test "fractional border widths resolve before box layout at unit scale" {
     let s = styles.get(box)
     assert s.border_top == 1.0 && s.border_right == 1.0 && s.border_bottom == 0.0 && s.border_left == 2.0
 }
+
+test "language selectors inherit the nearest language and compare whole subtags" {
+    let doc = crimson.dom.Document.new()
+    let html = doc.create_element("html")
+    let div = doc.create_element("div")
+    let title = doc.create_element("h1")
+    doc.append_child(doc.root, html)
+    doc.append_child(html, div)
+    doc.append_child(div, title)
+    doc.set_attr(html, "lang", "en-US")
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("h1{--limit:44px;font-size:var(--limit)} :lang(en) h1{--limit:48px}")]
+    let styles = compute_styles(doc, sheets)
+    assert styles.get(title).font_size == 48.0
+    assert matches_selector(doc, title, ":lang(fr, 'EN-us')").is_some()
+    assert matches_selector(doc, title, ":lang(e)").is_none()
+    doc.set_attr(div, "lang", "zh-Hant-TW")
+    assert matches_selector(doc, title, ":lang(en)").is_none()
+    assert matches_selector(doc, title, ":lang(zh-TW)").is_some()
+    doc.set_attr(div, "lang", "")
+    assert matches_selector(doc, title, ":lang(en)").is_none()
+    assert matches_selector(doc, title, ":lang('')").is_some()
+}

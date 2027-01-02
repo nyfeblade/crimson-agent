@@ -543,6 +543,7 @@ priv fn layout_block_flow(
             }
 
             // Vertical margin collapsing between adjacent in-flow block siblings in BFC
+            let preceding_positive = margins.positive
             let can_collapse = collapses_vertical_margin(kst)
             if can_collapse {
                 cursor_y -= margins.overlap(kst.margin_top)
@@ -573,6 +574,32 @@ priv fn layout_block_flow(
             if kb.is_some() {
                 let mh = boxes[kb.index()].margin_rect.h
                 let mw = boxes[kb.index()].margin_rect.w
+                // Move the adjoining first child's positive margin outside
+                // its parent. An intervening block can pass the margin up.
+                let mt = boxes[kb.index()].style.margin_top
+                // The first child can have raised this block's top margin
+                // during layout. Collapse the additional part against the
+                // preceding siblings' strut, without counting it twice.
+                if can_collapse && mt > kst.margin_top && preceding_positive > kst.margin_top && kst.margin_top >= 0.0 {
+                    let extra = crimson.core.min_f32(mt, preceding_positive) - kst.margin_top
+                    shift_subtree(mut boxes, kb, 0.0, -extra)
+                    cursor_y -= extra
+                }
+                if mt > 0.0 && can_collapse && cursor_y == cy && !clearance
+                    && st.margin_top >= 0.0 && st.border_top == 0.0 && st.padding_top == 0.0
+                    && st.display is .Block && st.float_mode is .None && !is_out_of_flow(st)
+                    && (st.overflow is .Visible || (depth == 0u64 && boxes[box_id.index()].tag == "body"
+                        && styles.get(doc.nodes[node_id.index()].parent).overflow is .Visible))
+                    && boxes[box_id.index()].children.is_empty() && boxes[box_id.index()].text_runs.is_empty() {
+                    let parent = doc.nodes[node_id.index()].parent
+                    let parent_display = styles.get(parent).display
+                    if !(parent_display is .Flex) && !(parent_display is .Grid) {
+                        let overlap = crimson.core.min_f32(mt, st.margin_top)
+                        if overlap > 0.0 { shift_subtree(mut boxes, kb, 0.0, -overlap) }
+                        boxes[box_id.index()].style.margin_top += mt - overlap
+                        cursor_y -= overlap
+                    }
+                }
                 if mw > max_used_w { max_used_w = mw }
                 cursor_y += mh
                 boxes[box_id.index()].children.push(kb)

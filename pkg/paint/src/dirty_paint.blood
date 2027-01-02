@@ -479,8 +479,10 @@ pub fn display_command_eq(a: DisplayCommand, b: DisplayCommand, scroll_delta: f3
                 translated_rect(rect, br, scroll_delta) && kind == bk && accent == ba && border_color == bbc && bg_color == bbg
             } else { false }
         }
-        .PushRoundedClip { rect, radius } => {
-            if b is .PushRoundedClip { rect: br, radius: brad } { translated_rect(rect, br, scroll_delta) && radius == brad } else { false }
+        .PushRoundedClip { rect, radius, cutout } => {
+            if b is .PushRoundedClip { rect: br, radius: brad, cutout: other } {
+                translated_rect(rect, br, scroll_delta) && radius == brad && translated_area(cutout, other, scroll_delta)
+            } else { false }
         }
         .PushBlendGroup { rect, mode } => {
             if b is .PushBlendGroup { rect: br, mode: bm } { translated_rect(rect, br, scroll_delta) && mode == bm } else { false }
@@ -592,7 +594,7 @@ pub fn clone_display_command(cmd: DisplayCommand) -> DisplayCommand {
             .ApplyBackdropBlur { rect, blur_px, radius }
         .DrawFormControl { rect, kind, accent, border_color, bg_color } =>
             .DrawFormControl { rect, kind, accent, border_color, bg_color }
-        .PushRoundedClip { rect, radius } => .PushRoundedClip { rect, radius }
+        .PushRoundedClip { rect, radius, cutout } => .PushRoundedClip { rect, radius, cutout }
         .PushBlendGroup { rect, mode } => .PushBlendGroup { rect, mode }
         .PopBlendGroup => .PopBlendGroup
         .PushOpacity { rect, opacity } => .PushOpacity { rect, opacity }

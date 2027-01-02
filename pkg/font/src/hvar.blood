@@ -1,0 +1,172 @@
+/// OpenType variation coordinates and HVAR advance adjustments for web fonts.
+namespace crimson.font
+
+priv struct WebInstance {
+    // In fvar axis order, expressed in F2DOT14 units after avar mapping.
+    coords: Vec<f32>
+    units: Vec<u16>
+}
+
+priv fn variation_table(b: [u8], tag: u32) -> (u64, u64) {
+    let base = if be_u32(b, 0u64) == 0x74746366u32 { be_u32(b, 12u64).to_u64() } else { 0u64 }
+    let count = be_u16(b, base + 4u64).to_u64()
+    if count > 256u64 { return (0u64, 0u64) }
+    for i in 0..count {
+        let p = base + 12u64 + i * 16u64
+        if be_u32(b, p) != tag { continue }
+        let start = be_u32(b, p + 8u64).to_u64()
+        let end = start + be_u32(b, p + 12u64).to_u64()
+        if end <= b.len() { return (start, end) }
+    }
+    (0u64, 0u64)
+}
+
+// Normalize fvar coordinates, then use the avar segment map in F2DOT14 units.
+priv fn web_coordinates(b: [u8], weight: u16, optical_size: f32) -> Option<Vec<f32>> {
+    let (f, end) = variation_table(b, 0x66766172u32)
+    if f + 16u64 > end || be_u16(b, f) != 1u16 { return .None }
+    let axes = f + be_u16(b, f + 4u64).to_u64()
+    let n = be_u16(b, f + 8u64).to_u64()
+    let size = be_u16(b, f + 10u64).to_u64()
+    if n > 16u64 || size < 20u64 || axes + n * size > end { return .None }
+    let (a, stop) = variation_table(b, 0x61766172u32)
+    if stop != 0u64 && (be_u16(b, a) != 1u16 || be_u16(b, a + 6u64).to_u64() != n) { return .None }
+    let t = a + 8u64
+    let coords = Vec.filled<f32>(n, 0.0)
+    let active = false
+    for i in 0..n {
+        let m = if stop != 0u64 { be_u16(b, t).to_u64() } else { 0u64 }
+        let map_start = t + 2u64
+        t = map_start + 4u64 * m
+        if stop != 0u64 && (m > 256u64 || t > stop) { return .None }
+        let p = axes + i * size
+        let tag = be_u32(b, p)
+        let value = if tag == 0x77676874u32 { weight.to_f32() }
+            else if tag == 0x6f70737au32 && optical_size > 0.0 { optical_size }
+            else { continue }
+        let lo = be_u32(b, p + 4u64).to_f32() / 65536.0
+        let def = be_u32(b, p + 8u64).to_f32() / 65536.0
+        let hi = be_u32(b, p + 12u64).to_f32() / 65536.0
+        if lo > def || hi < def || hi > 32767.0 { return .None }
+        let v = crimson.core.clamp_f32(value, lo, hi)
+        if v == def { continue }
+        let x = (v - def) * 16384.0 / (if v < def { def - lo } else { hi - def })
+        if m > 0u64 {
+            for k in 1..m {
+                let r = map_start + k * 4u64
+                let a0 = be_i16(b, r - 4u64).to_f32()
+                let a1 = be_i16(b, r).to_f32()
+                if x >= a0 && x <= a1 && a1 > a0 {
+                    let y0 = be_i16(b, r - 2u64).to_f32()
+                    let y1 = be_i16(b, r + 2u64).to_f32()
+                    x = y0 + (x - a0) * (y1 - y0) / (a1 - a0)
+                    break
+                }
+            }
+        }
+        coords[i] = crimson.core.clamp_f32(x, -16384.0, 16384.0)
+        if coords[i] != 0.0 { active = true }
+    }
+    if !active { return .None }
+    .Some(move coords)
+}
+
+priv fn advance_delta(h: [u8], store: u64, map_off: u64, factors: Vec<f32>, gid: u64) -> f32 {
+    let outer = 0u64
+    let inner = gid
+    if map_off != 0u64 {
+        if map_off + 4u64 > h.len() || h[map_off] > 1u8 { return 0.0 }
+        let long_map = h[map_off] == 1u8
+        let fmt = h[map_off + 1u64].to_u64()
+        let stride = 1u64 + ((fmt >> 4u64) & 3u64)
+        let bits = 1u64 + (fmt & 15u64)
+        let n = if long_map { be_u32(h, map_off + 2u64).to_u64() } else { be_u16(h, map_off + 2u64).to_u64() }
+        if n == 0u64 { return 0.0 }
+        let at = map_off + (if long_map { 6u64 } else { 4u64 }) + stride * (if gid < n { gid } else { n - 1u64 })
+        if at + stride > h.len() { return 0.0 }
+        let packed = 0u64
+        for i in 0..stride { packed = packed * 256u64 + h[at + i].to_u64() }
+        outer = packed >> bits
+        inner = packed & ((1u64 << bits) - 1u64)
+    }
+    if outer >= be_u16(h, store + 6u64).to_u64() { return 0.0 }
+    let sub = store + be_u32(h, store + 8u64 + outer * 4u64).to_u64()
+    if inner >= be_u16(h, sub).to_u64() { return 0.0 }
+    let words = be_u16(h, sub + 2u64).to_u64()
+    let count = be_u16(h, sub + 4u64).to_u64()
+    if count > factors.len() || words > count { return 0.0 }
+    let pos = sub + 6u64 + 2u64 * count + inner * (count + words)
+    if pos + count + words > h.len() { return 0.0 }
+    let delta: f32 = 0.0
+    for j in 0..count {
+        let ri = be_u16(h, sub + 6u64 + j * 2u64).to_u64()
+        if ri >= factors.len() { return 0.0 }
+        if j < words {
+            delta += be_i16(h, pos).to_f32() * factors[ri]
+            pos += 2u64
+        } else {
+            let x = h[pos].to_f32()
+            delta += (if x >= 128.0 { x - 256.0 } else { x }) * factors[ri]
+            pos += 1u64
+        }
+    }
+    delta
+}
+
+priv fn instance_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
+    let b = face.data.view_of()
+    let (start, end) = variation_table(b, 0x48564152u32)
+    if start + 20u64 > end || face.num_glyphs > 8192u16 { return .None }
+    let h = b[start..end]
+    let store = be_u32(h, 4u64).to_u64()
+    let map_off = be_u32(h, 8u64).to_u64()
+    if be_u16(h, 0u64) != 1u16 || be_u16(h, store) != 1u16 { return .None }
+    let list = store + be_u32(h, store + 2u64).to_u64()
+    let n = be_u16(h, list).to_u64()
+    let count = be_u16(h, list + 2u64).to_u64()
+    if n != coords.len() || n > 16u64 || count == 0u64 || count > 64u64 || list + 4u64 + count * n * 6u64 > h.len() { return .None }
+    let factors: Vec<f32> = []
+    for r in 0..count {
+        let f: f32 = 1.0
+        for a in 0..n {
+            let p = list + 4u64 + (r * n + a) * 6u64
+            let lo = be_i16(h, p).to_f32()
+            let peak = be_i16(h, p + 2u64).to_f32()
+            let hi = be_i16(h, p + 4u64).to_f32()
+            if peak == 0.0 || lo > peak || peak > hi || (lo < 0.0 && hi > 0.0) { continue }
+            let t = coords[a]
+            if t == peak { continue }
+            if t <= lo || t >= hi { f = 0.0; break }
+            f *= if t < peak { (t - lo) / (peak - lo) } else { (hi - t) / (hi - peak) }
+        }
+        factors.push(f)
+    }
+    let units = Vec.with_capacity<u16>(face.num_glyphs.to_u64())
+    for gid in 0..face.num_glyphs.to_u64() {
+        let advance = hmtx_advance_units(b, face.hmtx_offset, face.num_hmetrics, gid.to_u16())
+        let delta = advance_delta(h, store, map_off, factors, gid)
+        units.push(crimson.core.clamp_f32(advance.to_f32() + delta + 0.5, 0.0, 65535.0).to_u16())
+    }
+    .Some(move units)
+}
+
+/// Resolve coordinates once per visible style. Optical size zero disables opsz.
+/// Reuse the same instance for sizes that clamp to the same axis endpoint.
+pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, optical_size: f32) -> u8 {
+    let i = slot.to_u64()
+    if i >= fs.local_faces.len() { return 0u8 }
+    let .Some(coords) = web_coordinates(fs.local_faces[i].face.data.view_of(), weight, optical_size) else { return 0u8 }
+    let count = fs.local_faces[i].instances.len()
+    for j in 0..count {
+        let prev = fs.local_faces[i].instances[j].coords
+        if prev.len() != coords.len() { continue }
+        let same = for k in 0..coords.len() {
+            if prev[k] != coords[k] { break false }
+        } else { true }
+        if same { return (j + 1u64).to_u8() }
+    }
+    if count >= 8u64 { return 0u8 }
+    let units = instance_widths(fs.local_faces[i].face, coords) ?? []
+    fs.local_faces[i].instances.push(WebInstance { coords: move coords, units: move units })
+    (count + 1u64).to_u8()
+}

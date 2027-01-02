@@ -66,6 +66,58 @@ priv fn next_word_end(mut cursor: WrapCursor, text: str) -> u64 {
     end
 }
 
+// For a short paragraph with uniform styling and no floats, balance
+// by finding the narrowest measure preserving its normal line count.
+// Store advances once and leave alignment relative to the full line.
+@derive(Copy)
+priv struct BalanceWord {
+    width: f32
+    gap: f32
+}
+
+priv fn balance_count(words: Vec<BalanceWord>, measure: f32) -> u64 {
+    let lines = 1u64
+    let used = 0.0f32
+    for word in words {
+        if used > 0.0 && used + word.gap + word.width > measure {
+            lines += 1u64
+            used = word.width
+        } else {
+            if used > 0.0 { used += word.gap }
+            used += word.width
+        }
+    }
+    lines
+}
+
+priv fn balanced_measure(text: str, st: crimson.css.ComputedStyle, fonts: crimson.font.FontSet, available: f32, space: f32) -> f32 {
+    if available <= 0.0 || text.len() > 4096u64 { return available }
+    let words: Vec<BalanceWord> = []
+    let cursor = wrap_cursor(text, st, true)
+    let lower = 0.0f32
+    let font = st.font_spec()
+    while cursor.offset < text.len() {
+        let start = cursor.offset
+        let end = next_word_end(mut cursor, text)
+        if start == end { continue }
+        if words.len() >= 256u64 { return available }
+        let width = measure_text_ls(fonts, text[start..end], font, st.letter_spacing)
+        if width > available { return available }
+        let gap = if start > 0u64 && text.byte(start - 1u64) == 32u8 { space } else { 0.0 }
+        words.push(BalanceWord { width, gap })
+        lower = crimson.core.max_f32(lower, width)
+    }
+    let count = balance_count(words, available)
+    if count < 2u64 || count > 6u64 { return available }
+    let upper = available
+    for _ in 0..16u64 {
+        if upper - lower < 1.0 / 64.0 { break }
+        let mid = (lower + upper) * 0.5
+        if balance_count(words, mid) <= count { upper = mid } else { lower = mid }
+    }
+    upper
+}
+
 priv fn effective_text_align(st: crimson.css.ComputedStyle) -> crimson.css.TextAlign {
     if st.has_explicit_text_align {
         if st.text_align_is_end {
@@ -563,13 +615,17 @@ priv fn atomic_box_baseline_above(doc: crimson.dom.Document, fonts: crimson.font
         return b.content_rect.y - b.margin_rect.y + (b.content_rect.h - lh) * 0.5 + asc
     }
     let is_replaced = tag == "img" || tag == "svg" || tag == "canvas" || tag == "iframe" || tag == "textarea"
-    if is_replaced || !(b.style.overflow is .Visible) {
+    // A button retains its internal line when its label is clipped.
+    if is_replaced || (tag != "button" && !(b.style.overflow is .Visible)) {
         return h
     }
     if last_in_flow_baseline(fonts, boxes, bid, 0u64) is .Some(line_bot) {
         let rel = line_bot - b.margin_rect.y
         return crimson.core.clamp_f32(rel, 0.0, h)
     }
+    // An icon-only button still has a content baseline. Its bottom
+    // padding and border extend below that baseline.
+    if tag == "button" { return b.content_rect.bottom() - b.margin_rect.y }
     h
 }
 
@@ -849,15 +905,16 @@ priv fn justify_inline_line(
 // font's strut. Include the descender and split any extra leading evenly.
 priv fn line_strut(st: crimson.css.ComputedStyle, fonts: crimson.font.FontSet) -> (f32, f32) {
     if st.line_height == 0.0 || st.font_size <= 0.0 { return (0.0, 0.0) }
-    let (ascent, natural) = fonts.line_metrics(st.font_spec())
-    let leading = if st.line_height >= 0.0 { (st.line_height - natural) * 0.5 } else { 0.0 }
-    (ascent + leading, natural - ascent + leading)
+    let (ascent, natural) = fonts.line_metrics(st.font_spec(), false)
+    let height = if st.line_height >= 0.0 { st.line_height } else { fonts.line_height_px(st.font_spec()) }
+    let above = ascent + crimson.core.half_leading(height, natural)
+    (above, height - above)
 }
 
 // Use the same baseline as text paint when sharing a line with atomic boxes.
 priv fn run_ascent(fonts: crimson.font.FontSet, run: TextFragment) -> f32 {
-    let (ascent, natural) = fonts.line_metrics(run.font)
-    ascent + (run.h - natural) * 0.5
+    let (ascent, natural) = fonts.line_metrics(run.font, false)
+    ascent + crimson.core.half_leading(run.h, natural)
 }
 
 priv fn finalize_inline_line(
@@ -913,8 +970,13 @@ priv fn finalize_inline_line(
         max_above = crimson.core.max_f32(max_above, above)
         max_below = crimson.core.max_f32(max_below, rh - above)
     }
-    // Estimate x-height at half an em until the face supplies an x-height.
+    // Middle aligns the center with the baseline plus half the actual
+    // x-height. Keep the half-em estimate when the face lacks this metric.
     let half_x_height = container_st.font_size * 0.25
+    if !line_atomics.is_empty() && fonts.local_index(container_st.font_spec()) is .Some(i) {
+        let face = fonts.local_faces[i].face
+        if face.x_height > 0i16 { half_x_height = face.x_height.to_f32() * face.scale_for_px(container_st.font_size) * 0.5 }
+    }
     let needs_strut = !has_baseline
     for ab in line_atomics {
         if ab.valign is .Baseline || ab.valign is .Middle {
@@ -1148,17 +1210,18 @@ priv fn layout_inline_items(
             if pending_space == 0.0 && cur_x > line_x { pending_space = fonts.glyph_advance_px(32u32, font) + ls }
             continue
         }
+        // Padding at an inline boundary does not separate two
+        // collapsible spaces into distinct word separators.
+        if item.kind is .Spacer {
+            cur_x += item.spacer_px
+            continue
+        }
         let had_space = pending_space != 0.0
         if had_space && !(item.kind is .FloatBox) {
             if !(item.kind is .LineBreak) && cur_x > line_x && cur_x + pending_space <= line_right {
                 cur_x += pending_space
             }
             pending_space = 0.0
-        }
-
-        if item.kind is .Spacer {
-            cur_x += item.spacer_px
-            continue
         }
 
         if item.kind is .LineBreak {
@@ -1429,6 +1492,10 @@ priv fn layout_inline_items(
         let nlc = if pre_line { nl_lines.len() } else { 1u64 }
         for nli in 0..nlc {
             let line_txt = if pre_line { nl_lines[nli] } else { item.text }
+            let measure = if container_st.balance_lines && items.len() == 1u64 && (floats.is_empty() || max_float_bottom(floats) <= cur_y)
+                && !no_wrap && !pre_line && !(item_style.word_break is .BreakAll) {
+                balanced_measure(line_txt, item_style, fonts, line_max_w, space_w)
+            } else { container_w }
             let cursor = wrap_cursor(line_txt, item_style, !no_wrap)
             while cursor.offset < line_txt.len() {
                 let start = cursor.offset
@@ -1446,7 +1513,7 @@ priv fn layout_inline_items(
                 let prefix_w: f32 = if need_leading_space { space_w } else { 0.0 }
 
                 // Allow half a 1/64 px layout unit for fractional rounding.
-                if !no_wrap && cur_x > line_x && cur_x + prefix_w + word_w > line_right + 1.0 / 128.0 {
+                if !no_wrap && cur_x > line_x && cur_x + prefix_w + word_w > crimson.core.min_f32(line_right, line_x + measure) + 1.0 / 128.0 {
                     if item_style.word_break is .BreakAll {
                         let rem_w = line_right - (cur_x + prefix_w)
                         if rem_w > fonts.glyph_advance_px(109u32, font) {

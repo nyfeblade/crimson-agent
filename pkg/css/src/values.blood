@@ -766,6 +766,16 @@ priv fn parse_gradient_angle(first: str) -> Option<f32> {
     .Some(norm.to_f32())
 }
 
+priv fn gradient_percentage(token: str) -> f32 {
+    if token == "0" || token == "0px" { return 0.0 }
+    if token.ends_with("%") {
+        if try { std.num.parse_f64(token[0..token.len() - 1u64].trim())? } is .Ok(pv) {
+            return pv.to_f32()
+        }
+    }
+    -1.0
+}
+
 priv fn parse_gradient_def(raw_val: str, current: crimson.core.Color) -> Option<GradientDef> {
     let lv = crimson.core.ascii_lower(raw_val)
     let kind: GradientKind = .None
@@ -791,7 +801,7 @@ priv fn parse_gradient_def(raw_val: str, current: crimson.core.Color) -> Option<
     if pd != 0 || i <= start { return .None }
     let inner = raw_val[start..i - 1u64].trim()
     let args = split_top_level(inner, 44u8)
-    if args.len() < 2u64 { return .None }
+    if args.is_empty() { return .None }
 
     let angle_deg: f32 = 180.0
     let color_start_idx: u64 = 0
@@ -847,16 +857,16 @@ priv fn parse_gradient_def(raw_val: str, current: crimson.core.Color) -> Option<
             if !explicit_srgb && (token.starts_with("lab(") || token.starts_with("lch(") || token.starts_with("color-mix(")) {
                 use_lab = true
             }
-            let pos_pct: f32 = -1.0
-            if stop_toks.len() >= 2u64 {
-                let ptok = stop_toks[1u64].trim()
-                if ptok.ends_with("%") {
-                    if try { std.num.parse_f64(ptok[0..ptok.len() - 1u64].trim())? } is .Ok(pv) {
-                        pos_pct = pv.to_f32()
-                    }
+            let pos_pct = if stop_toks.len() >= 2u64 { gradient_percentage(stop_toks[1u64]) } else { -1.0 }
+            stops.push(GradientStop { color: c, pos_pct, lab })
+            // A two-position color stop represents two stops of the same
+            // color, even when the entire gradient is one solid color.
+            if stop_toks.len() == 3u64 && pos_pct >= 0.0 {
+                let end_pct = gradient_percentage(stop_toks[2u64])
+                if end_pct >= 0.0 {
+                    stops.push(GradientStop { color: c, pos_pct: crimson.core.max_f32(pos_pct, end_pct), lab })
                 }
             }
-            stops.push(GradientStop { color: c, pos_pct, lab })
         }
     }
     if stops.len() < 2u64 { return .None }
@@ -1025,8 +1035,8 @@ priv fn parse_bg_position_val(val: str, elem_font_px: f32, root_font_px: f32, vp
 
 priv fn is_inherited_prop(prop: str) -> bool {
     prop == "color" || prop == "font" || prop == "font-size" || prop == "font-weight"
-        || prop == "font-style" || prop == "font-family" || prop == "line-height"
-        || prop == "text-align" || prop == "text-transform" || prop == "white-space"
+        || prop == "font-style" || prop == "font-optical-sizing" || prop == "font-family" || prop == "line-height"
+        || prop == "text-align" || prop == "text-transform" || prop == "white-space" || prop == "text-wrap" || prop == "text-wrap-style"
         || prop == "visibility" || prop == "letter-spacing" || prop == "word-break"
         || prop == "overflow-wrap" || prop == "list-style" || prop == "list-style-type" || prop == "list-style-position"
         || prop == "cursor" || prop == "pointer-events" || prop == "user-select"
@@ -1048,7 +1058,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "width" { st.width = src.width }
     else if prop == "height" { st.height = src.height }
     else if prop == "min-width" { st.min_width = src.min_width }
-    else if prop == "max-width" { st.max_width = src.max_width }
+    else if prop == "max-width" { st.max_width = src.max_width; st.max_width_ch = src.max_width_ch }
     else if prop == "min-height" { st.min_height = src.min_height }
     else if prop == "max-height" { st.max_height = src.max_height }
     else if prop == "margin" {
@@ -1104,17 +1114,19 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.accent_color = src.accent_color
     } else if prop == "opacity" { st.opacity = src.opacity }
     else if prop == "font-size" { st.font_size = src.font_size; st.has_explicit_font_size = src.has_explicit_font_size }
-    else if prop == "font-weight" { st.font_bold = src.font_bold }
+    else if prop == "font-weight" { st.font_bold = src.font_bold; st.font_weight = src.font_weight }
+    else if prop == "font-optical-sizing" { st.font_optical_sizing = src.font_optical_sizing }
     else if prop == "font-style" { st.font_italic = src.font_italic }
-    else if prop == "font-family" { st.font_mono = src.font_mono; st.font_serif = src.font_serif; st.font_family = src.font_family }
+    else if prop == "font-family" { st.font_mono = src.font_mono; st.font_serif = src.font_serif; st.font_family = src.font_family; st.font_list_id = src.font_list_id }
     else if prop == "font" {
         st.font_size = src.font_size
         st.has_explicit_font_size = src.has_explicit_font_size
-        st.font_bold = src.font_bold
+        st.font_bold = src.font_bold; st.font_weight = src.font_weight
+        st.font_optical_sizing = src.font_optical_sizing
         st.font_italic = src.font_italic
         st.font_mono = src.font_mono
         st.font_serif = src.font_serif
-        st.font_family = src.font_family
+        st.font_family = src.font_family; st.font_list_id = src.font_list_id
         st.line_height_factor = src.line_height_factor
         st.line_height = if src.line_height_factor >= 0.0 { src.line_height_factor * st.font_size } else { src.line_height }
     } else if prop == "line-height" {
@@ -1135,6 +1147,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     } else if prop == "text-decoration-color" {
         st.text_decoration_color = src.text_decoration_color
     } else if prop == "white-space" { st.white_space = src.white_space }
+    else if prop == "text-wrap" || prop == "text-wrap-style" { st.balance_lines = src.balance_lines }
     else if prop == "text-overflow" { st.text_overflow = src.text_overflow }
     else if prop == "word-break" || prop == "overflow-wrap" {
         st.word_break = src.word_break
