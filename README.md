@@ -135,6 +135,8 @@ One-shot captures separate `DOMContentLoaded` from `window.load`. The host measu
 
 When an external script fails, a default capture can still run independent scripts. A page with many small same-origin script files can continue past the initial 16 when time, bytes and execution slots allow. Crimson advances through scheduled work for up to 32 ticks or 1,000 ms of virtual time and checks for changes after font and image layout. It reports incomplete work on stderr. A script that exhausts the execution budget still stops the capture. Same-origin external scripts in one-shot network captures share a [bounded reserve](SECURITY.md) for expensive initialization.
 
+On large documents, `querySelector` and `querySelectorAll` can look up matches in the host DOM and bring the matching elements and their ancestors into JavaScript on demand. These queries previously missed many elements without IDs beyond the first 512 DOM nodes.
+
 The experimental build supports viewport queries through `matchMedia` and change listeners. Its `performance.getEntries*` queries expose the initial document navigation. The host measures response completion, then the page uses its virtual clock for readiness milestones. Resource, paint and user timing entries are unavailable.
 
 For a narrower grant, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.

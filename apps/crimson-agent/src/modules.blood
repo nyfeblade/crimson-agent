@@ -106,7 +106,9 @@ priv const SCRIPT_SOURCE_LIMIT: u64 = 8388608u64
 // repeated failures or if an average response would exhaust the source budget.
 priv fn extension_stop(count: u64, failures: u64, remaining: u64, elapsed: u64, extra: u64) -> str {
     if failures >= 4u64 || failures >= count { return "repeated failures" }
-    if elapsed >= 4000000000u64 || extra >= 1000000000u64 { return "request window" }
+    // Reserve headroom for the next group. An average group must fit
+    // the same expansion window, even if the first 16 took much longer.
+    if elapsed >= 2000000000u64 || extra + (elapsed / count) * 4u64 >= 400000000u64 { return "request window" }
     if remaining == 0u64 || remaining < (SCRIPT_SOURCE_LIMIT - remaining) / (count - failures) {
         return "source headroom"
     }
@@ -228,6 +230,8 @@ test "capture script admission stops at pressure and time limits" {
     assert extension_stop(16u64, 0u64, 8000000u64, 1200000000u64, 0u64).is_empty()
     assert extension_stop(16u64, 4u64, 8000000u64, 0u64, 0u64) == "repeated failures"
     assert extension_stop(16u64, 0u64, 4096u64, 0u64, 0u64) == "source headroom"
+    assert extension_stop(16u64, 0u64, 8000000u64, 1600000000u64, 0u64) == "request window"
+    assert extension_stop(20u64, 0u64, 8000000u64, 1000000000u64, 230000000u64) == "request window"
     assert extension_stop(16u64, 0u64, 8000000u64, 4000000000u64, 0u64) == "request window"
     assert extension_stop(21u64, 0u64, 8000000u64, 2000000000u64, 1000000000u64) == "request window"
 }

@@ -4,8 +4,17 @@ namespace crimson.engine
 
 pub fn Page.observes_capture_images(page: Page) -> bool {
     page.js_session.has_listener("load") || page.js_session.has_listener("error") ||
-        page.js_session.has_listener("readystatechange") || page.js_session.pending_timer_count() > 0u64 ||
+        page.js_session.has_listener("readystatechange") || page.js_session.has_near_timer(1000u64) ||
         (page.capture_load_pending && page.js_session.listens_on_window("load"))
+}
+
+// CSS backgrounds and masks never report DOM image events. Keep their
+// decodes deferred even on a document with script listeners.
+pub fn Page.capture_needs_decode(page: Page, key: str) -> bool {
+    for box in page.layout.boxes {
+        if network_image(box) && box.img_src == key { return true }
+    }
+    false
 }
 
 pub fn Page.publish_capture_images(mut page: Page, fonts: crimson.font.FontSet, mut events: u64) -> bool {

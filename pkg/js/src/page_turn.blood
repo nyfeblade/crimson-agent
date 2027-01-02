@@ -29,6 +29,7 @@ pub struct PageLayout {
 }
 
 priv service ScriptLayout {
+    fn query(mut vm: Vm, scope: Option<str>, selector: str, first: bool) -> Option<Vec<str>>
     fn refresh(mut vm: Vm, measure: bool)
     fn child_data(mut vm: Vm, parent: u64)
     fn markup(node: u64, outer: bool) -> Option<str>
@@ -37,6 +38,11 @@ priv service ScriptLayout {
 // A pure, synchronous input to operations which can re-enter script. Blood
 // keeps views in the turn frame, outside the storable JS heap and sessions.
 pub layer ScriptLayout.Current(move inputs: Option<PageLayout>): ScriptLayout {
+    fn query(mut vm: Vm, scope: Option<str>, selector: str, first: bool) -> Option<Vec<str>> {
+        if inputs is .Some(host) { return sparse_query(mut vm, host.doc, scope, selector, first) }
+        .None
+    }
+
     fn markup(node: u64, outer: bool) -> Option<str> {
         if inputs is .Some(host) && node > 0u64 && node < host.doc.nodes.len() {
             let id = crimson.core.NodeId.from_index(node)

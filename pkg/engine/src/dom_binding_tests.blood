@@ -208,3 +208,50 @@ test "reseeded host attributes retain element identity across repeated key turns
     assert page.doc.text_content(row) == "fresh next|new|tip"
     assert page.js_errors.is_empty()
 }
+
+test "selector queries reach unseeded elements in source order and retain their identity" {
+    let html = "<main id='root'>"
+    for _ in 0..650u64 { html.push("<i></i>") }
+    html.push("""
+        <template><div data-hook>hidden</div></template>
+        <article class='card'><span data-hook>A</span></article>
+        <span id='second' data-hook>B</span></main>
+        <script>
+        const root = document.getElementById('root');
+        const a = document.querySelector('[data-hook]');
+        const all = root.querySelectorAll('[data-hook]');
+        const again = root.querySelector('article.card > span[data-hook]');
+        if (all.length === 2 && all[0] === a && again === a && all[1].id === 'second') {
+            a.textContent = 'edited';
+            a.setAttribute('data-checked','1');
+        }
+        </script>
+        """)
+    let page = Page.load_html("about:sparse", html, [], 320.0, 240.0)
+    assert page.js_errors.is_empty()
+    let .Some(hit) = page.doc.query_selector("article > span") else { assert false; return }
+    assert page.doc.text_content(hit) == "edited"
+    assert page.doc.get_attr(hit, "data-checked") == .Some("1")
+    let fonts = crimson.font.FontSet.empty()
+    let answer = page.eval_in_session("""
+        const live = document.querySelector('[data-checked]');
+        live.remove();
+        live === a && document.querySelector('[data-checked]') === null
+        """, fonts)
+    assert answer.error.is_none()
+    assert answer.value == "true"
+}
+
+test "late selector discovery respects a same-turn subtree replacement" {
+    let html = "<div id='scope'>"
+    for _ in 0..650u64 { html.push("<i></i>") }
+    html.push("""
+        <b data-old>old</b></div><script>
+        document.getElementById('scope').textContent = 'new';
+        document.title = document.querySelector('[data-old]') ? 'stale' : 'ok';
+        </script>
+        """)
+    let page = Page.load_html("about:sparse", html, [], 320.0, 240.0)
+    assert page.js_errors.is_empty()
+    assert page.title == "ok"
+}

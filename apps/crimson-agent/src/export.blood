@@ -288,8 +288,11 @@ priv fn load_image_batch(mut b: Browser, mut page: crimson.engine.Page, fonts: c
     let changed = false
     // Observable images need a real decode before firing load. Keep the
     // dimensions-only fast path for captures without observing script.
-    let frame_only = b.exporting && !b.strict_export && b.pending_timers == 0u64 && !page.has_active_animations
-    let defer_pixels = b.exporting && !b.strict_export && !page.observes_capture_images()
+    // New visibility after a timer triggers discovery again. A pending
+    // timer on its own need not download every offscreen background.
+    let defer_pixels = b.exporting && !b.strict_export
+    let frame_only = defer_pixels && !page.has_active_animations
+    let watched = defer_pixels && page.observes_capture_images()
     let pending = if frame_only { page.take_frame_images(slots) } else { page.take_image_loads(slots, b.exporting) }
     slots -= pending.len()
     if slots == 0u64 && page.has_pending_images() { b.image_unavailable = true }
@@ -316,7 +319,8 @@ priv fn load_image_batch(mut b: Browser, mut page: crimson.engine.Page, fonts: c
             let body = move res.body
             if body.len() > budget { b.image_unavailable = true; continue }
             budget -= body.len()
-            if defer_pixels && crimson.paint.raster_dimensions(body.view_of()) is .Some((w, h)) {
+            if defer_pixels && (!watched || !page.capture_needs_decode(task.key)) &&
+                crimson.paint.raster_dimensions(body.view_of()) is .Some((w, h)) {
                 let area = w.to_u64() * h.to_u64()
                 if area > pixels { b.image_unavailable = true; continue }
                 pixels -= area

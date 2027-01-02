@@ -358,7 +358,7 @@ priv fn seed_js_dom_snapshot(doc: crimson.dom.Document, title: str, mut sess: cr
     let id_classes: Vec<(str, str)> = []
     let tree_nodes: Vec<crimson.js.DomNodeSnapshot> = []
     let n = doc.nodes.len()
-    let max_tree = if n > 512u64 { 512u64 } else { n }
+    let max_tree = crimson.js.EAGER_DOM_NODES
     for i in 0..n {
         if doc.nodes[i].kind is .Element {
             let nid = crimson.core.NodeId.from_index(i)

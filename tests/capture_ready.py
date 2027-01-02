@@ -143,7 +143,16 @@ def lifecycle(body, rule='', path='/old.png'):
             'document.body.style.background="blue"});</script>')
 
 
+# A small initial JS registry must not hide elements later in the page.
+# No IDs on the container or its image. The listener reaches it by scope.
+late = lifecycle('p.onload=()=>{trace+="L"};')
+late = late.replace('<img id="p"', '<i></i>' * 2000 + '<article data-card><img class="art"')
+late = late.replace('<script>const p=document.getElementById("p");',
+                    '</article><script>const card=document.querySelector("[data-card]");'
+                    'const p=card.querySelector("img.art");')
+
 fixtures = {
+    '/deep': (late, 'DLW/complete/true/100/80/80/block', ['/old.png']),
     '/image-load': (lifecycle('p.onload=()=>{trace+="L"};'), 'DLW/complete/true/100/80/80/block', ['/old.png']),
     '/load-geometry': (lifecycle(''), 'DW/complete/true/100/80/80/block', ['/old.png']),
     '/change-source': (lifecycle('let n=1;p.onload=()=>{trace+="L";if(n<4){n++;p.src="/pic"+n+".png"}};'),

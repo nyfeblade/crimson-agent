@@ -1,0 +1,73 @@
+/// Keep a small initial registry. The host's DOM remains authoritative for
+/// queries outside that registry until a script makes uncommitted edits.
+namespace crimson.js
+
+pub const EAGER_DOM_NODES: u64 = 512u64
+
+// Import a matching element and only the ancestors needed to reach it.
+// Never expose inert descendants or bring back something removed this turn.
+priv fn query_path(mut vm: Vm, doc: crimson.dom.Document, node: crimson.core.NodeId, depth: u64) -> Option<str> {
+    if depth > 256u64 || !doc.is_valid(node) || !(doc.nodes[node.index()].kind is .Element) { return .None }
+    let index = node.index()
+    let id = doc.get_attr(node, "id") ?? ""
+    let key = vm.style_surface.created_keys.lookup(index) ?? (if id.is_empty() { "__dom_$index" } else { id.clone() })
+    if dom_find_node_idx(vm, key) is .Some(old) {
+        let record = vm.dom_nodes[old]
+        if record.node_id != index || record.removed || !record.attached || record.in_shadow { return .None }
+        if !record.tag.is_empty() { return .Some(move key) }
+    }
+    if !id.is_empty() { return .None }
+    let parent = doc.nodes[index].parent
+    if !doc.is_valid(parent) || doc.nodes[parent.index()].tag == "template" || doc.nodes[parent.index()].tag == "noscript" { return .None }
+    let .Some(owner) = query_path(mut vm, doc, parent, depth + 1u64) else { return .None }
+    let .Some(pi) = dom_find_node_idx(vm, owner) else { return .None }
+    if vm.dom_nodes[pi].child_data { return .None }
+    for m in vm.mutations {
+        match m {
+            .SetHtmlById { element_id, .. } | .SetTextById { element_id, .. } => {
+                if element_id == owner { return .None }
+            }
+            _ => ()
+        }
+    }
+    let .Some(name) = dom_unseeded_child(mut vm, doc, node, owner) else { return .None }
+    if dom_find_node_idx(vm, name) is .Some(child) {
+        dom_link_edge(mut vm, pi, owner, child, name, false)
+    }
+    .Some(move name)
+}
+
+priv fn sparse_query(mut vm: Vm, doc: crimson.dom.Document, scope: Option<str>, selector: str,
+    first: bool) -> Option<Vec<str>> {
+    if doc.nodes.len() <= EAGER_DOM_NODES || selector.is_empty() { return .None }
+    let root = if scope is .Some(key) {
+        let .Some(idx) = dom_find_node_idx(vm, key) else { return .None }
+        let record = vm.dom_nodes[idx]
+        if record.node_id == 0u64 || !record.attached || record.in_shadow || record.removed { return .None }
+        crimson.core.NodeId.from_index(record.node_id)
+    } else { doc.root }
+    if !doc.is_valid(root) { return .None }
+    // Charge the scan to this turn even for a miss. The host search returns
+    // arena indices, so a broad selector need not construct all JS wrappers.
+    vm.steps += doc.nodes.len()
+    if vm.steps > vm.turn_limit { vm.turn_interrupted = true; return .Some([]) }
+    let found: Vec<str> = []
+    if first && vm.mutations.is_empty() {
+        let .Some(node) = doc.query_selector_from(root, selector) else { return .None }
+        if query_path(mut vm, doc, node, 0u64) is .Some(key) {
+            found.push(move key)
+            return .Some(move found)
+        }
+    }
+    for node in doc.query_selector_all_from(root, selector) {
+        if query_path(mut vm, doc, node, 0u64) is .Some(key) {
+            found.push(move key)
+            if first && vm.mutations.is_empty() { break }
+        }
+        if vm.turn_interrupted { break }
+    }
+    // Live mutations can remove or add matches not yet reflected in the
+    // borrowed document. Match the expanded registry in that case.
+    if !vm.mutations.is_empty() || found.is_empty() { return .None }
+    .Some(move found)
+}

@@ -1203,9 +1203,10 @@ priv fn is_pure_id_selector(raw: str) -> Option<str> {
     .Some(s[1..n].clone())
 }
 
-priv fn dom_query_selector_one(mut vm: Vm, scope_key: Option<str>, selector: str) -> JsVal {
+priv fn dom_query_selector_one(mut vm: Vm, scope_key: Option<str>, selector: str) -> JsVal needs { ScriptLayout } {
     dom_materialize_markup(mut vm)
-    let hits = dom_query_matching_keys(vm, scope_key, selector, .FirstOnly)
+    let hits = ScriptLayout.query(mut vm, scope_key, selector, true) ??
+        dom_query_matching_keys(vm, scope_key, selector, .FirstOnly)
     if !hits.is_empty() {
         return .Obj { id: dom_make_element_handle(mut vm, hits[0u64]) }
     }
@@ -1221,9 +1222,10 @@ priv fn dom_query_selector_one(mut vm: Vm, scope_key: Option<str>, selector: str
     .Null
 }
 
-priv fn dom_query_selector_all(mut vm: Vm, scope_key: Option<str>, selector: str) -> JsVal {
+priv fn dom_query_selector_all(mut vm: Vm, scope_key: Option<str>, selector: str) -> JsVal needs { ScriptLayout } {
     dom_materialize_markup(mut vm)
-    let hits = dom_query_matching_keys(vm, scope_key, selector, .AllMatches)
+    let hits = ScriptLayout.query(mut vm, scope_key, selector, false) ??
+        dom_query_matching_keys(vm, scope_key, selector, .AllMatches)
     let proto = vm.p9.realm.node_protos.get_cloned(3u64) ?? vm.array_proto_oid
     let arr = vm.heap.alloc_object_with_proto(true, proto)
     let saved = vm.temp_roots.len()
