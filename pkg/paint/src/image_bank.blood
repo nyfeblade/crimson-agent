@@ -77,6 +77,14 @@ pub fn avif_dimensions(bytes: [u8]) -> Option<(u32, u32)> {
     .Some((info.w, info.h))
 }
 
+/// Measure without allocating pixels. The viewport export can lay out an
+/// image from its header, then skip decoding if it ends up outside the frame.
+pub fn raster_dimensions(bytes: [u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 12u64 && bytes[4u64..8u64].eq(b"ftyp") { return avif_dimensions(bytes) }
+    let .Some(header) = image.probe(bytes, image.Caps.default()) else { return .None }
+    .Some((header.w, header.h))
+}
+
 /// Apply the remaining pixel budget before the decoder allocates its raster.
 pub fn decode_capped(bytes: [u8], pixels: u64) -> Option<DecodedImage> {
     if bytes.len() == 0u64 || pixels == 0u64 { return .None }

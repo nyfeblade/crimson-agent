@@ -425,9 +425,14 @@ pub fn Page.frame_images(page: Page) -> Map<str, bool> {
 
 /// Promote a layout-only document to normal rendering. Use the current
 /// geometry and color, including changes made since navigation.
-pub fn Page.prepare_inline_svgs(mut page: Page, single_frame: bool = false) {
+pub fn Page.prepare_inline_svgs(mut page: Page, single_frame: bool = false, frame: Option<Map<str, bool>> = .None) {
     if !page.defer_inline_svgs { return }
     if single_frame {
+        // Reuse the visibility pass used for deferred image decoding.
+        if frame.is_some() {
+            rasterize_inline_svgs(page.layout, mut page.images, frame)
+            return
+        }
         // Building a second display list to cull inline SVGs is unnecessary
         // when layout produced none.
         let any_svg = for i in 0..page.layout.boxes.len() {

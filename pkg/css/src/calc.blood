@@ -603,6 +603,13 @@ priv fn calc_val_to_length(v: CalcVal) -> Length {
 
 /// Evaluate a CSS math function (`calc(...)`, `min(...)`, `max(...)`, `clamp(...)`) into a `Length`.
 pub fn parse_css_math_length(raw: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> Option<Length> {
+    let .Some(cv) = parse_css_math(raw, elem_font_px, root_font_px, vp_w, vp_h) else { return .None }
+    .Some(calc_val_to_length(cv))
+}
+
+// Preserve the expression type for properties that accept both a number
+// and a length, such as line-height.
+priv fn parse_css_math(raw: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> Option<CalcVal> {
     let s = raw.trim()
     let ls = crimson.core.ascii_lower(s)
     if !(ls.starts_with("calc(") || ls.starts_with("min(") || ls.starts_with("max(") || ls.starts_with("clamp(")) {
@@ -620,5 +627,5 @@ pub fn parse_css_math_length(raw: str, elem_font_px: f32, root_font_px: f32, vp_
     let .Some(cv) = parse_primary(mut parser) else { return .None }
     parser.skip_ws()
     if parser.pos != parser.src.len() { return .None }
-    .Some(calc_val_to_length(cv))
+    .Some(cv)
 }

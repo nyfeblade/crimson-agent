@@ -1,0 +1,103 @@
+namespace crimson.layout
+
+test "percentage padding uses the resolved grid area and recomputes across resizes" {
+    let doc = crimson.dom.Document.new()
+    let grid = doc.create_element("div")
+    let card = doc.create_element("div")
+    let inset = doc.create_element("div")
+    doc.append_child(doc.root, grid)
+    doc.append_child(grid, card)
+    doc.append_child(card, inset)
+    doc.set_attr(grid, "style", "display:grid;grid-template-columns:1fr 1fr")
+    doc.set_attr(card, "style", "position:relative;padding:0 10% 100%;padding-inline-end:0")
+    doc.set_attr(inset, "style", "position:absolute;inset:0")
+    let styles = crimson.css.compute_styles(doc, [])
+    let first = layout_document(doc, styles, 400.0, 600.0)
+    let .Some(index) = find_box_for_node(first, card) else { assert false; return }
+    assert first.boxes[index].content_rect.w == 180.0
+    let .Some(a) = first.get_bounding_client_rect(inset) else { assert false; return }
+    assert a.h == 200.0 && a.w == 200.0
+    let second = layout_document(doc, styles, 240.0, 600.0)
+    let .Some(b) = second.get_bounding_client_rect(inset) else { assert false; return }
+    assert b.h == 120.0 && b.w == 120.0
+}
+
+test "a percentage SVG height in an auto-height flex row uses the final width and viewBox" {
+    let doc = crimson.dom.Document.new()
+    let row = doc.create_element("div")
+    let icon = doc.create_element("svg")
+    doc.append_child(doc.root, row)
+    doc.append_child(row, icon)
+    doc.set_attr(row, "style", "display:flex;width:120px")
+    doc.set_attr(icon, "viewbox", "0 0 360 120")
+    doc.set_attr(icon, "style", "width:360px;height:100%")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(image) = tree.get_bounding_client_rect(icon) else { assert false; return }
+    assert image.w == 120.0 && image.h == 40.0
+}
+
+test "grid stretch resolves a nested flex item's percentage height after measuring its sibling" {
+    let doc = crimson.dom.Document.new()
+    let grid = doc.create_element("div")
+    let row = doc.create_element("div")
+    let fill = doc.create_element("section")
+    let tall = doc.create_element("div")
+    doc.append_child(doc.root, grid)
+    doc.append_child(grid, row)
+    doc.append_child(grid, tall)
+    doc.append_child(row, fill)
+    doc.set_attr(grid, "style", "display:grid;grid-template-columns:1fr 1fr")
+    doc.set_attr(row, "style", "display:flex;align-items:center")
+    doc.set_attr(fill, "style", "height:50%;width:100%;box-sizing:border-box;padding:10px")
+    doc.set_attr(tall, "style", "height:160px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(child) = tree.get_bounding_client_rect(fill) else { assert false; return }
+    assert child.h == 80.0 && child.y == 40.0
+}
+
+test "nested fixed tracks and responsive images contribute distinct grid minima" {
+    let doc = crimson.dom.Document.new()
+    let grid = doc.create_element("div")
+    let rail = doc.create_element("div")
+    let main = doc.create_element("div")
+    let icon = doc.create_element("img")
+    let photo = doc.create_element("img")
+    doc.append_child(doc.root, grid)
+    doc.append_child(grid, rail)
+    doc.append_child(grid, main)
+    doc.append_child(rail, icon)
+    doc.append_child(main, photo)
+    doc.set_attr(grid, "style", "display:grid;grid-template-columns:auto 1fr")
+    doc.set_attr(rail, "style", "display:grid;grid-template-columns:80px 20px;gap:10px")
+    doc.set_attr(icon, "style", "display:block;width:100%")
+    doc.set_attr(photo, "style", "display:block;max-width:100%")
+    let styles = crimson.css.compute_styles(doc, [])
+    let image = crimson.css.ImageDimensions { width: 800.0, height: 400.0, ratio: 2.0 }
+    styles.image_sizes.insert(icon.index(), image)
+    styles.image_sizes.insert(photo.index(), image)
+    let tree = layout_document(doc, styles, 400.0, 300.0)
+    let .Some(a) = tree.get_bounding_client_rect(rail) else { assert false; return }
+    let .Some(b) = tree.get_bounding_client_rect(main) else { assert false; return }
+    assert a.w == 110.0 && b.x == 110.0 && b.w == 290.0
+}
+
+test "shrink-to-fit flexible grid tracks share the largest content contribution" {
+    let doc = crimson.dom.Document.new()
+    let column = doc.create_element("div")
+    let grid = doc.create_element("div")
+    let first = doc.create_element("div")
+    let second = doc.create_element("div")
+    doc.append_child(doc.root, column)
+    doc.append_child(column, grid)
+    doc.append_child(grid, first)
+    doc.append_child(grid, second)
+    doc.set_attr(column, "style", "display:flex;flex-direction:column;align-items:flex-end")
+    doc.set_attr(grid, "style", "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px")
+    doc.set_attr(first, "style", "width:60px;height:20px")
+    doc.set_attr(second, "style", "width:40px;height:20px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 300.0)
+    let .Some(group) = tree.get_bounding_client_rect(grid) else { assert false; return }
+    assert group.w == 130.0 && group.x == 270.0
+    let .Some(item) = tree.get_bounding_client_rect(second) else { assert false; return }
+    assert item.x == 340.0
+}

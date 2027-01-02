@@ -446,7 +446,13 @@ priv fn execute(mut b: Browser, r: Request) -> Result<str, str> needs { Https, s
                 controls(b, page.doc, r, false)
             } else if r.op == "snapshot" {
                 .Ok(snapshot(page))
-            } else { read_doc(page.doc, r, "", crimson.core.Point.new(page.scroll_x, page.scroll_y), true, b.style_order) }
+            } else {
+                let measured = if r.visible && (!b.started_with_links || b.styles_applied) &&
+                    page.viewport_w == r.width.to_f32() && page.viewport_h == r.height.to_f32() {
+                    crimson.extract.text_containers(page.styles, page.layout)
+                } else { [] }
+                read_doc(page.doc, r, "", crimson.core.Point.new(page.scroll_x, page.scroll_y), true, b.style_order, measured)
+            }
             b.tab = .Live { page: move page }
             result
         }

@@ -381,9 +381,25 @@ priv fn push_opacity_group_snap(
     OpacityGroupSnap { x0, y0, x1, y1, opacity: op, backdrop: move snap }
 }
 
+// Keep only one byte of glyph coverage per visible pixel. Reuse the
+// isolated area for the fill so color, gradient and image layers compose
+// before glyph coverage is applied, even on a translucent backdrop.
+priv fn take_glyph_coverage(mut fb: Framebuffer, snap: OpacityGroupSnap) -> Vec<u8> {
+    let alpha = Vec.with_capacity<u8>(snap.backdrop.len() / 4u64)
+    for y in snap.y0..snap.y1 {
+        let off = (y.to_u64() * fb.width.to_u64() + snap.x0.to_u64()) * 4u64
+        for x in snap.x0..snap.x1 {
+            alpha.push(fb.rgba[off + 3u64])
+            off += 4u64
+        }
+    }
+    clear_subrect(mut fb, snap.x0, snap.y0, snap.x1, snap.y1, crimson.core.Color.transparent())
+    alpha
+}
+
 /// Composite the isolated opacity group rendered in `fb[x0..x1, y0..y1]` back over `snap.backdrop`
 /// scaled by `snap.opacity`. Works identically in RGBA8 and BGRA8 (channel-symmetric Porter-Duff).
-priv fn pop_opacity_group_snap(mut fb: Framebuffer, snap: OpacityGroupSnap) {
+priv fn pop_opacity_group_snap(mut fb: Framebuffer, snap: OpacityGroupSnap, coverage: Vec<u8> = []) {
     if snap.x1 <= snap.x0 || snap.y1 <= snap.y0 { return }
     let rw = (snap.x1 - snap.x0).to_u64()
     let stride = fb.width.to_u64() * 4u64
@@ -409,7 +425,8 @@ priv fn pop_opacity_group_snap(mut fb: Framebuffer, snap: OpacityGroupSnap) {
                 fb.rgba[fb_off + 2u64] = b2
                 fb.rgba[fb_off + 3u64] = b3
             } else {
-                let eff_a = div255_round(sa.to_u64() * op_u64)
+                let alpha = if coverage.is_empty() { op_u64 } else { coverage[sp_off / 4u64].to_u64() }
+                let eff_a = div255_round(sa.to_u64() * alpha)
                 let s0 = fb.rgba[fb_off]
                 let s1 = fb.rgba[fb_off + 1u64]
                 let s2 = fb.rgba[fb_off + 2u64]

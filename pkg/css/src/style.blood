@@ -414,6 +414,11 @@ pub struct ComputedStyle {
     pub margin_top_auto: bool = false
     pub margin_bottom_auto: bool = false
 
+    // All four percentages use the containing block's inline size.
+    pub padding_top_fraction: f32 = 0.0
+    pub padding_right_fraction: f32 = 0.0
+    pub padding_bottom_fraction: f32 = 0.0
+    pub padding_left_fraction: f32 = 0.0
     pub padding_top: f32 = 0.0
     pub padding_right: f32 = 0.0
     pub padding_bottom: f32 = 0.0
@@ -556,6 +561,8 @@ pub struct ComputedStyle {
     pub grid_area_name_id: u32 = 0u32
     pub grid_template_areas_id: u32 = 0u32
     pub gradient_id: u32 = 0u32
+    pub bg_clip_text: bool = false
+    pub text_fill: Option<crimson.core.Color> = .None
     pub justify_items: AlignItems = .Stretch
     pub align_content: JustifyContent = .Normal
     pub writing_mode: WritingMode = .HorizontalTb
@@ -584,6 +591,7 @@ pub struct ComputedStyle {
     pub border_radius_br: f32 = 0.0
     pub border_radius_bl: f32 = 0.0
     pub object_fit: ObjectFit = .Fill
+    pub object_position_id: u32 = 0u32
     pub bg_size: BackgroundSize = .Auto
     pub bg_fixed: bool = false
     pub bg_repeat: BackgroundRepeat = .Repeat
@@ -605,6 +613,11 @@ pub struct ComputedStyle {
     pub filter_saturate: f32 = 1.0
     pub mix_blend_mode: MixBlendMode = .Normal
     pub mask_url_id: u32 = 0u32
+    pub mask_gradient_id: u32 = 0u32
+    pub mask_position_id: u32 = 0u32
+    pub mask_size_id: u32 = 0u32
+    pub mask_intersect: bool = false
+    pub mask_no_repeat: bool = false
     pub mask_cover: bool = false
     pub mask_opaque_pair: bool = false
     pub mask_border_content: bool = false
@@ -638,9 +651,16 @@ pub fn ComputedStyle.font_spec(st: ComputedStyle) -> crimson.core.FontSpec {
     }
 }
 
+/// The glyph fill inherits independently of currentColor.
+pub fn ComputedStyle.glyph_color(st: ComputedStyle) -> crimson.core.Color {
+    st.text_fill ?? st.color
+}
+
 pub fn ComputedStyle.inherit_from(parent: ComputedStyle) -> ComputedStyle {
     ComputedStyle {
         color: parent.color
+        text_fill: parent.text_fill
+        object_position_id: parent.object_position_id
         font_size: parent.font_size
         has_explicit_font_size: parent.has_explicit_font_size
         font_bold: parent.font_bold

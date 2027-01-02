@@ -1,13 +1,17 @@
 /// CSS property value parsers (box edges, URLs, transforms, gradients, shadows, backgrounds, durations, filters) (`crimson.css`).
 namespace crimson.css
 
-// Keep the affine part of percentage margins until the containing block is known.
-priv fn set_side_margin(mut st: ComputedStyle, length: Length, left: bool) {
-    let fraction = match length {
+// Preserve affine percentages until the containing block is known.
+priv fn edge_fraction(length: Length) -> f32 {
+    match length {
         .Percent { v } => v / 100.0
         .Calc { pct, .. } => pct / 100.0
         _ => 0.0
     }
+}
+
+priv fn set_side_margin(mut st: ComputedStyle, length: Length, left: bool) {
+    let fraction = edge_fraction(length)
     if left {
         st.margin_left = length.resolve_px(0.0, 0.0)
         st.margin_left_fraction = fraction
@@ -19,40 +23,13 @@ priv fn set_side_margin(mut st: ComputedStyle, length: Length, left: bool) {
     }
 }
 
-priv fn parse_four_edges(val: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> (f32, f32, f32, f32, bool, bool, bool, bool) {
-    let parts = split_top_level_ws(val)
-    let vals: Vec<f32> = []
-    let autos: Vec<bool> = []
-    for p in parts {
-        if crimson.core.ascii_lower(p) == "auto" {
-            vals.push(0.0)
-            autos.push(true)
-        } else if parse_length_full(p, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-            vals.push(Length.resolve_px(l, 0.0, 0.0))
-            autos.push(false)
-        }
-    }
-    let n = vals.len()
-    if n == 1u64 {
-        (vals[0u64], vals[0u64], vals[0u64], vals[0u64], autos[0u64], autos[0u64], autos[0u64], autos[0u64])
-    } else if n == 2u64 {
-        (vals[0u64], vals[1u64], vals[0u64], vals[1u64], autos[0u64], autos[1u64], autos[0u64], autos[1u64])
-    } else if n == 3u64 {
-        (vals[0u64], vals[1u64], vals[2u64], vals[1u64], autos[0u64], autos[1u64], autos[2u64], autos[1u64])
-    } else if n >= 4u64 {
-        (vals[0u64], vals[1u64], vals[2u64], vals[3u64], autos[0u64], autos[1u64], autos[2u64], autos[3u64])
-    } else {
-        (0.0, 0.0, 0.0, 0.0, false, false, false, false)
-    }
-}
-
 priv fn parse_four_length_edges(val: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> Option<(Length, Length, Length, Length)> {
     let parts = split_top_level_ws(val)
     let lens: Vec<Length> = []
+    if parts.len() > 4u64 { return .None }
     for p in parts {
-        if parse_length_full(p, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-            lens.push(l)
-        }
+        let .Some(l) = parse_length_full(p, elem_font_px, root_font_px, vp_w, vp_h) else { return .None }
+        lens.push(l)
     }
     let n = lens.len()
     if n == 1u64 {
@@ -207,7 +184,21 @@ priv fn apply_line_height(mut st: ComputedStyle, raw: str, root_px: f32, vp_w: f
             st.line_height_factor = factor.to_f32()
             st.line_height = st.line_height_factor * st.font_size
         }
-    } else if parse_length_full(raw, st.font_size, root_px, vp_w, vp_h) is .Some(l) {
+    } else {
+        let l = if raw.ends_with(")") {
+            let .Some(v) = parse_css_math(raw, st.font_size, root_px, vp_w, vp_h) else { return }
+            if v.is_num {
+                if v.pref_px >= 0.0 {
+                    st.line_height_factor = v.pref_px
+                    st.line_height = st.line_height_factor * st.font_size
+                }
+                return
+            }
+            calc_val_to_length(v)
+        } else {
+            let .Some(length) = parse_length_full(raw, st.font_size, root_px, vp_w, vp_h) else { return }
+            length
+        }
         let px = l.resolve_px(st.font_size, -1.0)
         if px >= 0.0 {
             st.line_height_factor = -1.0
@@ -1030,6 +1021,17 @@ priv fn parse_bg_pos_token_y(tok: str, elem_font_px: f32, root_font_px: f32, vp_
     parse_length_full(tok, elem_font_px, root_font_px, vp_w, vp_h)
 }
 
+priv fn parse_object_position(val: str, em: f32, root: f32, vw: f32, vh: f32) -> Option<(Length, Length)> {
+    let toks = split_top_level_ws(crimson.core.ascii_lower(val.trim()))
+    if toks.len() > 2u64 { return .None }
+    if toks.len() == 2u64 && toks[0u64] == "center" && (toks[1u64] == "left" || toks[1u64] == "right") {
+        return parse_bg_position_val(toks[1u64], em, root, vw, vh)
+    }
+    let .Some((x, y)) = parse_bg_position_val(val, em, root, vw, vh) else { return .None }
+    if x is .Auto || y is .Auto { return .None }
+    .Some((x, y))
+}
+
 priv fn parse_bg_position_val(val: str, elem_font_px: f32, root_font_px: f32, vp_w: f32, vp_h: f32) -> Option<(Length, Length)> {
     let toks = split_top_level_ws(val.trim())
     if toks.is_empty() { return .None }
@@ -1060,9 +1062,9 @@ priv fn parse_bg_position_val(val: str, elem_font_px: f32, root_font_px: f32, vp
 }
 
 priv fn is_inherited_prop(prop: str) -> bool {
-    prop == "color" || prop == "font" || prop == "font-size" || prop == "font-weight"
+    prop == "color" || prop == "object-position" || prop == "-webkit-text-fill-color" || prop == "font" || prop == "font-size" || prop == "font-weight"
         || prop == "font-style" || prop == "font-optical-sizing" || prop == "font-feature-settings" || prop == "font-variant-alternates" || prop == "font-family" || prop == "line-height"
-        || prop == "text-align" || prop == "text-transform" || prop == "white-space" || prop == "text-wrap" || prop == "text-wrap-style"
+        || prop == "text-align" || prop == "text-transform" || prop == "white-space" || prop == "text-wrap" || prop == "text-wrap-style" || prop == "text-wrap-mode"
         || prop == "visibility" || prop == "letter-spacing" || prop == "word-break"
         || prop == "overflow-wrap" || prop == "list-style" || prop == "list-style-type" || prop == "list-style-position"
         || prop == "cursor" || prop == "pointer-events" || prop == "user-select"
@@ -1123,19 +1125,31 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.margin_left_fraction = src.margin_left_fraction
         st.margin_left_auto = src.margin_left_auto
     }
-    else if prop == "padding" {
-        st.padding_top = src.padding_top
-        st.padding_right = src.padding_right
-        st.padding_bottom = src.padding_bottom
-        st.padding_left = src.padding_left
-    } else if prop == "padding-top" { st.padding_top = src.padding_top }
-    else if prop == "padding-right" { st.padding_right = src.padding_right }
-    else if prop == "padding-bottom" { st.padding_bottom = src.padding_bottom }
-    else if prop == "padding-left" { st.padding_left = src.padding_left }
+    else if prop == "padding" || prop.starts_with("padding-") {
+        if prop == "padding" || prop == "padding-block" || prop == "padding-top" || prop == "padding-block-start" {
+            st.padding_top = src.padding_top
+            st.padding_top_fraction = src.padding_top_fraction
+        }
+        if prop == "padding" || prop == "padding-block" || prop == "padding-bottom" || prop == "padding-block-end" {
+            st.padding_bottom = src.padding_bottom
+            st.padding_bottom_fraction = src.padding_bottom_fraction
+        }
+        if prop == "padding" || prop == "padding-inline" || prop == "padding-left" || prop == (if st.direction is .Rtl { "padding-inline-end" } else { "padding-inline-start" }) {
+            st.padding_left = src.padding_left
+            st.padding_left_fraction = src.padding_left_fraction
+        }
+        if prop == "padding" || prop == "padding-inline" || prop == "padding-right" || prop == (if st.direction is .Rtl { "padding-inline-start" } else { "padding-inline-end" }) {
+            st.padding_right = src.padding_right
+            st.padding_right_fraction = src.padding_right_fraction
+        }
+    }
     else if prop == "color" { st.color = src.color }
+    else if prop == "-webkit-text-fill-color" { st.text_fill = src.text_fill }
+    else if prop == "background-clip" || prop == "-webkit-background-clip" { st.bg_clip_text = src.bg_clip_text }
     else if prop == "background-color" || prop == "background" {
         st.bg_color = src.bg_color
         if prop == "background" {
+            st.bg_clip_text = src.bg_clip_text
             st.grad_start = src.grad_start
             st.grad_end = src.grad_end
             st.grad_horiz = src.grad_horiz
@@ -1160,6 +1174,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     else if prop == "background-position-x" { st.bg_pos_x = src.bg_pos_x }
     else if prop == "background-position-y" { st.bg_pos_y = src.bg_pos_y }
     else if prop == "object-fit" { st.object_fit = src.object_fit }
+    else if prop == "object-position" { st.object_position_id = src.object_position_id }
     else if prop == "accent-color" {
         st.has_accent_color = src.has_accent_color
         st.accent_color = src.accent_color
@@ -1200,7 +1215,13 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     } else if prop == "text-decoration-color" {
         st.text_decoration_color = src.text_decoration_color
     } else if prop == "white-space" { st.white_space = src.white_space }
-    else if prop == "text-wrap" || prop == "text-wrap-style" { st.balance_lines = src.balance_lines }
+    else if prop == "text-wrap" || prop == "text-wrap-style" || prop == "text-wrap-mode" {
+        if prop != "text-wrap-mode" { st.balance_lines = src.balance_lines }
+        if prop != "text-wrap-style" {
+            let wrap = !(src.white_space is .NoWrap || src.white_space is .Pre)
+            st.white_space = with_wrap_mode(st.white_space, wrap)
+        }
+    }
     else if prop == "text-overflow" { st.text_overflow = src.text_overflow }
     else if prop == "word-break" || prop == "overflow-wrap" {
         st.word_break = src.word_break
@@ -1408,4 +1429,36 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.animation_play_state = src.animation_play_state
     }
     st
+}
+
+// CSS Text 4: text-wrap resets both longhands. Its mode also belongs to
+// white-space, but changing it must preserve whitespace collapsing.
+priv fn parse_text_wrap(prop: str, value: str) -> Option<(bool, bool)> {
+    let mode = false
+    let style = false
+    let wrap = true
+    let balance = false
+    for part in split_top_level_ws(value) {
+        if part == "wrap" || part == "nowrap" {
+            if mode || prop == "text-wrap-style" { return .None }
+            mode = true
+            wrap = part == "wrap"
+        } else if part == "auto" || part == "balance" {
+            if style || prop == "text-wrap-mode" { return .None }
+            style = true
+            balance = part == "balance"
+        } else { return .None }
+    }
+    if !mode && !style { return .None }
+    .Some((wrap, balance))
+}
+
+priv fn with_wrap_mode(space: WhiteSpace, wrap: bool) -> WhiteSpace {
+    if space is .Pre || space is .PreWrap {
+        if wrap { return .PreWrap }
+        return .Pre
+    }
+    if !wrap { return .NoWrap }
+    if space is .NoWrap { return .Normal }
+    space
 }

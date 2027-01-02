@@ -1,0 +1,85 @@
+namespace crimson.paint
+
+test "text clipping preserves glyph coverage, box whitespace and the foreground after the group" {
+    let doc = crimson.dom.Document.new()
+    let host = doc.create_element("div")
+    let child = doc.create_element("span")
+    doc.set_attr(host, "style", """
+        width:96px;height:24px;font:16px sans-serif;color:green;
+        background:linear-gradient(90deg,#f00,#00f);
+        -webkit-background-clip:text;-webkit-text-fill-color:transparent
+    """)
+    doc.append_child(doc.root, host)
+    doc.append_child(host, child)
+    doc.append_child(child, doc.create_text("TEST"))
+    let styles = crimson.css.compute_styles(doc, [])
+    assert styles.get(host).bg_clip_text
+    assert styles.get(child).glyph_color().is_transparent()
+    assert !styles.get(child).color.is_transparent()
+    let tree = crimson.layout.layout_document(doc, styles, 100.0, 48.0)
+    let dl = build_display_list_with_doc(tree, doc, styles, 0.0)
+    let copy = clone_display_list(dl)
+    assert diff_display_lists_dirty_rect(dl, copy).is_none()
+    let fb = rasterize(copy, 100u32, 48u32, crimson.core.Color.white())
+    let ink = 0u32
+    for y in 0u32..24u32 {
+        for x in 0u32..96u32 {
+            let p = fb.get_pixel(x, y)
+            if p != crimson.core.Color.white() {
+                assert x < 65u32 && p.r > p.g && p.a == 255u8
+                ink += 1u32
+            }
+        }
+    }
+    assert ink > 10u32 && ink < 650u32
+}
+
+test "background shorthand resets text clipping independently of text fill" {
+    let doc = crimson.dom.Document.new()
+    let host = doc.create_element("div")
+    doc.append_child(doc.root, host)
+    doc.set_attr(host, "style", "background-clip:text;background:red;color:#fff;-webkit-text-fill-color:blue")
+    let styles = crimson.css.compute_styles(doc, [])
+    assert !styles.get(host).bg_clip_text
+    assert styles.get(host).glyph_color() == crimson.core.Color.rgb(0u8,0u8,255u8)
+    assert styles.get(host).color == crimson.core.Color.white()
+}
+
+test "object position resolves percentages against positive and negative free space" {
+    let bank = ImageBank.new()
+    assert bank.insert_decoded("band", DecodedImage {
+        w: 2u32, h: 1u32, rgba: [255,0,0,255,0,0,255,255]
+    })
+    let dl = DisplayList { commands: [
+        .DrawImage {
+            rect: crimson.core.Rect.new(0.0, 0.0, 4.0, 8.0), key: "band", object_fit: .Contain
+            bg_pos_y: .Percent { v: 100.0 }
+        }
+        .DrawImage {
+            rect: crimson.core.Rect.new(4.0, 0.0, 4.0, 8.0), key: "band", object_fit: .Cover
+            bg_pos_x: .Percent { v: 100.0 }
+        }
+    ] }
+    let fb = Framebuffer.empty()
+    let fonts = crimson.font.FontSet.empty()
+    rasterize_into_with_images(dl, 16u32, 16u32, 2.0, crimson.core.Color.white(), false, mut fonts, bank, mut fb)
+    assert fb.get_pixel(1u32, 10u32) == crimson.core.Color.white()
+    assert fb.get_pixel(1u32, 13u32).r > 220u8 && fb.get_pixel(1u32, 13u32).g < 24u8
+    assert fb.get_pixel(12u32, 4u32).b > 220u8 && fb.get_pixel(12u32, 4u32).r < 24u8
+}
+
+test "intersected gradient masks use the positioned mask tile and preserve the exterior" {
+    let doc = crimson.dom.Document.new()
+    let photo = doc.create_element("img")
+    doc.append_child(doc.root, photo)
+    doc.set_attr(photo, "style", """
+        mask-image:linear-gradient(to left, black, transparent),linear-gradient(transparent,black);
+        mask-composite:intersect;mask-position:right bottom;mask-size:50% 50%;mask-repeat:no-repeat
+    """)
+    let styles = crimson.css.compute_styles(doc, [])
+    let layers = styles.image_mask(styles.get(photo), 80.0, 60.0, 320.0, 240.0)
+    assert layers.len() == 2u64
+    assert image_alpha(layers, 39.0, 59.0) == 0.0
+    assert image_alpha(layers, 60.0, 45.0) == 0.25
+    assert image_alpha(layers, 79.0, 59.0) > 0.9
+}

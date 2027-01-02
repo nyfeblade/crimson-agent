@@ -282,3 +282,59 @@ test "replaying a style grant is bounded and media-sensitive" {
     check_linked_styles(mut b, doc, 900.0, 600.0)
     assert b.css_unavailable && b.style_order.len() == 8u64
 }
+
+test "container projections use content-box widths and skip unmatched conditions" {
+    let html = """
+    <style>
+        section {container-type:inline-size}
+        b {display:none}
+        @container (min-width: 300px) { b {display:block} i {display:none} }
+        @container not (min-width: 300px) { u {display:none} }
+    </style>
+    <main>
+        <section style="width:300px;box-sizing:border-box;padding:25px"><i>Small</i><b>Wrong</b><u>Wrong</u></section>
+        <section style="width:300px"><i>Wrong</i><b>Wide</b><u>Extra</u></section>
+        <i>Outside</i>
+    </main>
+    """
+    let page = crimson.engine.Page.load_html("https://example.org/", html, [], 900.0, 600.0)
+    let request = Request { op: "text", selector: "main", visible: true, width: 900u64, height: 600u64 }
+    let containers = crimson.extract.text_containers(page.styles, page.layout)
+    assert containers.len() == 2u64
+    assert read_doc(page.doc, request) is .Ok("\"Small Wide Extra Outside\"")
+    assert read_doc(page.doc, request, "", crimson.core.Point {}, true, [], containers) is .Ok("\"Small Wide Extra Outside\"")
+}
+
+test "named container text checks the right ancestor and scopes conditional variables" {
+    let doc = crimson.html.parse("""
+        <style>
+          main {container: outer / inline-size; width: 500px}
+          section {container-type: inline-size; width: 120px}
+          a {display:var(--label, block)}
+          @container outer (width >= 480px) { a {text-transform:uppercase} }
+          @container (width >= 480px) { a {--label:none} }
+          @container missing (width > 10px) { main {display:none} }
+        </style>
+        <main><section><a href="/">ready</a></section></main>
+    """)
+    let req = Request { op: "text", selector: "body", visible: true }
+    assert read_doc(doc, req) is .Ok("\"READY\"")
+    let .Ok(links) = read_doc(doc, Request { op: "links", visible: true }) else { assert false; return }
+    assert links.contains("READY")
+}
+
+test "visible SVG labels include text paths and exclude decorative metadata" {
+    let doc = crimson.html.parse("""
+        <main>North<svg>
+            <title>Hint</title><desc>More hints</desc><metadata>Secret</metadata>
+            <g>Stray</g>
+            <g display="none"><text>Old</text></g>
+            <text visibility="hidden">Secret</text>
+            <text>A<tspan>B</tspan><tspan>C</tspan></text>
+            <text><textPath href="#curve">River</textPath></text>
+            <foreignObject width="120" height="14"><span>Land</span></foreignObject>
+        </svg>South<svg><title>Icon</title><path d="M0 0"></path></svg>west</main>
+    """)
+    let req = Request { op: "text", selector: "main", visible: true }
+    assert read_doc(doc, req) is .Ok("\"North ABC River Land Southwest\"")
+}

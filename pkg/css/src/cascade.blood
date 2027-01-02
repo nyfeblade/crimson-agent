@@ -14,6 +14,7 @@ pub struct StyleTable {
     // Placeholder paint is separate from the value and control chrome.
     pub placeholder_colors: Map<u64, crimson.core.Color> = Map.new<u64, crimson.core.Color>()
     pub placeholder_sensitive: bool = false
+    pub has_size_containers: bool = false
     // Inline SVG paint declarations are rare. Keep them out of per-node
     // ComputedStyle and store only overrides of the serialized attributes.
     pub svg_ranges: Map<u64, (u64, u64)> = Map.new<u64, (u64, u64)>()
@@ -31,6 +32,7 @@ pub struct StyleTable {
     pub grid_col_named_lines: Vec<Vec<GridNamedLine>> = []
     pub grid_row_named_lines: Vec<Vec<GridNamedLine>> = []
     pub gradients: Vec<GradientDef> = []
+    pub object_positions: Vec<(Length, Length)> = []
     pub grid_template_areas: Vec<GridAreaTemplate> = []
     pub interned_names: Vec<str> = []
     // Each pseudo-element's tables stay empty until it generates content.
@@ -1075,6 +1077,7 @@ priv fn cascade_styles(
     let doc_layer_ranks = build_layer_ranks(sheets)
     let doc_index = RuleIndex.build(sheets, vp_w, vp_h)
     let placeholder_sensitive = doc_index.placeholder_sensitive
+    let has_size_containers = false
     let has_shadows = doc.has_shadow_roots()
     let shadow_scopes: Vec<CascadeTreeScope> = []
 
@@ -1514,6 +1517,7 @@ priv fn cascade_styles(
                         }
                     }
 
+                    if !(st.container_type is .Normal) { has_size_containers = true }
                     // Estimate container dimensions for descendant `@container` queries
                     node_avail_w[idx] = estimate_container_dim(st.width, st.min_width, st.max_width, parent_w)
                     node_avail_h[idx] = estimate_container_dim(st.height, st.min_height, st.max_height, parent_h)
@@ -1583,6 +1587,7 @@ priv fn cascade_styles(
     StyleTable {
         placeholder_colors: move styles.placeholder_colors
         placeholder_sensitive
+        has_size_containers
         svg_ranges: move styles.svg_ranges
         svg_paints: move styles.svg_paints
         image_sizes: move styles.image_sizes
@@ -1596,6 +1601,7 @@ priv fn cascade_styles(
         grid_col_named_lines: move arena.col_named_lines
         grid_row_named_lines: move arena.row_named_lines
         gradients: move arena.gradients
+        object_positions: move arena.object_positions
         grid_template_areas: move arena.grid_template_areas
         interned_names: move arena.interned_names
         before_slots: move before_slots

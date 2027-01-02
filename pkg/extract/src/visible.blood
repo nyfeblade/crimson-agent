@@ -11,7 +11,35 @@ pub fn separates_text(tag: str) -> bool {
         tag == "main" || tag == "aside" || tag == "nav" || tag == "address"
 }
 
+// Only containers have to cross the live-page / projected-text boundary.
+// Keep used content sizes, not the layout tree or another copy of its styles.
+pub struct TextContainer {
+    node: u64
+    name: str
+    kind: crimson.css.ContainerType
+    size: crimson.core.Size
+}
+
+priv fn collect_containers(styles: crimson.css.StyleTable, tree: crimson.layout.LayoutTree, id: crimson.core.BoxId, mut out: Vec<TextContainer>, depth: u64) {
+    if id.is_none() || depth > 512u64 { return }
+    let b = tree.boxes[id.index()]
+    if b.node.is_some() && !(b.style.container_type is .Normal) {
+        out.push(TextContainer {
+            node: b.node.index(), name: styles.interned_name(b.style.container_name_id), kind: b.style.container_type
+            size: crimson.core.Size { w: b.content_rect.w, h: b.content_rect.h }
+        })
+    }
+    for child in b.children { collect_containers(styles, tree, child, mut out, depth + 1u64) }
+}
+
+pub fn text_containers(styles: crimson.css.StyleTable, tree: crimson.layout.LayoutTree) -> Vec<TextContainer> {
+    let out: Vec<TextContainer> = []
+    if styles.has_size_containers { collect_containers(styles, tree, tree.root, mut out, 0u64) }
+    move out
+}
+
 pub struct VisibleText {
+    containers: Map<u64, TextContainer> = Map.new<u64, TextContainer>()
     sheets: Vec<crimson.css.Stylesheet>
     index: crimson.css.RuleIndex
     width: f32
@@ -77,10 +105,39 @@ priv fn projection_sheets(doc: crimson.dom.Document, width: f32, height: f32, sc
     move sheets
 }
 
-pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false, linked: Vec<crimson.dom.LinkedStyle> = []) -> VisibleText {
+pub fn VisibleText.new(doc: crimson.dom.Document, width: f32, height: f32, linked_css: str = "", scroll: crimson.core.Point = crimson.core.Point {}, scripting_disabled: bool = false, linked: Vec<crimson.dom.LinkedStyle> = [], measured: Vec<TextContainer> = []) -> VisibleText {
     let sheets = projection_sheets(doc, width, height, scripting_disabled, linked_css, linked, false)
     let index = crimson.css.RuleIndex.build(sheets, width, height)
-    VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), linked: linked.clone(), scroll, scripting_disabled }
+    let rules = VisibleText { sheets: move sheets, index: move index, width, height, linked_css: linked_css.clone(), linked: linked.clone(), scroll, scripting_disabled }
+    for e in rules.index.entries {
+        if e.container_query.is_empty() { continue }
+        if !measured.is_empty() {
+            for c in measured { rules.containers.insert(c.node, c.clone()) }
+        } else {
+            // Static projections have no page. Measure once, and only when
+            // a viewport-active rule can change text using a size query.
+            let all = projection_sheets(doc, width, height, scripting_disabled, linked_css, linked, true)
+            let styles = crimson.css.compute_styles_vp(doc, all, width, height)
+            if styles.has_size_containers {
+                let tree = crimson.layout.layout_document(doc, styles, width, height)
+                for c in text_containers(styles, tree) { rules.containers.insert(c.node, c.clone()) }
+            }
+        }
+        break
+    }
+    move rules
+}
+
+priv fn matches_container(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, query: str) -> bool {
+    let (name, _) = crimson.css.split_container_prelude(query)
+    let parent = doc.nodes[id.index()].parent
+    while doc.is_valid(parent) {
+        if rules.containers.lookup(parent.index()) is .Some(c) && (name.is_empty() || c.name == name) {
+            return crimson.css.eval_container_query(query, c.size.w, c.size.h, c.kind)
+        }
+        parent = doc.nodes[parent.index()].parent
+    }
+    false
 }
 
 @derive(Copy)
@@ -93,6 +150,7 @@ priv struct TextStyle {
     contents: bool = false
     positioned: bool = false
     floated: bool = false
+    svg_text: bool = false
     trailing_space: bool = false
     automatic: bool = false
     locked: bool = false
@@ -158,7 +216,7 @@ priv fn text_keyword(rules: VisibleText, doc: crimson.dom.Document, id: crimson.
             let e = rules.index.entries[idx]
             if !e.pseudo_elem.is_empty() { continue }
             for d in rules.sheets[e.sheet_idx].rules[e.rule_idx].declarations {
-                if d.property != name { continue }
+                if d.property != name || !e.container_query.is_empty() && !matches_container(rules, doc, node, e.container_query) { continue }
                 if e.matches(doc, node, crimson.core.NodeId.none()) is .Some(spec) &&
                     wins(mut best, Rank { spec, order: e.rule_order, important: d.important }) {
                     value = .Some(d.value.clone())
@@ -250,7 +308,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
     if tag == "noscript" {
         if !rules.scripting_disabled || !(doc.nodes[id.index()].element_namespace is .Html) ||
             !inside_html(doc, id, "body") { return TextStyle { skip: true } }
-    } else if should_skip_tag(tag) || tag == "iframe" || tag == "title" || (tag == "textarea" && !check_control) || tag == "canvas" {
+    } else if (should_skip_tag(tag) && tag != "svg") || tag == "iframe" || tag == "title" || (tag == "textarea" && !check_control) || tag == "canvas" {
         return TextStyle { skip: true }
     }
     let ua = TextStyle {
@@ -259,10 +317,24 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
             tag == "option" || tag == "optgroup" || tag == "fieldset" || tag == "legend",
         invisible: parent.invisible, transform: parent.transform
     }
+    let svg = doc.nodes[id.index()].element_namespace is .Svg
+    if svg {
+        // SVG presentation attributes precede author rules. Text runs
+        // enter innerText only below <text> and HTML integration points.
+        if tag == "desc" || tag == "metadata" { return TextStyle { skip: true } }
+        ua.skip = ua.skip || doc.get_attr(id, "display") == .Some("none")
+        if doc.get_attr(id, "visibility") is .Some(v) {
+            if v == "visible" { ua.invisible = false }
+            else if v == "hidden" || v == "collapse" { ua.invisible = true }
+        }
+        ua.svg_text = tag == "text" || tag == "foreignObject" ||
+            parent.svg_text && (tag == "tspan" || tag == "textPath" || tag == "a")
+    }
     let c = TextCascade { style: ua }
     if !rules.index.entries.is_empty() {
         for idx in rules.index.candidates_for(doc, id) {
             let entry = rules.index.entries[idx]
+            if !entry.container_query.is_empty() && !matches_container(rules, doc, id, entry.container_query) { continue }
             // Generated glyphs are absent from innerText, but whitespace at the
             // end of ::after still collapses the following DOM whitespace.
             if entry.pseudo_elem == "after" {
@@ -292,6 +364,7 @@ priv fn text_style(rules: VisibleText, doc: crimson.dom.Document, id: crimson.co
     // Position and float affect the outer display after the cascade. A
     // display:contents wrapper has no box of its own to blockify.
     if !c.style.contents && (parent.items || c.style.positioned || c.style.floated) { c.style.block = true }
+    if svg && (tag == "text" || tag == "foreignObject") { c.style.block = !c.style.invisible }
     // A non-atomic inline box cannot establish containment.
     if !c.style.block && !c.style.atomic { c.style.locked = false }
     c.style
@@ -351,12 +424,27 @@ priv fn deferred(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core
     true
 }
 
+// Most inline icons are paths. Avoid cascading a graphics subtree when
+// it has no SVG text or embedded HTML to contribute.
+priv fn svg_contains_text(doc: crimson.dom.Document, id: crimson.core.NodeId, depth: u64) -> bool {
+    if depth > 256u64 { return true }
+    let child = doc.nodes[id.index()].first_child
+    while doc.is_valid(child) {
+        let n = doc.nodes[child.index()]
+        if n.tag == "text" || n.tag == "foreignObject" { return true }
+        if n.first_child.is_some() && svg_contains_text(doc, child, depth + 1u64) { return true }
+        child = n.next_sibling
+    }
+    false
+}
+
 priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crimson.core.NodeId, parent: TextStyle, mut out: std.bytes.Bytes, depth: u64, trim_start: bool, mut viewport: TextViewport, naming: bool = false) -> bool {
     if depth > 256u64 { viewport.unresolved = true; return false }
     let i = id.index()
     if doc.nodes[i].kind is .Text {
         let owner = doc.nodes[i].parent
-        if doc.is_valid(owner) && doc.nodes[owner.index()].tag == "select" { return false }
+        if doc.is_valid(owner) && (doc.nodes[owner.index()].tag == "select" ||
+            doc.nodes[owner.index()].element_namespace is .Svg && !parent.svg_text) { return false }
         let text = doc.nodes[i].text
         let start = 0u64
         if trim_start {
@@ -368,6 +456,7 @@ priv fn collect_visible(rules: VisibleText, doc: crimson.dom.Document, id: crims
     if !(doc.nodes[i].kind is .Element) { return false }
     // Fallback children of replaced controls are not rendered as page text.
     let element = doc.nodes[i].tag
+    if element == "svg" && !svg_contains_text(doc, id, depth) { return false }
     if element == "audio" || element == "video" || element == "meter" || element == "progress" { return false }
     let style = text_style(rules, doc, id, parent)
     if naming {

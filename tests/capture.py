@@ -1,4 +1,5 @@
 """Verify raster results against equivalent documents and check HTTP grants."""
+import base64
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,16 @@ assert capture(fade) != capture(fade, '--animations', 'start')
 assert capture(fade, pdf=True) == capture(fade, '--strict', pdf=True)
 svg = '<img width="40" height="40" src="data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2040%2040%27%3E%3Crect%20width=%2740%27%20height=%2740%27%20fill=%27red%27/%3E%3C/svg%3E">'
 assert capture(svg, '--strict') != capture('<img width="40" height="40">')
+
+# A one-shot capture should spend its bounded batch on the visible slide
+# first. Missing offscreen images still produce a warning and fail strict mode.
+png = 'data:image/png;base64,' + base64.b64encode(reference).decode()
+hero = '<img style="display:block" src="' + png + '">'
+offscreen = ''.join(f'<img style="position:absolute;top:500px" src="https://unapproved.invalid/{i}">' for i in range(16))
+carousel = '<body style="margin:0">' + offscreen + hero
+assert capture(carousel, warning='image_unavailable') == reference
+capture(carousel, '--strict', error='image_unavailable')
+
 
 
 class Handler(BaseHTTPRequestHandler):

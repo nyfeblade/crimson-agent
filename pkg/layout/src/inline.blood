@@ -1184,7 +1184,7 @@ priv fn emit_text_chunk(
         let prev = runs[last_idx]
         let expected_x = prev.x + prev.w + (if coalesce_space { space_w } else { 0.0 })
         let dx = x - expected_x
-        if prev.node == node && prev.y == y && prev.font == font && prev.color == st.color
+        if prev.node == node && prev.y == y && prev.font == font && prev.color == st.glyph_color()
             && prev.underline == st.text_underline && prev.strike == st.text_strike
             && dx > -0.2 && dx < 0.2
         {
@@ -1204,7 +1204,7 @@ priv fn emit_text_chunk(
         y
         w
         h
-        color: st.color
+        color: st.glyph_color()
         font
         underline: st.text_underline
         strike: st.text_strike
@@ -1453,7 +1453,7 @@ priv fn layout_inline_items(
                 marker_advance: mw
                 w: if item_style.symbolic_marker() { mw - font.size_px - 1.0 } else { mw }
                 h: lh
-                color: item_style.color
+                color: item_style.glyph_color()
                 font
                 underline: false
                 strike: false
@@ -1479,7 +1479,7 @@ priv fn layout_inline_items(
                         y: cur_y
                         w: mw
                         h: lh
-                        color: item_style.color
+                        color: item_style.glyph_color()
                         font
                         underline: item_style.text_underline
                         strike: item_style.text_strike

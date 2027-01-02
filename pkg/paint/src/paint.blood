@@ -64,12 +64,15 @@ pub enum DisplayCommand {
         rect: crimson.core.Rect
         key: str
         opacity: f32 = 1.0
+        ramps: Vec<crimson.css.AlphaRamp> = []
         object_fit: crimson.css.ObjectFit = .Fill
         is_background: bool = false
         bg_size: crimson.css.BackgroundSize = .Auto
         bg_repeat: crimson.css.BackgroundRepeat = .Repeat
-        bg_pos_x: crimson.css.Length = .Percent { v: 0.0 }
-        bg_pos_y: crimson.css.Length = .Percent { v: 0.0 }
+        // Shared image offsets. Unspecified backgrounds start at the origin,
+        // while an unspecified replaced object is centered.
+        bg_pos_x: crimson.css.Length = .Auto
+        bg_pos_y: crimson.css.Length = .Auto
     }
     PushClip { rect: crimson.core.Rect }
     PopClip
@@ -137,6 +140,10 @@ pub enum DisplayCommand {
         mode: crimson.css.MixBlendMode
     }
     PopBlendGroup
+    // One text mask encloses only glyph commands and their background layers.
+    BeginTextMask { rect: crimson.core.Rect }
+    UseTextMask
+    EndTextMask
     PushOpacity {
         rect: crimson.core.Rect
         opacity: f32
@@ -1669,7 +1676,23 @@ priv fn draw_image_rect(
     }
 }
 
-/// Rounded-clip-aware image blitter used only when a `DrawImage` touches a `PushRoundedClip` corner.
+// Intersect mask alpha before blending to avoid a full-size intermediate.
+priv fn image_alpha(ramps: Vec<crimson.css.AlphaRamp>, x: f32, y: f32) -> f32 {
+    let tile = ramps[0u64].tile
+    if x < tile.x || y < tile.y || x >= tile.right() || y >= tile.bottom() { return 0.0 }
+    let alpha: f32 = 1.0
+    for ramp in ramps {
+        let dx = (x - ramp.x) * ramp.dx
+        let dy = (y - ramp.y) * ramp.dy
+        let pos = if ramp.radial { std.f32.sqrt(dx * dx + dy * dy) } else { dx + dy }
+        if pos >= ramp.end { alpha *= ramp.b }
+        else if pos <= ramp.start { alpha *= ramp.a }
+        else { alpha *= ramp.a + (ramp.b - ramp.a) * (pos - ramp.start) / (ramp.end - ramp.start) }
+        if alpha == 0.0 { break }
+    }
+    alpha
+}
+
 priv fn draw_image_rect_rclipped(
     mut fb: Framebuffer
     sr: crimson.core.Rect
@@ -1678,6 +1701,9 @@ priv fn draw_image_rect_rclipped(
     rc: RoundedClipState
     opacity: f32
     mask_color: Option<crimson.core.Color> = .None
+    ramps: Vec<crimson.css.AlphaRamp> = []
+    origin: crimson.core.Rect = crimson.core.Rect {}
+    inverse_scale: f32 = 1.0
 ) {
     if img.w == 0u32 || img.h == 0u32 || sr.is_empty() || opacity <= 0.001 { return }
     let op_clamped = crimson.core.clamp_f32(opacity, 0.0, 1.0)
@@ -1721,6 +1747,9 @@ priv fn draw_image_rect_rclipped(
         while x < x1 {
             let fx_px = x.to_f32() + 0.5
             let ccov = rclip_coverage(rc, fx_px, fy_px)
+            if !ramps.is_empty() {
+                ccov *= image_alpha(ramps, (fx_px - origin.x) * inverse_scale, (fy_px - origin.y) * inverse_scale)
+            }
             if ccov > 0.0 {
                 let raw_sx = (fx_px - sr.x) * inv_sw - 0.5
                 let clamped_sx = crimson.core.clamp_f32(raw_sx, 0.0, max_sx)
@@ -1808,6 +1837,9 @@ priv fn draw_replaced_image(
     scale: f32
     img: DecodedImage
     object_fit: crimson.css.ObjectFit
+    pos_x: crimson.css.Length
+    pos_y: crimson.css.Length
+    ramps: Vec<crimson.css.AlphaRamp>
     clip: crimson.core.Rect
     rc: RoundedClipState
     opacity: f32
@@ -1817,34 +1849,29 @@ priv fn draw_replaced_image(
     if eff_clip.is_empty() { return }
     let iw_f = img.w.to_f32()
     let ih_f = img.h.to_f32()
-    let dest = match object_fit {
-        .Fill => sr
-        .Contain => {
-            let k = crimson.core.min_f32(sr.w / iw_f, sr.h / ih_f)
-            let dw = iw_f * k
-            let dh = ih_f * k
-            crimson.core.Rect.new(sr.x + (sr.w - dw) * 0.5, sr.y + (sr.h - dh) * 0.5, dw, dh)
+    let dest = sr
+    if !(object_fit is .Fill) {
+        let fit = crimson.core.min_f32(sr.w / iw_f, sr.h / ih_f)
+        let k = match object_fit {
+            .Cover => crimson.core.max_f32(sr.w / iw_f, sr.h / ih_f)
+            .ScaleDown => crimson.core.min_f32(scale, fit)
+            .None => scale
+            _ => fit
         }
-        .Cover => {
-            let k = crimson.core.max_f32(sr.w / iw_f, sr.h / ih_f)
-            let dw = iw_f * k
-            let dh = ih_f * k
-            crimson.core.Rect.new(sr.x + (sr.w - dw) * 0.5, sr.y + (sr.h - dh) * 0.5, dw, dh)
-        }
-        .None => {
-            let dw = iw_f * scale
-            let dh = ih_f * scale
-            crimson.core.Rect.new(sr.x + (sr.w - dw) * 0.5, sr.y + (sr.h - dh) * 0.5, dw, dh)
-        }
-        .ScaleDown => {
-            let k_contain = crimson.core.min_f32(sr.w / iw_f, sr.h / ih_f)
-            let k = crimson.core.min_f32(scale, k_contain)
-            let dw = iw_f * k
-            let dh = ih_f * k
-            crimson.core.Rect.new(sr.x + (sr.w - dw) * 0.5, sr.y + (sr.h - dh) * 0.5, dw, dh)
-        }
+        dest.w = iw_f * k
+        dest.h = ih_f * k
     }
-    blit_image_clip(mut fb, dest, img, eff_clip, rc, opacity)
+    // Percentages resolve against the signed remaining space, which is
+    // negative on a cropped axis. Absolute offsets use CSS pixels.
+    let free_x = (sr.w - dest.w) / scale
+    let free_y = (sr.h - dest.h) / scale
+    dest.x += pos_x.resolve_px(free_x, free_x * 0.5) * scale
+    dest.y += pos_y.resolve_px(free_y, free_y * 0.5) * scale
+    if !ramps.is_empty() {
+        draw_image_rect_rclipped(mut fb, dest, img, eff_clip, rc, opacity, .None, ramps, sr, 1.0 / scale)
+    } else {
+        blit_image_clip(mut fb, dest, img, eff_clip, rc, opacity)
+    }
 }
 
 priv fn raster_background_tile(
@@ -2586,17 +2613,19 @@ priv fn emit_text_runs(doc: crimson.dom.Document, styles: crimson.css.StyleTable
             }
             continue
         }
-        cmds.push(.DrawText {
-            text: run.text.clone()
-            x: run.x - scroll.x
-            y: run.y - scroll.y
-            w: run.w
-            h: run.h
-            color: run_col
-            font: run.font
-            underline: run.underline
-            strike: run.strike
-        })
+        if !run_col.is_transparent() {
+            cmds.push(.DrawText {
+                text: run.text.clone()
+                x: run.x - scroll.x
+                y: run.y - scroll.y
+                w: run.w
+                h: run.h
+                color: run_col
+                font: run.font
+                underline: run.underline
+                strike: run.strike
+            })
+        }
         if run.border_offset != 0i16 && doc.is_valid(run.node) {
             let host = styles.get(doc.nodes[run.node.index()].parent)
             let color = if host.border_bottom_color.is_transparent() { host.border_color } else { host.border_bottom_color }
@@ -2735,7 +2764,26 @@ priv fn emit_box(
 
         if !is_custom_widget && !canvas_background {
             let area = if st.bg_fixed { crimson.core.Rect.new(0.0, 0.0, tree.viewport_w, tree.viewport_h) } else { br }
-            emit_background(styles, st, b.bg_img_src, br, area, max_r, rtl, rtr, rbr, rbl, inner_op, mut cmds)
+            if st.bg_clip_text {
+                // Glyph coverage is independent of the foreground fill, including
+                // transparent text. Clip the background before drawing borders.
+                if !b.text_runs.is_empty() {
+                    cmds.push(.BeginTextMask { rect: br })
+                    for run in b.text_runs {
+                        cmds.push(.DrawText {
+                            text: run.text.clone(), font: run.font
+                            x: run.x - eff_scroll.x, y: run.y - eff_scroll.y
+                            w: run.w, h: run.h, color: crimson.core.Color.white()
+                            underline: false, strike: false
+                        })
+                    }
+                    cmds.push(.UseTextMask)
+                    emit_background(styles, st, b.bg_img_src, br, area, max_r, rtl, rtr, rbr, rbl, inner_op, mut cmds)
+                    cmds.push(.EndTextMask)
+                }
+            } else {
+                emit_background(styles, st, b.bg_img_src, br, area, max_r, rtl, rtr, rbr, rbl, inner_op, mut cmds)
+            }
         }
 
         if !st.shadow_color.is_transparent() && st.shadow_inset {
@@ -2749,19 +2797,21 @@ priv fn emit_box(
             })
         }
 
-        if !b.img_src.is_empty() {
+        if !b.img_src.is_empty() || !b.svg_markup.is_empty() {
+            let raster = !b.img_src.is_empty()
+            let box = b.content_rect.offset(-eff_scroll.x, -eff_scroll.y)
+            let index = st.object_position_id.to_u64()
+            let (px, py) = if index > 0u64 && index <= styles.object_positions.len() {
+                styles.object_positions[index - 1u64]
+            } else { (crimson.css.Length.Auto, crimson.css.Length.Auto) }
             cmds.push(.DrawImage {
-                rect: snap_box_edges(b.content_rect.offset(-eff_scroll.x, -eff_scroll.y))
-                key: b.img_src.clone()
+                rect: if raster { snap_box_edges(box) } else { box }
+                key: if raster { b.img_src.clone() } else { "svg:${b.id.raw}" }
                 opacity: inner_op
+                ramps: styles.image_mask(st, box.w, box.h, tree.viewport_w, tree.viewport_h)
                 object_fit: st.object_fit
-            })
-        } else if !b.svg_markup.is_empty() {
-            cmds.push(.DrawImage {
-                rect: b.content_rect.offset(-eff_scroll.x, -eff_scroll.y)
-                key: "svg:${b.id.raw}"
-                opacity: inner_op
-                object_fit: st.object_fit
+                bg_pos_x: px
+                bg_pos_y: py
             })
         }
 
@@ -2900,6 +2950,9 @@ priv fn rasterize_commands_range(
     let blend_stack: Vec<BlendGroupSnap> = []
     let opacity_stack: Vec<OpacityGroupSnap> = []
     let opacity_noop_depth: u64 = 0u64
+    let text_backdrop = OpacityGroupSnap {}
+    let coverage: Vec<u8> = []
+    let mask_clip = root_clip
     let use_ttf = fonts.has_fonts()
     let inv_s = 1.0 / s
     let log_off_x = off_x * inv_s
@@ -3030,7 +3083,7 @@ priv fn rasterize_commands_range(
                     draw_shadow(mut fb, srect, sdx, sdy, sblur, color, radius * s, cur_clip, opaque_next)
                 }
             }
-            .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } => {
+            .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color, ramps } => {
                 let sr = scale_shift_rect(rect, s, off_x, off_y)
                 if !rect_culled(sr, cur_clip) {
                     if images.get_index(key) is .Some(img_idx) {
@@ -3048,7 +3101,7 @@ priv fn rasterize_commands_range(
                                 let shifted_logical = (positioning ?? rect).offset(-log_off_x, -log_off_y)
                                 draw_background_image(mut fb, shifted_logical, sr, s, images.images[img_idx], bg_size, bg_repeat, bg_pos_x, bg_pos_y, cur_clip, rclip, opacity)
                             } else {
-                                draw_replaced_image(mut fb, sr, s, images.images[img_idx], object_fit, cur_clip, rclip, opacity)
+                                draw_replaced_image(mut fb, sr, s, images.images[img_idx], object_fit, bg_pos_x, bg_pos_y, ramps, cur_clip, rclip, opacity)
                             }
                         }
                     }
@@ -3144,6 +3197,21 @@ priv fn rasterize_commands_range(
                         pop_blend_group_snap(mut fb, snap)
                     }
                 }
+            }
+            .BeginTextMask { rect } => {
+                let sr = scale_shift_rect(rect, s, off_x, off_y)
+                text_backdrop = push_opacity_group_snap(mut fb, sr, cur_clip, 1.0)
+                mask_clip = cur_clip
+                clip_stack[clip_depth - 1u64] = cur_clip.intersect(sr)
+            }
+            .UseTextMask => {
+                coverage = take_glyph_coverage(mut fb, text_backdrop)
+            }
+            .EndTextMask => {
+                clip_stack[clip_depth - 1u64] = mask_clip
+                pop_opacity_group_snap(mut fb, text_backdrop, coverage)
+                text_backdrop = OpacityGroupSnap {}
+                coverage = []
             }
             .PushOpacity { rect, opacity } => {
                 let pop_i = find_matching_opacity_pop(dl, ci, n_cmds)

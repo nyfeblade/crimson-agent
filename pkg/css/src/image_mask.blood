@@ -1,0 +1,96 @@
+/// Two-stop alpha gradients for replaced images. Resolve lengths once the
+/// element size is known. Unsupported stacks are left intact for fallback.
+namespace crimson.css
+
+@derive(Copy, Eq, Show)
+pub struct AlphaRamp {
+    pub tile: crimson.core.Rect
+    pub radial: bool = false
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub dx: f32 = 0.0
+    pub dy: f32 = 0.0
+    pub start: f32
+    pub end: f32
+    pub a: f32
+    pub b: f32
+}
+
+priv fn mask_stop(token: str, extent: f32, fallback: f32, st: ComputedStyle, vw: f32, vh: f32) -> Option<(f32, f32)> {
+    let parts = split_top_level_ws(token.trim())
+    if parts.is_empty() || parts.len() > 2u64 { return .None }
+    let .Some(c) = parse_color_with_current(parts[0u64], st.color) else { return .None }
+    let pos = fallback
+    if parts.len() == 2u64 {
+        let .Some(v) = parse_length_full(parts[1u64], st.font_size, 16.0, vw, vh) else { return .None }
+        pos = v.resolve_px(extent, fallback)
+    }
+    .Some((c.a.to_f32() / 255.0, pos))
+}
+
+priv fn alpha_ramp(raw: str, tile: crimson.core.Rect, st: ComputedStyle, vw: f32, vh: f32) -> Option<AlphaRamp> {
+    let v = raw.trim()
+    let radial = v.starts_with("radial-gradient(")
+    if (!radial && !v.starts_with("linear-gradient(")) || !v.ends_with(")") || v.len() < 18u64 { return .None }
+    let parts = split_top_level(v[16u64..v.len() - 1u64], 44u8)
+    if parts.len() < 2u64 || parts.len() > 3u64 { return .None }
+    let x = tile.x
+    let y = tile.y
+    let dx: f32 = 0.0
+    let dy: f32 = 1.0
+    let extent = tile.h
+    if radial {
+        // An explicit ellipse has a horizontal gradient line of length rx.
+        if parts.len() != 3u64 { return .None }
+        let shape = split_top_level_ws(parts[0u64].trim())
+        if shape.len() != 6u64 || shape[0u64] != "ellipse" || shape[3u64] != "at" { return .None }
+        let .Some(rx) = parse_length_full(shape[1u64], st.font_size, 16.0, vw, vh) else { return .None }
+        let .Some(ry) = parse_length_full(shape[2u64], st.font_size, 16.0, vw, vh) else { return .None }
+        let .Some(cx) = parse_bg_pos_token_x(shape[4u64], st.font_size, 16.0, vw, vh) else { return .None }
+        let .Some(cy) = parse_bg_pos_token_y(shape[5u64], st.font_size, 16.0, vw, vh) else { return .None }
+        x += cx.resolve_px(tile.w, 0.0)
+        y += cy.resolve_px(tile.h, 0.0)
+        extent = rx.resolve_px(tile.w, 0.0)
+        let height = ry.resolve_px(tile.h, 0.0)
+        if extent <= 0.0 || height <= 0.0 { return .None }
+        dx = 1.0
+        dy = extent / height
+    } else if parts.len() == 3u64 {
+        let .Some(ang) = parse_gradient_angle(parts[0u64].trim()) else { return .None }
+        if ang == 0.0 { dy = -1.0; y += tile.h }
+        else if ang == 90.0 { dx = 1.0; dy = 0.0; extent = tile.w }
+        else if ang == 270.0 { dx = -1.0; dy = 0.0; x += tile.w; extent = tile.w }
+        else if ang != 180.0 { return .None }
+    }
+    let .Some((a, start)) = mask_stop(parts[parts.len() - 2u64], extent, 0.0, st, vw, vh) else { return .None }
+    let .Some((b, last)) = mask_stop(parts[parts.len() - 1u64], extent, extent, st, vw, vh) else { return .None }
+    .Some(AlphaRamp { tile, radial, x, y, dx, dy, start, end: crimson.core.max_f32(start, last), a, b })
+}
+
+pub fn StyleTable.image_mask(table: StyleTable, st: ComputedStyle, w: f32, h: f32, vw: f32, vh: f32) -> Vec<AlphaRamp> {
+    let layers: Vec<AlphaRamp> = []
+    if st.mask_gradient_id == 0u32 || w <= 0.0 || h <= 0.0 { return layers }
+    let args = split_top_level(table.interned_name(st.mask_gradient_id), 44u8)
+    if args.len() > 8u64 || (args.len() > 1u64 && !st.mask_intersect) { return layers }
+    let tile = crimson.core.Rect.new(0.0, 0.0, w, h)
+    if st.mask_size_id != 0u32 {
+        let size = table.interned_name(st.mask_size_id)
+        if parse_bg_size_val(size, st.font_size, 16.0, vw, vh) is .Some(.Explicit { w: sw, h: sh }) {
+            tile.w = sw.resolve_px(w, w)
+            tile.h = sh.resolve_px(h, h)
+            if (tile.w < w || tile.h < h) && !st.mask_no_repeat { return [] }
+        }
+    }
+    if st.mask_position_id != 0u32 {
+        let pos = table.interned_name(st.mask_position_id)
+        let .Some((px, py)) = parse_bg_position_val(pos, st.font_size, 16.0, vw, vh) else { return [] }
+        tile.x = px.resolve_px(w - tile.w, 0.0)
+        tile.y = py.resolve_px(h - tile.h, 0.0)
+    }
+    if tile.w <= 0.0 || tile.h <= 0.0 { return [] }
+    for arg in args {
+        let .Some(layer) = alpha_ramp(arg, tile, st, vw, vh) else { return [] }
+        layers.push(layer)
+    }
+    layers
+}

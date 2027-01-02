@@ -525,6 +525,7 @@ priv fn layout_grid_container(
     def_h: Option<f32>
     mut pending: Vec<PositionedGroup>
     mut abs_kids: Vec<crimson.core.NodeId>
+    shrink_to_fit: bool
     depth: u64
 ) -> (f32, f32) {
     let visible_kids: Vec<crimson.core.NodeId> = []
@@ -839,8 +840,25 @@ priv fn layout_grid_container(
         }
     }
 
-    expand_grid_fractions(col_tracks, mut col_w, avail_track_w - used_non_fr, total_fr)
-    let col_x = position_grid_tracks(col_tracks, mut col_w, cx, cw, cgap, st.justify_content)
+    // A shrink-to-fit grid has an indefinite preferred inline size. For
+    // single-track items, derive one shared fraction from the largest
+    // max-content contribution, then constrain it to the available space.
+    let grid_w = cw
+    if shrink_to_fit && automatic && total_fr > 0.0 {
+        let unit: f32 = 0.0
+        for p in placements {
+            let track = col_tracks[p.col_start]
+            if !track.max_is_fr || track.max_value <= 0.0 { continue }
+            let node = visible_kids[p.node_idx]
+            let child = styles.get(node)
+            let (_, preferred) = estimate_min_max_intrinsic_width(doc, styles, fonts, node, 0u64, false)
+            let demand = crimson.core.max_f32(col_w[p.col_start], preferred + child.margin_left + child.margin_right)
+            unit = crimson.core.max_f32(unit, demand / crimson.core.max_f32(1.0, track.max_value))
+        }
+        grid_w = crimson.core.min_f32(cw, used_non_fr + total_col_gap + unit * crimson.core.max_f32(1.0, total_fr))
+    }
+    expand_grid_fractions(col_tracks, mut col_w, grid_w - total_col_gap - used_non_fr, total_fr)
+    let col_x = position_grid_tracks(col_tracks, mut col_w, cx, grid_w, cgap, st.justify_content)
 
     // Initialize explicit row track heights (if `grid-template-rows` is set)
     let row_h: Vec<f32> = Vec.filled<f32>(num_rows, 0.0)

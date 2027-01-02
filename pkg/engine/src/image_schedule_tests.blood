@@ -214,3 +214,18 @@ test "transformed sticky images retain their parent bounds and use the final wid
     }
     assert found
 }
+
+test "capture spends its bounded batch on visible area and keeps the rest pending" {
+    let page = Page.load_html("https://example.org/", """
+        <style>body{margin:0}img{display:block;width:240px;height:120px}</style>
+        <img src=offscreen.png style="position:absolute;left:600px">
+        <img src=sliver.png style="position:absolute;left:314px">
+        <img src=hero.png>
+    """, [], 320.0, 200.0)
+    let first = page.take_image_loads(1u64, true)
+    assert first.len() == 1u64 && first[0u64].key == "hero.png"
+    assert page.has_pending_images()
+    let next = page.take_image_loads(2u64, true)
+    assert next.len() == 2u64 && next[0u64].key == "sliver.png" && next[1u64].key == "offscreen.png"
+    assert !page.has_pending_images() && page.take_image_requests().is_empty()
+}

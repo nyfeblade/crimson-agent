@@ -1,0 +1,24 @@
+namespace crimson.css
+
+test "URL tokens consume escaped terminators and discard malformed declarations" {
+    let sheet = parse_stylesheet("""
+        .first { background: UrL(bad"token\\)more}here); display:inline }
+        .second { background:url( 'a(b)c' ); cursor:url(dot.svg),auto }
+        .third { display:none }
+    """)
+    assert sheet.rules.len() == 3u64
+    assert sheet.rules[0u64].declarations.len() == 1u64
+    assert sheet.rules[0u64].declarations[0u64].property == "display"
+    assert sheet.rules[1u64].declarations.len() == 2u64
+    assert sheet.rules[2u64].selectors[0u64] == ".third"
+}
+
+test "URL tokens in invalid embedded markup do not expose following quoted rules" {
+    let source = ".first{display:block;cursor:url(data:text/plain,<a href=\"f(x)\">),auto}.later{display:none}"
+    for text_only in [false, true] {
+        let sheet = parse_stylesheet(source, text_only)
+        assert sheet.rules.len() == 1u64
+        assert sheet.rules[0u64].declarations.len() == 1u64
+        assert sheet.rules[0u64].declarations[0u64].property == "display"
+    }
+}

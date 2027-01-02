@@ -172,9 +172,9 @@ priv fn render_frame(mut b: Browser, mut page: crimson.engine.Page, r: Request, 
     if b.strict_export && b.font_unavailable { return .Err("font_unavailable") }
     let scripts = capture_script_faces(page, mut fonts)
     if capture_local_faces(mut page.styles, mut fonts) || web || scripts { page.reflow_with_fonts(fonts) }
-    viewport_images(mut b, mut page, fonts)
+    let frame_keys = viewport_images(mut b, mut page, fonts)
     if b.strict_export && b.image_unavailable { return .Err("image_unavailable") }
-    page.prepare_inline_svgs(b.exporting)
+    page.prepare_inline_svgs(b.exporting, frame_keys)
     .Ok(page.render_scaled(1.0, mut fonts, .Hidden))
 }
 
@@ -245,20 +245,20 @@ priv fn image_body(mut b: Browser, href: str) -> Option<(str, Vec<u8>)> needs { 
     .Some((move res.content_type, move res.body))
 }
 
-priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) needs { Https, http.Client, std.sys.Clock } {
+priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: crimson.font.FontSet) -> Option<Map<str, bool>> needs { Https, http.Client, std.sys.Clock } {
     let budget = 8388608u64
     let pixels = 8388608u64
     let changed = false
     let probed: Vec<crimson.paint.ProbedImage> = []
     let defer_pixels = b.exporting && !b.strict_export
-    let pending = page.take_image_loads(16u64)
+    let pending = page.take_image_loads(16u64, b.exporting)
     b.image_unavailable = page.has_pending_images()
     for task in pending {
         if budget == 0u64 || pixels == 0u64 { b.image_unavailable = true; break }
         let .Some((mime, body)) = move image_body(mut b, task.url) else { b.image_unavailable = true; continue }
         if body.len() > budget { b.image_unavailable = true; continue }
         budget -= body.len()
-        if defer_pixels && crimson.paint.avif_dimensions(body.view_of()) is .Some((w, h)) {
+        if defer_pixels && crimson.paint.raster_dimensions(body.view_of()) is .Some((w, h)) {
             let area = w.to_u64() * h.to_u64()
             if area > pixels { b.image_unavailable = true; continue }
             pixels -= area
@@ -280,7 +280,7 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
     if b.exporting && page.has_active_animations {
         let _ = page.tick_css_animations(0.0, fonts, b.finish_css, probed)
     }
-    if probed.is_empty() { return }
+    if probed.is_empty() { return .None }
     let keys = page.frame_images()
     let failed = false
     for asset in probed {
@@ -294,7 +294,9 @@ priv fn viewport_images(mut b: Browser, mut page: crimson.engine.Page, fonts: cr
             if keys.lookup_str(asset.key).is_none() { let _ = install_probed(mut page, asset) }
         }
         page.finish_images(fonts)
+        return .None
     }
+    .Some(move keys)
 }
 
 priv fn install_probed(mut page: crimson.engine.Page, asset: crimson.paint.ProbedImage) -> bool {

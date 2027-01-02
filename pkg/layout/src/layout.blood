@@ -220,9 +220,18 @@ priv fn stretch_item(mut boxes: Vec<LayoutBox>, id: crimson.core.BoxId, delta: f
         } else {
             for child in ids {
                 let cs = boxes[child.index()].style
+                // Once this line has a definite height, descendants can
+                // resolve a percentage cross size against its content box.
+                let remaining = delta
+                if length_uses_percent(cs.height) {
+                    let prior = boxes[child.index()].content_rect.h
+                    let change = resolve_height(cs, prior, h) - prior
+                    if change != 0.0 { stretch_item(mut boxes, child, change) }
+                    remaining -= change
+                }
                 match effective_item_align(st.align_items, cs.align_self) {
-                    .Center => shift_subtree(mut boxes, child, 0.0, delta * 0.5)
-                    .FlexEnd => shift_subtree(mut boxes, child, 0.0, delta)
+                    .Center => shift_subtree(mut boxes, child, 0.0, remaining * 0.5)
+                    .FlexEnd => shift_subtree(mut boxes, child, 0.0, remaining)
                     .Stretch => {
                         if cs.height.is_auto() {
                             let current = boxes[child.index()].border_rect.h
@@ -379,6 +388,10 @@ priv fn layout_node_with_floats(
         return crimson.core.BoxId.none()
     }
     let basis = if ov.margin_basis >= 0.0 { ov.margin_basis } else { avail_w }
+    st.padding_top = crimson.core.max_f32(0.0, st.padding_top + st.padding_top_fraction * basis)
+    st.padding_right = crimson.core.max_f32(0.0, st.padding_right + st.padding_right_fraction * basis)
+    st.padding_bottom = crimson.core.max_f32(0.0, st.padding_bottom + st.padding_bottom_fraction * basis)
+    st.padding_left = crimson.core.max_f32(0.0, st.padding_left + st.padding_left_fraction * basis)
     st.margin_left += st.margin_left_fraction * basis
     st.margin_right += st.margin_right_fraction * basis
     if st.max_width_ch > 0.0 {
@@ -506,9 +519,12 @@ priv fn layout_node_with_floats(
         } else {
             cw
         }
-        let ih = if st.height.is_auto() && st.aspect_ratio > 0.0 {
+        // A percentage against an indefinite block size behaves as auto.
+        // Transfer the final width after flex shrinking through the viewBox.
+        let auto_h = !height_is_definite(st.height, avail_h)
+        let ih = if auto_h && st.aspect_ratio > 0.0 {
             aspect_ratio_content_h(st, final_w)
-        } else if st.height.is_auto() && vb_w > 0.0 && attr_h <= 0.0 {
+        } else if auto_h && vb_w > 0.0 && attr_h <= 0.0 {
             final_w * (vb_h / vb_w)
         } else {
             nat_h
@@ -673,7 +689,8 @@ priv fn layout_node_with_floats(
     let max_used_w: f32 = 0.0
 
     if st.display is .Grid {
-        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, avail_h, def_h_opt, mut pending, mut abs_kids, depth)
+        let fit_grid = shrink_to_fit && st.width.is_auto() && !ov.has_forced_bw && !has_ar_width
+        let (gh, gw) = layout_grid_container(doc, styles, fonts, mut boxes, box_id, st, kids, cx, cy, cw, child_avail_h, avail_h, def_h_opt, mut pending, mut abs_kids, fit_grid, depth)
         content_h = gh
         max_used_w = gw
     } else if st.display is .Table {

@@ -1,0 +1,35 @@
+namespace crimson.css
+
+test "line-height math inherits numbers as multipliers and lengths as fixed sizes" {
+    let doc = crimson.dom.Document.new()
+    let parent = doc.create_element("div")
+    let child = doc.create_element("div")
+    doc.append_child(doc.root, parent)
+    doc.append_child(parent, child)
+    doc.set_attr(parent, "style", "font-size:12px;line-height:calc(1 / .75)")
+    doc.set_attr(child, "style", "font-size:24px")
+    let numeric = compute_styles(doc, [])
+    assert numeric.get(parent).line_height == 16.0
+    assert numeric.get(child).line_height == 32.0
+    doc.set_attr(parent, "style", "font-size:12px;line-height:calc(2px * 8)")
+    let length = compute_styles(doc, [])
+    assert length.get(parent).line_height == 16.0
+    assert length.get(child).line_height == 16.0
+}
+
+test "text-wrap resets the mode while its style longhand leaves nowrap intact" {
+    let doc = crimson.dom.Document.new()
+    let title = doc.create_element("div")
+    doc.append_child(doc.root, title)
+    doc.set_attr(title, "style", "white-space:nowrap;text-wrap:balance")
+    let balanced = compute_styles(doc, []).get(title)
+    assert balanced.balance_lines && balanced.white_space is .Normal
+    doc.set_attr(title, "style", "white-space:nowrap;text-wrap-style:balance")
+    let single = compute_styles(doc, []).get(title)
+    assert single.balance_lines && single.white_space is .NoWrap
+    doc.set_attr(title, "style", "white-space:pre;text-wrap-mode:wrap")
+    assert compute_styles(doc, []).get(title).white_space is .PreWrap
+    assert supports_declaration("text-wrap", "nowrap auto")
+    assert !supports_declaration("text-wrap-mode", "balance")
+    assert !supports_declaration("text-wrap", "nowrap wrap")
+}

@@ -126,9 +126,14 @@ priv fn collect_images(
     }
 }
 
+priv fn visible_pixels(request: ImageRequest, viewport: crimson.core.Rect) -> u64 {
+    let shown = request.area.intersect(viewport)
+    (shown.w * shown.h).to_u64()
+}
+
 /// Consume new image requests for the current viewport. Failed or
 /// blocked requests still count toward the shared per-document budget.
-pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT) -> Vec<ImageRequest> {
+pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT, viewport_first: bool = false) -> Vec<ImageRequest> {
     if batch == 0u64 || page.image_schedule.attempted.len() >= IMAGE_LIMIT { return [] }
     if page.image_schedule.revision == page.layout_revision && !page.image_schedule.pending
         && page.scroll_x > page.image_schedule.left && page.scroll_x < page.image_schedule.right
@@ -156,7 +161,20 @@ pub fn Page.take_image_loads(mut page: Page, batch: u64 = IMAGE_LIMIT) -> Vec<Im
             })
         }
     }
-    collect_images(page, page.layout.root, crimson.core.Point.new(page.scroll_x, page.scroll_y), base, batch, mut plan, mut out, 0u64)
+    let scan = if viewport_first { IMAGE_LIMIT } else { batch }
+    collect_images(page, page.layout.root, crimson.core.Point.new(page.scroll_x, page.scroll_y), base, scan, mut plan, mut out, 0u64)
+    // Only one-shot captures prioritize the visible area. A large offscreen
+    // carousel slide must not consume the pixel budget before the active one.
+    if viewport_first && out.len() > 1u64 {
+        let viewport = crimson.core.Rect.new(page.scroll_x, page.scroll_y, page.viewport_w, page.viewport_h)
+        out.sort_by { a, b => visible_pixels(b, viewport).cmp(visible_pixels(a, viewport)) }
+        if out.len() > batch {
+            plan.pending = true
+            plan.attempted.truncate(plan.attempted.len() - out.len())
+            out.truncate(batch)
+            for task in out { plan.attempted.push(task.key.clone()) }
+        }
+    }
     page.image_schedule = move plan
     move out
 }

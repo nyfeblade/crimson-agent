@@ -312,7 +312,13 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                     width = resolve_height(st, 0.0, 0.0) * natural.ratio
                 }
                 let iw = (if width > 0.0 { width } else { 32.0 }) + extra
-                return (iw, iw)
+                // CSS Sizing 3 §5.2.1. An image's cyclic percentage width
+                // or maximum contributes against zero to min-content. Its
+                // natural size still participates in max-content sizing.
+                let minimum = if length_uses_percent(st.width) || length_uses_percent(st.max_width) {
+                    clamp_content_width(st, if length_uses_percent(st.width) { st.width.resolve_px(0.0, 0.0) } else { iw - extra }, 0.0) + extra
+                } else { iw }
+                return (minimum, iw)
             }
             if tag == "svg" {
                 let aw = parse_html_dim(doc.get_attr(id, "width") ?? "0")
@@ -348,6 +354,19 @@ priv fn estimate_content_min_max_width(doc: crimson.dom.Document, styles: crimso
                 return (minimum, crimson.core.max_f32(minimum, iw + extra))
             }
 
+            // A grid made of fixed tracks contributes their span and gaps
+            // even when descendants are wider or narrower than their cells.
+            if st.display is .Grid && st.grid_col_tracks_id > 0u32 && !st.grid_auto_flow_column
+                && st.grid_col_tracks_id.to_u64() <= styles.grid_col_tracks.len() {
+                let tracks = styles.grid_col_tracks[(st.grid_col_tracks_id - 1u32).to_u64()]
+                let span = extra
+                let fixed = for i in 0..tracks.len() {
+                    if !(tracks[i].kind is .Px) { break false }
+                    if i > 0u64 { span += eff_col_gap(st) }
+                    span += tracks[i].value
+                } else { !tracks.is_empty() }
+                if fixed { return (span, span) }
+            }
             let only = doc.nodes[idx].first_child
             if only == doc.nodes[idx].last_child && doc.is_valid(only) && doc.nodes[only.index()].kind is .Text
                 && !doc.has_shadow_roots() && styles.before_style(id).is_none() && styles.after_style(id).is_none()

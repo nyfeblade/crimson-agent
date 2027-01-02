@@ -95,6 +95,7 @@ priv struct StyleArena {
     col_named_lines: Vec<Vec<GridNamedLine>>
     row_named_lines: Vec<Vec<GridNamedLine>>
     gradients: Vec<GradientDef>
+    object_positions: Vec<(Length, Length)> = []
     grid_template_areas: Vec<GridAreaTemplate>
     interned_names: Vec<str>
 }
@@ -313,48 +314,53 @@ priv fn apply_decl(
             }
         }
     } else if prop == "padding" {
-        let (t, r, b, l, _, _, _, _) = parse_four_edges(val, elem_font_px, root_font_px, vp_w, vp_h)
-        st.padding_top = crimson.core.max_f32(0.0, t)
-        st.padding_right = crimson.core.max_f32(0.0, r)
-        st.padding_bottom = crimson.core.max_f32(0.0, b)
-        st.padding_left = crimson.core.max_f32(0.0, l)
-    } else if prop == "padding-top" || prop == "padding-block-start" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.padding_top = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0)) }
-    } else if prop == "padding-right" || prop == (if st.direction is .Rtl { "padding-inline-start" } else { "padding-inline-end" }) {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.padding_right = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0)) }
-    } else if prop == "padding-bottom" || prop == "padding-block-end" {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.padding_bottom = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0)) }
-    } else if prop == "padding-left" || prop == (if st.direction is .Rtl { "padding-inline-end" } else { "padding-inline-start" }) {
-        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) { st.padding_left = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0)) }
-    } else if prop == "padding-inline" {
+        if parse_four_length_edges(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some((t, r, b, l))
+            && !t.is_auto() && !r.is_auto() && !b.is_auto() && !l.is_auto() {
+            st.padding_top = t.resolve_px(0.0, 0.0)
+            st.padding_right = r.resolve_px(0.0, 0.0)
+            st.padding_bottom = b.resolve_px(0.0, 0.0)
+            st.padding_left = l.resolve_px(0.0, 0.0)
+            st.padding_top_fraction = edge_fraction(t)
+            st.padding_right_fraction = edge_fraction(r)
+            st.padding_bottom_fraction = edge_fraction(b)
+            st.padding_left_fraction = edge_fraction(l)
+        }
+    } else if prop == "padding-inline" || prop == "padding-block" {
         let parts = split_top_level_ws(val)
-        if parts.len() == 1u64 {
-            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                let px = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0))
-                st.padding_left = px; st.padding_right = px
-            }
-        } else if parts.len() == 2u64 {
-            let (left, right) = if st.direction is .Rtl { (1u64, 0u64) } else { (0u64, 1u64) }
-            if parse_length_full(parts[left], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l0) {
-                st.padding_left = crimson.core.max_f32(0.0, Length.resolve_px(l0, 0.0, 0.0))
-            }
-            if parse_length_full(parts[right], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l1) {
-                st.padding_right = crimson.core.max_f32(0.0, Length.resolve_px(l1, 0.0, 0.0))
+        if parts.len() == 1u64 || parts.len() == 2u64 {
+            let (a, b) = if prop == "padding-inline" && st.direction is .Rtl { (parts.len() - 1u64, 0u64) } else { (0u64, parts.len() - 1u64) }
+            if parse_length_full(parts[a], elem_font_px, root_font_px, vp_w, vp_h) is .Some(first)
+                && parse_length_full(parts[b], elem_font_px, root_font_px, vp_w, vp_h) is .Some(last)
+                && !first.is_auto() && !last.is_auto() {
+                if prop == "padding-inline" {
+                    st.padding_left = first.resolve_px(0.0, 0.0)
+                    st.padding_right = last.resolve_px(0.0, 0.0)
+                    st.padding_left_fraction = edge_fraction(first)
+                    st.padding_right_fraction = edge_fraction(last)
+                } else {
+                    st.padding_top = first.resolve_px(0.0, 0.0)
+                    st.padding_bottom = last.resolve_px(0.0, 0.0)
+                    st.padding_top_fraction = edge_fraction(first)
+                    st.padding_bottom_fraction = edge_fraction(last)
+                }
             }
         }
-    } else if prop == "padding-block" {
-        let parts = split_top_level_ws(val)
-        if parts.len() == 1u64 {
-            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
-                let px = crimson.core.max_f32(0.0, Length.resolve_px(l, 0.0, 0.0))
-                st.padding_top = px; st.padding_bottom = px
-            }
-        } else if parts.len() >= 2u64 {
-            if parse_length_full(parts[0u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l0) {
-                st.padding_top = crimson.core.max_f32(0.0, Length.resolve_px(l0, 0.0, 0.0))
-            }
-            if parse_length_full(parts[1u64], elem_font_px, root_font_px, vp_w, vp_h) is .Some(l1) {
-                st.padding_bottom = crimson.core.max_f32(0.0, Length.resolve_px(l1, 0.0, 0.0))
+    } else if prop.starts_with("padding-") {
+        if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) && !l.is_auto() {
+            let px = l.resolve_px(0.0, 0.0)
+            let fraction = edge_fraction(l)
+            if prop == "padding-top" || prop == "padding-block-start" {
+                st.padding_top = px
+                st.padding_top_fraction = fraction
+            } else if prop == "padding-right" || prop == (if st.direction is .Rtl { "padding-inline-start" } else { "padding-inline-end" }) {
+                st.padding_right = px
+                st.padding_right_fraction = fraction
+            } else if prop == "padding-bottom" || prop == "padding-block-end" {
+                st.padding_bottom = px
+                st.padding_bottom_fraction = fraction
+            } else if prop == "padding-left" || prop == (if st.direction is .Rtl { "padding-inline-end" } else { "padding-inline-start" }) {
+                st.padding_left = px
+                st.padding_left_fraction = fraction
             }
         }
     } else if prop == "font" {
@@ -638,6 +644,16 @@ priv fn apply_decl(
                 st.border_radius = max_corner_radius(st)
             }
         }
+    } else if prop == "object-position" {
+        if parse_object_position(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(pos) {
+            // Keep two full lengths off the per-node style. Zero means centered.
+            if pos == (.Percent { v: 50.0 }, .Percent { v: 50.0 }) {
+                st.object_position_id = 0u32
+            } else {
+                arena.object_positions.push(pos)
+                st.object_position_id = arena.object_positions.len().to_u32()
+            }
+        }
     } else if prop == "object-fit" {
         if lv == "contain" { st.object_fit = .Contain }
         else if lv == "cover" { st.object_fit = .Cover }
@@ -711,6 +727,12 @@ priv fn apply_decl(
         if parse_length_full(val, elem_font_px, root_font_px, vp_w, vp_h) is .Some(l) {
             st.outline_offset = Length.resolve_px(l, 0.0, 0.0)
         }
+    } else if prop == "-webkit-text-fill-color" {
+        if lv == "currentcolor" { st.text_fill = .None }
+        else if parse_color(val) is .Some(c) { st.text_fill = .Some(c) }
+    } else if prop == "background-clip" || prop == "-webkit-background-clip" {
+        if lv == "text" { st.bg_clip_text = true }
+        else if lv == "border-box" || lv == "padding-box" || lv == "content-box" { st.bg_clip_text = false }
     } else if prop == "background-image" {
         if lv == "none" {
             st.grad_start = crimson.core.Color.transparent()
@@ -751,6 +773,7 @@ priv fn apply_decl(
         }
     } else if prop == "background" {
         if lv == "none" || lv == "transparent" || lv == "0" || lv == "0 0" {
+            st.bg_clip_text = false
             st.bg_color = crimson.core.Color.transparent()
             st.grad_start = crimson.core.Color.transparent()
             st.grad_end = crimson.core.Color.transparent()
@@ -767,6 +790,7 @@ priv fn apply_decl(
             let has_url = false
             let has_col = false
             let has_bg_prop = false
+            let clip_text = false
             let found_col = crimson.core.Color.transparent()
             let found_url = ""
             let found_fixed = false
@@ -818,7 +842,9 @@ priv fn apply_decl(
                         after_slash = false
                         continue
                     }
-                    if lpt == "border-box" || lpt == "padding-box" || lpt == "content-box" {
+                    if lpt == "text" || lpt == "border-box" || lpt == "padding-box" || lpt == "content-box" {
+                        clip_text = lpt == "text"
+                        has_bg_prop = true
                         after_slash = false
                         continue
                     }
@@ -869,6 +895,7 @@ priv fn apply_decl(
                 }
             }
             if has_grad || has_url || has_col || has_bg_prop {
+                st.bg_clip_text = clip_text
                 if !has_grad {
                     st.grad_start = crimson.core.Color.transparent()
                     st.grad_end = crimson.core.Color.transparent()
@@ -998,9 +1025,11 @@ priv fn apply_decl(
         }
     } else if prop == "text-decoration-color" {
         if parse_color_with_current(val, st.color) is .Some(c) { st.text_decoration_color = c }
-    } else if prop == "text-wrap" || prop == "text-wrap-style" {
-        if lv == "balance" { st.balance_lines = true }
-        else if lv == "auto" || (prop == "text-wrap" && lv == "wrap") { st.balance_lines = false }
+    } else if prop == "text-wrap" || prop == "text-wrap-style" || prop == "text-wrap-mode" {
+        if parse_text_wrap(prop, lv) is .Some(pair) {
+            if prop != "text-wrap-mode" { st.balance_lines = pair.1 }
+            if prop != "text-wrap-style" { st.white_space = with_wrap_mode(st.white_space, pair.0) }
+        }
     } else if prop == "white-space" {
         if lv == "pre" { st.white_space = .Pre }
         else if lv == "pre-wrap" || lv == "break-spaces" { st.white_space = .PreWrap }
@@ -1504,6 +1533,9 @@ priv fn apply_decl(
         }
     } else if prop == "mask-image" || prop == "-webkit-mask-image" {
         st.mask_opaque_pair = opaque_mask_pair(lv, st.color)
+        st.mask_gradient_id = if lv.starts_with("linear-gradient(") || lv.starts_with("radial-gradient(") {
+            intern_style_name(mut arena, lv)
+        } else { 0u32 }
         st.mask_url_id = 0u32
         if lv.starts_with("url(") && lv.ends_with(")") && split_top_level(val, 44u8).len() == 1u64 {
             if extract_css_url(val) is .Some(src) && !src.is_empty() {
@@ -1512,6 +1544,11 @@ priv fn apply_decl(
         }
     } else if prop == "mask-size" || prop == "-webkit-mask-size" {
         st.mask_cover = lv == "cover"
+        st.mask_size_id = intern_style_name(mut arena, lv)
+    } else if prop == "mask-position" || prop == "-webkit-mask-position" {
+        st.mask_position_id = intern_style_name(mut arena, lv)
+    } else if prop == "mask-repeat" || prop == "-webkit-mask-repeat" {
+        st.mask_no_repeat = lv == "no-repeat"
     } else if prop == "mask-clip" || prop == "-webkit-mask-clip" {
         let clips = split_top_level(lv, 44u8)
         st.mask_border_content = clips.len() == 2u64 &&
@@ -1519,9 +1556,15 @@ priv fn apply_decl(
              (clips[1u64] == "content-box" && clips[0u64] == "border-box"))
     } else if prop == "mask-composite" || prop == "-webkit-mask-composite" {
         st.mask_exclude = lv == "exclude" || lv == "xor"
+        st.mask_intersect = lv == "intersect" || lv == "source-in"
     } else if prop == "mask" || prop == "-webkit-mask" {
         st.mask_url_id = 0u32
         st.mask_cover = false
+        st.mask_gradient_id = 0u32
+        st.mask_position_id = 0u32
+        st.mask_size_id = 0u32
+        st.mask_intersect = false
+        st.mask_no_repeat = false
         st.mask_opaque_pair = false
         st.mask_border_content = false
         st.mask_exclude = false

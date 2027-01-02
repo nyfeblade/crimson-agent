@@ -137,14 +137,15 @@ priv fn is_known_css_property(p: str) -> bool {
         || p == "border-bottom-right-radius" || p == "border-bottom-left-radius" || p == "border-collapse"
         || p == "outline" || p == "outline-width" || p == "outline-color" || p == "outline-style" || p == "outline-offset"
         || p == "background" || p == "background-color" || p == "background-image"
+        || p == "background-clip" || p == "-webkit-background-clip" || p == "-webkit-text-fill-color"
         || p == "background-size" || p == "background-attachment" || p == "background-repeat" || p == "background-position"
         || p == "background-position-x" || p == "background-position-y" || p == "box-shadow" || p == "color"
-        || p == "accent-color" || p == "object-fit" || p == "counter-reset" || p == "counter-increment" || p == "counter-set" { return true }
+        || p == "accent-color" || p == "object-fit" || p == "object-position" || p == "counter-reset" || p == "counter-increment" || p == "counter-set" { return true }
     p == "opacity" || p == "font" || p == "font-size" || p == "font-weight" || p == "font-style" || p == "font-optical-sizing"
         || p == "font-family" || p == "line-height" || p == "text-align" || p == "text-transform"
         || p == "text-decoration" || p == "text-decoration-line" || p == "text-decoration-color"
         || p == "text-decoration-thickness" || p == "text-decoration-style" || p == "text-underline-offset"
-        || p == "white-space" || p == "text-overflow" || p == "text-wrap" || p == "text-wrap-style"
+        || p == "white-space" || p == "text-overflow" || p == "text-wrap" || p == "text-wrap-style" || p == "text-wrap-mode"
         || p == "word-break" || p == "overflow-wrap" || p == "word-wrap" || p == "letter-spacing"
         || p == "vertical-align" || p == "aspect-ratio" || p == "float" || p == "clear" || p == "transform" || p == "perspective"
         || p == "list-style" || p == "list-style-type" || p == "list-style-position" || p == "grid-template-columns" || p == "grid-template-rows"
@@ -192,7 +193,8 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
     if p == "box-sizing" {
         return lv == "content-box" || lv == "border-box"
     }
-    if p == "color" || p == "background-color" || p == "border-top-color" || p == "border-right-color"
+    if p == "background-clip" || p == "-webkit-background-clip" { return lv == "text" || lv == "border-box" }
+    if p == "color" || p == "-webkit-text-fill-color" || p == "background-color" || p == "border-top-color" || p == "border-right-color"
         || p == "border-bottom-color" || p == "border-left-color" || p == "outline-color" || p == "text-decoration-color"
     {
         return lv == "currentcolor" || parse_color(v).is_some()
@@ -200,6 +202,7 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
     if p == "accent-color" {
         return lv == "auto" || lv == "currentcolor" || parse_color(v).is_some()
     }
+    if p == "object-position" { return parse_object_position(v, 16.0, 16.0, 1024.0, 768.0).is_some() }
     if p == "object-fit" {
         return lv == "fill" || lv == "contain" || lv == "cover" || lv == "none" || lv == "scale-down"
     }
@@ -241,8 +244,8 @@ priv fn supports_declaration(raw_prop: str, raw_val: str) -> bool {
             || lv.contains("invert(") || lv.contains("saturate(")
             || lv.contains("opacity(")
     }
-    if p == "text-wrap-style" || p == "text-wrap" {
-        return lv == "balance" || lv == "auto" || (p == "text-wrap" && lv == "wrap")
+    if p == "text-wrap-style" || p == "text-wrap" || p == "text-wrap-mode" {
+        return parse_text_wrap(p, lv).is_some()
     }
     if p == "white-space" {
         return lv == "normal" || lv == "nowrap" || lv == "pre" || lv == "pre-wrap"

@@ -133,6 +133,8 @@ pub fn display_command_bounds(cmd: DisplayCommand) -> Option<crimson.core.Rect> 
         .ApplyBackdropBlur { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .DrawFormControl { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .PushBlendGroup { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
+        .BeginTextMask { rect } => if rect.is_empty() { .None } else { .Some(rect) }
+        .UseTextMask | .EndTextMask => .None
         .PushOpacity { rect, .. } => if rect.is_empty() { .None } else { .Some(rect) }
         .PushTransform2D { .. } | .PopTransform2D | .PopClip | .PopBlendGroup | .PopOpacity => .None
     }
@@ -438,10 +440,10 @@ pub fn display_command_eq(a: DisplayCommand, b: DisplayCommand, scroll_delta: f3
                 translated_rect(rect, br, scroll_delta) && dx == bdx && dy == bdy && blur == bbl && color == bc && radius == brad
             } else { false }
         }
-        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } => {
-            if b is .DrawImage { rect: br, key: bk, opacity: bo, object_fit: bof, is_background: bib, bg_size: bgs, bg_repeat: bgr, bg_pos_x: bpx, bg_pos_y: bpy, positioning: area, mask_color: bmask } {
+        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color, ramps } => {
+            if b is .DrawImage { rect: br, key: bk, opacity: bo, object_fit: bof, is_background: bib, bg_size: bgs, bg_repeat: bgr, bg_pos_x: bpx, bg_pos_y: bpy, positioning: area, mask_color: bmask, ramps: bramps } {
                 translated_rect(rect, br, scroll_delta) && key == bk && opacity == bo && object_fit == bof && is_background == bib
-                    && mask_color == bmask && bg_size == bgs && bg_repeat == bgr && bg_pos_x == bpx && bg_pos_y == bpy && translated_area(positioning, area, scroll_delta)
+                    && ramps == bramps && mask_color == bmask && bg_size == bgs && bg_repeat == bgr && bg_pos_x == bpx && bg_pos_y == bpy && translated_area(positioning, area, scroll_delta)
             } else { false }
         }
         .PushClip { rect } => {
@@ -492,6 +494,9 @@ pub fn display_command_eq(a: DisplayCommand, b: DisplayCommand, scroll_delta: f3
         .PushOpacity { rect, opacity } => {
             if b is .PushOpacity { rect: br, opacity: bo } { translated_rect(rect, br, scroll_delta) && opacity == bo } else { false }
         }
+        .BeginTextMask { rect } => if b is .BeginTextMask { rect: br } { translated_rect(rect, br, scroll_delta) } else { false }
+        .UseTextMask => b is .UseTextMask
+        .EndTextMask => b is .EndTextMask
         .PopOpacity => b is .PopOpacity
         .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg } => {
             if b is .PushTransform2D { cx: bcx, cy: bcy, scale_x: bsx, scale_y: bsy, rotate_deg: brd } {
@@ -579,8 +584,8 @@ pub fn clone_display_command(cmd: DisplayCommand) -> DisplayCommand {
             .FillGradient { rect, start, end, horiz, radius }
         .DrawShadow { rect, dx, dy, blur, color, radius } =>
             .DrawShadow { rect, dx, dy, blur, color, radius }
-        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color } =>
-            .DrawImage { rect, key: key.clone(), opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color }
+        .DrawImage { rect, key, opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color, ramps } =>
+            .DrawImage { rect, key: key.clone(), opacity, object_fit, is_background, bg_size, bg_repeat, bg_pos_x, bg_pos_y, positioning, mask_color, ramps: ramps.clone() }
         .PushClip { rect } => .PushClip { rect }
         .PopClip => .PopClip
         .FillMultiGradient { rect, kind, angle_deg, cx_frac, cy_frac, rx_px, ry_px, stops, radius, pattern } =>
@@ -599,6 +604,9 @@ pub fn clone_display_command(cmd: DisplayCommand) -> DisplayCommand {
         .PushBlendGroup { rect, mode } => .PushBlendGroup { rect, mode }
         .PopBlendGroup => .PopBlendGroup
         .PushOpacity { rect, opacity } => .PushOpacity { rect, opacity }
+        .BeginTextMask { rect } => .BeginTextMask { rect }
+        .UseTextMask => .UseTextMask
+        .EndTextMask => .EndTextMask
         .PopOpacity => .PopOpacity
         .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg } =>
             .PushTransform2D { cx, cy, scale_x, scale_y, rotate_deg }
