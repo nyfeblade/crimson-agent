@@ -137,24 +137,31 @@ The experimental build supports viewport queries through `matchMedia` and change
 
 For a narrower grant, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-### [Rendering results · 6512bbd](docs/rendering-6512bbd/report.md)
+### [Rendering results · f97dd8a](docs/rendering-f97dd8a/report.md)
 
-We revisited [20 websites](docs/unseen-20/unseen-20.md) with two Crimson builds, blood-browser and Chromium. **Live rendering still misses the 1% target.** On the 11 live pages with a Chromium reference and a capture from each Crimson mode, median mismatch was 26.81% before, 26.81% by default and 6.65% with `--public-assets`. Both new modes used more peak memory on every paired page.
+**Live rendering still misses the 1% target.** We revisited [20 websites](docs/unseen-20/unseen-20.md) with two Crimson builds, blood-browser and Chromium. The new default returned **15/20** PNGs. All 15 carried partial-frame warnings. The [previous build](docs/rendering-6512bbd/report.md) returned 13/20 in this run. Chromium supplied 13 usable references.
 
-The table uses the **10 live pages** with captures from every build. It omits Resend, the only Crimson result below 1%, because blood-browser timed out there. All timings include network time.
+The table compares the **11 live sites** with screenshots from every build and mode. All timings include network waits. The public assets mode allows anonymous requests for third-party CSS, images and fonts.
 
 | Live capture | Median mismatch | Below 1% | Median time | Median peak RSS |
 | --- | ---: | ---: | ---: | ---: |
-| Previous Crimson · d24c79c | 28.83% | 0/10 | 2,163.4 ms | 39.6 MiB |
-| Crimson · default | 28.83% | 0/10 | 2,886.7 ms | 53.1 MiB |
-| Crimson · public assets | 10.36% | 0/10 | 2,461.0 ms | 67.3 MiB |
-| Blood Browser 0.1.12 | 1.12% | 5/10 | 1,963.4 ms | 381.9 MiB |
+| Previous · Default | 17.14% | 1/11 | 3,078.7 ms | 65.9 MiB |
+| New · Default | 17.14% | 1/11 | 3,058.2 ms | 57.0 MiB |
+| Previous · Public assets | 4.80% | 2/11 | 2,763.6 ms | 71.7 MiB |
+| New · Public assets | 4.48% | 2/11 | 2,888.2 ms | 70.2 MiB |
+| Blood Browser 0.1.12 | 1.30% | 5/11 | 1,932.9 ms | 401.4 MiB |
 
-Both new modes produced 13/20 PNGs, all with partial-frame warnings. The previous build produced 15/20. Allbirds and Fly.io now hit the JavaScript execution limit. The [full report](docs/rendering-6512bbd/report.md) and [capture ledger](docs/rendering-6512bbd/captures.csv) include every failure. These results apply to the source build.
+The new build captured all 13 sites with usable Chromium references. With public assets enabled, mismatch was below 1% on **2/13**, versus **7/13** for blood-browser. Both previously interrupted pages produced screenshots. Fly.io differed by 3.19% and Allbirds by 80.78%. The [full report](docs/rendering-f97dd8a/report.md) and [capture ledger](docs/rendering-f97dd8a/captures.csv) include partial images, access denials and timeouts. These results apply to the source build.
 
 [Connect an MCP client](#connect-an-agent) · [Keep a page open](#keep-a-page-open) · [Run workers](#run-a-worker-pool) · [Build from source](#work-on-the-engine)
 
 ## Benchmarks
+
+### January 2, 2027 · [Script execution and capture · f97dd8a](docs/rendering-f97dd8a/report.md)
+
+On **14 saved pages** from the same set with scripts off and assets served locally, Crimson’s median mismatch stayed at 2.35%. Five improved and nine were unchanged. The new build captured in 119.4 ms at 47.2 MiB peak RSS. Blood Browser measured 0.69%, 195.4 ms and 282.9 MiB. The [balanced timing retest](docs/rendering-f97dd8a/repeat.csv) ran six more pairs per page. CSS-aware [visible text](docs/rendering-f97dd8a/text.csv) matched Chromium on 11/14 pages for Crimson and 14/14 for Blood Browser. Crimson flagged all three misses with resource warnings.
+
+The [1,000-task replay](docs/rendering-f97dd8a/tasks.csv) scored **1,000/1,000** for Crimson and **958/1,000** for Blood Browser. Among 958 shared successes the median times were 8.74 ms and 15.94 ms respectively. This separate test checks selected answers in archived HTML, local apps and disposable authenticated sessions. Crimson reported 595 stylesheet warnings in 600 archived reads.
 
 ### January 2, 2027 · [Live capture and readiness](docs/rendering-6512bbd/report.md)
 
@@ -680,12 +687,12 @@ For JSONL or MCP, pair [`"requireSettled":true`](docs/AGENT-READS.md#check-a-res
 
 ### Try the measured candidate
 
-The candidate and main share a version label. To try the exact source from the [latest comparison](docs/rendering-6512bbd/report.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
+The candidate and main share a version label. To try the exact source from the [latest comparison](docs/rendering-f97dd8a/report.md), run these commands on macOS arm64 with the build tools above, Python 3 and LLVM’s matching `llvm-profdata`. This uses a new checkout and leaves the installed preview in place.
 
 ```sh
 git clone https://github.com/nyfeblade/crimson-agent.git crimson-trial
 cd crimson-trial
-git switch --detach 6512bbdea44406d929b26bac65854521f91775de
+git switch --detach f97dd8a749c76206656f8dae9d24b93ad22e2ee9
 make profiled
 ./bin/crimson-profiled --version
 ```
