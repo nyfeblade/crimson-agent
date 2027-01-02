@@ -130,7 +130,9 @@ crimson screenshot https://shop.example/ -o shop.png --style-origin https://stat
 
 For screenshot and PDF captures of a URL, `--font-origin` permits web fonts from one additional public HTTPS origin. The page’s font policy and the server’s CORS response must both allow the request. Use `--style-origin` separately for external stylesheets, even when the same server hosts both. Neither grant sends cookies or follows redirects.
 
-On [14 saved pages replayed three times](docs/capture-default.md), **14/14 pages** and **42/42 captures** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.89% to **0.47%**. The worst capture measured 0.88%. Blood Browser’s median was 0.63%.
+**[20 new sites](docs/unseen-20/unseen-20.md) exposed a rendering gap.** On the 13 live pages with usable Chromium references, median pixel mismatch was 44.11% for Crimson and 0.88% for blood-browser. On 14 saved pages, Crimson used less peak memory on all 14 and captured faster on 12. Only 1/14 Crimson pages and 10/14 blood-browser pages were under 1% mismatch. The [whole-page text comparison](docs/unseen-20/unseen-20.md#whole-page-text) includes both exact answers and silent differences.
+
+On [14 familiar saved pages replayed three times](docs/capture-default.md), **14/14 pages** and **42/42 captures** came in below 1% pixel mismatch against Chromium. Median mismatch fell from 0.89% to **0.47%**. The worst capture measured 0.88%. Blood Browser’s median was 0.63%.
 
 Median PNG capture took **114.3 ms** in Crimson, 127.5 ms in the previous build and 229.8 ms in Blood Browser. Crimson was faster than Blood Browser on 14/14 page medians. The [seven-round retest](docs/capture-default.md#seven-round-png-retest) measured median elapsed time and peak RSS at 113.40 ms / 36.88 MiB for this build and 129.32 ms / 43.31 MiB previously.
 

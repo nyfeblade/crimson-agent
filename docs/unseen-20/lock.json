@@ -1,0 +1,34 @@
+{
+  "utc": "2027-01-02T06:11:40.770823+00:00",
+  "sites_sha256": "1bb6c7839ae72134fb890dbde092959ac44871a4bc4d8e60a66b7f29f1f0b04b",
+  "prior_inputs": "c3d5edc941ea7c447f5b6a907560a97a3b109363880de0716c75d0990f2a17bd",
+  "prior_host_count": 546,
+  "prior_file_count": 317,
+  "total": 20,
+  "live_rounds": 1,
+  "replay_rounds": 3,
+  "dimensions": [
+    1280,
+    800
+  ],
+  "rgb_threshold": 32,
+  "time_limit_ms": 15000,
+  "replace_failures": false,
+  "engines": {
+    "crimson": {
+      "bytes": 7978342,
+      "sha": "854dea85b8ec4ffb7969dae532ece816cb4eef14f37330f4708048f30a3bf4ac",
+      "version": "Crimson 0.4.6-dev"
+    },
+    "blood": {
+      "bytes": 25660512,
+      "sha": "99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84",
+      "version": "blood-browser 0.1.12"
+    },
+    "chromium": {
+      "bytes": 184091072,
+      "sha": "b2385885acf7cf1ce8623b8e47eb8512b148a5ba48faa821f2da0bbaad70fb3b",
+      "version": "Google Chrome for Testing 161.0.8219.4"
+    }
+  }
+}

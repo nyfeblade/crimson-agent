@@ -1,0 +1,481 @@
+comparison,id,url,round,position,engine,method,status,ms,exact,word_f1_pct,common_words,returned_words,reference_words,crimson_warning_field,loopback_requests,loopback_404s,answer_sha256,reference_sha256
+static,resend,https://resend.com/,1,1,crimson,static,answer,8.893667,False,95.3430821,2119,2184,2261,True,1,0,8fc01c290568c333a1eed6d3afcccaca2e1dba9e7bbb008dcf9c4961803550de,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,resend,https://resend.com/,1,2,blood,extract,answer,74.19,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,resend,https://resend.com/,2,2,crimson,static,answer,8.098208,False,95.3430821,2119,2184,2261,True,1,0,8fc01c290568c333a1eed6d3afcccaca2e1dba9e7bbb008dcf9c4961803550de,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,resend,https://resend.com/,2,1,blood,extract,answer,78.604667,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,resend,https://resend.com/,3,1,crimson,static,answer,8.482125,False,95.3430821,2119,2184,2261,True,1,0,8fc01c290568c333a1eed6d3afcccaca2e1dba9e7bbb008dcf9c4961803550de,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,resend,https://resend.com/,3,2,blood,extract,answer,195.124708,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+static,allbirds,https://www.allbirds.com/,1,2,crimson,static,answer,7.333541,False,63.5582822,259,416,399,True,1,0,087803fa9ecabc6b5db5e3f248f2b1ad49d2816808f5bb91d21d1ef1f58624b2,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,allbirds,https://www.allbirds.com/,1,1,blood,extract,answer,31.829542,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,allbirds,https://www.allbirds.com/,2,1,crimson,static,answer,7.775042,False,63.5582822,259,416,399,True,1,0,087803fa9ecabc6b5db5e3f248f2b1ad49d2816808f5bb91d21d1ef1f58624b2,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,allbirds,https://www.allbirds.com/,2,2,blood,extract,answer,30.869,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,allbirds,https://www.allbirds.com/,3,2,crimson,static,answer,7.528417,False,63.5582822,259,416,399,True,1,0,087803fa9ecabc6b5db5e3f248f2b1ad49d2816808f5bb91d21d1ef1f58624b2,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,allbirds,https://www.allbirds.com/,3,1,blood,extract,answer,40.682584,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+static,webaim,https://webaim.org/,1,1,crimson,static,answer,4.5455,False,98.4375,315,320,320,True,1,0,a37231a9d1af7cc87d3ec82c2b5e36c9407c9c36b523f351313e5f77843a83ad,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,webaim,https://webaim.org/,1,2,blood,extract,answer,8.479792,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,webaim,https://webaim.org/,2,2,crimson,static,answer,4.693333,False,98.4375,315,320,320,True,1,0,a37231a9d1af7cc87d3ec82c2b5e36c9407c9c36b523f351313e5f77843a83ad,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,webaim,https://webaim.org/,2,1,blood,extract,answer,8.750708,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,webaim,https://webaim.org/,3,1,crimson,static,answer,6.167625,False,98.4375,315,320,320,True,1,0,a37231a9d1af7cc87d3ec82c2b5e36c9407c9c36b523f351313e5f77843a83ad,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,webaim,https://webaim.org/,3,2,blood,extract,answer,8.2765,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+static,ableton,https://www.ableton.com/en/,1,2,crimson,static,answer,5.206958,False,95.5512573,741,808,743,True,1,0,3b54128c8eac9e650274cf77104ff2904c5575411330aca2ab3f551740c80016,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,ableton,https://www.ableton.com/en/,1,1,blood,extract,answer,23.148458,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,ableton,https://www.ableton.com/en/,2,1,crimson,static,answer,7.177541,False,95.5512573,741,808,743,True,1,0,3b54128c8eac9e650274cf77104ff2904c5575411330aca2ab3f551740c80016,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,ableton,https://www.ableton.com/en/,2,2,blood,extract,answer,23.554542,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,ableton,https://www.ableton.com/en/,3,2,crimson,static,answer,6.180166,False,95.5512573,741,808,743,True,1,0,3b54128c8eac9e650274cf77104ff2904c5575411330aca2ab3f551740c80016,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,ableton,https://www.ableton.com/en/,3,1,blood,extract,answer,24.338667,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+static,epa,https://www.epa.gov/,1,1,crimson,static,answer,8.313166,False,97.5806452,484,508,484,True,1,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,epa,https://www.epa.gov/,1,2,blood,extract,answer,37.980458,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,epa,https://www.epa.gov/,2,2,crimson,static,answer,8.204,False,97.5806452,484,508,484,True,1,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,epa,https://www.epa.gov/,2,1,blood,extract,answer,39.541542,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,epa,https://www.epa.gov/,3,1,crimson,static,answer,8.393917,False,97.5806452,484,508,484,True,1,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,epa,https://www.epa.gov/,3,2,blood,extract,answer,39.636916,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+static,cal,https://cal.com/,1,2,crimson,static,answer,9.436125,False,86.1256545,2303,2718,2630,True,1,0,e0959530e1018ecd222c36c90482066a095764816045f2ea682f41a69cad2d2a,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,cal,https://cal.com/,1,1,blood,extract,answer,67.201166,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,cal,https://cal.com/,2,1,crimson,static,answer,7.217375,False,86.1256545,2303,2718,2630,True,1,0,e0959530e1018ecd222c36c90482066a095764816045f2ea682f41a69cad2d2a,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,cal,https://cal.com/,2,2,blood,extract,answer,63.533334,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,cal,https://cal.com/,3,2,crimson,static,answer,7.932375,False,86.1256545,2303,2718,2630,True,1,0,e0959530e1018ecd222c36c90482066a095764816045f2ea682f41a69cad2d2a,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,cal,https://cal.com/,3,1,blood,extract,answer,67.244667,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+static,kottke,https://kottke.org/,1,1,crimson,static,answer,6.239875,False,96.7285087,3415,3613,3448,True,1,0,07c3495be798d962cdcb1a4591a499971af4541c319019f04bff89815a27612f,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,kottke,https://kottke.org/,1,2,blood,extract,answer,26.793125,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,kottke,https://kottke.org/,2,2,crimson,static,answer,5.708709,False,96.7285087,3415,3613,3448,True,1,0,07c3495be798d962cdcb1a4591a499971af4541c319019f04bff89815a27612f,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,kottke,https://kottke.org/,2,1,blood,extract,answer,26.997583,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,kottke,https://kottke.org/,3,1,crimson,static,answer,7.040292,False,96.7285087,3415,3613,3448,True,1,0,07c3495be798d962cdcb1a4591a499971af4541c319019f04bff89815a27612f,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,kottke,https://kottke.org/,3,2,blood,extract,answer,28.518958,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+static,sonos,https://www.sonos.com/en-us/home,1,2,crimson,static,source unavailable,,,,,,,,,,,
+static,sonos,https://www.sonos.com/en-us/home,1,1,blood,extract,source unavailable,,,,,,,,,,,
+static,sonos,https://www.sonos.com/en-us/home,2,1,crimson,static,source unavailable,,,,,,,,,,,
+static,sonos,https://www.sonos.com/en-us/home,2,2,blood,extract,source unavailable,,,,,,,,,,,
+static,sonos,https://www.sonos.com/en-us/home,3,2,crimson,static,source unavailable,,,,,,,,,,,
+static,sonos,https://www.sonos.com/en-us/home,3,1,blood,extract,source unavailable,,,,,,,,,,,
+static,godot,https://godotengine.org/,1,1,crimson,static,answer,4.874709,False,98.1614708,614,637,614,True,1,0,1fd973173a825033b330a61fb51940b9e466044511ec432527ef56ba2fab3db7,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,godot,https://godotengine.org/,1,2,blood,extract,answer,9.910417,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,godot,https://godotengine.org/,2,2,crimson,static,answer,9.585292,False,98.1614708,614,637,614,True,1,0,1fd973173a825033b330a61fb51940b9e466044511ec432527ef56ba2fab3db7,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,godot,https://godotengine.org/,2,1,blood,extract,answer,9.987209,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,godot,https://godotengine.org/,3,1,crimson,static,answer,5.706459,False,98.1614708,614,637,614,True,1,0,1fd973173a825033b330a61fb51940b9e466044511ec432527ef56ba2fab3db7,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,godot,https://godotengine.org/,3,2,blood,extract,answer,13.575625,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+static,sbb,https://www.sbb.ch/en,1,2,crimson,static,source unavailable,,,,,,,,,,,
+static,sbb,https://www.sbb.ch/en,1,1,blood,extract,source unavailable,,,,,,,,,,,
+static,sbb,https://www.sbb.ch/en,2,1,crimson,static,source unavailable,,,,,,,,,,,
+static,sbb,https://www.sbb.ch/en,2,2,blood,extract,source unavailable,,,,,,,,,,,
+static,sbb,https://www.sbb.ch/en,3,2,crimson,static,source unavailable,,,,,,,,,,,
+static,sbb,https://www.sbb.ch/en,3,1,blood,extract,source unavailable,,,,,,,,,,,
+static,tailscale,https://tailscale.com/,1,1,crimson,static,answer,9.784333,False,92.0749753,1400,1533,1508,True,1,0,f9e5476ad7f8d9298ced9f69845b553769c5a0c0bec7c92fd546b7b1613b0205,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,tailscale,https://tailscale.com/,1,2,blood,extract,answer,31.4145,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,tailscale,https://tailscale.com/,2,2,crimson,static,answer,10.1325,False,92.0749753,1400,1533,1508,True,1,0,f9e5476ad7f8d9298ced9f69845b553769c5a0c0bec7c92fd546b7b1613b0205,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,tailscale,https://tailscale.com/,2,1,blood,extract,answer,34.796958,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,tailscale,https://tailscale.com/,3,1,crimson,static,answer,11.393125,False,92.0749753,1400,1533,1508,True,1,0,f9e5476ad7f8d9298ced9f69845b553769c5a0c0bec7c92fd546b7b1613b0205,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,tailscale,https://tailscale.com/,3,2,blood,extract,answer,35.171792,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+static,smithsonian,https://www.smithsonianmag.com/,1,2,crimson,static,source unavailable,,,,,,,,,,,
+static,smithsonian,https://www.smithsonianmag.com/,1,1,blood,extract,source unavailable,,,,,,,,,,,
+static,smithsonian,https://www.smithsonianmag.com/,2,1,crimson,static,source unavailable,,,,,,,,,,,
+static,smithsonian,https://www.smithsonianmag.com/,2,2,blood,extract,source unavailable,,,,,,,,,,,
+static,smithsonian,https://www.smithsonianmag.com/,3,2,crimson,static,source unavailable,,,,,,,,,,,
+static,smithsonian,https://www.smithsonianmag.com/,3,1,blood,extract,source unavailable,,,,,,,,,,,
+static,basecamp,https://basecamp.com/,1,1,crimson,static,answer,6.036667,False,96.6579046,1287,1367,1296,True,1,0,8623ee2a24318fbe017ac9404fffa8d3b1435b604a8ba6db20448120f82cf037,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,basecamp,https://basecamp.com/,1,2,blood,extract,answer,17.636916,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,basecamp,https://basecamp.com/,2,2,crimson,static,answer,6.157416,False,96.6579046,1287,1367,1296,True,1,0,8623ee2a24318fbe017ac9404fffa8d3b1435b604a8ba6db20448120f82cf037,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,basecamp,https://basecamp.com/,2,1,blood,extract,answer,17.443166,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,basecamp,https://basecamp.com/,3,1,crimson,static,answer,6.205375,False,96.6579046,1287,1367,1296,True,1,0,8623ee2a24318fbe017ac9404fffa8d3b1435b604a8ba6db20448120f82cf037,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,basecamp,https://basecamp.com/,3,2,blood,extract,answer,17.489125,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+static,nyc,https://www.nyc.gov/,1,2,crimson,static,source unavailable,,,,,,,,,,,
+static,nyc,https://www.nyc.gov/,1,1,blood,extract,source unavailable,,,,,,,,,,,
+static,nyc,https://www.nyc.gov/,2,1,crimson,static,source unavailable,,,,,,,,,,,
+static,nyc,https://www.nyc.gov/,2,2,blood,extract,source unavailable,,,,,,,,,,,
+static,nyc,https://www.nyc.gov/,3,2,crimson,static,source unavailable,,,,,,,,,,,
+static,nyc,https://www.nyc.gov/,3,1,blood,extract,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,1,1,crimson,static,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,1,2,blood,extract,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,2,2,crimson,static,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,2,1,blood,extract,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,3,1,crimson,static,source unavailable,,,,,,,,,,,
+static,letterboxd,https://letterboxd.com/,3,2,blood,extract,source unavailable,,,,,,,,,,,
+static,fly,https://fly.io/,1,2,crimson,static,answer,6.226792,False,86.787391,647,832,659,True,1,0,22397906931b230aaebe5d28464a99a5dd288a433ebaf67a200931efef44e53e,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,fly,https://fly.io/,1,1,blood,extract,answer,32.039166,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,fly,https://fly.io/,2,1,crimson,static,answer,6.0765,False,86.787391,647,832,659,True,1,0,22397906931b230aaebe5d28464a99a5dd288a433ebaf67a200931efef44e53e,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,fly,https://fly.io/,2,2,blood,extract,answer,32.022458,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,fly,https://fly.io/,3,2,crimson,static,answer,5.57775,False,86.787391,647,832,659,True,1,0,22397906931b230aaebe5d28464a99a5dd288a433ebaf67a200931efef44e53e,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,fly,https://fly.io/,3,1,blood,extract,answer,33.42775,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+static,designmuseum,https://designmuseum.org/,1,1,crimson,static,answer,6.640417,False,94.2,3768,4062,3938,True,1,0,be6a1569e363929c1eb6dd0fed81f211f49a2ccb169cc5726d427767287e13b7,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,designmuseum,https://designmuseum.org/,1,2,blood,extract,answer,15.715375,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,designmuseum,https://designmuseum.org/,2,2,crimson,static,answer,7.075166,False,94.2,3768,4062,3938,True,1,0,be6a1569e363929c1eb6dd0fed81f211f49a2ccb169cc5726d427767287e13b7,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,designmuseum,https://designmuseum.org/,2,1,blood,extract,answer,14.90775,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,designmuseum,https://designmuseum.org/,3,1,crimson,static,answer,6.029667,False,94.2,3768,4062,3938,True,1,0,be6a1569e363929c1eb6dd0fed81f211f49a2ccb169cc5726d427767287e13b7,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,designmuseum,https://designmuseum.org/,3,2,blood,extract,answer,14.996333,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+static,posthog,https://posthog.com/,1,2,crimson,static,answer,306.787875,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,posthog,https://posthog.com/,1,1,blood,extract,answer,80.26175,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,posthog,https://posthog.com/,2,1,crimson,static,answer,314.015917,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,posthog,https://posthog.com/,2,2,blood,extract,answer,85.921834,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,posthog,https://posthog.com/,3,2,crimson,static,answer,311.730166,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,posthog,https://posthog.com/,3,1,blood,extract,answer,81.212625,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+static,omakase,https://omakase.in/,1,1,crimson,static,source unavailable,,,,,,,,,,,
+static,omakase,https://omakase.in/,1,2,blood,extract,source unavailable,,,,,,,,,,,
+static,omakase,https://omakase.in/,2,2,crimson,static,source unavailable,,,,,,,,,,,
+static,omakase,https://omakase.in/,2,1,blood,extract,source unavailable,,,,,,,,,,,
+static,omakase,https://omakase.in/,3,1,crimson,static,source unavailable,,,,,,,,,,,
+static,omakase,https://omakase.in/,3,2,blood,extract,source unavailable,,,,,,,,,,,
+static,teenage,https://teenage.engineering/,1,2,crimson,static,answer,5.434792,False,55.6650246,113,245,161,True,1,0,d132dcf74378f3a60132fc1749e23a238634a5e8a7b2bd3e87efe45bf33e4b9d,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+static,teenage,https://teenage.engineering/,1,1,blood,extract,answer,12.349625,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+static,teenage,https://teenage.engineering/,2,1,crimson,static,answer,6.215125,False,55.6650246,113,245,161,True,1,0,d132dcf74378f3a60132fc1749e23a238634a5e8a7b2bd3e87efe45bf33e4b9d,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+static,teenage,https://teenage.engineering/,2,2,blood,extract,answer,14.58925,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+static,teenage,https://teenage.engineering/,3,2,crimson,static,answer,5.792667,False,55.6650246,113,245,161,True,1,0,d132dcf74378f3a60132fc1749e23a238634a5e8a7b2bd3e87efe45bf33e4b9d,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+static,teenage,https://teenage.engineering/,3,1,blood,extract,answer,12.770542,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,resend,https://resend.com/,1,1,crimson,live,answer,197.924542,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,resend,https://resend.com/,1,2,blood,extract,answer,143.195292,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,resend,https://resend.com/,2,2,crimson,live,answer,207.956416,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,resend,https://resend.com/,2,1,blood,extract,answer,89.231208,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,resend,https://resend.com/,3,1,crimson,live,answer,192.212333,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,resend,https://resend.com/,3,2,blood,extract,answer,88.015917,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+styled,allbirds,https://www.allbirds.com/,1,2,crimson,live,answer,59.033084,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,allbirds,https://www.allbirds.com/,1,1,blood,extract,answer,31.915833,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,allbirds,https://www.allbirds.com/,2,1,crimson,live,answer,67.582834,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,allbirds,https://www.allbirds.com/,2,2,blood,extract,answer,171.795959,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,allbirds,https://www.allbirds.com/,3,2,crimson,live,answer,63.427458,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,allbirds,https://www.allbirds.com/,3,1,blood,extract,answer,42.333125,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+styled,webaim,https://webaim.org/,1,1,crimson,live,answer,7.90275,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,webaim,https://webaim.org/,1,2,blood,extract,answer,8.233666,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,webaim,https://webaim.org/,2,2,crimson,live,answer,11.61,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,webaim,https://webaim.org/,2,1,blood,extract,answer,22.478458,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,webaim,https://webaim.org/,3,1,crimson,live,answer,9.250083,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,webaim,https://webaim.org/,3,2,blood,extract,answer,12.929541,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+styled,ableton,https://www.ableton.com/en/,1,2,crimson,live,answer,31.943958,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,ableton,https://www.ableton.com/en/,1,1,blood,extract,answer,23.585416,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,ableton,https://www.ableton.com/en/,2,1,crimson,live,answer,40.94575,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,ableton,https://www.ableton.com/en/,2,2,blood,extract,answer,33.912042,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,ableton,https://www.ableton.com/en/,3,2,crimson,live,answer,35.687209,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,ableton,https://www.ableton.com/en/,3,1,blood,extract,answer,28.053125,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+styled,epa,https://www.epa.gov/,1,1,crimson,live,answer,24.418458,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,epa,https://www.epa.gov/,1,2,blood,extract,answer,39.147083,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,epa,https://www.epa.gov/,2,2,crimson,live,answer,46.73575,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,epa,https://www.epa.gov/,2,1,blood,extract,answer,90.074709,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,epa,https://www.epa.gov/,3,1,crimson,live,answer,70.231375,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,epa,https://www.epa.gov/,3,2,blood,extract,answer,58.246625,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+styled,cal,https://cal.com/,1,2,crimson,live,answer,226.856417,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,cal,https://cal.com/,1,1,blood,extract,answer,91.392125,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,cal,https://cal.com/,2,1,crimson,live,answer,503.396417,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,cal,https://cal.com/,2,2,blood,extract,answer,117.487583,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,cal,https://cal.com/,3,2,crimson,live,answer,291.619875,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,cal,https://cal.com/,3,1,blood,extract,answer,89.872208,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+styled,kottke,https://kottke.org/,1,1,crimson,live,answer,39.741,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,kottke,https://kottke.org/,1,2,blood,extract,answer,36.775333,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,kottke,https://kottke.org/,2,2,crimson,live,answer,56.755667,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,kottke,https://kottke.org/,2,1,blood,extract,answer,115.003833,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,kottke,https://kottke.org/,3,1,crimson,live,answer,40.033291,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,kottke,https://kottke.org/,3,2,blood,extract,answer,33.934875,False,95.3724776,3143,3143,3448,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+styled,sonos,https://www.sonos.com/en-us/home,1,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,sonos,https://www.sonos.com/en-us/home,1,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,sonos,https://www.sonos.com/en-us/home,2,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,sonos,https://www.sonos.com/en-us/home,2,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,sonos,https://www.sonos.com/en-us/home,3,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,sonos,https://www.sonos.com/en-us/home,3,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,godot,https://godotengine.org/,1,1,crimson,live,answer,14.354125,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,godot,https://godotengine.org/,1,2,blood,extract,answer,11.464625,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,godot,https://godotengine.org/,2,2,crimson,live,answer,13.464708,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,godot,https://godotengine.org/,2,1,blood,extract,answer,21.402375,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,godot,https://godotengine.org/,3,1,crimson,live,answer,14.135292,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,godot,https://godotengine.org/,3,2,blood,extract,answer,17.8385,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+styled,sbb,https://www.sbb.ch/en,1,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,sbb,https://www.sbb.ch/en,1,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,sbb,https://www.sbb.ch/en,2,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,sbb,https://www.sbb.ch/en,2,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,sbb,https://www.sbb.ch/en,3,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,sbb,https://www.sbb.ch/en,3,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,tailscale,https://tailscale.com/,1,1,crimson,live,answer,85.778375,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,tailscale,https://tailscale.com/,1,2,blood,extract,answer,43.747875,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,tailscale,https://tailscale.com/,2,2,crimson,live,answer,82.429375,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,tailscale,https://tailscale.com/,2,1,blood,extract,answer,43.593334,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,tailscale,https://tailscale.com/,3,1,crimson,live,answer,77.290417,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,tailscale,https://tailscale.com/,3,2,blood,extract,answer,38.129458,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+styled,smithsonian,https://www.smithsonianmag.com/,1,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,smithsonian,https://www.smithsonianmag.com/,1,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,smithsonian,https://www.smithsonianmag.com/,2,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,smithsonian,https://www.smithsonianmag.com/,2,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,smithsonian,https://www.smithsonianmag.com/,3,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,smithsonian,https://www.smithsonianmag.com/,3,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,basecamp,https://basecamp.com/,1,1,crimson,live,answer,18.881417,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,basecamp,https://basecamp.com/,1,2,blood,extract,answer,26.531791,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,basecamp,https://basecamp.com/,2,2,crimson,live,answer,26.606125,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,basecamp,https://basecamp.com/,2,1,blood,extract,answer,28.957833,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,basecamp,https://basecamp.com/,3,1,crimson,live,answer,16.557666,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,basecamp,https://basecamp.com/,3,2,blood,extract,answer,20.034167,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+styled,nyc,https://www.nyc.gov/,1,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,nyc,https://www.nyc.gov/,1,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,nyc,https://www.nyc.gov/,2,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,nyc,https://www.nyc.gov/,2,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,nyc,https://www.nyc.gov/,3,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,nyc,https://www.nyc.gov/,3,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,1,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,1,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,2,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,2,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,3,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,letterboxd,https://letterboxd.com/,3,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,fly,https://fly.io/,1,2,crimson,live,answer,69.874709,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,fly,https://fly.io/,1,1,blood,extract,answer,37.64925,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,fly,https://fly.io/,2,1,crimson,live,answer,77.34075,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,fly,https://fly.io/,2,2,blood,extract,answer,54.796667,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,fly,https://fly.io/,3,2,crimson,live,answer,80.80725,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,fly,https://fly.io/,3,1,blood,extract,answer,51.559542,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+styled,designmuseum,https://designmuseum.org/,1,1,crimson,live,answer,28.611791,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,designmuseum,https://designmuseum.org/,1,2,blood,extract,answer,16.388166,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,designmuseum,https://designmuseum.org/,2,2,crimson,live,answer,35.260333,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,designmuseum,https://designmuseum.org/,2,1,blood,extract,answer,24.504792,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,designmuseum,https://designmuseum.org/,3,1,crimson,live,answer,35.485208,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,designmuseum,https://designmuseum.org/,3,2,blood,extract,answer,17.490333,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+styled,posthog,https://posthog.com/,1,2,crimson,live,answer,1406.20525,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,posthog,https://posthog.com/,1,1,blood,extract,answer,95.109708,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,posthog,https://posthog.com/,2,1,crimson,live,answer,1423.168542,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,posthog,https://posthog.com/,2,2,blood,extract,answer,95.977042,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,posthog,https://posthog.com/,3,2,crimson,live,answer,1567.618334,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,posthog,https://posthog.com/,3,1,blood,extract,answer,123.61325,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+styled,omakase,https://omakase.in/,1,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,omakase,https://omakase.in/,1,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,omakase,https://omakase.in/,2,2,crimson,live,source unavailable,,,,,,,,,,,
+styled,omakase,https://omakase.in/,2,1,blood,extract,source unavailable,,,,,,,,,,,
+styled,omakase,https://omakase.in/,3,1,crimson,live,source unavailable,,,,,,,,,,,
+styled,omakase,https://omakase.in/,3,2,blood,extract,source unavailable,,,,,,,,,,,
+styled,teenage,https://teenage.engineering/,1,2,crimson,live,answer,13.460542,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,teenage,https://teenage.engineering/,1,1,blood,extract,answer,17.222375,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,teenage,https://teenage.engineering/,2,1,crimson,live,answer,18.951083,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,teenage,https://teenage.engineering/,2,2,blood,extract,answer,14.044709,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,teenage,https://teenage.engineering/,3,2,crimson,live,answer,14.062834,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+styled,teenage,https://teenage.engineering/,3,1,blood,extract,answer,12.83825,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,resend,https://resend.com/,1,1,blood,text,answer,144.109875,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,resend,https://resend.com/,1,2,blood,eval,answer,330.312833,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,resend,https://resend.com/,2,2,blood,text,answer,78.011625,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,resend,https://resend.com/,2,1,blood,eval,answer,301.286417,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,resend,https://resend.com/,3,1,blood,text,answer,78.493667,False,96.3812093,2144,2188,2261,,5,0,cda3c229ab190e0a4a50418ea2b4bd9c9bc3ea56acd6dbfe159300dc1757edbc,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,resend,https://resend.com/,3,2,blood,eval,answer,293.199959,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+alternatives,allbirds,https://www.allbirds.com/,1,2,blood,text,answer,30.2405,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,allbirds,https://www.allbirds.com/,1,1,blood,eval,answer,127.91,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,allbirds,https://www.allbirds.com/,2,1,blood,text,answer,32.652458,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,allbirds,https://www.allbirds.com/,2,2,blood,eval,answer,128.774334,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,allbirds,https://www.allbirds.com/,3,2,blood,text,answer,32.596417,False,92.287234,347,353,399,,8,0,a50cce8848335553822354848cb6942898022eed8cd652c256b814bd52ad866d,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,allbirds,https://www.allbirds.com/,3,1,blood,eval,answer,128.052166,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+alternatives,webaim,https://webaim.org/,1,1,blood,text,answer,8.351709,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,webaim,https://webaim.org/,1,2,blood,eval,answer,86.357792,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,webaim,https://webaim.org/,2,2,blood,text,answer,11.621125,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,webaim,https://webaim.org/,2,1,blood,eval,answer,87.194666,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,webaim,https://webaim.org/,3,1,blood,text,answer,8.7285,False,99.6865204,318,318,320,,6,0,125f48590e7d8ce7d95345af6e1dcf6aeb5ad7b4dcbd32578493ef212105e732,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,webaim,https://webaim.org/,3,2,blood,eval,answer,90.902875,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+alternatives,ableton,https://www.ableton.com/en/,1,2,blood,text,answer,22.780791,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,ableton,https://www.ableton.com/en/,1,1,blood,eval,answer,126.610208,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,ableton,https://www.ableton.com/en/,2,1,blood,text,answer,22.71525,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,ableton,https://www.ableton.com/en/,2,2,blood,eval,answer,139.184667,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,ableton,https://www.ableton.com/en/,3,2,blood,text,answer,23.96475,False,55.3398058,285,287,743,,3,0,4796b24da1af3f6373104af8c4392f7212491bae00df0f20962b0bda0db0a442,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,ableton,https://www.ableton.com/en/,3,1,blood,eval,answer,114.571167,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+alternatives,epa,https://www.epa.gov/,1,1,blood,text,answer,38.075708,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,epa,https://www.epa.gov/,1,2,blood,eval,answer,152.547916,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,epa,https://www.epa.gov/,2,2,blood,text,answer,39.026833,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,epa,https://www.epa.gov/,2,1,blood,eval,answer,151.12875,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,epa,https://www.epa.gov/,3,1,blood,text,answer,38.333917,False,99.4807892,479,479,484,,29,0,44829cf42d157370dcc5ab43818776c338d9c26821d3172aaaac4db360cc9374,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,epa,https://www.epa.gov/,3,2,blood,eval,answer,148.731708,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+alternatives,cal,https://cal.com/,1,2,blood,text,answer,64.506458,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,cal,https://cal.com/,1,1,blood,eval,answer,312.162792,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,cal,https://cal.com/,2,1,blood,text,answer,68.72775,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,cal,https://cal.com/,2,2,blood,eval,answer,290.299583,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,cal,https://cal.com/,3,2,blood,text,answer,65.460875,False,91.888668,2311,2400,2630,,3,0,5ffa639a12e694eaae18269db6cb04d8e1a78371f542116c697c0e103c489aec,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,cal,https://cal.com/,3,1,blood,eval,answer,290.256458,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+alternatives,kottke,https://kottke.org/,1,1,blood,text,answer,26.136583,False,99.9205214,3143,3143,3148,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,kottke,https://kottke.org/,1,2,blood,eval,answer,166.729875,True,100,3148,3148,3148,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,kottke,https://kottke.org/,2,2,blood,text,answer,28.144292,False,99.9205214,3143,3143,3148,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,kottke,https://kottke.org/,2,1,blood,eval,answer,168.299958,True,100,3148,3148,3148,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,kottke,https://kottke.org/,3,1,blood,text,answer,28.532125,False,99.9205214,3143,3143,3148,,7,0,e88324a4add29d722c98d8979641e415b692e390390a6f3025b1869e07763749,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,kottke,https://kottke.org/,3,2,blood,eval,answer,165.306959,True,100,3148,3148,3148,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9
+alternatives,sonos,https://www.sonos.com/en-us/home,1,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sonos,https://www.sonos.com/en-us/home,1,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,sonos,https://www.sonos.com/en-us/home,2,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sonos,https://www.sonos.com/en-us/home,2,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,sonos,https://www.sonos.com/en-us/home,3,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sonos,https://www.sonos.com/en-us/home,3,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,godot,https://godotengine.org/,1,1,blood,text,answer,10.004792,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,godot,https://godotengine.org/,1,2,blood,eval,answer,148.195875,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,godot,https://godotengine.org/,2,2,blood,text,answer,10.392833,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,godot,https://godotengine.org/,2,1,blood,eval,answer,135.614791,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,godot,https://godotengine.org/,3,1,blood,text,answer,11.0595,False,99.7555012,612,613,614,,6,0,4ccd2b8c774cc4c925a6e3a6c9ec99a241b798fce4dbd2332be3f6063ae0e421,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,godot,https://godotengine.org/,3,2,blood,eval,answer,136.963041,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+alternatives,sbb,https://www.sbb.ch/en,1,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sbb,https://www.sbb.ch/en,1,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,sbb,https://www.sbb.ch/en,2,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sbb,https://www.sbb.ch/en,2,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,sbb,https://www.sbb.ch/en,3,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,sbb,https://www.sbb.ch/en,3,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,tailscale,https://tailscale.com/,1,1,blood,text,answer,34.856167,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,tailscale,https://tailscale.com/,1,2,blood,eval,answer,178.708083,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,tailscale,https://tailscale.com/,2,2,blood,text,answer,33.236334,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,tailscale,https://tailscale.com/,2,1,blood,eval,answer,173.943083,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,tailscale,https://tailscale.com/,3,1,blood,text,answer,31.345459,False,96.8844221,1446,1477,1508,,3,0,f612575fa80e498f551867b845cc57b6995f4113e1acaeff2dffe0c11d290be5,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,tailscale,https://tailscale.com/,3,2,blood,eval,answer,170.595584,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+alternatives,smithsonian,https://www.smithsonianmag.com/,1,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,smithsonian,https://www.smithsonianmag.com/,1,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,smithsonian,https://www.smithsonianmag.com/,2,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,smithsonian,https://www.smithsonianmag.com/,2,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,smithsonian,https://www.smithsonianmag.com/,3,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,smithsonian,https://www.smithsonianmag.com/,3,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,basecamp,https://basecamp.com/,1,1,blood,text,answer,18.017625,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,basecamp,https://basecamp.com/,1,2,blood,eval,answer,113.15725,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,basecamp,https://basecamp.com/,2,2,blood,text,answer,17.23625,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,basecamp,https://basecamp.com/,2,1,blood,eval,answer,117.058708,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,basecamp,https://basecamp.com/,3,1,blood,text,answer,17.041125,False,99.8843039,1295,1297,1296,,57,0,418ece723fe4273e610ff16db982a181fbefc00ee18ba3b48958aebcf8f2bc83,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,basecamp,https://basecamp.com/,3,2,blood,eval,answer,116.543333,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+alternatives,nyc,https://www.nyc.gov/,1,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,nyc,https://www.nyc.gov/,1,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,nyc,https://www.nyc.gov/,2,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,nyc,https://www.nyc.gov/,2,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,nyc,https://www.nyc.gov/,3,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,nyc,https://www.nyc.gov/,3,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,1,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,1,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,2,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,2,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,3,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,letterboxd,https://letterboxd.com/,3,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,fly,https://fly.io/,1,2,blood,text,answer,31.56975,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,fly,https://fly.io/,1,1,blood,eval,answer,152.831625,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,fly,https://fly.io/,2,1,blood,text,answer,31.756875,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,fly,https://fly.io/,2,2,blood,eval,answer,156.526291,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,fly,https://fly.io/,3,2,blood,text,answer,31.651,False,97.03125,621,621,659,,2,0,08923a1bcce1703103dc1be82c237e9daddf530366f75012bd55753b2f5f782b,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,fly,https://fly.io/,3,1,blood,eval,answer,153.736584,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+alternatives,designmuseum,https://designmuseum.org/,1,1,blood,text,answer,13.730208,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,designmuseum,https://designmuseum.org/,1,2,blood,eval,answer,106.361792,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,designmuseum,https://designmuseum.org/,2,2,blood,text,answer,14.839125,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,designmuseum,https://designmuseum.org/,2,1,blood,eval,answer,110.0585,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,designmuseum,https://designmuseum.org/,3,1,blood,text,answer,14.61875,False,99.9365241,3936,3939,3938,,2,0,1bf3d19533255361873b4135311adb04fd460197f436c53bcac8e52de7fb35ee,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,designmuseum,https://designmuseum.org/,3,2,blood,eval,answer,103.343458,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+alternatives,posthog,https://posthog.com/,1,2,blood,text,answer,84.301625,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,posthog,https://posthog.com/,1,1,blood,eval,answer,297.800417,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,posthog,https://posthog.com/,2,1,blood,text,answer,90.153459,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,posthog,https://posthog.com/,2,2,blood,eval,answer,286.070292,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,posthog,https://posthog.com/,3,2,blood,text,answer,81.87525,False,91.4456481,1224,1265,1412,,1,0,6926ae2cb2b1365c22fd03f0d6e78ff1caaad20192dc48e95af3c19cabae18a7,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,posthog,https://posthog.com/,3,1,blood,eval,answer,280.3675,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+alternatives,omakase,https://omakase.in/,1,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,omakase,https://omakase.in/,1,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,omakase,https://omakase.in/,2,2,blood,text,source unavailable,,,,,,,,,,,
+alternatives,omakase,https://omakase.in/,2,1,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,omakase,https://omakase.in/,3,1,blood,text,source unavailable,,,,,,,,,,,
+alternatives,omakase,https://omakase.in/,3,2,blood,eval,source unavailable,,,,,,,,,,,
+alternatives,teenage,https://teenage.engineering/,1,2,blood,text,answer,12.889625,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,teenage,https://teenage.engineering/,1,1,blood,eval,answer,91.649625,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,teenage,https://teenage.engineering/,2,1,blood,text,answer,12.494708,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,teenage,https://teenage.engineering/,2,2,blood,eval,answer,96.5015,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,teenage,https://teenage.engineering/,3,2,blood,text,answer,13.047542,False,27.2251309,26,30,161,,17,0,d92f651bce7664a9959fdad2a0700e911189ce6fafe21e9b6386555f61a8741c,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+alternatives,teenage,https://teenage.engineering/,3,1,blood,eval,answer,89.907917,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,resend,https://resend.com/,1,1,crimson,live,answer,196.912875,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,resend,https://resend.com/,1,2,blood,eval,answer,294.005833,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,resend,https://resend.com/,2,2,crimson,live,answer,175.425417,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,resend,https://resend.com/,2,1,blood,eval,answer,288.85,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,resend,https://resend.com/,3,1,crimson,live,answer,192.392708,True,100,2261,2261,2261,False,5,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,resend,https://resend.com/,3,2,blood,eval,answer,333.776542,True,100,2261,2261,2261,,50,0,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d,8a5a6d309611942bd6663bb628050585f139a580d91d8a2c611fa7eb59ea956d
+innerText,allbirds,https://www.allbirds.com/,1,2,crimson,live,answer,58.987333,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,allbirds,https://www.allbirds.com/,1,1,blood,eval,answer,124.256917,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,allbirds,https://www.allbirds.com/,2,1,crimson,live,answer,56.733959,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,allbirds,https://www.allbirds.com/,2,2,blood,eval,answer,123.532083,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,allbirds,https://www.allbirds.com/,3,2,crimson,live,answer,63.279334,True,100,399,399,399,False,8,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,allbirds,https://www.allbirds.com/,3,1,blood,eval,answer,140.482042,True,100,399,399,399,,32,0,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735,262a4db3030e1e1e2807a6002f80318fd91c8b80d54ca2ed7746e3e1f617e735
+innerText,webaim,https://webaim.org/,1,1,crimson,live,answer,8.11725,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,webaim,https://webaim.org/,1,2,blood,eval,answer,87.201375,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,webaim,https://webaim.org/,2,2,crimson,live,answer,10.027208,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,webaim,https://webaim.org/,2,1,blood,eval,answer,85.787917,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,webaim,https://webaim.org/,3,1,crimson,live,answer,9.392125,True,100,320,320,320,False,6,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,webaim,https://webaim.org/,3,2,blood,eval,answer,102.999916,True,100,320,320,320,,33,0,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900,a1e8d2a837590619d88fc684ce037b65ae0ea8dfb14d59bd7e2a25608f291900
+innerText,ableton,https://www.ableton.com/en/,1,2,crimson,live,answer,31.518667,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,ableton,https://www.ableton.com/en/,1,1,blood,eval,answer,109.543792,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,ableton,https://www.ableton.com/en/,2,1,crimson,live,answer,31.719417,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,ableton,https://www.ableton.com/en/,2,2,blood,eval,answer,108.770333,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,ableton,https://www.ableton.com/en/,3,2,crimson,live,answer,34.845208,True,100,743,743,743,False,3,0,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,ableton,https://www.ableton.com/en/,3,1,blood,eval,answer,124.039875,True,100,743,743,743,,21,5,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173,bd7e11ef5510c11bf0c2a167f137a14eae4cb68e5d2b413aa61c3d98fcfd2173
+innerText,epa,https://www.epa.gov/,1,1,crimson,live,answer,24.433125,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,epa,https://www.epa.gov/,1,2,blood,eval,answer,140.242667,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,epa,https://www.epa.gov/,2,2,crimson,live,answer,24.213625,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,epa,https://www.epa.gov/,2,1,blood,eval,answer,145.001792,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,epa,https://www.epa.gov/,3,1,crimson,live,answer,27.027333,False,97.5806452,484,508,484,True,9,0,7bdaad6a866e409ed8ef8ca5509a188e1e67b5b6542d8cdbc94a548d76367461,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,epa,https://www.epa.gov/,3,2,blood,eval,answer,158.1865,True,100,484,484,484,,65,16,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3,1ff50bc286775514cd6f0d74564d8492c09b5919e2b4ae4cd69cd6be897e80b3
+innerText,cal,https://cal.com/,1,2,crimson,live,answer,197.991709,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,cal,https://cal.com/,1,1,blood,eval,answer,285.489417,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,cal,https://cal.com/,2,1,crimson,live,answer,295.792583,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,cal,https://cal.com/,2,2,blood,eval,answer,469.184041,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,cal,https://cal.com/,3,2,crimson,live,answer,216.590208,False,98.3574879,2545,2545,2630,False,3,0,c62e46e43f5b2eb2e4692aefe7e339366aaac8761049f3e03020efab15099629,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,cal,https://cal.com/,3,1,blood,eval,answer,316.473375,True,100,2630,2630,2630,,53,16,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d,4f4363552c3d22c8d3302af6fc0e1127e272ab2404e0178115746607e545839d
+innerText,kottke,https://kottke.org/,1,1,crimson,live,answer,32.530167,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,kottke,https://kottke.org/,1,2,blood,eval,answer,167.190833,False,95.451789,3148,3148,3448,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,kottke,https://kottke.org/,2,2,crimson,live,answer,39.502125,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,kottke,https://kottke.org/,2,1,blood,eval,answer,195.2775,False,95.451789,3148,3148,3448,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,kottke,https://kottke.org/,3,1,crimson,live,answer,37.50175,False,95.324833,3140,3140,3448,True,5,0,f809f01f4783f0067590de84b4e6887e634276a04e0cddd9045e640ebcf7c360,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,kottke,https://kottke.org/,3,2,blood,eval,answer,195.527334,False,95.451789,3148,3148,3448,,57,24,21b4a3507128bdabd0f1dc03462d09428d46d88a30be3e913c01d08655e2dbf9,e9d55efaaff9551d3eda3d9ed2310870f04b4b4b56bfa2646a1c7fe0786ed262
+innerText,sonos,https://www.sonos.com/en-us/home,1,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sonos,https://www.sonos.com/en-us/home,1,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,sonos,https://www.sonos.com/en-us/home,2,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sonos,https://www.sonos.com/en-us/home,2,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,sonos,https://www.sonos.com/en-us/home,3,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sonos,https://www.sonos.com/en-us/home,3,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,godot,https://godotengine.org/,1,1,crimson,live,answer,10.49,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,godot,https://godotengine.org/,1,2,blood,eval,answer,128.534125,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,godot,https://godotengine.org/,2,2,crimson,live,answer,15.038791,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,godot,https://godotengine.org/,2,1,blood,eval,answer,128.764625,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,godot,https://godotengine.org/,3,1,crimson,live,answer,13.724208,True,100,614,614,614,False,6,0,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,godot,https://godotengine.org/,3,2,blood,eval,answer,147.743417,True,100,614,614,614,,35,1,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042,b969384d5f5d8ecb8de4464ad99f56ec1d2389679894b71bcd51e929fe14f042
+innerText,sbb,https://www.sbb.ch/en,1,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sbb,https://www.sbb.ch/en,1,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,sbb,https://www.sbb.ch/en,2,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sbb,https://www.sbb.ch/en,2,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,sbb,https://www.sbb.ch/en,3,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,sbb,https://www.sbb.ch/en,3,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,tailscale,https://tailscale.com/,1,1,crimson,live,answer,59.8375,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,tailscale,https://tailscale.com/,1,2,blood,eval,answer,159.230875,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,tailscale,https://tailscale.com/,2,2,crimson,live,answer,61.676625,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,tailscale,https://tailscale.com/,2,1,blood,eval,answer,164.18425,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,tailscale,https://tailscale.com/,3,1,crimson,live,answer,69.196917,True,100,1508,1508,1508,False,3,0,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,tailscale,https://tailscale.com/,3,2,blood,eval,answer,182.679667,True,100,1508,1508,1508,,34,1,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec,ceac8d7e4d1d0435108301ed3089e0cb92fbad1a941ebec27f2f425e6fe217ec
+innerText,smithsonian,https://www.smithsonianmag.com/,1,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,smithsonian,https://www.smithsonianmag.com/,1,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,smithsonian,https://www.smithsonianmag.com/,2,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,smithsonian,https://www.smithsonianmag.com/,2,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,smithsonian,https://www.smithsonianmag.com/,3,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,smithsonian,https://www.smithsonianmag.com/,3,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,basecamp,https://basecamp.com/,1,1,crimson,live,answer,13.7325,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,basecamp,https://basecamp.com/,1,2,blood,eval,answer,105.66575,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,basecamp,https://basecamp.com/,2,2,crimson,live,answer,13.680291,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,basecamp,https://basecamp.com/,2,1,blood,eval,answer,109.120875,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,basecamp,https://basecamp.com/,3,1,crimson,live,answer,16.764292,False,97.1687429,1287,1353,1296,True,9,0,8738f5eaf18b29f8c73668b81cb3bb987c7bfc52809304f36e43fba92dd6c184,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,basecamp,https://basecamp.com/,3,2,blood,eval,answer,143.077167,True,100,1296,1296,1296,,86,0,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362,4dae3808daedd2037de9ed836dd46c1536ed05b98f241d41147dfe28e94e3362
+innerText,nyc,https://www.nyc.gov/,1,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,nyc,https://www.nyc.gov/,1,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,nyc,https://www.nyc.gov/,2,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,nyc,https://www.nyc.gov/,2,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,nyc,https://www.nyc.gov/,3,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,nyc,https://www.nyc.gov/,3,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,1,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,1,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,2,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,2,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,3,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,letterboxd,https://letterboxd.com/,3,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,fly,https://fly.io/,1,2,crimson,live,answer,59.2035,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,fly,https://fly.io/,1,1,blood,eval,answer,151.956417,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,fly,https://fly.io/,2,1,crimson,live,answer,60.270458,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,fly,https://fly.io/,2,2,blood,eval,answer,147.160083,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,fly,https://fly.io/,3,2,crimson,live,answer,64.576375,True,100,659,659,659,False,2,0,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,fly,https://fly.io/,3,1,blood,eval,answer,183.588667,True,100,659,659,659,,23,1,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd,556c5b2c3a62c4b152c943bc9852d6d98cc16d6a8c2e49f5f2451c6e8ff960cd
+innerText,designmuseum,https://designmuseum.org/,1,1,crimson,live,answer,26.482042,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,designmuseum,https://designmuseum.org/,1,2,blood,eval,answer,97.459792,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,designmuseum,https://designmuseum.org/,2,2,crimson,live,answer,26.76625,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,designmuseum,https://designmuseum.org/,2,1,blood,eval,answer,98.593208,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,designmuseum,https://designmuseum.org/,3,1,crimson,live,answer,30.48825,True,100,3938,3938,3938,False,2,0,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,designmuseum,https://designmuseum.org/,3,2,blood,eval,answer,126.955834,True,100,3938,3938,3938,,23,4,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927,5cb119b2bda60f2035dd1d00a9b08b1909ce9ef59babcf3190d5f3bae4d27927
+innerText,posthog,https://posthog.com/,1,2,crimson,live,answer,1197.29625,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,posthog,https://posthog.com/,1,1,blood,eval,answer,266.860458,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,posthog,https://posthog.com/,2,1,crimson,live,answer,1194.533167,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,posthog,https://posthog.com/,2,2,blood,eval,answer,276.061375,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,posthog,https://posthog.com/,3,2,crimson,live,answer,1435.997542,False,80.1853172,1125,1394,1412,False,1,0,9a38f6cd38c9ea1560e5c5b248078fa3b0019081005776256e9e8db2840b6d88,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,posthog,https://posthog.com/,3,1,blood,eval,answer,329.883709,True,100,1412,1412,1412,,24,4,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34,dde8ee586a5dcc03d7c4dba04ec1cda4ba1d1c50c3334379ba131d791db79f34
+innerText,omakase,https://omakase.in/,1,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,omakase,https://omakase.in/,1,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,omakase,https://omakase.in/,2,2,crimson,live,source unavailable,,,,,,,,,,,
+innerText,omakase,https://omakase.in/,2,1,blood,eval,source unavailable,,,,,,,,,,,
+innerText,omakase,https://omakase.in/,3,1,crimson,live,source unavailable,,,,,,,,,,,
+innerText,omakase,https://omakase.in/,3,2,blood,eval,source unavailable,,,,,,,,,,,
+innerText,teenage,https://teenage.engineering/,1,2,crimson,live,answer,11.014292,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,teenage,https://teenage.engineering/,1,1,blood,eval,answer,85.049208,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,teenage,https://teenage.engineering/,2,1,crimson,live,answer,11.201458,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,teenage,https://teenage.engineering/,2,2,blood,eval,answer,84.999167,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,teenage,https://teenage.engineering/,3,2,crimson,live,answer,12.27025,False,75.4448399,106,120,161,True,9,0,e12affdeaa29b3a7e51ade440c0f5b6d2b36b99e1424f7b6d7dd8c51edb2e32f,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a
+innerText,teenage,https://teenage.engineering/,3,1,blood,eval,answer,90.113875,True,100,161,161,161,,23,0,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a,c60bfb30bd604d550a3fe430a2ddbd0cd18d2f225e3fb9661b2f860a55d4ae5a

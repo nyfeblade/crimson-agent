@@ -1,6 +1,6 @@
 # Crimson Agent benchmark results
 
-[Latest rendering and visible-text comparison](agent-9afc3cc.md) · [Per-page screenshot results](capture-default.md)
+[20 new sites with Chromium references](unseen-20/unseen-20.md) · [1,000 tasks and 14 familiar pages](agent-9afc3cc.md) · [Per-page screenshot results](capture-default.md)
 
 ## January 1, 2027 · Crimson Agent 18a2892
 
