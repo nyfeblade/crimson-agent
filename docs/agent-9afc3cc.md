@@ -184,3 +184,26 @@ The unchanged package gate recorded 18 failed checks. The first three require le
 - Candidate SHA-256 `854dea85b8ec4ffb7969dae532ece816cb4eef14f37330f4708048f30a3bf4ac`
 - Control SHA-256 `279ffc5617388b9e87d39332c461ec420ed97d515005857e71655b01bd59675f`
 - Blood Browser SHA-256 `99c524a7a932ea9b488ee0bec560ad8a389326d085e4774e954b72915f71bd84`
+
+## Follow-up experiment
+
+We kept 9afc3cc. A local build tried borrowing class tokens and inline styles, reusing base URLs, skipping pseudo-elements without matching content declarations, replacing input values in one write and asking macOS to reclaim unused allocator pages after a live reset. The changes were tested together. We cannot attribute a difference to one change.
+
+These tests used separate runs on the same laptop. Compare the columns within this table. We rotated the builds for warm reads, edit batches and command tests. The reuse test ran 9afc3cc first. Both verified 6,400 edits, and all 20 workers exceeded 20 MiB on both builds.
+
+| Measurement | 9afc3cc | Experiment |
+| --- | ---: | ---: |
+| Warm median ms | 3.712 | 3.614 |
+| Warm p95 ms | 12.916 | 13.285 |
+| Median warm RSS MiB | 17.969 | 17.953 |
+| Median CLI text ms | 9.920 | 9.404 |
+| Median CLI live text ms | 16.067 | 15.769 |
+| Median PNG ms | 131.780 | 135.135 |
+| Median PNG peak RSS MiB | 36.375 | 36.102 |
+| Median CPU ms per React edit | 3.486 | 3.508 |
+| Mean CPU ms per React edit | 3.543 | 3.511 |
+| Peak footprint over 40 cycles MiB | 29.33 | 31.23 |
+
+All 729 warm reads matched the visible reference in each of three rounds. Across five rounds per page, 70 PNGs and 140 text outputs matched byte for byte. Both builds passed 1,920 React edits in the CPU comparison. Faster median text reads came with slower p95 warm reads, slower PNG capture and a higher worker peak. This experiment did not enter the 1,000-task score or release decision.
+
+Local experiment SHA-256 `fb3c1a80a47115dbbe6a5dd745ed71282155998ded1bef53f79e94ff5c940757`.
