@@ -161,6 +161,20 @@ priv fn layout_pseudo_box(
     } else {
         cw
     }
+    // Inline layout aligned each line within the available width. After
+    // shrink-to-fit, align it within the actual generated box instead.
+    if final_w < cw && !boxes[box_id.index()].text_runs.is_empty() {
+        let shift = match effective_text_align(pst) {
+            .Center => (cw - final_w) * 0.5
+            .Right => cw - final_w
+            _ => 0.0
+        }
+        if shift > 0.0 {
+            for i in 0..boxes[box_id.index()].text_runs.len() {
+                boxes[box_id.index()].text_runs[i].x -= shift
+            }
+        }
+    }
     let eff_content_h = content_h
     if pst.aspect_ratio > 0.0 && pst.height.is_auto() && final_w > 0.0 {
         let ar_h = aspect_ratio_content_h(pst, final_w)
@@ -623,7 +637,7 @@ priv fn layout_block_flow(
                     && child.text_runs.is_empty() && child.children.is_empty()
                     && !establishes_new_bfc(kst, depth + 1u64) && !clearance
                 if !through { margins = MarginStrut {} }
-                if can_collapse { cursor_y -= margins.overlap(kst.margin_bottom) }
+                if can_collapse { cursor_y -= margins.overlap(child.style.margin_bottom) }
             }
         } else {
             collect_inline_items(doc, styles, k, mut pending_inline, mut abs_kids, mut pending_floats, 0u64)
@@ -690,6 +704,14 @@ priv fn layout_block_flow(
                         let mh = boxes[pb.index()].margin_rect.h
                         let mw = boxes[pb.index()].margin_rect.w
                         if mw > max_used_w { max_used_w = mw }
+                        // A generated last-child block participates in the
+                        // adjoining set exactly like an ordinary child.
+                        let tail = boxes[pb.index()]
+                        if !(ast.display is .Block) || tail.border_rect.h > 0.0 || !tail.text_runs.is_empty()
+                            || !tail.children.is_empty() || establishes_new_bfc(ast, depth + 1u64) {
+                            margins = MarginStrut {}
+                        }
+                        if collapses_vertical_margin(ast) { cursor_y -= margins.overlap(tail.style.margin_bottom) }
                         cursor_y += mh
                         boxes[box_id.index()].children.push(pb)
                     }
@@ -707,11 +729,24 @@ priv fn layout_block_flow(
         if res.max_w > max_used_w { max_used_w = res.max_w }
         for fb in res.float_children { boxes[box_id.index()].children.push(fb) }
         if res.height > 0.0 {
+            margins = MarginStrut {}
             cursor_y += res.height
             append_runs(mut boxes[box_id.index()].text_runs, move runs)
             for ab in res.atomic_children { boxes[box_id.index()].children.push(ab) }
         }
     }
 
+    // A final in-flow child's positive margin can adjoin the parent's
+    // bottom edge and the next block sibling, even through nested blocks.
+    if margins.positive > 0.0 && margins.negative == 0.0 && st.margin_bottom >= 0.0
+        && st.display is .Block && !establishes_new_bfc(st, depth)
+        && st.border_bottom == 0.0 && st.padding_bottom == 0.0
+        && st.height.is_auto() && st.min_height.resolve_px(avail_h, 0.0) == 0.0 && st.max_height.is_auto() {
+        let parent_display = styles.get(doc.nodes[node_id.index()].parent).display
+        if !(parent_display is .Flex) && !(parent_display is .Grid) {
+            boxes[box_id.index()].style.margin_bottom = crimson.core.max_f32(st.margin_bottom, margins.positive)
+            cursor_y -= margins.positive
+        }
+    }
     (cursor_y - cy, max_used_w)
 }

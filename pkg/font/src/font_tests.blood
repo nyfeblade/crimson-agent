@@ -759,3 +759,55 @@ test "normal AAT tracking interpolates and clamps outside the size range" {
     face.data[27u64] = 38u8
     assert tracking_units(face, 16.0) == 0.0
 }
+
+test "gvar supplies advance widths without HVAR for spaces and simple outlines" {
+    let ttf = build_synthetic_ttf(true)
+    let .Some(face) = FontFace.parse(ttf.view_of()) else { assert false; return }
+    // One axis. A space moves its two phantom points by -10 and +20.
+    // The A has four outline points and a private list naming only the
+    // right phantom point, which moves by 40. The B is unchanged.
+    let table: Vec<u8> = [
+        0,1,0,0, 0,1,0,0, 0,0,0,0, 0,4,0,0, 0,0,0,30, 0,0,0,0,0,8,0,16,0,16,
+        0,1,0,10, 0,5,128,0,64,0, 1,246,20,129,131,0,
+        0,1,0,10, 0,6,160,0,64,0, 1,0,5,0,40,128
+    ]
+    // Parse the base font first, then repurpose a directory entry for gvar.
+    let start = face.data.len()
+    put_offset(mut face.data, 12u64, 0x67766172u64)
+    put_offset(mut face.data, 20u64, start)
+    put_offset(mut face.data, 24u64, table.len())
+    face.data.push_bytes(table.view_of())
+    let axis: Vec<f32> = [8192.0]
+    let .Some(units) = instance_widths(face, axis) else { assert false; return }
+    assert units[1u64] == 315u16
+    assert units[2u64] == 720u16
+    assert units[3u64] == 650u16
+    // A truncated Y record also invalidates that glyph's X deltas.
+    face.data[start + 61u64] = 65u8
+    let .Some(bad) = instance_widths(face, axis) else { assert false; return }
+    assert bad[1u64] == 315u16 && bad[2u64] == 700u16
+}
+
+test "kern-feature SinglePos can place and advance every mapped glyph" {
+    let base = build_synthetic_ttf(true)
+    let .Some(face) = FontFace.parse(base.view_of()) else { assert false; return }
+    // The font has four glyphs including .notdef. Format 1 SinglePos
+    // encoded in the kern feature adds X placement -5 and X advance 12.
+    let table: Vec<u8> = [
+        0,1,0,0, 0,0,0,10,0,24,
+        0,1,107,101,114,110,0,8, 0,0,0,1,0,0,
+        0,1,0,4, 0,1,0,0,0,1,0,8,
+        0,1,0,10,0,5,255,251,0,12,
+        0,2,0,1,0,1,0,3,0,0
+    ]
+    face.gpos_offset = 0u64
+    face.gpos_len = table.len()
+    face.data = move table
+    let (offset, advance) = uniform_kerning(face, PairVariation {})
+    assert offset == -5.0 && advance == 12.0
+    face.data[53u64] = 2u8
+    assert uniform_kerning(face, PairVariation {}) == (0.0, 0.0)
+    face.data[53u64] = 3u8
+    face.data[12u64] = 0u8
+    assert uniform_kerning(face, PairVariation {}) == (0.0, 0.0)
+}

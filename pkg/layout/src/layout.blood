@@ -12,6 +12,9 @@ pub struct TextFragment {
     pub font: crimson.core.FontSpec
     pub underline: bool
     pub strike: bool
+    // Offset to the bottom edge of an inline text fragment, excluding
+    // half-leading. Zero for text without an inline bottom border.
+    pub border_offset: i16 = 0i16
     // Nonzero only for an isolated list marker, including its separator.
     pub marker_advance: f32 = 0.0
 }
@@ -556,7 +559,7 @@ priv fn layout_node_with_floats(
         }
         let final_h = if ov.has_forced_bh { crimson.core.max_f32(0.0, ov.forced_bh - vert_extra) } else { resolve_height(st, ih, avail_h) }
         let rect = crimson.core.Rect.new(cx, cy, final_w, final_h)
-        if input_text(doc, fonts, node_id, st, rect) is .Some(run) {
+        if input_text(doc, fonts, node_id, st, rect, styles.placeholder_colors.lookup(node_id.index())) is .Some(run) {
             boxes[box_id.index()].text_runs.push(move run)
         }
         set_box_rects(mut boxes, box_id, cx, cy, final_w, final_h)
@@ -582,7 +585,7 @@ priv fn layout_node_with_floats(
         if !show_txt.is_empty() {
             let trailing_break = show_txt.ends_with("\n")
             let t_st = st
-            if is_ph { t_st.color = crimson.core.Color.rgb(130u8, 130u8, 140u8) }
+            if is_ph { t_st.color = styles.placeholder_colors.lookup(node_id.index()) ?? crimson.core.Color.rgb(130u8, 130u8, 140u8) }
             let items: Vec<InlineItem> = [InlineItem { kind: .Text, node: node_id, text: show_txt, container_style: true }]
             let empty_fl: Vec<FloatRect> = []
             let runs: Vec<TextFragment> = []
@@ -1078,7 +1081,7 @@ pub fn LayoutTree.to_json(tree: LayoutTree) -> str {
 // not the current value. Keep initial layout and live edits on the same
 // shaping, placeholder, alignment and password-masking path.
 priv fn input_text(doc: crimson.dom.Document, fonts: crimson.font.FontSet, node_id: crimson.core.NodeId,
-    st: crimson.css.ComputedStyle, rect: crimson.core.Rect) -> Option<TextFragment> {
+    st: crimson.css.ComputedStyle, rect: crimson.core.Rect, placeholder: Option<crimson.core.Color>) -> Option<TextFragment> {
     let cx = rect.x
     let cy = rect.y
     let final_w = rect.w
@@ -1114,7 +1117,7 @@ priv fn input_text(doc: crimson.dom.Document, fonts: crimson.font.FontSet, node_
                 cx
             }
             let ty = cy + crimson.core.max_f32(0.0, (final_h - lh) * 0.5)
-            let txt_col = if is_placeholder { crimson.core.Color.rgb(130u8, 130u8, 140u8) } else { st.color }
+            let txt_col = if is_placeholder { placeholder ?? crimson.core.Color.rgb(130u8, 130u8, 140u8) } else { st.color }
             return .Some(TextFragment {
                 node: node_id, text: disp_txt, x: tx, y: ty, w: tw, h: lh, color: txt_col, font, underline: false, strike: false
             })
@@ -1123,14 +1126,15 @@ priv fn input_text(doc: crimson.dom.Document, fonts: crimson.font.FontSet, node_
     .None
 }
 
-pub fn LayoutTree.refresh_input(mut tree: LayoutTree, doc: crimson.dom.Document, node: crimson.core.NodeId, fonts: crimson.font.FontSet) -> bool {
+pub fn LayoutTree.refresh_input(mut tree: LayoutTree, doc: crimson.dom.Document, node: crimson.core.NodeId, fonts: crimson.font.FontSet,
+    placeholder: Option<crimson.core.Color> = .None) -> bool {
     if !doc.is_valid(node) || doc.nodes[node.index()].tag != "input" { return false }
     // Flex and grid can retain provisional boxes before the final box.
     // Refresh every occurrence, each using its own resolved width.
     let found = false
     for i in 0..tree.boxes.len() {
         if tree.boxes[i].node != node || tree.boxes[i].tag != "input" { continue }
-        let run = input_text(doc, fonts, node, tree.boxes[i].style, tree.boxes[i].content_rect)
+        let run = input_text(doc, fonts, node, tree.boxes[i].style, tree.boxes[i].content_rect, placeholder)
         tree.boxes[i].text_runs.clear()
         if run is .Some(fragment) { tree.boxes[i].text_runs.push(move fragment) }
         found = true

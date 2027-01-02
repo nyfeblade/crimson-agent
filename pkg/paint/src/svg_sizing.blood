@@ -60,7 +60,10 @@ pub fn decode_svg_background(
     if !root.has_svg_root { return .None }
     let (tw, th) = svg_background_tile(root.intrinsic, area.w, area.h, size)
     if tw <= 0.0 || th <= 0.0 || !std.f64.is_finite(tw.to_f64()) || !std.f64.is_finite(th.to_f64()) { return .None }
-    let scale = crimson.core.min_f32(2.0, 1024.0 / crimson.core.max_f32(tw, th))
+    // Prefer integral samples per CSS pixel when supersampling would
+    // otherwise put adjacent tiles on fractional source boundaries.
+    let largest = crimson.core.max_f32(tw, th)
+    let scale = if largest <= 512.0 { 2.0 } else { crimson.core.min_f32(1.0, 1024.0 / largest) }
     let rw = crimson.core.max_f32(1.0, tw * scale + 0.5).to_u32()
     let rh = crimson.core.max_f32(1.0, th * scale + 0.5).to_u32()
     render_svg_decoded(svg_bytes, rw, rh, tint)

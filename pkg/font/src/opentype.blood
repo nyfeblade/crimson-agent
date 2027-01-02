@@ -8,6 +8,7 @@ priv fn ot_coverage_index(b: [u8], cov_off: u64, limit: u64, gid: u16) -> Option
     if fmt == 1u16 {
         let count = be_u16(b, cov_off + 2u64).to_u64()
         if cov_off + 4u64 + count * 2u64 > limit { return .None }
+        if count > 0u64 && (gid < be_u16(b, cov_off + 4u64) || gid > be_u16(b, cov_off + 2u64 + count * 2u64)) { return .None }
         let lo: u64 = 0u64
         let hi = count
         while lo < hi {
@@ -26,6 +27,7 @@ priv fn ot_coverage_index(b: [u8], cov_off: u64, limit: u64, gid: u16) -> Option
     if fmt == 2u16 {
         let count = be_u16(b, cov_off + 2u64).to_u64()
         if cov_off + 4u64 + count * 6u64 > limit { return .None }
+        if count > 0u64 && (gid < be_u16(b, cov_off + 4u64) || gid > be_u16(b, cov_off + count * 6u64)) { return .None }
         let lo: u64 = 0u64
         let hi = count
         while lo < hi {
@@ -83,12 +85,7 @@ priv fn ot_class_def(b: [u8], cd_off: u64, limit: u64, gid: u16) -> u64 {
 }
 
 priv fn ot_value_record_size(fmt: u16) -> u64 {
-    let bits: u64 = 0u64
-    let m = fmt & 0x00FFu16
-    for i in 0..8u16 {
-        if ((m >> i) & 1u16) != 0u16 { bits += 1u64 }
-    }
-    bits * 2u64
+    std.u32.popcount((fmt & 0x00ffu16).to_u32()).to_u64() * 2u64
 }
 
 priv fn ot_value_x_advance(b: [u8], off: u64, limit: u64, fmt: u16) -> i16 {
@@ -112,18 +109,33 @@ priv fn pair_set(b: [u8], sub_off: u64, limit: u64, cov_idx: u64, stride: u64) -
     (ps_off, pv_count)
 }
 
-priv fn ot_eval_pair_pos_subtable(b: [u8], sub_off: u64, limit: u64, left_gid: u16, right_gid: u16) -> Option<i16> {
+// PairPos format 1 device offsets are based at the PairSet, format 2
+// at the subtable itself. Only VariationIndex devices describe variation.
+priv fn pair_adjustment(b: [u8], off: u64, limit: u64, fmt: u16, base: u64) -> (i16, u64) {
+    let value = ot_value_x_advance(b, off, limit, fmt)
+    if (fmt & 64u16) != 0u16 {
+        let skip = ot_value_record_size(fmt & 63u16)
+        let rel = be_u16(b, off + skip).to_u64()
+        let device = base + rel
+        if rel > 0u64 && device + 6u64 <= limit && be_u16(b, device + 4u64) == 0x8000u16 {
+            return (value, device)
+        }
+    }
+    (value, 0u64)
+}
+
+priv fn ot_eval_pair_pos_subtable(b: [u8], sub_off: u64, limit: u64, left_gid: u16, right_gid: u16) -> Option<(i16, u64)> {
     if sub_off + 10u64 > limit { return .None }
     let pos_fmt = be_u16(b, sub_off)
     let cov_rel = be_u16(b, sub_off + 2u64).to_u64()
     let vf1 = be_u16(b, sub_off + 4u64)
     let vf2 = be_u16(b, sub_off + 6u64)
-    let sz1 = ot_value_record_size(vf1)
-    let sz2 = ot_value_record_size(vf2)
     let .Some(cov_idx) = ot_coverage_index(b, sub_off + cov_rel, limit, left_gid) else {
         return .None
     }
 
+    let sz1 = ot_value_record_size(vf1)
+    let sz2 = ot_value_record_size(vf2)
     if pos_fmt == 1u16 {
         let stride = 2u64 + sz1 + sz2
         let (ps_off, pv_count) = pair_set(b, sub_off, limit, cov_idx, stride)
@@ -138,7 +150,7 @@ priv fn ot_eval_pair_pos_subtable(b: [u8], sub_off: u64, limit: u64, left_gid: u
             } else if right_gid > g2 {
                 lo = mid + 1u64
             } else {
-                let adj = ot_value_x_advance(b, rec + 2u64, limit, vf1)
+                let adj = pair_adjustment(b, rec + 2u64, limit, vf1, ps_off)
                 return .Some(adj)
             }
         }
@@ -157,7 +169,7 @@ priv fn ot_eval_pair_pos_subtable(b: [u8], sub_off: u64, limit: u64, left_gid: u
         let pair_sz = sz1 + sz2
         let rec = sub_off + 16u64 + (c1 * c2_count + c2) * pair_sz
         if rec + pair_sz > limit { return .None }
-        let adj = ot_value_x_advance(b, rec, limit, vf1)
+        let adj = pair_adjustment(b, rec, limit, vf1, sub_off)
         return .Some(adj)
     }
 
@@ -237,10 +249,27 @@ pub fn FontFace.gpos_kern_units(face: FontFace, left_gid: u16, right_gid: u16) -
     if limit > b.len() { return 0i16 }
     for offset in face.pair_offsets {
         if ot_eval_pair_pos_subtable(b, offset, limit, left_gid, right_gid) is .Some(adj) {
-            if adj != 0i16 { return adj }
+            let (value, _) = adj
+            if value != 0i16 { return value }
         }
     }
     0i16
+}
+
+priv fn variable_pair_units(face: FontFace, left: u16, right: u16, variation: PairVariation) -> f32 {
+    let limit = face.gpos_offset + face.gpos_len
+    let b = face.data.view_of()
+    if limit > b.len() { return 0.0 }
+    for offset in face.pair_offsets {
+        if ot_eval_pair_pos_subtable(b, offset, limit, left, right) is .Some(pair) {
+            let (value, device) = pair
+            if device != 0u64 {
+                return value.to_f32() + position_delta(b, device, variation)
+            }
+            if value != 0i16 { return value.to_f32() }
+        }
+    }
+    0.0
 }
 
 priv fn ot_eval_ligature_subtable(b: [u8], sub_off: u64, limit: u64, gids: [u16]) -> Option<(u16, u64)> {
@@ -330,4 +359,63 @@ pub fn FontFace.gsub_ligature_gid(face: FontFace, gids: [u16]) -> Option<(u16, u
         }
     }
     .None
+}
+
+// A kern feature can mix pair adjustments with a SinglePos lookup that
+// shifts every glyph. Keep this fast path strictly to uniform, full-range
+// format 1 subtables. Do not enable alternate or language-specific features.
+priv fn uniform_kerning(face: FontFace, variation: PairVariation) -> (f32, f32) {
+    let limit = face.gpos_offset + face.gpos_len
+    let b = face.data.view_of()
+    if face.gpos_len < 10u64 || limit > b.len() { return (0.0, 0.0) }
+    let list = face.gpos_offset + be_u16(b, face.gpos_offset + 8u64).to_u64()
+    let features = face.gpos_offset + be_u16(b, face.gpos_offset + 6u64).to_u64()
+    if list + 2u64 > limit || features + 2u64 > limit { return (0.0, 0.0) }
+    let n = be_u16(b, features).to_u64()
+    if n > 256u64 || features + 2u64 + n * 6u64 > limit { return (0.0, 0.0) }
+    for i in 0..n {
+        let rec = features + 2u64 + i * 6u64
+        if be_u32(b, rec) != 0x6b65726eu32 { continue }
+        let kern = features + be_u16(b, rec + 4u64).to_u64()
+        if kern + 4u64 > limit { return (0.0, 0.0) }
+        let count = be_u16(b, kern + 2u64).to_u64()
+        if count > 128u64 || kern + 4u64 + count * 2u64 > limit { return (0.0, 0.0) }
+        let dx: f32 = 0.0
+        let adv: f32 = 0.0
+        for k in 0..count {
+            let idx = be_u16(b, kern + 4u64 + k * 2u64).to_u64()
+            if idx >= be_u16(b, list).to_u64() || list + 4u64 + idx * 2u64 > limit { continue }
+            let lookup = list + be_u16(b, list + 2u64 + idx * 2u64).to_u64()
+            if lookup + 8u64 > limit || be_u16(b, lookup + 4u64) != 1u16 || be_u16(b, lookup + 2u64) != 0u16 { continue }
+            let kind = be_u16(b, lookup)
+            let sub = lookup + be_u16(b, lookup + 6u64).to_u64()
+            if kind == 9u16 && sub + 8u64 <= limit && be_u16(b, sub + 2u64) == 1u16 {
+                sub += be_u32(b, sub + 4u64).to_u64()
+            } else if kind != 1u16 { continue }
+            if sub + 6u64 > limit || be_u16(b, sub) != 1u16 { continue }
+            let coverage = sub + be_u16(b, sub + 2u64).to_u64()
+            if coverage + 10u64 > limit || be_u16(b, coverage) != 2u16 || be_u16(b, coverage + 2u64) != 1u16
+                || be_u16(b, coverage + 4u64) > 1u16 || be_u16(b, coverage + 6u64).to_u64() + 1u64 != face.num_glyphs.to_u64() { continue }
+            let fmt = be_u16(b, sub + 4u64)
+            if sub + 6u64 + ot_value_record_size(fmt) > limit { continue }
+            let (advance, device) = pair_adjustment(b, sub + 6u64, limit, fmt, sub)
+            adv += advance.to_f32() + position_delta(b, device, variation)
+            if (fmt & 1u16) != 0u16 { dx += be_i16(b, sub + 6u64).to_f32() }
+            if (fmt & 16u16) != 0u16 {
+                let rel = be_u16(b, sub + 6u64 + ot_value_record_size(fmt & 15u16)).to_u64()
+                if rel != 0u64 && sub + rel + 6u64 <= limit && be_u16(b, sub + rel + 4u64) == 0x8000u16 {
+                    dx += position_delta(b, sub + rel, variation)
+                }
+            }
+        }
+        return (dx, adv)
+    }
+    (0.0, 0.0)
+}
+
+priv fn position_delta(b: [u8], device: u64, variation: PairVariation) -> f32 {
+    if device == 0u64 || variation.factors.is_empty() { return 0.0 }
+    let outer = be_u16(b, device).to_u64()
+    let inner = be_u16(b, device + 2u64).to_u64()
+    variation_delta(b[variation.start..variation.stop], variation.store, variation.factors, outer, inner)
 }

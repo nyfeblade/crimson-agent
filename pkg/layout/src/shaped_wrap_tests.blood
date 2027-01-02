@@ -1,0 +1,11 @@
+namespace crimson.layout
+
+test "word wrapping measures Lam-Alef as its joined presentation form" {
+    let fonts = crimson.font.FontSet.empty()
+    let st = crimson.css.ComputedStyle {}
+    let spec = st.font_spec()
+    let cursor = wrap_cursor("لا", st, true)
+    let expected = fonts.text_width(std.text.from_scalar(0xfefbu32), spec)
+    assert measure_wrap_segment(fonts, "لا", spec, 0.0, cursor) == expected
+    assert expected < fonts.text_width("لا", spec)
+}

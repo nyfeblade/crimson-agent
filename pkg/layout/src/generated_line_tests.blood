@@ -1,0 +1,56 @@
+namespace crimson.layout
+
+test "generated inline content respects its host strut" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("div")
+    let icon = doc.create_element("span")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, icon)
+    let sheet = crimson.css.parse_stylesheet("div{width:200px;font-size:12px;line-height:16px}span{font-size:32px;line-height:40px}span::before{content:'X';font-size:10px;line-height:12px}")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, [sheet]), 200.0, 120.0)
+    let .Some(rect) = tree.get_bounding_client_rect(root) else { assert false; return }
+    assert rect.h >= 40.0
+}
+
+test "generated inline box centers text in its intrinsic width" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("div")
+    doc.append_child(doc.root, root)
+    let sheet = crimson.css.parse_stylesheet("div{width:200px;text-align:center}div::before{display:inline-block;content:'X';margin-right:3px}")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, [sheet]), 200.0, 120.0)
+    for box in tree.boxes {
+        if box.tag != "::before" { continue }
+        assert !box.text_runs.is_empty()
+        let text = box.text_runs[0u64]
+        assert text.x >= box.content_rect.x - 0.1 && text.x + text.w <= box.content_rect.right() + 0.1
+        return
+    }
+    assert false
+}
+
+test "bottom border follows wrapping inline text on both lines" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("div")
+    let link = doc.create_element("a")
+    let lead = doc.create_text("abc ")
+    let text = doc.create_text("word word")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, lead)
+    doc.append_child(root, link)
+    doc.append_child(link, text)
+    let sheet = crimson.css.parse_stylesheet("div{font:16px/24px monospace;width:97px}a{border-bottom:1px solid red}")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, [sheet]), 200.0, 120.0)
+    let count = 0u64
+    for box in tree.boxes {
+        for run in box.text_runs {
+            if run.node == lead { assert run.border_offset == 0i16 }
+            if run.node != text { continue }
+            assert run.border_offset > 0i16
+            assert run.text == "word"
+            if count == 0u64 { assert run.x > box.content_rect.x }
+            else { assert run.x == box.content_rect.x }
+            count += 1u64
+        }
+    }
+    assert count == 2u64
+}

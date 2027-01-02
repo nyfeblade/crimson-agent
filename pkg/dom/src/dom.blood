@@ -778,7 +778,11 @@ priv fn split_ascii_ws(s: str) -> Vec<str> {
 }
 
 pub fn Document.has_class(doc: Document, id: crimson.core.NodeId, class_name: str) -> bool {
-    let want = class_name.trim()
+    doc.has_class_token(id, class_name.trim())
+}
+
+/// Compare an already-tokenized class name without allocating a trimmed copy.
+pub fn Document.has_class_token(doc: Document, id: crimson.core.NodeId, want: str) -> bool {
     if want.is_empty() { return false }
     let .Some(slot) = doc.attr_index(id, "class") else { return false }
     let cls = doc.nodes[id.index()].attrs[slot].value

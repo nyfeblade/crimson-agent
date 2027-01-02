@@ -472,3 +472,46 @@ test "a failed keydown cannot fall through to submission or keyup" {
     assert page.dispatch_control_key("Enter", crimson.font.FontSet.empty())
     assert !page.js_errors.is_empty() && page.console_logs.is_empty() && !page.key_action_denied
 }
+
+test "placeholder opacity, color, and ancestor state follow live edits" {
+    let page = Page.load_html("about:edit", """
+        <style>
+          input, textarea { color: #123456; --hint: #ab00cd }
+          ::placeholder { color: var(--hint); opacity: .5 }
+          input::placeholder { opacity: 0 }
+          input:focus::placeholder { opacity: 1 }
+          div:has(input:not(:placeholder-shown)) { color: red }
+        </style>
+        <div id="outer"><input id="field" placeholder="search"></div>
+        <textarea id="note" placeholder="description"></textarea>
+        <input id="check" type="checkbox" placeholder="unused">
+    """, [], 460.0, 220.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    let .Some(note) = page.doc.find_by_id("note") else { assert false; return }
+    let .Some(outer) = page.doc.find_by_id("outer") else { assert false; return }
+    let .Some(check) = page.doc.find_by_id("check") else { assert false; return }
+    assert crimson.css.matches_selector(page.doc, field, ":placeholder-shown").is_some()
+    assert crimson.css.matches_selector(page.doc, check, ":placeholder-shown").is_none()
+    assert page.styles.placeholder_colors.lookup(field.index()) == .Some(crimson.core.Color.rgba(171u8, 0u8, 205u8, 0u8))
+    assert page.styles.placeholder_colors.lookup(note.index()) == .Some(crimson.core.Color.rgba(171u8, 0u8, 205u8, 128u8))
+    let initial = page.styles.get(outer).color
+    page.doc.set_focused(field)
+    assert page.insert_text("a", fonts)
+    let revision = page.layout_revision
+    assert page.insert_text("b", fonts)
+    assert page.layout_revision == revision
+    assert page.styles.get(outer).color == crimson.core.Color.rgb(255u8, 0u8, 0u8)
+    assert page.styles.get(field).color == crimson.core.Color.rgb(18u8, 52u8, 86u8)
+    assert page.clear_text(fonts)
+    assert page.styles.get(outer).color == initial
+    let found = false
+    for box in page.layout.boxes {
+        if box.node == field && !box.text_runs.is_empty() {
+            assert box.text_runs[0u64].text == "search"
+            assert box.text_runs[0u64].color == crimson.core.Color.rgb(171u8, 0u8, 205u8)
+            found = true
+        }
+    }
+    assert found
+}

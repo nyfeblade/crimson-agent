@@ -2,10 +2,15 @@
 namespace crimson.font
 
 priv struct WebInstance {
+    stylistic_set: u8 = 0u8
+    alternates: Vec<u16> = []
     // In fvar axis order, expressed in F2DOT14 units after avar mapping.
     coords: Vec<f32>
     units: Vec<u16>
     tracking: f32 = 0.0
+    pairs: PairVariation = PairVariation {}
+    single_x: f32 = 0.0
+    single_advance: f32 = 0.0
 }
 
 priv fn variation_table(b: [u8], tag: u32) -> (u64, u64) {
@@ -90,7 +95,12 @@ priv fn advance_delta(h: [u8], store: u64, map_off: u64, factors: Vec<f32>, gid:
         outer = packed >> bits
         inner = packed & ((1u64 << bits) - 1u64)
     }
-    if outer >= be_u16(h, store + 6u64).to_u64() { return 0.0 }
+    variation_delta(h, store, factors, outer, inner)
+}
+
+// Shared ItemVariationStore lookup for HVAR advances and GPOS kerning.
+priv fn variation_delta(h: [u8], store: u64, factors: Vec<f32>, outer: u64, inner: u64) -> f32 {
+    if store + 12u64 + outer * 4u64 > h.len() || outer >= be_u16(h, store + 6u64).to_u64() { return 0.0 }
     let sub = store + be_u32(h, store + 8u64 + outer * 4u64).to_u64()
     if inner >= be_u16(h, sub).to_u64() { return 0.0 }
     let words = be_u16(h, sub + 2u64).to_u64()
@@ -114,14 +124,7 @@ priv fn advance_delta(h: [u8], store: u64, map_off: u64, factors: Vec<f32>, gid:
     delta
 }
 
-priv fn instance_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
-    let b = face.data.view_of()
-    let (start, end) = variation_table(b, 0x48564152u32)
-    if start + 20u64 > end || face.num_glyphs > 8192u16 { return .None }
-    let h = b[start..end]
-    let store = be_u32(h, 4u64).to_u64()
-    let map_off = be_u32(h, 8u64).to_u64()
-    if be_u16(h, 0u64) != 1u16 || be_u16(h, store) != 1u16 { return .None }
+priv fn variation_factors(h: [u8], store: u64, coords: Vec<f32>) -> Option<Vec<f32>> {
     let list = store + be_u32(h, store + 2u64).to_u64()
     let n = be_u16(h, list).to_u64()
     let count = be_u16(h, list + 2u64).to_u64()
@@ -142,6 +145,36 @@ priv fn instance_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
         }
         factors.push(f)
     }
+    .Some(move factors)
+}
+
+priv struct PairVariation {
+    start: u64 = 0u64
+    stop: u64 = 0u64
+    store: u64 = 0u64
+    factors: Vec<f32> = []
+}
+
+priv fn pair_variation(b: [u8], coords: Vec<f32>) -> PairVariation {
+    let (start, stop) = variation_table(b, 0x47444546u32)
+    if start + 18u64 > stop || be_u32(b, start) != 0x00010003u32 { return PairVariation {} }
+    let h = b[start..stop]
+    let store = be_u32(h, 14u64).to_u64()
+    if store == 0u64 || store + 8u64 > h.len() || be_u16(h, store) != 1u16 { return PairVariation {} }
+    let .Some(factors) = variation_factors(h, store, coords) else { return PairVariation {} }
+    PairVariation { start, stop, store, factors: move factors }
+}
+
+priv fn instance_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
+    let b = face.data.view_of()
+    let (start, end) = variation_table(b, 0x48564152u32)
+    if end == 0u64 { return gvar_widths(face, coords) }
+    if start + 20u64 > end || face.num_glyphs > 8192u16 { return .None }
+    let h = b[start..end]
+    let store = be_u32(h, 4u64).to_u64()
+    let map_off = be_u32(h, 8u64).to_u64()
+    if be_u16(h, 0u64) != 1u16 || be_u16(h, store) != 1u16 { return .None }
+    let .Some(factors) = variation_factors(h, store, coords) else { return .None }
     let units = Vec.with_capacity<u16>(face.num_glyphs.to_u64())
     for gid in 0..face.num_glyphs.to_u64() {
         let advance = hmtx_advance_units(b, face.hmtx_offset, face.num_hmetrics, gid.to_u16())
@@ -153,10 +186,11 @@ priv fn instance_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
 
 /// Resolve coordinates once per visible style. Optical size zero disables opsz.
 /// Reuse the same instance for sizes that clamp to the same axis endpoint.
-pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, optical_size: f32) -> u8 {
+pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, optical_size: f32, stylistic_set: u8 = 0u8) -> u8 {
     let i = slot.to_u64()
     if i >= fs.local_faces.len() { return 0u8 }
-    let .Some(coords) = web_coordinates(fs.local_faces[i].face.data.view_of(), weight, optical_size) else { return 0u8 }
+    let coords = web_coordinates(fs.local_faces[i].face.data.view_of(), weight, optical_size) ?? []
+    if coords.is_empty() && stylistic_set == 0u8 { return 0u8 }
     // Tracking is specific to this face. Fallback scripts should retain
     // their own advance widths even inside a system-ui paragraph.
     let tracking = if fs.local_faces[i].family is .SystemUi && optical_size > 0.0 {
@@ -164,7 +198,7 @@ pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, opti
     } else { 0.0 }
     let count = fs.local_faces[i].instances.len()
     for j in 0..count {
-        if fs.local_faces[i].instances[j].tracking != tracking { continue }
+        if fs.local_faces[i].instances[j].stylistic_set != stylistic_set || fs.local_faces[i].instances[j].tracking != tracking { continue }
         let prev = fs.local_faces[i].instances[j].coords
         if prev.len() != coords.len() { continue }
         let same = for k in 0..coords.len() {
@@ -173,13 +207,19 @@ pub fn FontSet.prepare_web_instance(mut fs: FontSet, slot: u8, weight: u16, opti
         if same { return (j + 1u64).to_u8() }
     }
     if count >= 8u64 { return 0u8 }
-    let units = instance_widths(fs.local_faces[i].face, coords) ?? []
+    let alternates = if stylistic_set == 0u8 { [] } else { latin_alternates(fs.local_faces[i].face, stylistic_set) }
+    if coords.is_empty() && alternates.is_empty() { return 0u8 }
+    let units = if coords.is_empty() { [] } else { instance_widths(fs.local_faces[i].face, coords) ?? [] }
     if tracking != 0.0 {
         for j in 0..units.len() {
             if units[j] > 0u16 { units[j] = crimson.core.clamp_f32(units[j].to_f32() + tracking + 0.5, 0.0, 65535.0).to_u16() }
         }
     }
-    fs.local_faces[i].instances.push(WebInstance { coords: move coords, units: move units, tracking })
+    let pairs = pair_variation(fs.local_faces[i].face.data.view_of(), coords)
+    let (single_x, single_advance) = uniform_kerning(fs.local_faces[i].face, pairs)
+    fs.local_faces[i].instances.push(WebInstance {
+        stylistic_set, alternates: move alternates, coords: move coords, units: move units, tracking, pairs: move pairs, single_x, single_advance
+    })
     (count + 1u64).to_u8()
 }
 

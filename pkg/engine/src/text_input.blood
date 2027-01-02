@@ -18,17 +18,28 @@ priv fn editable_control(doc: crimson.dom.Document, node: crimson.core.NodeId) -
 priv fn commit_text_edit(mut page: Page, node: crimson.core.NodeId, value: str, fonts: crimson.font.FontSet, input_type: str = "") {
     let reuse = page.input_layout_revision != 0u64 && !fonts.has_fonts() && !page.has_active_animations &&
         page.doc.can_refresh_value(node, page.input_layout_revision)
-    if page.doc.input_value(node) != value { page.pending_change = node }
+    let previous = page.doc.input_value(node)
+    let toggles_hint = page.styles.placeholder_sensitive && previous.is_empty() != value.is_empty() &&
+        page.doc.has_attribute(node, "placeholder")
+    if previous != value { page.pending_change = node }
     page.doc.set_input_value(node, value)
     let fid = page.js_session.created_node_key(node.index()) ?? node_js_key(page.doc, node)
-    page.js_session.set_dom_value(fid, "value", value)
+    page.js_session.set_dom_value(fid, "value", value, toggles_hint)
     let changed = false
     if page.js_session.has_listener("input") {
-        let res = page_turn(mut page, fonts, .Edit { target: fid, event: "input", input_type })
+        // An input listener can synchronously read a newly styled
+        // ancestor. Do not offer it the committed tree from before the write.
+        let turn = crimson.js.PageTurn.Edit { target: fid, event: "input", input_type }
+        let res = if toggles_hint {
+            page.js_session.run_page_turn(crimson.js.PageLayout {
+                doc: page.doc, fonts: fonts, styles: .Some(page.styles), replay: apply_dom_edit
+            }, turn)
+        } else { page_turn(mut page, fonts, turn) }
         changed = apply_eval_result_to_page(mut page, move res)
     }
-    if reuse && !changed && !page.js_session.sheets_changed() &&
-        page.layout.refresh_input(page.doc, node, fonts) {
+    // :placeholder-shown can also restyle an ancestor through :has().
+    if reuse && !changed && !toggles_hint && !page.js_session.sheets_changed() &&
+        page.layout.refresh_input(page.doc, node, fonts, page.styles.placeholder_colors.lookup(node.index())) {
         page.input_layout_revision = page.doc.revision
         let _ = deliver_layout_changes(mut page, fonts)
     } else {
@@ -200,11 +211,13 @@ priv fn commit_key_turn(mut page: Page, node: crimson.core.NodeId, move res: cri
     let revision = page.doc.revision
     let local = res.error.is_none() && res.canvas_batches.is_empty() &&
         (res.mutations.is_empty() || (res.mutations.len() == 1u64 && res.mutations[0u64] is .SetInputValue { .. }))
+    let watch_hint = local && page.styles.placeholder_sensitive && page.doc.has_attribute(node, "placeholder")
+    let was_empty = watch_hint && page.doc.input_value(node).is_empty()
     if !apply_eval_result_to_page(mut page, move res) { return }
-    if local && revision != 0u64 && page.input_layout_revision == revision &&
+    if local && (!watch_hint || was_empty == page.doc.input_value(node).is_empty()) && revision != 0u64 && page.input_layout_revision == revision &&
         page.doc.can_refresh_value(node, revision) && !page.js_session.sheets_changed() &&
         !fonts.has_fonts() && page.animations.is_empty() && page.realms.tree.frames.len() <= 1u64 &&
-        page.images.is_empty() && (page.doc.revision == revision || page.layout.refresh_input(page.doc, node, fonts)) {
+        page.images.is_empty() && (page.doc.revision == revision || page.layout.refresh_input(page.doc, node, fonts, page.styles.placeholder_colors.lookup(node.index()))) {
         page.input_layout_revision = page.doc.revision
         let _ = deliver_layout_changes(mut page, fonts)
     } else {

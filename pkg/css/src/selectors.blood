@@ -15,6 +15,7 @@ pub struct IndexedSelector {
 }
 
 pub struct RuleIndex {
+    placeholder_sensitive: bool = false
     pub entries: Vec<IndexedSelector>
     pub id_map: Map<str, u64>
     pub id_buckets: Vec<Vec<u64>>
@@ -241,8 +242,8 @@ priv fn decode_css_escapes(move raw: str, quoted: bool) -> str {
     out.into_str() ?? ""
 }
 
-/// Extract a trailing pseudo-element (`::before`, `:before`, `::after`, `:after`, or `::other`) from a selector.
-/// Returns `(base_selector, pseudo_name)` where `pseudo_name` is `""`, `"before"`, `"after"`, or `"other"`.
+/// Extract a generated pseudo-element or `::placeholder` from a selector.
+/// Returns `(base_selector, pseudo_name)` where an unsupported pseudo-element is named `"other"`.
 pub fn split_trailing_pseudo_element(raw_sel: str) -> (str, str) {
     let s = raw_sel.trim()
     let n = s.len()
@@ -322,6 +323,7 @@ pub fn split_trailing_pseudo_element(raw_sel: str) -> (str, str) {
                 }
                 let kind = if pname == "before" { "before" }
                     else if pname == "after" { "after" }
+                    else if pname == "placeholder" { "placeholder" }
                     else { "other" }
                 return (rebuilt, kind)
             }
@@ -899,7 +901,7 @@ priv fn matches_simple_depth(doc: crimson.dom.Document, id: crimson.core.NodeId,
 priv fn matches_simple_depth_scoped(
     doc: crimson.dom.Document
     id: crimson.core.NodeId
-    raw_simple: str
+    s: str
     depth: u64
     has_mode: HasMode
     shadow_host: crimson.core.NodeId
@@ -908,7 +910,7 @@ priv fn matches_simple_depth_scoped(
     if depth > 16u64 || !doc.is_valid(id) { return (false, spec) }
     let idx = id.index()
     if !(doc.nodes[idx].kind is .Element) { return (false, spec) }
-    let s = raw_simple.trim()
+    // The tokenizer already removes whitespace between compounds.
     if s.is_empty() { return (false, spec) }
     if shadow_host.is_some() && id == shadow_host && !compound_mentions_host(s) {
         return (false, spec)
@@ -924,18 +926,21 @@ priv fn matches_simple_depth_scoped(
             i += 1u64
             let start = i
             i = name_end(s, i)
-            let want_id = selector_name(s[start..i].clone())
             spec.id += 1u32
-            let .Some(got) = doc.get_attr(id, "id") else { return (false, spec) }
-            if got != want_id { return (false, spec) }
+            let .Some(slot) = doc.attr_index(id, "id") else { return (false, spec) }
+            let got = doc.nodes[idx].attrs[slot].value
+            if s[start..i].contains("\\") {
+                if got != selector_name(s[start..i].clone()) { return (false, spec) }
+            } else if got != s[start..i] { return (false, spec) }
         } else if b == 46u8 {
             // .class
             i += 1u64
             let start = i
             i = name_end(s, i)
-            let want_cls = selector_name(s[start..i].clone())
             spec.class_attr += 1u32
-            if !doc.has_class(id, want_cls) { return (false, spec) }
+            if s[start..i].contains("\\") {
+                if !doc.has_class(id, selector_name(s[start..i].clone())) { return (false, spec) }
+            } else if !doc.has_class_token(id, s[start..i]) { return (false, spec) }
         } else if b == 91u8 {
             // [attr], [attr=v], [attr^=v], [attr$=v], [attr*=v], [attr~=v], [attr|=v]
             i += 1u64
@@ -952,7 +957,7 @@ priv fn matches_simple_depth_scoped(
                 }
                 i += 1u64
             }
-            let inner = s[start..i].trim()
+            let inner = s[start..i]
             if i < n && s.byte(i) == 93u8 { i += 1u64 }
             spec.class_attr += 1u32
             if !matches_attr_expr(doc, id, inner) { return (false, spec) }
@@ -1073,6 +1078,15 @@ priv fn matches_simple_depth_scoped(
                 } else {
                     return (false, spec)
                 }
+            } else if pseudo == "placeholder-shown" {
+                spec.class_attr += 1u32
+                if elem_tag != "input" && elem_tag != "textarea" { return (false, spec) }
+                if !doc.has_attribute(id, "placeholder") || !doc.input_value(id).is_empty() { return (false, spec) }
+                if elem_tag == "input" {
+                    let kind = crimson.core.ascii_lower((doc.get_attr(id, "type") ?? "text").trim())
+                    if kind != "text" && !kind.is_empty() && kind != "search" && kind != "email"
+                        && kind != "url" && kind != "tel" && kind != "password" && kind != "number" { return (false, spec) }
+                }
             } else if pseudo == "disabled" {
                 spec.class_attr += 1u32
                 if !is_form_control_tag(elem_tag) || !doc.is_disabled(id) { return (false, spec) }
@@ -1156,11 +1170,19 @@ priv fn matches_simple_depth_scoped(
             // Tag name
             let start = i
             i = name_end(s, i)
-            let want_tag = crimson.core.ascii_lower(selector_name(s[start..i].clone()))
-            if want_tag != "*" {
-                spec.tag += 1u32
-                if doc.nodes[idx].tag != want_tag { return (false, spec) }
+            if s[start..i].contains("\\") {
+                let decoded = crimson.core.ascii_lower(selector_name(s[start..i].clone()))
+                if decoded == "*" { continue }
+                if doc.nodes[idx].tag != decoded { return (false, spec) }
+            } else {
+                if s[start..i] == "*" { continue }
+                let tag = doc.nodes[idx].tag
+                if tag.len() != i - start { return (false, spec) }
+                for j in 0..tag.len() {
+                    if tag.byte(j) != crimson.core.ascii_lower_byte(s.byte(start + j)) { return (false, spec) }
+                }
             }
+            spec.tag += 1u32
         }
     }
     (true, spec)
@@ -1432,6 +1454,7 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
     let roots: Vec<u64> = []
     let filter_bits = Map.new<str, u64>()
     let universal: Vec<u64> = []
+    let placeholder_sensitive = false
     let rule_order: u64 = 0
 
     let sn = sheets.len()
@@ -1449,6 +1472,10 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
                 let sel = sheets[si].rules[ri].selectors[sel_i].clone()
                 let (base_sel, pseudo_elem) = split_trailing_pseudo_element(sel)
                 if pseudo_elem == "other" { continue }
+                if !placeholder_sensitive && sel.len() >= 18u64 && sel.contains(":") &&
+                    crimson.core.ascii_lower(sel).contains(":placeholder-shown") {
+                    placeholder_sensitive = true
+                }
                 let entry_idx = entries.len()
                 let tokens = tokenize_complex_selector(base_sel)
                 let key = extract_rightmost_key(tokens, 0u64)
@@ -1480,6 +1507,7 @@ pub fn RuleIndex.build(sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32) -> RuleInd
     }
 
     RuleIndex {
+        placeholder_sensitive
         entries: move entries
         id_map: move id_map
         id_buckets: move id_buckets

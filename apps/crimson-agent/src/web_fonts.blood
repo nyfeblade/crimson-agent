@@ -86,10 +86,29 @@ priv struct FaceUse {
     weight: u16
     optical_size: f32
     instance: u8 = 0u8
+    stylistic_set: u8 = 0u8
     italic: bool
     face: u64
     size_adjust: f32 = 1.0
     slot: Option<u8> = .None
+}
+
+priv fn add_visible_face(page: crimson.engine.Page, faces: Vec<crimson.css.CssFontFace>, st: crimson.css.ComputedStyle, text: str, mut uses: Vec<FaceUse>) {
+    if uses.len() >= 32u64 { return }
+    if st.font_list_id == 0u32 || st.font_list_id.to_u64() > page.styles.interned_names.len() { return }
+    let optical_size = if st.font_optical_sizing { st.font_size } else { 0.0 }
+    let known = for item in uses {
+        if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.stylistic_set == st.stylistic_set && item.optical_size == optical_size {
+            break true
+        }
+    } else { false }
+    if known { return }
+    let sample = 0u32
+    for cp in text.chars() { if cp > 32u32 { sample = cp + 0u32; break } }
+    if sample == 0u32 { return }
+    let names = page.styles.interned_names[st.font_list_id.to_u64() - 1u64]
+    let .Some(index) = crimson.css.select_font_face(faces, names, st.font_weight.to_u32(), st.font_italic, sample) else { return }
+    uses.push(FaceUse { list_id: st.font_list_id, stylistic_set: st.stylistic_set, weight: st.font_weight, optical_size, italic: st.font_italic, face: index, size_adjust: faces[index].size_adjust })
 }
 
 priv fn visible_faces(page: crimson.engine.Page, faces: Vec<crimson.css.CssFontFace>) -> Vec<FaceUse> {
@@ -99,21 +118,21 @@ priv fn visible_faces(page: crimson.engine.Page, faces: Vec<crimson.css.CssFontF
         for run in box.text_runs {
             if run.y + run.h <= page.scroll_y || run.y >= page.scroll_y + page.viewport_h ||
                 run.x + run.w <= page.scroll_x || run.x >= page.scroll_x + page.viewport_w { continue }
-            let st = page.styles.get(run.node)
-            if st.font_list_id == 0u32 || st.font_list_id.to_u64() > page.styles.interned_names.len() { continue }
-            let optical_size = if st.font_optical_sizing { st.font_size } else { 0.0 }
-            let known = for item in uses {
-                if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.optical_size == optical_size {
-                    break true
+            // Pseudo-elements can choose a different font than their host.
+            // A flattened inline host still contributes a strut of its own.
+            if box.tag == "::before" || box.tag == "::after" {
+                add_visible_face(page, faces, box.style, run.text, mut uses)
+            } else {
+                let host = page.styles.get(run.node)
+                if page.doc.is_valid(run.node) && page.doc.nodes[run.node.index()].kind is .Element {
+                    if page.styles.before_content(run.node) is .Some(text) && text == run.text {
+                        if page.styles.before_style(run.node) is .Some(st) { add_visible_face(page, faces, st, run.text, mut uses) }
+                    } else if page.styles.after_content(run.node) is .Some(text) && text == run.text {
+                        if page.styles.after_style(run.node) is .Some(st) { add_visible_face(page, faces, st, run.text, mut uses) }
+                    }
                 }
-            } else { false }
-            if known { continue }
-            let sample = 0u32
-            for cp in run.text.chars() { if cp > 32u32 { sample = cp + 0u32; break } }
-            if sample == 0u32 { continue }
-            let names = page.styles.interned_names[st.font_list_id.to_u64() - 1u64]
-            let .Some(index) = crimson.css.select_font_face(faces, names, st.font_weight.to_u32(), st.font_italic, sample) else { continue }
-            uses.push(FaceUse { list_id: st.font_list_id, weight: st.font_weight, optical_size, italic: st.font_italic, face: index, size_adjust: faces[index].size_adjust })
+                add_visible_face(page, faces, host, run.text, mut uses)
+            }
             if uses.len() >= 32u64 { return move uses }
         }
     }
@@ -124,7 +143,7 @@ priv fn captured_face(st: crimson.css.ComputedStyle, uses: Vec<FaceUse>) -> Opti
     if st.font_list_id == 0u32 { return .None }
     let size = if st.font_optical_sizing { st.font_size } else { 0.0 }
     for item in uses {
-        if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.optical_size == size {
+        if item.list_id == st.font_list_id && item.weight == st.font_weight && item.italic == st.font_italic && item.stylistic_set == st.stylistic_set && item.optical_size == size {
             return .Some(item)
         }
     }
@@ -182,7 +201,20 @@ priv fn capture_web_faces(mut b: Browser, mut page: crimson.engine.Page, mut fon
     for i in 0..uses.len() {
         let item = uses[i]
         if item.slot is .Some(slot) {
-            uses[i].instance = fonts.prepare_web_instance(slot, item.weight, item.optical_size)
+            let number = item.stylistic_set
+            if number > 20u8 {
+                let idx = number.to_u64() - 21u64
+                number = 0u8
+                if idx < page.styles.interned_names.len() {
+                    let name = page.styles.interned_names[idx]
+                    for sh in page.sheets {
+                        for (family, alias, set) in sh.stylesets {
+                            if family == faces[item.face].family && alias == name { number = set }
+                        }
+                    }
+                }
+            }
+            uses[i].instance = fonts.prepare_web_instance(slot, item.weight, item.optical_size, number)
         }
     }
     for i in 0..page.styles.styles.len() {

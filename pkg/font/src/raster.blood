@@ -159,7 +159,7 @@ pub fn rasterize_outline(outline: GlyphOutline, adv: f32, scale: f32, style: Ras
     raster_outline(outline, adv, scale, scale, style)
 }
 
-priv fn raster_outline(outline: GlyphOutline, adv: f32, scale: f32, yscale: f32, style: RasterStyle) -> GlyphBitmap {
+priv fn raster_outline(outline: GlyphOutline, adv: f32, scale: f32, yscale: f32, style: RasterStyle, x_placement: f32 = 0.0) -> GlyphBitmap {
     // Keep scaled i16 bounds representable before rounding or subtracting.
     if !(scale > 0.0 && scale <= 32768.0) {
         return GlyphBitmap { w: 0u32, h: 0u32, offset_x: 0, offset_y: 0, advance_px: adv, alpha: [] }
@@ -170,7 +170,7 @@ priv fn raster_outline(outline: GlyphOutline, adv: f32, scale: f32, yscale: f32,
 
     // Enclose the transformed outline, including horizontal phase and the
     // one additional column used by synthetic bold. No transparent gutter.
-    let dx = (style.x_phase & 3u8).to_f32() * 0.25
+    let dx = (style.x_phase & 3u8).to_f32() * 0.25 + x_placement * scale
     let raw_x0 = (outline.x_min.to_f32() + outline.y_min.to_f32() * shear) * scale + dx
     let raw_x1 = (outline.x_max.to_f32() + outline.y_max.to_f32() * shear) * scale + dx
     let ix0 = glyph_floor(raw_x0)
@@ -278,16 +278,16 @@ pub fn FontFace.rasterize_gid(face: FontFace, gid: u16, size_px: f32, style: Ras
         return GlyphBitmap { w: 0u32, h: 0u32, offset_x: 0, offset_y: 0, advance_px: adv, alpha: [] }
     }
     let scale = face.scale_for_px(size_px)
-    let yscale = small_text_scale(scale, face.x_height, face.has_gasp)
+    let yscale = small_text_scale(scale, face.x_height, face.has_gasp || face.has_optical_size)
     raster_outline(outline, adv, scale, yscale, style)
 }
 
-// For faces without a grid-fitting policy, give small counters up to a
+// For faces without grid fitting or optical sizing, give small counters up to a
 // half-pixel more vertical space. Taper the adjustment at either end so
 // zooming never shrinks the ink. The baseline and advances stay unchanged.
-priv fn small_text_scale(scale: f32, height: i16, has_gasp: bool) -> f32 {
+priv fn small_text_scale(scale: f32, height: i16, native_sizing: bool) -> f32 {
     let x = height.to_f32() * scale
-    if has_gasp || !(x > 4.0 && x < 10.0) { return scale }
+    if native_sizing || !(x > 4.0 && x < 10.0) { return scale }
     let weight = crimson.core.min_f32(1.0, crimson.core.min_f32(x - 4.0, 10.0 - x))
     scale * (1.0 + (0.5 * weight) / x)
 }
@@ -473,7 +473,21 @@ pub fn FontSet.load_fallback_ttc(mut fs: FontSet, bytes: [u8], index: u64) -> bo
 /// Return TrueType `kern` Format 0 / OpenType `GPOS` pair kerning adjustment in CSS pixels between
 /// `prev_cp` and `cur_cp` for `spec` (e.g., tightening pairs like `AV`, `To`, `Wa`, `LT`).
 pub fn FontSet.kern_advance_px(fs: FontSet, prev_cp: u32, cur_cp: u32, spec: crimson.core.FontSpec) -> f32 {
-    if fs.local_index(spec) is .Some(i) { return fs.local_faces[i].face.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
+    if fs.local_index(spec) is .Some(i) {
+        let local = fs.local_faces[i]
+        if spec.instance != 0u8 && spec.instance.to_u64() <= local.instances.len() {
+            let instance = local.instances[spec.instance.to_u64() - 1u64]
+            if local.face.kern_num_pairs == 0u64 && !instance.pairs.factors.is_empty() {
+                let k = variable_pair_units(local.face, instance_gid(instance, local.face, prev_cp), instance_gid(instance, local.face, cur_cp), instance.pairs)
+                return k * local.face.scale_for_px(spec.size_px)
+            }
+            if !instance.alternates.is_empty() {
+                let k = local.face.kern_units(instance_gid(instance, local.face, prev_cp), instance_gid(instance, local.face, cur_cp))
+                return k.to_f32() * local.face.scale_for_px(spec.size_px)
+            }
+        }
+        return local.face.kern_advance_px(prev_cp, cur_cp, spec.size_px)
+    }
     if spec.serif && fs.serif is .Some(f) { return f.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
     if spec.monospace {
         if fs.mono is .Some(f) { return f.kern_advance_px(prev_cp, cur_cp, spec.size_px) }
@@ -544,9 +558,11 @@ pub fn FontSet.glyph_advance_px(fs: FontSet, cp: u32, spec: crimson.core.FontSpe
         if gid != 0u16 {
             if spec.instance != 0u8 && spec.instance.to_u64() <= local.instances.len() {
                 let inst = local.instances[spec.instance.to_u64() - 1u64]
+                if !inst.alternates.is_empty() { gid = instance_gid(inst, local.face, cp) }
                 if gid.to_u64() < inst.units.len() {
-                    return inst.units[gid.to_u64()].to_f32() * local.face.scale_for_px(spec.size_px)
+                    return (inst.units[gid.to_u64()].to_f32() + inst.single_advance) * local.face.scale_for_px(spec.size_px)
                 }
+                return local.face.advance_px_for_gid(gid, spec.size_px) + inst.single_advance * local.face.scale_for_px(spec.size_px)
             }
             return local.face.advance_px(cp, spec.size_px)
         }
@@ -781,13 +797,15 @@ priv fn rasterize_with_fallback_chain(fs: FontSet, cp: u32, spec: crimson.core.F
     if fs.local_index(spec) is .Some(i) && fs.local_faces[i].face.glyph_id(cp) != 0u16 {
         let local = fs.local_faces[i]
         if spec.instance != 0u8 && spec.instance.to_u64() <= local.instances.len() {
-            let gid = local.face.glyph_id(cp)
-            let coords = local.instances[spec.instance.to_u64() - 1u64].coords
+            let inst = local.instances[spec.instance.to_u64() - 1u64]
+            let gid = instance_gid(inst, local.face, cp)
+            let coords = inst.coords
+            if coords.is_empty() { return .Some(local.face.rasterize_gid(gid, phys_size_px, bold)) }
             if local.face.glyph_outline(gid, coords) is .Some(outline) {
                 let advance = fs.glyph_advance_px(cp, spec) * phys_size_px / crimson.core.max_f32(1.0, spec.size_px)
                 let scale = local.face.scale_for_px(phys_size_px)
-                let vertical = small_text_scale(scale, local.face.x_height, local.face.has_gasp)
-                return .Some(raster_outline(outline, advance, scale, vertical, bold))
+                let vertical = small_text_scale(scale, local.face.x_height, local.face.has_gasp || local.face.has_optical_size)
+                return .Some(raster_outline(outline, advance, scale, vertical, bold, inst.single_x))
             }
         }
         return .Some(local.face.rasterize_glyph(cp, phys_size_px, bold))

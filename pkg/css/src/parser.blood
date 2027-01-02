@@ -47,6 +47,7 @@ pub struct CssImport {
 }
 
 pub struct Stylesheet {
+    pub stylesets: Vec<(str, str, u8)> = []
     pub rules: Vec<Rule>
     pub layer_order: Vec<str> = []
     pub keyframes: Vec<CssKeyframesRule> = []
@@ -223,6 +224,7 @@ priv fn scan_balanced_block(src: str, start: u64) -> u64 {
 }
 
 priv struct ParseState {
+    stylesets: Vec<(str, str, u8)> = []
     text_only: bool = false
     rules: Vec<Rule>
     layer_order: Vec<str>
@@ -725,7 +727,27 @@ priv fn parse_stylesheet_block(
                 i = scan_balanced_block(src, i)
                 let body_end = if i > body_start { i - 1u64 } else { body_start }
                 let inner_src = src[body_start..body_end].clone()
-                if depth == 0u64 && header.starts_with("@property ") {
+                if depth == 0u64 && header.starts_with("@font-feature-values ") {
+                    let families = header[21u64..header.len()].trim()
+                    let body = inner_src.trim()
+                    if body.starts_with("@styleset") && body.len() > 10u64 {
+                        let group = body[9u64..body.len()].trim()
+                        if group.starts_with("{") && group.ends_with("}") {
+                            let rules = parse_declarations(group[1u64..group.len() - 1u64].clone())
+                            for name in split_top_level(families, 44u8) {
+                                if state.stylesets.len() >= 128u64 { break }
+                                let family = unquote_css_str(name.trim())
+                                for d in rules {
+                                    if state.stylesets.len() >= 128u64 { break }
+                                    let n = std.num.parse_u64(d.value.trim()) ?? 0u64
+                                    if n > 0u64 && n <= 20u64 {
+                                        state.stylesets.push((family.clone(), d.property.clone(), n.to_u8()))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if depth == 0u64 && header.starts_with("@property ") {
                     // A non-inheriting absolute length can supply the initial
                     // value for var() even without a declaration on the node.
                     let name = raw_header[10u64..raw_header.len()].trim()
@@ -896,6 +918,7 @@ pub fn parse_stylesheet(css_source: str, text_only: bool = false) -> Stylesheet 
     Stylesheet {
         rules: move state.rules
         layer_order: move state.layer_order
+        stylesets: move state.stylesets
         keyframes: move state.keyframes
         imports: move state.imports
         local_lengths: move state.local_lengths

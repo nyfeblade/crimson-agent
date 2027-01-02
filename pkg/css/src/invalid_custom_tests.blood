@@ -20,3 +20,36 @@ test "missing variable invalidates sibling tokens while empty values preserve th
     assert table.get(second).visibility_hidden
     assert table.get(first).padding_left == 12.0
 }
+
+test "generated content resolves local variables and restores the parent bindings" {
+    let doc = crimson.dom.Document.new()
+    let parent = doc.create_element("div")
+    let child = doc.create_element("span")
+    let sibling = doc.create_element("p")
+    doc.append_child(doc.root, parent)
+    doc.append_child(parent, child)
+    doc.append_child(parent, sibling)
+    let table = compute_styles(doc, [parse_stylesheet("""
+        div { --base: 15px; --inset: 8px; --caption: "parent" }
+        div::before {
+            --size: calc(var(--base) - var(--inset));
+            --inset: 3px; --caption: "before";
+            --picture: url("arrow.svg");
+            content: var(--caption); padding-left: var(--size);
+            mask-image: var(--picture); mask-size: cover;
+        }
+        span::before { --inset: 1px; --caption: "skip"; content:none }
+        span, p, div::after { padding-left: var(--inset); padding-right: var(--size, 2px) }
+        div::after { content: var(--caption) }
+    """)])
+    let .Some(before) = table.before_style(parent) else { assert false; return }
+    let .Some(after) = table.after_style(parent) else { assert false; return }
+    assert before.padding_left == 12.0
+    assert before.mask_url_id > 0u32 && before.mask_cover
+    assert table.before_content(parent) == .Some("before")
+    assert table.after_content(parent) == .Some("parent")
+    assert after.padding_left == 8.0 && after.padding_right == 2.0
+    assert table.get(child).padding_left == 8.0
+    assert table.get(sibling).padding_left == 8.0
+    assert table.get(sibling).padding_right == 2.0
+}

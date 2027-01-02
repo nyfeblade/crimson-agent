@@ -1,0 +1,82 @@
+namespace crimson.font
+
+// Map the fast Latin repertoire once per instance. Layout, pair adjustment
+// and rasterization then agree on glyph ids without reparsing GSUB per run.
+priv fn instance_gid(inst: WebInstance, face: FontFace, cp: u32) -> u16 {
+    if !inst.alternates.is_empty() && cp >= 32u32 && cp < 128u32 {
+        return inst.alternates[(cp - 32u32).to_u64()]
+    }
+    face.glyph_id(cp)
+}
+
+priv fn latin_alternates(face: FontFace, id: u8) -> Vec<u16> {
+    if id == 0u8 || id > 20u8 || face.gsub_len < 10u64 || face.gsub_offset + face.gsub_len > face.data.len() { return [] }
+    let b = face.data[face.gsub_offset..face.gsub_offset + face.gsub_len]
+    let tag = ot_tag(115u8, 115u8, 48u8 + id / 10u8, 48u8 + id % 10u8)
+    let fl = be_u16(b, 6u64).to_u64()
+    let ll = be_u16(b, 8u64).to_u64()
+    let n = be_u16(b, fl).to_u64()
+    if fl + 2u64 + n * 6u64 > b.len() || n > 512u64 { return [] }
+    for j in 0..n {
+        let p = fl + 2u64 + j * 6u64
+        if be_u32(b, p) != tag { continue }
+        let feature = fl + be_u16(b, p + 4u64).to_u64()
+        let count = be_u16(b, feature + 2u64).to_u64()
+        if count > 16u64 || feature + 4u64 + count * 2u64 > b.len() { return [] }
+        let gids = Vec.with_capacity<u16>(96u64)
+        for gid in face.ascii_gids { gids.push(gid) }
+        let changed = false
+        for k in 0..count {
+            let index = be_u16(b, feature + 4u64 + k * 2u64).to_u64()
+            if index >= be_u16(b, ll).to_u64() || ll + 4u64 + index * 2u64 > b.len() { continue }
+            let start = ll + be_u16(b, ll + 2u64 + index * 2u64).to_u64()
+            let kind = be_u16(b, start)
+            if kind != 1u16 && kind != 7u16 { continue }
+            let subs = be_u16(b, start + 4u64).to_u64()
+            if subs > 16u64 || start + 6u64 + subs * 2u64 > b.len() { continue }
+            let lookup = GsubLookup { lookup_type: 1u16, lookup_flag: 0u16, singles: [], multiples: [], alternates: [], ligatures: [] }
+            for h in 0..subs {
+                let sub = start + be_u16(b, start + 6u64 + h * 2u64).to_u64()
+                if kind == 7u16 {
+                    if sub + 8u64 > b.len() || be_u32(b, sub) != 0x00010001u32 { continue }
+                    sub += be_u32(b, sub + 4u64).to_u64()
+                }
+                push_gsub_subtable(b, 1u16, sub, mut lookup)
+            }
+            for i in 0..gids.len() {
+                if gids[i] == 0u16 { continue }
+                if gsub_apply_single_at(lookup, gids[i]) is .Some(alt) && alt > 0u16 && alt < face.num_glyphs {
+                    gids[i] = alt
+                    changed = true
+                }
+            }
+        }
+        if changed { return move gids }
+    }
+    []
+}
+
+test "stylistic sets substitute only covered glyphs in the selected instance" {
+    // ss02, one single substitution lookup, glyph 1 -> 3.
+    let bytes: Vec<u8> = [
+        0,1,0,0,0,0,0,10,0,24,
+        0,1,115,115,48,50,0,8,0,0,0,1,0,0,
+        0,1,0,4,0,1,0,0,0,1,0,8,
+        0,1,0,6,0,2,0,1,0,1,0,1
+    ]
+    let glyphs: [u16; 96] = [0u16; 96]
+    glyphs[33u64] = 1u16
+    glyphs[34u64] = 2u16
+    let face = FontFace {
+        data: move bytes, units_per_em: 1000u16, ascent: 800i16, descent: -200i16, line_gap: 0i16
+        num_glyphs: 4u16, num_hmetrics: 4u16, index_to_loc_format: 0i16
+        cmap_subtable_offset: 0u64, cmap_format: 0u16, hmtx_offset: 0u64
+        loca_offset: 0u64, glyf_offset: 0u64, glyf_len: 0u64, gsub_len: 48u64
+        ascii_gids: glyphs, ascii_adv: [0u16; 96]
+    }
+    let inst = WebInstance { coords: [], units: [], alternates: latin_alternates(face, 2u8) }
+    assert instance_gid(inst, face, 65u32) == 3u16
+    assert instance_gid(inst, face, 66u32) == 2u16
+    assert face.glyph_id(65u32) == 1u16
+    assert latin_alternates(face, 1u8).is_empty()
+}

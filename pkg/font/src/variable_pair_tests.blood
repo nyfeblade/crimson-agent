@@ -1,0 +1,30 @@
+namespace crimson.font
+
+test "pair adjustment uses the PairSet origin and the normal advance" {
+    let b = Vec.filled<u8>(40u64, 0u8)
+    b[13u64] = 25u8
+    b[15u64] = 20u8
+    b[28u64] = 128u8
+    let (advance, device) = pair_adjustment(b.view_of(), 12u64, 40u64, 68u16, 4u64)
+    assert advance == 25i16 && device == 24u64
+    let (_, truncated) = pair_adjustment(b.view_of(), 12u64, 29u64, 68u16, 4u64)
+    assert truncated == 0u64
+    b[28u64] = 0u8
+    let (_, pixel_device) = pair_adjustment(b.view_of(), 12u64, 40u64, 68u16, 4u64)
+    assert pixel_device == 0u64
+}
+
+test "GDEF pair variation reads signed deltas in the chosen region" {
+    let b = Vec.filled<u8>(32u64, 0u8)
+    b[7u64] = 1u8
+    b[11u64] = 12u8
+    b[13u64] = 1u8
+    b[15u64] = 1u8
+    b[17u64] = 1u8
+    b[20u64] = 255u8
+    b[21u64] = 156u8
+    let factors: Vec<f32> = [0.5]
+    assert variation_delta(b.view_of(), 0u64, factors, 0u64, 0u64) == -50.0
+    assert variation_delta(b.view_of(), 0u64, factors, 0u64, 1u64) == 0.0
+    assert variation_delta(b.view_of(), 0u64, factors, 1u64, 0u64) == 0.0
+}

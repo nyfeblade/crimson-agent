@@ -11,6 +11,9 @@ pub struct ImageDimensions {
 }
 
 pub struct StyleTable {
+    // Placeholder paint is separate from the value and control chrome.
+    pub placeholder_colors: Map<u64, crimson.core.Color> = Map.new<u64, crimson.core.Color>()
+    pub placeholder_sensitive: bool = false
     // Inline SVG paint declarations are rare. Keep them out of per-node
     // ComputedStyle and store only overrides of the serialized attributes.
     pub svg_ranges: Map<u64, (u64, u64)> = Map.new<u64, (u64, u64)>()
@@ -32,8 +35,10 @@ pub struct StyleTable {
     pub interned_names: Vec<str> = []
     // Each pseudo-element's tables stay empty until it generates content.
     // Use the accessors below to read them by node ID.
+    pub before_slots: Vec<u32> = []
     pub before_styles: Vec<Option<ComputedStyle>> = []
     pub before_contents: Vec<Option<str>> = []
+    pub after_slots: Vec<u32> = []
     pub after_styles: Vec<Option<ComputedStyle>> = []
     pub after_contents: Vec<Option<str>> = []
 }
@@ -157,40 +162,24 @@ pub fn StyleTable.bg_image_url(table: StyleTable, url_id: u32) -> str {
 }
 
 pub fn StyleTable.before_style(table: StyleTable, id: crimson.core.NodeId) -> Option<ComputedStyle> {
-    let slot = table.style_slot(id)
-    if slot < table.before_styles.len() {
-        table.before_styles[slot]
-    } else {
-        .None
-    }
+    let .Some(index) = pseudo_index(table.before_slots, table.style_slot(id)) else { return .None }
+    table.before_styles[index]
 }
 
 pub fn StyleTable.before_content(table: StyleTable, id: crimson.core.NodeId) -> Option<str> {
-    let slot = table.style_slot(id)
-    if slot < table.before_contents.len() {
-        if table.before_contents[slot] is .Some(s) {
-            return .Some(s.clone())
-        }
-    }
+    let .Some(index) = pseudo_index(table.before_slots, table.style_slot(id)) else { return .None }
+    if table.before_contents[index] is .Some(s) { return .Some(s.clone()) }
     .None
 }
 
 pub fn StyleTable.after_style(table: StyleTable, id: crimson.core.NodeId) -> Option<ComputedStyle> {
-    let slot = table.style_slot(id)
-    if slot < table.after_styles.len() {
-        table.after_styles[slot]
-    } else {
-        .None
-    }
+    let .Some(index) = pseudo_index(table.after_slots, table.style_slot(id)) else { return .None }
+    table.after_styles[index]
 }
 
 pub fn StyleTable.after_content(table: StyleTable, id: crimson.core.NodeId) -> Option<str> {
-    let slot = table.style_slot(id)
-    if slot < table.after_contents.len() {
-        if table.after_contents[slot] is .Some(s) {
-            return .Some(s.clone())
-        }
-    }
+    let .Some(index) = pseudo_index(table.after_slots, table.style_slot(id)) else { return .None }
+    if table.after_contents[index] is .Some(s) { return .Some(s.clone()) }
     .None
 }
 priv struct MatchedDecl {
@@ -535,6 +524,7 @@ priv struct CascadeNodeLists {
     var_decls: Vec<MatchedDecl>
     before_matched: Vec<MatchedDecl>
     after_matched: Vec<MatchedDecl>
+    placeholder_matched: Vec<MatchedDecl> = []
 }
 
 priv struct CascadeTreeScope {
@@ -585,6 +575,7 @@ priv fn test_bucket(
         let ei = bucket[bi]
         let ent = index.entries[ei]
         if ent.class_filter != 0u64 && (ent.class_filter & path_classes) == 0u64 { continue }
+        if ent.pseudo_elem == "placeholder" && !doc.has_attribute(id, "placeholder") { continue }
         let sel_to_match = if ent.pseudo_elem.is_empty() { ent.selector } else { ent.base_selector }
         if host_only && !selector_rightmost_mentions_host(sel_to_match) {
             continue
@@ -635,6 +626,8 @@ priv fn test_bucket(
                         lists.before_matched.push(move md)
                     } else if ent.pseudo_elem == "after" {
                         lists.after_matched.push(move md)
+                    } else if ent.pseudo_elem == "placeholder" && (md.prop == "color" || md.prop == "opacity") {
+                        lists.placeholder_matched.push(move md)
                     }
                 }
             }
@@ -642,27 +635,34 @@ priv fn test_bucket(
     }
 }
 
+// Generated boxes are sparse. Retain a four-byte index per host up to the
+// last one with content, and store full styles only for generated boxes.
+priv fn pseudo_index(slots: Vec<u32>, slot: u64) -> Option<u64> {
+    if slot >= slots.len() || slots[slot] == 0u32 { return .None }
+    .Some(slots[slot].to_u64() - 1u64)
+}
+
 priv fn store_pseudo(
+    mut slots: Vec<u32>
     mut styles: Vec<Option<ComputedStyle>>
     mut contents: Vec<Option<str>>
-    node_count: u64
     idx: u64
     style: Option<ComputedStyle>
     move content: Option<str>
 ) {
-    if style.is_none() { return }
-    // Packed tables grow as the cascade visits new nodes. A pseudo-element
-    // uses the same slot as its originating element, including on Leave.
-    if styles.is_empty() {
-        styles = Vec.filled<Option<ComputedStyle>>(node_count, .None)
-        contents = Vec.filled<Option<str>>(node_count, .None)
+    let .Some(value) = style else { return }
+    if slots.len() <= idx {
+        slots.reserve(idx + 1u64 - slots.len())
+        while slots.len() <= idx { slots.push(0u32) }
     }
-    while styles.len() <= idx {
-        styles.push(.None)
-        contents.push(.None)
+    if pseudo_index(slots, idx) is .Some(index) {
+        styles[index] = .Some(value)
+        contents[index] = move content
+        return
     }
-    styles[idx] = style
-    contents[idx] = move content
+    styles.push(.Some(value))
+    contents.push(move content)
+    slots[idx] = styles.len().to_u32()
 }
 
 priv fn compute_pseudo_element(
@@ -673,7 +673,7 @@ priv fn compute_pseudo_element(
     root_font_px: f32
     vp_w: f32
     vp_h: f32
-    vars: Map<str, str>
+    mut vars: Map<str, str>
     mut counters: Vec<CounterEntry>
     scope_depth: u64
     mut arena: StyleArena
@@ -688,6 +688,44 @@ priv fn compute_pseudo_element(
         }
     }
     let .Some(cval) = raw_content else { return (.None, .None) }
+    // Pseudo-elements inherit the originating element's scope, but their
+    // own variables must not reach siblings or descendants. Save only the
+    // winning keys. Install all definitions before evaluating references.
+    let saved: Vec<(u64, Option<str>)> = []
+    for wi in winners {
+        let w = matched[wi]
+        if !w.prop.starts_with("--") { continue }
+        let keyword = if w.val.len() <= 7u64 { crimson.core.ascii_lower(w.val) } else { "" }
+        if keyword == "inherit" || keyword == "unset" { continue }
+        saved.push((wi, vars.lookup_str(w.prop)))
+        if keyword == "initial" { let _ = vars.remove(w.prop) }
+        else { vars.insert(w.prop.clone(), w.val.clone()) }
+    }
+    let result = resolve_pseudo_content(doc, id, elem_st, matched, winners, cval, root_font_px,
+        vp_w, vp_h, vars, mut counters, scope_depth, mut arena)
+    for (wi, previous) in saved {
+        let key = matched[wi].prop
+        if previous is .Some(value) { vars.insert(key.clone(), value.clone()) }
+        else { let _ = vars.remove(key) }
+    }
+    move result
+}
+
+priv fn resolve_pseudo_content(
+    doc: crimson.dom.Document
+    id: crimson.core.NodeId
+    elem_st: ComputedStyle
+    matched: Vec<MatchedDecl>
+    winners: Vec<u64>
+    cval: str
+    root_font_px: f32
+    vp_w: f32
+    vp_h: f32
+    vars: Map<str, str>
+    mut counters: Vec<CounterEntry>
+    scope_depth: u64
+    mut arena: StyleArena
+) -> (Option<ComputedStyle>, Option<str>) {
     // Apply any counter-reset / counter-set / counter-increment on the pseudo-element before evaluating content
     for wi in winners {
         let w = matched[wi]
@@ -725,7 +763,7 @@ priv fn compute_pseudo_element(
     }
     for wi in winners {
         let w = matched[wi]
-        if w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "writing-mode" && w.prop != "color" && w.prop != "content" {
+        if !w.prop.starts_with("--") && w.prop != "font" && w.prop != "font-size" && w.prop != "direction" && w.prop != "writing-mode" && w.prop != "color" && w.prop != "content" {
             pst = apply_decl(mut pst, w.prop, w.val, pst.font_size, root_font_px, vp_w, vp_h, elem_st, vars, mut arena)
         }
     }
@@ -987,6 +1025,11 @@ pub fn compute_agent_styles(
     cascade_styles(doc, sheets, vp_w, vp_h, std.mem.take(mut previous.styles), move slots)
 }
 
+// Resolve used spacing on a 1/64 CSS pixel grid before accumulation.
+priv fn layout_spacing(v: f32) -> f32 {
+    if v > 0.0 && v < 262144.0 { (v * 64.0).to_u32().to_f32() / 64.0 } else { v }
+}
+
 priv fn cascade_styles(
     doc: crimson.dom.Document, sheets: Vec<Stylesheet>, vp_w: f32, vp_h: f32
     move storage: Vec<ComputedStyle>, move slots: Vec<u32>
@@ -1006,8 +1049,10 @@ priv fn cascade_styles(
         for _ in 0..n { storage.push(ComputedStyle {}) }
     }
     let styles = StyleTable { styles: move storage, slots: move slots }
+    let before_slots: Vec<u32> = []
     let before_styles: Vec<Option<ComputedStyle>> = []
     let before_contents: Vec<Option<str>> = []
+    let after_slots: Vec<u32> = []
     let after_styles: Vec<Option<ComputedStyle>> = []
     let after_contents: Vec<Option<str>> = []
     let node_avail_w: Vec<f32> = Vec.filled<f32>(n, vp_w)
@@ -1029,6 +1074,7 @@ priv fn cascade_styles(
     // Build global @layer priority ranking & bucketed rule index for document scope (scope 0)
     let doc_layer_ranks = build_layer_ranks(sheets)
     let doc_index = RuleIndex.build(sheets, vp_w, vp_h)
+    let placeholder_sensitive = doc_index.placeholder_sensitive
     let has_shadows = doc.has_shadow_roots()
     let shadow_scopes: Vec<CascadeTreeScope> = []
 
@@ -1073,8 +1119,8 @@ priv fn cascade_styles(
                     if doc.is_valid(id) {
                         let idx = id.index()
                         let active_scope = node_var_scope[idx]
-                        let (ast, acont) = compute_pseudo_element(doc, id, styles.get(id), after_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
-                        store_pseudo(mut after_styles, mut after_contents, styles.styles.len(), styles.style_slot(id), ast, move acont)
+                        let (ast, acont) = compute_pseudo_element(doc, id, styles.get(id), after_matched, root_font_px, vp_w, vp_h, mut var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
+                        store_pseudo(mut after_slots, mut after_styles, mut after_contents, styles.style_slot(id), ast, move acont)
                         pop_child_counters(mut counters, depth)
                     }
                 }
@@ -1278,6 +1324,7 @@ priv fn cascade_styles(
                             }
                             let sh_ranks = build_layer_ranks(sh_sheets)
                             let sh_index = RuleIndex.build(sh_sheets, vp_w, vp_h)
+                            if sh_index.placeholder_sensitive { placeholder_sensitive = true }
                             if !sh_index.universal.is_empty() {
                                 test_bucket(doc, id, sh_sheets, sh_index, sh_index.universal, sh_ranks, styles, node_avail_w, node_avail_h, arena.interned_names, id, true, 1u8, mut lists)
                             }
@@ -1471,10 +1518,20 @@ priv fn cascade_styles(
                     node_avail_w[idx] = estimate_container_dim(st.width, st.min_width, st.max_width, parent_w)
                     node_avail_h[idx] = estimate_container_dim(st.height, st.min_height, st.max_height, parent_h)
 
+                    if !lists.placeholder_matched.is_empty() && (tag == "input" || tag == "textarea") {
+                        let ph = ComputedStyle.inherit_from(st)
+                        ph.color = crimson.core.Color.rgb(130u8, 130u8, 140u8)
+                        for wi in resolve_winners(lists.placeholder_matched) {
+                            let w = lists.placeholder_matched[wi]
+                            ph = apply_decl(mut ph, w.prop, w.val, st.font_size, root_font_px, vp_w, vp_h, st, var_scopes[active_scope], mut arena)
+                        }
+                        let alpha = (ph.color.a.to_f32() * ph.opacity + 0.5).to_u8()
+                        styles.placeholder_colors.insert(idx, ph.color.with_alpha(alpha))
+                    }
                     // Compute `::before` immediately; defer `::after` until after children finish
                     if !lists.before_matched.is_empty() && !(st.display is .None) {
-                        let (bst, bcont) = compute_pseudo_element(doc, id, st, lists.before_matched, root_font_px, vp_w, vp_h, var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
-                        store_pseudo(mut before_styles, mut before_contents, styles.styles.len(), slot, bst, move bcont)
+                        let (bst, bcont) = compute_pseudo_element(doc, id, st, lists.before_matched, root_font_px, vp_w, vp_h, mut var_scopes[active_scope], mut counters, depth + 1u64, mut arena)
+                        store_pseudo(mut before_slots, mut before_styles, mut before_contents, slot, bst, move bcont)
                         pop_child_counters(mut counters, depth)
                     }
                     if !lists.after_matched.is_empty() && !(st.display is .None) {
@@ -1491,6 +1548,13 @@ priv fn cascade_styles(
                         }
                     }
                 }
+                st.padding_top = layout_spacing(st.padding_top)
+                st.padding_bottom = layout_spacing(st.padding_bottom)
+                st.padding_left = layout_spacing(st.padding_left)
+                st.padding_right = layout_spacing(st.padding_right)
+                st.gap = layout_spacing(st.gap)
+                st.row_gap = layout_spacing(st.row_gap)
+                st.column_gap = layout_spacing(st.column_gap)
                 styles.visited += 1u64
                 if slot == styles.styles.len() {
                     styles.slots[idx] = slot.to_u32()
@@ -1517,6 +1581,8 @@ priv fn cascade_styles(
     }
 
     StyleTable {
+        placeholder_colors: move styles.placeholder_colors
+        placeholder_sensitive
         svg_ranges: move styles.svg_ranges
         svg_paints: move styles.svg_paints
         image_sizes: move styles.image_sizes
@@ -1532,8 +1598,10 @@ priv fn cascade_styles(
         gradients: move arena.gradients
         grid_template_areas: move arena.grid_template_areas
         interned_names: move arena.interned_names
+        before_slots: move before_slots
         before_styles: move before_styles
         before_contents: move before_contents
+        after_slots: move after_slots
         after_styles: move after_styles
         after_contents: move after_contents
     }

@@ -54,12 +54,12 @@ pub fn compact_system_font(b: [u8], chars: Vec<u32>, variations: bool) -> Option
     let keep = Vec.filled<bool>(count, false)
     for cp in chars {
         let gid = cmap_lookup_gid(b, f.cmap_subtable_offset, f.cmap_format, cp).to_u64()
-        if variations {
-            if gid < count { keep[gid] = true }
-        } else { select_glyph(b, f, mut keep, gid, 0u64) }
+        if f.index_to_loc_format == 1i16 {
+            select_glyph(b, f, mut keep, gid, 0u64)
+        } else if gid < count { keep[gid] = true }
     }
     // The internal parser needs no device metrics, signatures, names,
-    // metadata or GDEF. Skip these tables before allocating glyph storage.
+    // or metadata. Skip these tables before allocating glyph storage.
     let out = Vec.with_capacity<u8>(b.len() - (end - data) + 65536u64)
     out.push_bytes(b[0..header])
     let offsets = 0u64
@@ -70,7 +70,7 @@ pub fn compact_system_font(b: [u8], chars: Vec<u32>, variations: bool) -> Option
         let pos = be_u32(b, field).to_u64()
         let len = be_u32(b, field + 4u64).to_u64()
         if pos == start { record = field; continue }
-        if tag == 0x47444546u32 || tag == 0x68646d78u32 || tag == 0x4c545348u32 ||
+        if tag == 0x68646d78u32 || tag == 0x4c545348u32 ||
             tag == 0x44534947u32 || tag == 0x6e616d65u32 || tag == 0x6d657461u32 {
             put_offset(mut out, field, 0u64)
             put_offset(mut out, field + 4u64, 0u64)

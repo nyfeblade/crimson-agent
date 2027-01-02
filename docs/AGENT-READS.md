@@ -18,7 +18,7 @@ Expect `"result":"$24"`. The ready class appears when the price changes. Waiting
 | --- | --- |
 | `settled: false`, `pendingTimers` | Treat the value as provisional. For actions, check `receipt.settled`. Wait for the specific change you need and confirm the returned value. |
 | `empty: true`, CLI `empty_result` | A text or Markdown result is empty. Check the selector, frames and required scripts. CLI exits with status 2. |
-| `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The visible CLI read fails. Markdown prints a warning to stderr. |
+| `stylesheet_unavailable` | CSS is incomplete. Check origin, MIME type and limits. The CLI warns on stderr by default. Explicit one-shot `--visible` and guarded CSS reads withhold the answer. |
 | `row_limit` | JSONL and MCP default to 256 rows. Retry a read with `limit` up to 4,096 or narrow the query. The CLI already uses 4,096. |
 | `redirect_blocked` | GET navigation stopped at a redirect. Review the destination and grant the intended origin explicitly. |
 | `network_timeout` | The four-second HTTPS transfer budget expired. JSONL and MCP include `timeoutPhase`. Discard partial data and check the outcome before repeating an action. |
@@ -51,12 +51,12 @@ JSONL
 Expect `"error":"not_ready"` with no `result`, then `"result":"$24"`. The first read preserves the revision and pending count. The second waits for the price change on the same page. MCP marks a withheld answer with `isError: true`. Check for `requireSettled` in the MCP `browse` schema or run this example first. Older builds can ignore unknown options, even when development version labels match.
 
 * This option applies to `text`, `extract`, `links`, `html`, `markdown` and `inspect`. It adds no waiting and does not switch on scripts. Omit it to keep the usual results with warnings.
-* For CSS checks on `text`, `extract` and `links`, also set `"visible":true`. Markdown and inspection already use CSS. A stylesheet warning becomes a `stylesheet_unavailable` error with the warning preserved. Raw HTML has no CSS check. The option grants no network access. With `--with-source`, failed guarded reads omit the original HTML too.
+* CSS checks apply to `text`, `extract` and `links` by default, as well as Markdown and inspection. A stylesheet warning becomes a `stylesheet_unavailable` error with the warning preserved. Raw HTML has no CSS check. The option grants no network access. With `--with-source`, failed guarded reads omit the original HTML too.
 * Strict reads return `not_ready` for explicit `aria-busy="true"` on a selected node, row, ancestor or descendant. Whole-document reads check the entire document. Templates and live `noscript` content are excluded.
 * With both `visible` and `requireSettled`, a hidden text target or extracted field returns `target_hidden` with no result. A missing field still produces `null`. Strict visible link reads omit hidden anchors before applying the limit. When projected styles cannot resolve visibility, a read can fail with `visibility_unresolved`.
 * Check the expected value separately. The guard cannot prove a page is complete. It rejects action requests before dispatch. Live page scripts may already have run, so verify external effects before any retry.
 
-The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads with `--visible`. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
+The one-shot CLI accepts `--style-origin` on Markdown URL reads and on `text`, `links` or `extract` URL reads that use the CSS projection. Compare the receipt’s `before` and `after` values for the observed selector. `domRevisionChanged` may reflect focus alone. Even `changed: true` describes local evidence only.
 
 ## Fill a field and send Enter in one call
 
@@ -98,21 +98,21 @@ Select rows directly to use this check. Other selectors and unselected rows are 
 
 ## Link labels
 
-`crimson links - --visible` or `{"op":"links","visible":true}` uses the CSS text projection for each anchor label. The default remains DOM text. Without `requireSettled`, both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. Inside a collapsed `details` element, only the first direct `summary` is shown. Anchors in the rest of that panel keep their destinations and have empty labels. A `display:none` ancestor, including a closed HTML popover, gives an anchor its DOM label instead. Author CSS can override the initial popover display. Scripted popover opening is unsupported. Use `inspect` to check whether a control is actionable.
+`crimson links -` and `{"op":"links"}` apply the CSS text projection to anchor labels by default. Without `requireSettled`, both modes keep duplicate destinations, links with empty labels and anchors in hidden containers. The projection omits hidden descendants of rendered links. Inside a collapsed `details` element, only the first direct `summary` is shown. Anchors in the rest of that panel keep their destinations and have empty labels. A `display:none` ancestor, including a closed HTML popover, gives an anchor its DOM label instead. Author CSS can override the initial popover display. Scripted popover opening is unsupported. Use `inspect` to check whether a control is actionable.
 
 ## Choose what counts as an answer
 
 | Request | Evidence | Limits |
 | --- | --- | --- |
-| Default JSONL text or extract | DOM text and attributes | Includes hidden text |
+| `visible: false` | DOM text and attributes | Includes hidden text |
 | `readable: true` | HTML with block boundaries and common non-content nodes removed | Ignores CSS |
-| `visible: true` | Whitespace-normalized CSS text using the requested viewport | No pixel or hydration guarantee |
+| Default or `visible: true` | Whitespace-normalized CSS text using the requested viewport | No pixel or hydration guarantee |
 | `mode: "document"` | Server HTML with explicit same-origin link and restricted form actions | Scripts disabled |
 | `mode: "live"` | Native JavaScript, timers and allowed network fetches | Unsupported scripts and missing modules can fail |
 
-When opening a page, choose `"mode":"static"` to disable scripts or `"mode":"live"` for trusted scripts. The default `auto` mode can execute JavaScript. Use one text policy per request. Visible text is opt-in. The shell command `./bin/crimson text - --visible` reads stdin. A CSS projection returns `verified: false` over JSONL and MCP. A successful projection is evidence from the available DOM, styles and viewport. It cannot guarantee a match to another browser. Without strict checks, directly querying an element suppressed by display can yield its text content, as with innerText. Inspect controls before acting.
+When opening a page, choose `"mode":"static"` to disable scripts or `"mode":"live"` for trusted scripts. The default `auto` mode can execute JavaScript. Use one text policy per request. The shell command `./bin/crimson text -` reads stdin and uses the CSS projection. Add `--visible` for a nonzero exit on missing CSS. A CSS projection returns `verified: false` over JSONL and MCP. A successful projection is evidence from the available DOM, styles and viewport. It cannot guarantee a match to another browser. Without strict checks, directly querying an element suppressed by display can yield its text content, as with innerText. Inspect controls before acting.
 
-To use CSS-aware reads throughout one session, start JSONL with `crimson --visible` or MCP with `crimson mcp --visible`. Put the flag before `--origin` or `--offline-sandbox`. It applies to `text`, `extract` and `links`. Set `"visible":false` for a DOM read or `"readable":true` for HTML filtering on that request. Other operations and network permissions remain unchanged. Use `"requireSettled":true` when incomplete styles should withhold the result.
+JSONL, MCP and HTTP workers default to CSS-aware reads. For legacy sessions use `crimson --dom` or `crimson mcp --dom`. The one-shot CLI also accepts `--dom` to restore its previous HTML filtering for text and its default extraction fields. Put the flag before `--origin` or `--offline-sandbox`. It applies to `text`, `extract` and `links`. Set `"visible":false` for a DOM read or `"readable":true` for HTML filtering on that request. Other operations and network permissions remain unchanged. Use `"requireSettled":true` when incomplete styles should withhold the result.
 
 The projection can resolve a single CSS variable to a keyword, including an inherited custom property or a literal fallback. It can still return `visibility_unresolved` for missing or nested references. A projection can differ from the rendered page.
 

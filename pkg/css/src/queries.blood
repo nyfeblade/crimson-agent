@@ -302,14 +302,14 @@ priv fn supports_selector_expr(raw_sel: str) -> bool {
             }
             let name = s[start..i].clone()
             if is_elem {
-                if name != "before" && name != "after" { return false }
+                if name != "before" && name != "after" && name != "placeholder" { return false }
             } else {
                 let ok = name == "root" || name == "link" || name == "any-link" || name == "first-child"
                     || name == "last-child" || name == "only-child" || name == "empty" || name == "nth-child"
                     || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type"
                     || name == "first-of-type" || name == "last-of-type" || name == "only-of-type"
                     || name == "not" || name == "is" || name == "where" || name == "has"
-                    || name == "checked" || name == "disabled" || name == "enabled" || name == "focus"
+                    || name == "checked" || name == "placeholder-shown" || name == "disabled" || name == "enabled" || name == "focus"
                     || name == "focus-visible" || name == "focus-within" || name == "hover" || name == "host"
                     || name == "before" || name == "after"
                 if !ok { return false }

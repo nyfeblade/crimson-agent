@@ -365,6 +365,7 @@ priv fn apply_decl(
         st.font_family = .Default
         st.font_list_id = 0u32
         st.font_weight = 400u16
+        st.stylistic_set = 0u8
         st.font_optical_sizing = true
         st.font_bold = false
         st.font_italic = false
@@ -910,6 +911,17 @@ priv fn apply_decl(
             let px = Length.resolve_px(l, elem_font_px, 16.0)
             if px > 1.0 { st.font_size = px; st.has_explicit_font_size = true }
         }
+    } else if prop == "font-variant-alternates" {
+        // IDs 1..20 are explicit ssNN feature switches. Named aliases
+        // resolve against the actual font selected for a visible run.
+        if lv == "normal" && st.stylistic_set > 20u8 { st.stylistic_set = 0u8 }
+        else if lv.starts_with("styleset(") && lv.ends_with(")") && lv.len() > 10u64 {
+            let name = lv[9u64..lv.len() - 1u64].trim()
+            let idx = intern_style_name(mut arena, name)
+            if idx > 0u32 && idx <= 235u32 { st.stylistic_set = (idx + 20u32).to_u8() }
+        }
+    } else if prop == "font-feature-settings" {
+        if stylistic_set_id(val) is .Some(id) { st.stylistic_set = id }
     } else if prop == "font-optical-sizing" {
         if lv == "auto" || lv == "none" { st.font_optical_sizing = lv == "auto" }
     } else if prop == "font-weight" {

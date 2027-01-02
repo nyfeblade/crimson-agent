@@ -1,0 +1,28 @@
+namespace crimson.paint
+
+test "integral background tiles at fractional origins keep neighboring sprite rows out" {
+    let bank = ImageBank.new()
+    assert bank.insert_decoded("sprite", DecodedImage {
+        w: 1u32, h: 2u32, rgba: [255,0,0,255,0,0,255,255]
+    })
+    let area = crimson.core.Rect.new(1.25, 1.375, 1.0, 1.0)
+    let dl = DisplayList { commands: [
+        .DrawImage { rect: area, key: "sprite", is_background: true, bg_repeat: .NoRepeat, bg_pos_y: .Px { v: -1.0 } }
+    ] }
+    let fb = Framebuffer.empty()
+    let fonts = crimson.font.FontSet.empty()
+    rasterize_into_with_images(dl, 6u32, 6u32, 1.0, crimson.core.Color.white(), false, mut fonts, bank, mut fb)
+    assert fb.get_pixel(1u32, 1u32) == crimson.core.Color.rgb(0u8, 0u8, 255u8)
+    assert fb.get_pixel(1u32, 0u32) == crimson.core.Color.white()
+}
+
+test "tall natural SVG background uses an integral sample grid within budget" {
+    let src = std.bytes.of_str("""
+        <svg width="32" height="600" viewBox="0 0 32 600">
+          <rect y="560" width="32" height="32" fill="#102030"/>
+        </svg>
+        """)
+    let area = crimson.core.Rect.new(0.0, 0.0, 32.0, 32.0)
+    let .Some(im) = decode_svg_background(src.view_of(), area, .Auto, crimson.core.Color.black()) else { assert false;return }
+    assert im.w == 32u32 && im.h == 600u32
+}

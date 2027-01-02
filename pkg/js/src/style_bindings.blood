@@ -459,6 +459,13 @@ priv fn rebuild_computed_cache(mut vm: Vm) {
             let leaf = doc.create_text(text.to_owned())
             doc.append_child(nid, leaf)
         }
+        // A live value, including a cleared textarea, overrides the
+        // attribute or text without changing what attribute selectors see.
+        if node.tag == "input" || node.tag == "textarea" {
+            if vm.dom_values.lookup(node.key) is .Some(value) {
+                doc.set_input_value(nid, value)
+            }
+        }
     }
     let sheets = cascade_sheets(vm)
     let styles = crimson.css.compute_styles_vp(doc, sheets, vm.style_surface.width, vm.style_surface.height)

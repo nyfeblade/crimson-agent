@@ -1,0 +1,44 @@
+namespace crimson.layout
+
+test "final block margin adjoins a following sibling unless the wrapper separates them" {
+    for barrier in [false, true] {
+        let doc = crimson.dom.Document.new()
+        let body = doc.create_element("body")
+        let parent = doc.create_element("div")
+        let last = doc.create_element("div")
+        let next = doc.create_element("div")
+        doc.append_child(doc.root, body)
+        doc.append_child(body, parent)
+        doc.append_child(parent, last)
+        doc.append_child(body, next)
+        doc.set_attr(body, "style", "margin:0")
+        if barrier { doc.set_attr(parent, "style", "overflow:hidden") }
+        doc.set_attr(last, "style", "height:20px;margin-bottom:18px")
+        doc.set_attr(next, "style", "height:10px;margin-top:7px")
+        let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+        let .Some(a) = tree.get_bounding_client_rect(parent) else { assert false;return }
+        let .Some(b) = tree.get_bounding_client_rect(next) else { assert false;return }
+        if barrier { assert a.h == 38.0 && b.y == 45.0 }
+        else { assert a.h == 20.0 && b.y == 38.0 }
+    }
+}
+
+test "generated last block prevents a preceding sibling margin escaping the wrapper" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("section")
+    let last = doc.create_element("div")
+    let next = doc.create_element("div")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, parent)
+    doc.append_child(parent, last)
+    doc.append_child(body, next)
+    doc.set_attr(body, "style", "margin:0")
+    doc.set_attr(last, "style", "height:20px;margin-bottom:18px")
+    doc.set_attr(next, "style", "height:10px;margin-top:7px")
+    let rule = crimson.css.parse_stylesheet("section::after {content:'';display:block;height:10px}")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, [move rule]), 400.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(parent) else { assert false;return }
+    let .Some(b) = tree.get_bounding_client_rect(next) else { assert false;return }
+    assert a.h == 48.0 && b.y == 55.0
+}

@@ -1922,6 +1922,11 @@ priv fn draw_background_image(
     let th_s = tile_h * scale
     let base_x = (logical_rect.x + ox) * scale
     let base_y = (logical_rect.y + oy) * scale
+    // Keep a whole-pixel tile on the device grid. This avoids blending
+    // the next row of a sprite into a clipped background at a fractional
+    // layout origin, without accumulating rounding between repeated tiles.
+    if tw_s == tw_s.to_i64().to_f32() { base_x = std.f64.floor(base_x.to_f64() + 0.5).to_f32() }
+    if th_s == th_s.to_i64().to_f32() { base_y = std.f64.floor(base_y.to_f64() + 0.5).to_f32() }
 
     let repeat_x = bg_repeat is .Repeat || bg_repeat is .RepeatX
     let repeat_y = bg_repeat is .Repeat || bg_repeat is .RepeatY
@@ -2557,7 +2562,7 @@ priv fn emit_form_widget(
     })
 }
 
-priv fn emit_text_runs(b: crimson.layout.LayoutBox, scroll: crimson.core.Point, eff_op: f32, mut cmds: Vec<DisplayCommand>) {
+priv fn emit_text_runs(doc: crimson.dom.Document, styles: crimson.css.StyleTable, b: crimson.layout.LayoutBox, scroll: crimson.core.Point, eff_op: f32, mut cmds: Vec<DisplayCommand>) {
     for run in b.text_runs {
         let run_col = if eff_op < 0.999 {
             run.color.with_alpha((run.color.a.to_f32() * eff_op + 0.5).to_u8())
@@ -2592,6 +2597,13 @@ priv fn emit_text_runs(b: crimson.layout.LayoutBox, scroll: crimson.core.Point, 
             underline: run.underline
             strike: run.strike
         })
+        if run.border_offset != 0i16 && doc.is_valid(run.node) {
+            let host = styles.get(doc.nodes[run.node.index()].parent)
+            let color = if host.border_bottom_color.is_transparent() { host.border_color } else { host.border_bottom_color }
+            if eff_op < 0.999 { color = color.with_alpha((color.a.to_f32() * eff_op + 0.5).to_u8()) }
+            let rect = crimson.core.Rect.new(run.x - scroll.x, run.y + run.border_offset.to_f32() - scroll.y, run.w, host.border_bottom)
+            cmds.push(.FillRect { rect, color, radius: 0.0 })
+        }
     }
 }
 
@@ -2787,7 +2799,7 @@ priv fn emit_box(
     if !st.visibility_hidden && !b.text_runs.is_empty() {
         let field = b.tag == "input" || b.tag == "textarea" || b.tag == "select"
         if field { cmds.push(.PushClip { rect: b.content_rect.offset(-eff_scroll.x, -eff_scroll.y) }) }
-        emit_text_runs(b, eff_scroll, inner_op, mut cmds)
+        emit_text_runs(doc, styles, b, eff_scroll, inner_op, mut cmds)
         if field { cmds.push(.PopClip) }
     }
     for i in first..kids.len() {

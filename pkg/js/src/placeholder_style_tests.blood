@@ -1,0 +1,39 @@
+namespace crimson.js
+
+test "live placeholder style tracks script and host writes without changing value attributes" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    sess.seed_dom_tree([
+        DomNodeSnapshot { id: "outer", tag: "div" },
+        DomNodeSnapshot { id: "field", parent_id: "outer", tag: "input", attrs: [("placeholder", "query")] },
+        DomNodeSnapshot { id: "note", parent_id: "outer", tag: "textarea", attrs: [("placeholder", "description")], text: "default" }
+    ])
+    sess.init_style_surface(["div{display:block} div:has(input:not(:placeholder-shown)){display:flex} textarea:placeholder-shown{display:none}"], 800.0, 600.0)
+    let result = sess.eval("""
+        const field = document.getElementById('field');
+        const outer = getComputedStyle(document.getElementById('outer'));
+        const note = document.getElementById('note');
+        const first = outer.display;
+        field.value = 'abc';
+        note.value = '';
+        [first, outer.display, getComputedStyle(note).display, field.hasAttribute('value')].join('|')
+    """)
+    assert result.error.is_none()
+    assert result.value == "block|flex|none|false"
+    assert sess.eval("outer.display").value == "flex"
+    sess.set_dom_value("field", "value", "")
+    assert sess.eval("outer.display").value == "block"
+}
+
+test "live placeholder edits preserve ordinary geometry cache" {
+    let sess = JsSession.new()
+    sess.init_window_realm(1u64, 1u64, "https://example.test", [])
+    sess.seed_dom_tree([DomNodeSnapshot { id: "field", tag: "input", attrs: [("placeholder", "query")] }])
+    sess.init_style_surface(["input { display:block; width:70px }"], 800.0, 600.0)
+    assert sess.eval("document.getElementById('field').offsetWidth").error.is_none()
+    let count = sess.geometry_flushes()
+    assert count > 0u64
+    sess.set_dom_value("field", "value", "a")
+    assert sess.eval("document.getElementById('field').offsetWidth").error.is_none()
+    assert sess.geometry_flushes() == count
+}

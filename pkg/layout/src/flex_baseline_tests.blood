@@ -55,3 +55,18 @@ test "empty baseline participants synthesize the bottom border and ignore absolu
     let y = text_baseline(run, crimson.font.FontSet.empty())
     assert y > edge.bottom() - 0.01 && y < edge.bottom() + 0.01
 }
+
+test "inline flex uses its leading empty item's bottom as a synthesized baseline" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    doc.set_attr(body, "style", "margin:0;font-size:16px;line-height:24px")
+    doc.append_child(doc.root, body)
+    let row = baseline_test_child(mut doc, body, "display:inline-flex;align-items:center", "")
+    let icon = baseline_test_child(mut doc, row, "width:30px;height:32px", "")
+    let _ = baseline_test_child(mut doc, row, "width:80px", "Inbox")
+    let next = baseline_test_child(mut doc, body, "display:block", "Next")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(icon) else { assert false;return }
+    let .Some(b) = tree.get_bounding_client_rect(next) else { assert false;return }
+    assert b.y > a.bottom()
+}

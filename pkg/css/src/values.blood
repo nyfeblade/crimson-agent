@@ -1061,7 +1061,7 @@ priv fn parse_bg_position_val(val: str, elem_font_px: f32, root_font_px: f32, vp
 
 priv fn is_inherited_prop(prop: str) -> bool {
     prop == "color" || prop == "font" || prop == "font-size" || prop == "font-weight"
-        || prop == "font-style" || prop == "font-optical-sizing" || prop == "font-family" || prop == "line-height"
+        || prop == "font-style" || prop == "font-optical-sizing" || prop == "font-feature-settings" || prop == "font-variant-alternates" || prop == "font-family" || prop == "line-height"
         || prop == "text-align" || prop == "text-transform" || prop == "white-space" || prop == "text-wrap" || prop == "text-wrap-style"
         || prop == "visibility" || prop == "letter-spacing" || prop == "word-break"
         || prop == "overflow-wrap" || prop == "list-style" || prop == "list-style-type" || prop == "list-style-position"
@@ -1166,6 +1166,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
     } else if prop == "opacity" { st.opacity = src.opacity }
     else if prop == "font-size" { st.font_size = src.font_size; st.has_explicit_font_size = src.has_explicit_font_size }
     else if prop == "font-weight" { st.font_bold = src.font_bold; st.font_weight = src.font_weight }
+    else if prop == "font-feature-settings" || prop == "font-variant-alternates" { st.stylistic_set = src.stylistic_set }
     else if prop == "font-optical-sizing" { st.font_optical_sizing = src.font_optical_sizing }
     else if prop == "font-style" { st.font_italic = src.font_italic }
     else if prop == "font-family" { st.font_mono = src.font_mono; st.font_serif = src.font_serif; st.font_family = src.font_family; st.font_list_id = src.font_list_id }
@@ -1173,6 +1174,7 @@ priv fn apply_css_wide_keyword(mut st: ComputedStyle, prop: str, lv: str, parent
         st.font_size = src.font_size
         st.has_explicit_font_size = src.has_explicit_font_size
         st.font_bold = src.font_bold; st.font_weight = src.font_weight
+        st.stylistic_set = src.stylistic_set
         st.font_optical_sizing = src.font_optical_sizing
         st.font_italic = src.font_italic
         st.font_mono = src.font_mono

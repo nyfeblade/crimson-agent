@@ -1,0 +1,23 @@
+namespace crimson.engine
+
+test "live placeholder ancestor style and geometry update before input callbacks" {
+    let page = Page.load_html("about:test", """
+        <style>div{width:70px}div:has(input:not(:placeholder-shown)){width:120px}</style>
+        <div id="outer"><input id="field" placeholder="Search"></div>
+        <script>
+            const el = document.getElementById('outer');
+            const css = getComputedStyle(el);
+            document.getElementById('field').addEventListener('input', function () {
+                console.log(css.width + '/' + el.offsetWidth);
+            });
+        </script>
+    """, [], 440.0, 200.0)
+    let fonts = crimson.font.FontSet.empty()
+    let .Some(field) = page.doc.find_by_id("field") else { assert false; return }
+    page.doc.set_focused(field)
+    assert page.insert_text("a", fonts)
+    assert page.clear_text(fonts)
+    assert page.js_errors.is_empty() && page.console_logs.len() == 2u64
+    assert page.console_logs[0u64] == "120px/120"
+    assert page.console_logs[1u64] == "70px/70"
+}

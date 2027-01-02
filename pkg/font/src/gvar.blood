@@ -103,31 +103,70 @@ priv fn gvar_scale(b: [u8], peak: u64, limits: [u8], coords: Vec<f32>) -> f32 {
     value
 }
 
+
+// Phantom points 0 and 1 follow all outline points. Their X coordinate
+// difference is the advance width. Unspecified phantom deltas are zero,
+// even when a neighboring outline point moves.
+priv fn phantom_axis(chunk: [u8], mut p: u64, ids: Vec<u64>, points: u64) -> Option<f32> {
+    let total = if ids.is_empty() { points + 4u64 } else { ids.len() }
+    let done = 0u64
+    let advance: f32 = 0.0
+    while done < total {
+        if p >= chunk.len() { return .None }
+        let control = chunk[p].to_u64()
+        let count = 1u64 + (control & 63u64)
+        let step = if control >= 128u64 { 0u64 } else if control >= 64u64 { 2u64 } else { 1u64 }
+        p += 1u64
+        if done + count > total || p + count * step > chunk.len() { return .None }
+        if step != 0u64 {
+            for offset in 0..count {
+                let i = done + offset
+                let k = if ids.is_empty() { i } else { ids[i] }
+                if k != points && k != points + 1u64 { continue }
+                let q = p + offset * step
+                let value = if step == 2u64 { be_i16(chunk, q).to_f32() }
+                    else if chunk[q] >= 128u8 { chunk[q].to_f32() - 256.0 } else { chunk[q].to_f32() }
+                advance += if k == points { -value } else { value }
+            }
+        }
+        done += count
+        p += count * step
+    }
+    .Some(advance)
+}
+
 priv fn vary_simple_glyph(table: [u8], gid: u16, coords: Vec<f32>, ends: Vec<u64>, mut xs: Vec<f32>, mut ys: Vec<f32>) {
+    let _ = vary_glyph(table, gid, coords, ends, mut xs, mut ys, .None)
+}
+
+priv fn vary_glyph(table: [u8], gid: u16, coords: Vec<f32>, ends: Vec<u64>, mut xs: Vec<f32>, mut ys: Vec<f32>,
+    metrics: Option<u64>) -> f32 {
+    let points = metrics ?? xs.len()
+    let advance: f32 = 0.0
     let axes = coords.len()
     if axes == 0u64 || axes > 16u64 || table.len() < 20u64 || be_u16(table, 0u64) != 1u16
-        || be_u16(table, 4u64).to_u64() != axes || gid >= be_u16(table, 12u64) { return }
+        || be_u16(table, 4u64).to_u64() != axes || gid >= be_u16(table, 12u64) { return 0.0 }
     let long = (be_u16(table, 14u64) & 1u16) != 0u16
     let at = 20u64 + gid.to_u64() * (if long { 4u64 } else { 2u64 })
     let data = be_u32(table, 16u64).to_u64()
     let start = data + (if long { be_u32(table, at).to_u64() } else { 2u64 * be_u16(table, at).to_u64() })
     let stop = data + (if long { be_u32(table, at + 4u64).to_u64() } else { 2u64 * be_u16(table, at + 2u64).to_u64() })
-    if stop < start + 4u64 || stop > table.len() { return }
+    if stop < start + 4u64 || stop > table.len() { return 0.0 }
     let flags = be_u16(table, start)
     let count = (flags & 4095u16).to_u64()
     let limit = start + be_u16(table, start + 2u64).to_u64()
-    if count == 0u64 || count > 128u64 || count * xs.len() > 65536u64 || limit > stop { return }
+    if count == 0u64 || count > 128u64 || count * points > 65536u64 || limit > stop { return 0.0 }
     let p = limit
     let shared: Vec<u64> = []
     if (flags & 32768u16) != 0u16 {
-        let .Some(pts) = packed_points(table[0..stop], mut p, xs.len() + 4u64) else { return }
+        let .Some(pts) = packed_points(table[0..stop], mut p, points + 4u64) else { return 0.0 }
         shared = move pts
     }
     let dx = Vec.filled<f32>(xs.len(), 0.0)
     let dy = Vec.filled<f32>(ys.len(), 0.0)
     let header = start + 4u64
     for _ in 0..count {
-        if header + 4u64 > limit { return }
+        if header + 4u64 > limit { return 0.0 }
         let size = be_u16(table, header).to_u64()
         let index = be_u16(table, header + 2u64)
         header += 4u64
@@ -135,26 +174,80 @@ priv fn vary_simple_glyph(table: [u8], gid: u16, coords: Vec<f32>, ends: Vec<u64
         if (index & 32768u16) != 0u16 { header += axes * 2u64 }
         else {
             let idx = index & 4095u16
-            if idx >= be_u16(table, 6u64) { return }
+            if idx >= be_u16(table, 6u64) { return 0.0 }
             peak = be_u32(table, 8u64).to_u64() + idx.to_u64() * axes * 2u64
         }
         let limits = header
         if (index & 16384u16) != 0u16 { header += axes * 4u64 }
-        if peak + axes * 2u64 > table.len() || header > limit || p + size > stop { return }
+        if peak + axes * 2u64 > table.len() || header > limit || p + size > stop { return 0.0 }
         let scale = gvar_scale(table, peak, table[limits..header], coords)
         let chunk = table[p..p + size]
         p += size
         if scale == 0.0 { continue }
         let pos = 0u64
         let ids = if (index & 8192u16) != 0u16 {
-            let .Some(pts) = packed_points(chunk, mut pos, xs.len() + 4u64) else { return }
+            let .Some(pts) = packed_points(chunk, mut pos, points + 4u64) else { return 0.0 }
             move pts
         } else { shared.clone() }
-        if !tuple_axis(chunk, mut pos, ids, ends, xs, scale, mut dx) || !tuple_axis(chunk, mut pos, ids, ends, ys, scale, mut dy) { return }
+        if metrics.is_some() {
+            let .Some(delta) = phantom_axis(chunk, mut pos, ids, points) else { return 0.0 }
+            if phantom_axis(chunk, mut pos, ids, points).is_none() { return 0.0 }
+            advance += scale * delta
+        } else if !tuple_axis(chunk, mut pos, ids, ends, xs, scale, mut dx) || !tuple_axis(chunk, mut pos, ids, ends, ys, scale, mut dy) { return 0.0 }
     }
     // Commit only after checking the entire record, including Y deltas.
     for k in 0..xs.len() {
         xs[k] = crimson.core.clamp_f32(xs[k] + dx[k], -32768.0, 32767.0)
         ys[k] = crimson.core.clamp_f32(ys[k] + dy[k], -32768.0, 32767.0)
     }
+    advance
+}
+
+// The glyph's number of non-phantom points is the final contour endpoint
+// plus one for simple glyphs, or the component count for composites.
+priv fn gvar_point_count(face: FontFace, gid: u16) -> Option<u64> {
+    let (lo, hi) = glyph_byte_range(face, gid)
+    if lo == hi { return .Some(0u64) }
+    let b = face.data.view_of()
+    let start = face.glyf_offset + lo
+    let end = face.glyf_offset + hi
+    if start + 10u64 > end || hi > face.glyf_len || end > b.len() { return .None }
+    let contours = be_i16(b, start)
+    if contours == 0i16 { return .Some(0u64) }
+    if contours > 0i16 {
+        let pos = start + 10u64 + 2u64 * contours.to_u64()
+        if pos > end { return .None }
+        return .Some(be_u16(b, pos - 2u64).to_u64() + 1u64)
+    }
+    let p = start + 10u64
+    for i in 0..32u64 {
+        if p + 4u64 > end { return .None }
+        let flags = be_u16(b, p)
+        p += if (flags & 1u16) != 0u16 { 8u64 } else { 6u64 }
+        if (flags & 8u16) != 0u16 { p += 2u64 }
+        else if (flags & 64u16) != 0u16 { p += 4u64 }
+        else if (flags & 128u16) != 0u16 { p += 8u64 }
+        if p > end { return .None }
+        if (flags & 32u16) == 0u16 { return .Some(i + 1u64) }
+    }
+    .None
+}
+
+priv fn gvar_widths(face: FontFace, coords: Vec<f32>) -> Option<Vec<u16>> {
+    let b = face.data.view_of()
+    let (start, end) = variation_table(b, 0x67766172u32)
+    if start + 20u64 > end || face.glyf_offset == 0u64 || face.num_glyphs > 2048u16 || end - start > 1048576u64 { return .None }
+    let table = b[start..end]
+    if be_u16(table, 12u64) != face.num_glyphs { return .None }
+    let units = Vec.with_capacity<u16>(face.num_glyphs.to_u64())
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    for gid in 0..face.num_glyphs.to_u64() {
+        let advance = hmtx_advance_units(b, face.hmtx_offset, face.num_hmetrics, gid.to_u16())
+        let delta = if gvar_point_count(face, gid.to_u16()) is .Some(n) && n <= 4096u64 {
+            vary_glyph(table, gid.to_u16(), coords, [], mut xs, mut ys, .Some(n))
+        } else { 0.0 }
+        units.push(crimson.core.clamp_f32(advance.to_f32() + delta + 0.5, 0.0, 65535.0).to_u16())
+    }
+    .Some(move units)
 }

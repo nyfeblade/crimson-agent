@@ -1,0 +1,18 @@
+namespace crimson.font
+
+test "only a supported optical axis suppresses additional small-text scaling" {
+    let table: Vec<u8> = [
+        0,1,0,0, 0,16,0,2, 0,1,0,20, 0,0,0,8,
+        111,112,115,122, 0,10,0,0, 0,16,0,0, 0,48,0,0, 0,0,1,0
+    ]
+    assert optical_axis(table.view_of(), 0u64, table.len())
+    for cut in 0..table.len() { assert !optical_axis(table.view_of(), 0u64, cut) }
+    table[29u64] = 12u8
+    assert !optical_axis(table.view_of(), 0u64, table.len())
+    table[29u64] = 48u8
+    table[16u64] = 119u8
+    assert !optical_axis(table.view_of(), 0u64, table.len())
+    table[16u64] = 111u8
+    table[11u64] = 2u8
+    assert !optical_axis(table.view_of(), 0u64, table.len())
+}

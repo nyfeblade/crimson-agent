@@ -3305,3 +3305,31 @@ test "a named monospace face takes precedence over the generic fallback" {
     let st = ComputedStyle { font_family: .CourierNew, font_mono: true }
     assert st.font_spec().family is .CourierNew
 }
+
+test "generated styles grow with pseudo elements instead of the whole document" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("section")
+    doc.append_child(doc.root, root)
+    for _ in 0..512u64 {
+        let child = doc.create_element("div")
+        doc.append_child(root, child)
+    }
+    let last = doc.create_element("b")
+    doc.append_child(root, last)
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("b::before{content:'X'}section::after{content:'Y'}b::after{content:'Z'}")]
+    let t = compute_styles(doc, sheets)
+    assert t.before_styles.len() == 1u64 && t.after_styles.len() == 2u64
+    assert t.before_style(root).is_none() && t.before_style(last).is_some()
+    assert t.after_content(root) is .Some(y) && y == "Y"
+    assert t.after_content(last) is .Some(z) && z == "Z"
+}
+
+test "fractional padding and gaps use consistent layout units before accumulation" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("main")
+    doc.append_child(doc.root, root)
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("main{padding:1.4rem;gap:1.4rem 12.5px}")]
+    let st = compute_styles(doc, sheets).get(root)
+    assert st.padding_left == 22.390625 && st.padding_bottom == 22.390625
+    assert st.row_gap == 22.390625 && st.column_gap == 12.5
+}

@@ -1,0 +1,69 @@
+namespace crimson.css
+
+// Support a single active OpenType stylistic set. Feature tags are case
+// sensitive and independent of the order of unrelated feature switches.
+priv fn stylistic_set_id(value: str) -> Option<u8> {
+    if crimson.core.ascii_lower(value) == "normal" { return .Some(0u8) }
+    let id = 0u8
+    for entry in split_top_level(value, 44u8) {
+        let parts = split_top_level_ws(entry)
+        if parts.is_empty() || parts.len() > 2u64 { return .None }
+        let tag = parts[0u64]
+        if tag.len() != 6u64 || (tag.byte(0u64) != 34u8 && tag.byte(0u64) != 39u8) || tag.byte(0u64) != tag.byte(5u64) { return .None }
+        let enabled = true
+        if parts.len() == 2u64 {
+            let v = crimson.core.ascii_lower(parts[1u64])
+            if v == "off" { enabled = false }
+            else if v != "on" {
+                let n = std.num.parse_u64(v) ?? 4294967296u64
+                if n > 4294967295u64 { return .None }
+                enabled = n != 0u64
+            }
+        }
+        if tag.byte(1u64) != 115u8 || tag.byte(2u64) != 115u8 { continue }
+        let n = std.num.parse_u64(tag[3u64..5u64]) ?? 0u64
+        if n == 0u64 || n > 20u64 { continue }
+        if enabled { id = n.to_u8() }
+        else if id == n.to_u8() { id = 0u8 }
+    }
+    .Some(id)
+}
+
+test "stylistic sets respect inheritance, disabled switches, and resets" {
+    assert stylistic_set_id("'ss20' on, 'kern' 0") == .Some(20u8)
+    assert stylistic_set_id("'ss02', 'ss02' off") == .Some(0u8)
+    assert stylistic_set_id("'ss01' 0") == .Some(0u8)
+    assert stylistic_set_id("ss01").is_none()
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let text = doc.create_element("span")
+    let child = doc.create_element("b")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, text)
+    doc.append_child(text, child)
+    let table = compute_styles(doc, [parse_stylesheet("body {font-feature-settings:'ss07'} b {font-feature-settings:normal}")])
+    assert table.get(text).stylistic_set == 7u8
+    assert table.get(child).stylistic_set == 0u8
+}
+
+test "font-feature-values retains family aliases and inherited style sets" {
+    let doc = crimson.dom.Document.new()
+    let root = doc.create_element("body")
+    let child = doc.create_element("span")
+    let reset = doc.create_element("i")
+    doc.append_child(doc.root, root)
+    doc.append_child(root, child)
+    doc.append_child(child, reset)
+    let sheets: Vec<Stylesheet> = [parse_stylesheet("""
+        @font-feature-values "Sketch Face" { @styleset { labels: 7; invalid: 29 } }
+        body { font-variant-alternates: styleset(labels) }
+        i { font-variant-alternates: normal }
+    """)]
+    assert sheets[0u64].stylesets.len() == 1u64
+    let (family, alias, number) = sheets[0u64].stylesets[0u64]
+    assert family == "sketch face" && alias == "labels" && number == 7u8
+    let table = compute_styles(doc, sheets)
+    let id = table.get(child).stylistic_set.to_u64()
+    assert id > 20u64 && table.interned_names[id - 21u64] == "labels"
+    assert table.get(reset).stylistic_set == 0u8
+}

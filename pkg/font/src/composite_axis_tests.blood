@@ -1,0 +1,29 @@
+namespace crimson.font
+
+test "a compound glyph uses the chosen axis for its simple components" {
+    let bytes = build_synthetic_ttf(true)
+    let .Some(face) = FontFace.parse(bytes.view_of()) else { assert false; return }
+    // Reuse B's outline record as a composite referencing A at (0, 0).
+    let (off, _) = glyph_byte_range(face, 3u16)
+    let p = face.glyf_offset + off
+    face.data[p] = 255u8
+    face.data[p + 1u64] = 255u8
+    put_offset(mut face.data, p + 10u64, 0x00030002u64)
+    put_offset(mut face.data, p + 14u64, 0u64)
+    // Only A has a tuple. Its right-hand points move twenty units at
+    // the positive axis endpoint. Install it after parsing the cmap.
+    let table: Vec<u8> = [
+        0,1,0,0, 0,1,0,0, 0,0,0,0, 0,4,0,0, 0,0,0,30,
+        0,0,0,0,0,0,0,9,0,9,
+        0,1,0,10, 0,8,160,0,64,0, 2,1,0,2, 1,0,20,129
+    ]
+    put_offset(mut face.data, 12u64, 0x67766172u64)
+    put_offset(mut face.data, 20u64, face.data.len())
+    put_offset(mut face.data, 24u64, table.len())
+    face.data.push_bytes(table.view_of())
+    let .Some(base) = face.glyph_outline(3u16) else { assert false; return }
+    let .Some(varied) = face.glyph_outline(3u16, [16384.0]) else { assert false; return }
+    assert base.contours[0u64].points[2u64].x == 600.0
+    assert varied.contours[0u64].points[2u64].x == 620.0
+    assert varied.x_max == 620i16
+}

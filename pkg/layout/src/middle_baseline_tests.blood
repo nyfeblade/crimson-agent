@@ -1,0 +1,20 @@
+namespace crimson.layout
+
+test "middle aligned empty atomic gives a baseline to its inline block wrapper" {
+    let doc = crimson.dom.Document.new()
+    let body = doc.create_element("body")
+    let parent = doc.create_element("span")
+    let icon = doc.create_element("span")
+    let next = doc.create_element("span")
+    doc.append_child(doc.root, body)
+    doc.append_child(body, parent)
+    doc.append_child(parent, icon)
+    doc.append_child(body, next)
+    doc.set_attr(parent, "style", "display:inline-block;width:50px")
+    doc.set_attr(icon, "style", "display:inline-block;vertical-align:middle;width:40px;height:40px")
+    doc.set_attr(next, "style", "display:inline-block;vertical-align:middle;width:60px;height:24px")
+    let tree = layout_document(doc, crimson.css.compute_styles(doc, []), 400.0, 400.0)
+    let .Some(a) = tree.get_bounding_client_rect(icon) else { assert false;return }
+    let .Some(b) = tree.get_bounding_client_rect(next) else { assert false;return }
+    assert a.y + 8.0 == b.y
+}

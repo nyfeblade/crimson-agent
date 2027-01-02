@@ -101,7 +101,7 @@ priv fn balanced_measure(text: str, st: crimson.css.ComputedStyle, fonts: crimso
         let end = next_word_end(mut cursor, text)
         if start == end { continue }
         if words.len() >= 256u64 { return available }
-        let width = measure_text_ls(fonts, text[start..end], font, st.letter_spacing)
+        let width = measure_wrap_segment(fonts, text[start..end], font, st.letter_spacing, cursor)
         if width > available { return available }
         let gap = if start > 0u64 && text.byte(start - 1u64) == 32u8 { space } else { 0.0 }
         words.push(BalanceWord { width, gap })
@@ -258,6 +258,7 @@ priv fn shape_and_reorder_bidi_line(
             font: r.font
             underline: r.underline
             strike: r.strike
+            border_offset: r.border_offset
         })
     }
 
@@ -338,6 +339,7 @@ priv fn shape_and_reorder_bidi_line(
                 font: src.font
                 underline: src.underline
                 strike: src.strike
+                border_offset: src.border_offset
             })
             vis_x += vis_w
         }
@@ -356,6 +358,7 @@ priv fn shape_and_reorder_bidi_line(
             font: nr.font
             underline: nr.underline
             strike: nr.strike
+            border_offset: nr.border_offset
         })
     }
     crimson.core.max_f32(0.0, vis_x - line_x)
@@ -448,6 +451,22 @@ priv fn push_utf8_cp(mut out: std.bytes.Bytes, cp: u32) {
     }
 }
 
+// The presentation forms that are painted have different advance widths
+// from isolated Arabic letters. Shape a whole word before deciding whether
+// it fits. Spaces are joining boundaries, including for Lam-Alef.
+priv fn measure_wrap_segment(fonts: crimson.font.FontSet, text: str, font: crimson.core.FontSpec, ls: f32, cursor: WrapCursor) -> f32 {
+    if !cursor.boundaries.is_empty() {
+        for cp in text.chars() {
+            if cp < 0x600u32 || cp > 0x8ffu32 || !crimson.shaper.is_arabic_codepoint(cp) { continue }
+            let cps: Vec<u32> = []
+            for c in text.chars() { cps.push(c + 0u32) }
+            let visual = shape_logical_cps_to_visual(cps.view_of(), .Rtl)
+            return measure_text_ls(fonts, visual, font, ls)
+        }
+    }
+    measure_text_ls(fonts, text, font, ls)
+}
+
 priv fn measure_text_ls(fonts: crimson.font.FontSet, s: str, font: crimson.core.FontSpec, ls: f32) -> f32 {
     let base = fonts.text_width(s, font)
     if ls == 0.0 || s.is_empty() { return base }
@@ -498,6 +517,7 @@ priv struct InlineItem {
     // The style table is immutable during line layout. Keep only the
     // source of each style to avoid copying it into every queued item.
     container_style: bool = false
+    fragment_border: bool = false
     pseudo_tag: str = ""
     spacer_px: f32 = 0.0
 }
@@ -569,6 +589,14 @@ priv struct LineAtomicBox {
     above: f32
 }
 
+priv fn middle_offset(st: crimson.css.ComputedStyle, fonts: crimson.font.FontSet) -> f32 {
+    if fonts.local_index(st.font_spec()) is .Some(i) {
+        let face = fonts.local_faces[i].face
+        if face.x_height > 0i16 { return face.x_height.to_f32() * face.scale_for_px(st.font_size) * 0.5 }
+    }
+    st.font_size * 0.25
+}
+
 priv fn last_in_flow_baseline(fonts: crimson.font.FontSet, boxes: Vec<LayoutBox>, bid: crimson.core.BoxId, depth: u64) -> Option<f32> {
     if bid.is_none() || bid.index() >= boxes.len() || depth > 16u64 { return .None }
     let b = boxes[bid.index()]
@@ -585,7 +613,14 @@ priv fn last_in_flow_baseline(fonts: crimson.font.FontSet, boxes: Vec<LayoutBox>
         if ck.is_none() || ck.index() >= boxes.len() { continue }
         let cst = boxes[ck.index()].style
         if is_out_of_flow(cst) || !(cst.float_mode is .None) { continue }
-        if last_in_flow_baseline(fonts, boxes, ck, depth + 1u64) is .Some(cb) {
+        // A middle-aligned atomic participates in its parent's line even
+        // when it contains no text. Recover the line baseline from its center
+        // instead of looking inside it for an unrelated descendant baseline.
+        if cst.display is .InlineBlock && cst.vertical_align is .Middle {
+            let r = boxes[ck.index()].margin_rect
+            let cb = r.y + r.h * 0.5 + middle_offset(b.style, fonts)
+            if best.is_none() || cb > (best ?? 0.0) { best = .Some(cb) }
+        } else if last_in_flow_baseline(fonts, boxes, ck, depth + 1u64) is .Some(cb) {
             if best is .Some(prev) {
                 if cb > prev { best = .Some(cb) }
             } else {
@@ -618,6 +653,25 @@ priv fn atomic_box_baseline_above(doc: crimson.dom.Document, fonts: crimson.font
     // A button retains its internal line when its label is clipped.
     if is_replaced || (tag != "button" && !(b.style.overflow is .Visible)) {
         return h
+    }
+    // An inline flex row exports a first baseline. A leading icon with
+    // no line of its own synthesizes it at the bottom of its border box.
+    if b.style.display is .Flex && b.style.flex_direction is .Row {
+        let first: Option<crimson.core.BoxId> = .None
+        for child in b.children {
+            if child.is_none() || child.index() >= boxes.len() { continue }
+            let st = boxes[child.index()].style
+            if is_out_of_flow(st) { continue }
+            if first.is_none() { first = .Some(child) }
+            if effective_item_align(b.style.align_items, st.align_self) is .Baseline {
+                first = .Some(child)
+                break
+            }
+        }
+        if first is .Some(k) {
+            let line = first_in_flow_baseline(boxes, k, fonts, 0u64) ?? boxes[k.index()].border_rect.bottom()
+            return line - b.margin_rect.y
+        }
     }
     if last_in_flow_baseline(fonts, boxes, bid, 0u64) is .Some(line_bot) {
         let rel = line_bot - b.margin_rect.y
@@ -659,6 +713,18 @@ priv fn inline_needs_box(
     let has_border = st.border_top > 0.0 || st.border_right > 0.0 || st.border_bottom > 0.0 || st.border_left > 0.0
     if !has_bg && !has_border { return false }
     if st.white_space is .NoWrap { return true }
+    // A bottom border on text spans each line fragment. Treating this
+    // as an atomic box would prevent the text wrapping between words.
+    if !has_bg && st.border_bottom > 0.0 && st.border_top == 0.0 && st.border_left == 0.0 &&
+        st.border_right == 0.0 && st.padding_bottom == 0.0 && st.white_space is .Normal &&
+        st.border_style is .Solid &&
+        styles.before_content(node_id).is_none() && styles.after_content(node_id).is_none() {
+        let kids = doc.flat_tree_children(node_id)
+        if kids.len() == 1u64 {
+            let child = doc.nodes[kids[0u64].index()]
+            if child.kind is .Text && child.text.trim().contains(" ") { return false }
+        }
+    }
     let raw_txt = if doc.has_shadow_roots() { doc.composed_text_content(node_id) } else { doc.text_content(node_id) }
     let txt = crimson.core.collapse_whitespace(raw_txt).trim()
     txt.len() <= 48u64
@@ -741,7 +807,11 @@ priv fn collect_inline_items(
             }
             let kids = doc.flat_tree_children(node_id)
             for k in kids {
+                let first = out.len()
                 collect_inline_items(doc, styles, k, mut out, mut abs_out, mut float_out, depth + 1u64)
+                if st.border_bottom > 0.0 && out.len() == first + 1u64 && out[first].kind is .Text && out[first].node == k {
+                    out[first].fragment_border = true
+                }
             }
             if styles.after_style(node_id) is .Some(ast) {
                 if styles.after_content(node_id) is .Some(acont) {
@@ -972,11 +1042,7 @@ priv fn finalize_inline_line(
     }
     // Middle aligns the center with the baseline plus half the actual
     // x-height. Keep the half-em estimate when the face lacks this metric.
-    let half_x_height = container_st.font_size * 0.25
-    if !line_atomics.is_empty() && fonts.local_index(container_st.font_spec()) is .Some(i) {
-        let face = fonts.local_faces[i].face
-        if face.x_height > 0i16 { half_x_height = face.x_height.to_f32() * face.scale_for_px(container_st.font_size) * 0.5 }
-    }
+    let half_x_height = if line_atomics.is_empty() { 0.0 } else { middle_offset(container_st, fonts) }
     let needs_strut = !has_baseline
     for ab in line_atomics {
         if ab.valign is .Baseline || ab.valign is .Middle {
@@ -1193,6 +1259,7 @@ priv fn layout_inline_items(
     // line must not make a float drop to a new line.
     let pending_space: f32 = 0.0
     for item in items {
+        let first_run = runs.len()
         let item_style = if item.container_style { container_st }
             else if item.pseudo_tag == "::before" { styles.before_style(item.node) ?? container_st }
             else if item.pseudo_tag == "::after" { styles.after_style(item.node) ?? container_st }
@@ -1509,7 +1576,7 @@ priv fn layout_inline_items(
                 }
                 // Leading whitespace was consumed above. A break after a hyphen adds no gap.
                 let need_leading_space = start > 1u64 && line_txt.byte(start - 1u64) == 32u8 && cur_x > line_x
-                let word_w = measure_text_ls(fonts, line_txt[start..end], font, ls)
+                let word_w = measure_wrap_segment(fonts, line_txt[start..end], font, ls, cursor)
                 let prefix_w: f32 = if need_leading_space { space_w } else { 0.0 }
 
                 // Allow half a 1/64 px layout unit for fractional rounding.
@@ -1616,6 +1683,28 @@ priv fn layout_inline_items(
                 line_h = 0.0
                 line_start_idx = runs.len()
                 any_content = true
+            }
+        }
+        if item.fragment_border && first_run < runs.len() {
+            let (_, natural) = fonts.line_metrics(font, false)
+            let offset = natural + crimson.core.half_leading(lh, natural)
+            for ri in first_run..runs.len() {
+                if runs[ri].node != item.node { continue }
+                runs[ri].border_offset = crimson.core.clamp_f32(offset, -32767.0, 32767.0).to_i16()
+            }
+        }
+        // An inline host contributes its own strut even when its only
+        // child is generated text in a different font or size.
+        if item.kind is .Text && !item.pseudo_tag.is_empty() {
+            let host = styles.get(item.node)
+            if host.display is .Inline && host.vertical_align is .Baseline {
+                let (above, below) = line_strut(host, fonts)
+                line_atomics.push(LineAtomicBox {
+                    box_id: crimson.core.BoxId.none()
+                    valign: .Baseline
+                    h: above + below
+                    above: above
+                })
             }
         }
         // Preserve trailing space for subsequent inline sibling (e.g. `hello <a href>world</a>`),

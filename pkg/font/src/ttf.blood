@@ -48,6 +48,7 @@ pub struct FontFace {
     pub weight_class: u16 = 400u16
     pub x_height: i16 = 0i16
     pub has_gasp: bool = false
+    pub has_optical_size: bool = false
     pub underline_position: i16 = -100i16
     pub underline_thickness: i16 = 50i16
     pub has_post_metrics: bool = false
@@ -210,6 +211,25 @@ pub fn FontSet.load_collection_face(mut fs: FontSet, spec: crimson.core.FontSpec
     fs.load_local(spec, move face)
 }
 
+// An opsz axis provides the font designer's own range of optical sizes.
+// Validate the fvar axis records once, outside the glyph rasterization path.
+priv fn optical_axis(data: [u8], start: u64, length: u64) -> bool {
+    if length < 16u64 || start + length > data.len() || be_u32(data, start) != 0x00010000u32 { return false }
+    let offset = be_u16(data, start + 4u64).to_u64()
+    let n = be_u16(data, start + 8u64).to_u64()
+    let size = be_u16(data, start + 10u64).to_u64()
+    if n > 16u64 || size < 20u64 || offset < 16u64 || offset + n * size > length { return false }
+    for i in 0..n {
+        let p = start + offset + i * size
+        if be_u32(data, p) != 0x6f70737au32 { continue }
+        let lo = be_u32(data, p + 4u64)
+        let normal = be_u32(data, p + 8u64)
+        let hi = be_u32(data, p + 12u64)
+        return lo < hi && lo <= normal && normal <= hi && hi < 0x80000000u32
+    }
+    false
+}
+
 // Both borrowed and owned loaders attach the backing bytes only after validation.
 priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
     if bytes.len() < 12u64 { return .None }
@@ -237,6 +257,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
     let os2_off: u64 = 0u64
     let os2_len: u64 = 0u64
     let has_gasp = false
+    let has_optical_size = false
     let post_off: u64 = 0u64
     let post_len: u64 = 0u64
     let cff_off: u64 = 0u64
@@ -256,6 +277,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
         let t_off = be_u32(bytes, rec + 8u64).to_u64()
         let t_len = be_u32(bytes, rec + 12u64).to_u64()
         if tag_eq(bytes, rec, 104u8, 101u8, 97u8, 100u8) { head_off = t_off }                      // head
+        else if be_u32(bytes, rec) == 0x66766172u32 { has_optical_size = optical_axis(bytes, t_off, t_len) } // fvar
         else if tag_eq(bytes, rec, 103u8, 97u8, 115u8, 112u8) { has_gasp = true }                   // gasp
         else if tag_eq(bytes, rec, 104u8, 104u8, 101u8, 97u8) { hhea_off = t_off }                 // hhea
         else if tag_eq(bytes, rec, 109u8, 97u8, 120u8, 112u8) { maxp_off = t_off }                 // maxp
@@ -461,6 +483,7 @@ priv fn parse_face_metadata(bytes: [u8], index: u64) -> Option<FontFace> {
         use_typo_metrics
         weight_class
         has_gasp
+        has_optical_size
         x_height: if os2_off > 0u64 && os2_len >= 88u64 && os2_off + 88u64 <= bytes.len()
             && be_u16(bytes, os2_off) >= 2u16 { be_i16(bytes, os2_off + 86u64) } else { 0i16 }
         underline_position
@@ -866,7 +889,7 @@ priv fn load_glyph_contours(face: FontFace, gid: u16, mut out: Vec<Contour>, dep
         }
 
         let sub: Vec<Contour> = []
-        load_glyph_contours(face, comp_gid, mut sub, depth + 1u64)
+        load_glyph_contours(face, comp_gid, mut sub, depth + 1u64, coords)
         for c in sub {
             let xformed: Vec<CurvePoint> = Vec.with_capacity<CurvePoint>(c.points.len())
             for pt in c.points {
@@ -897,7 +920,7 @@ pub fn FontFace.glyph_outline(face: FontFace, gid: u16, coords: Vec<f32> = []) -
     let y_max = be_i16(b, base + 8u64)
     let contours: Vec<Contour> = []
     load_glyph_contours(face, gid, mut contours, 0u64, coords)
-    if !coords.is_empty() && be_i16(b, base) > 0i16 {
+    if !coords.is_empty() {
         // Default bounds can clip the stem of a heavier instance.
         for c in contours {
             for pt in c.points {
